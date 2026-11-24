@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/app-icon-256.png" width="160" alt="MEEGqc app icon">
+  <img src="https://raw.githubusercontent.com/ANCPLabOldenburg/MEEGqc/main/docs/media/app-icon-256.png" width="160" alt="MEEGqc app icon">
 </p>
 
 <h1 align="center">MEEGqc</h1>
@@ -21,7 +21,7 @@
 ---
 
 <p align="center">
-  <img src="docs/media/full_gui_dark.png" width="900" alt="MEEGqc GUI on a real BIDS dataset, dark theme">
+  <img src="https://raw.githubusercontent.com/ANCPLabOldenburg/MEEGqc/main/docs/media/full_gui_dark.png" width="640" alt="The MEEGqc 1.2 window with a BIDS dataset added, dark theme">
 </p>
 
 ## What MEEGqc is
@@ -30,7 +30,7 @@ MEEGqc turns raw MEG and EEG recordings into auditable quality information at th
 
 It separates two layers that are usually conflated:
 
-- **QA (quality assessment)** is the continuous, unthresholded measurement of the signal: per-channel and per-epoch distributions, power spectral density (PSD), ECG / EOG correlations, muscle-band noise, head-movement traces.
+- **QA (quality assessment)** is the continuous, unthresholded measurement of the signal: per-channel and per-epoch distributions, power spectral density (PSD), ECG / EOG correlations, muscle-band noise, head motion (displacement, rotation and MRIQC-style framewise displacement from continuous head localisation).
 - **QC (quality control)** is the criterion-based decisions made on top of QA, in two sub-layers: (1) per-metric flags from thresholds on QA outputs, and (2) the **Global Quality Index (GQI)**, a single 0&ndash;100 composite score per recording with a transparent penalty breakdown across four families.
 
 Both layers ship two output streams: **BIDS derivatives** (TSV + JSON sidecars) for programmatic re-use, and **interactive HTML reports** for human review.
@@ -49,10 +49,14 @@ This README is the short version. For anything beyond install + launch, start th
 
 ## Supported modalities and formats
 
-| Modality | Vendors / formats | Notes |
+Every format below was tested with MEEGqc 1.2.0 on real recordings organised as BIDS.
+
+| Modality | Read by MEEGqc | Not read |
 |---|---|---|
-| MEG  | FIF (`.fif`: MEGIN / Elekta and OPM exports), CTF (`.ds`) | Yokogawa / KIT, Ricoh, BTi / 4D not yet supported |
-| EEG  | EDF (`.edf`), BDF (`.bdf`), BrainVision (`.vhdr`), EEGLAB (`.set`), Neuroscan (`.cnt`), EGI (`.mff`), FIF (`.fif`) | CTF EEG (`*_eeg.ds`) is not auto-discovered |
+| MEG | MEGIN / Elekta / Neuromag (`.fif`), CTF (`.ds`), OPM recordings saved as `.fif` | KIT / Yokogawa / Ricoh (`.con`, `.sqd`), BTi / 4D, Artemis123 (`.bin`), FIL OPM (`.bin`), KRISS (`.kdf`, not tested) |
+| EEG | EDF (`.edf`), BDF (`.bdf`), BrainVision (`.vhdr`), EEGLAB (`.set`, `.fdt`), FIF (`*_eeg.fif`) | Neuroscan (`.cnt`), EGI (`.mff`), GDF (`.gdf`), CTF EEG (`*_eeg.ds`) |
+
+Why each is not read, and what to do with such recordings, is on the [formats page](https://ancplaboldenburg.github.io/megqc_documentation/intro.html#formats-not-read). In short: MEEGqc looks for MEG only in FIF and CTF, the systems its MEG handling was built for, and for EEG in the formats BIDS allows (plus FIF). Neuroscan `.cnt` files do not say whether their samples are 16 or 32 bits, so they cannot be read reliably; EGI `.mff` and BTi recordings are folders that MEEGqc's dataset scan does not pick up.
 
 Inputs must be organised as a [BIDS](https://bids-specification.readthedocs.io/) dataset. MEEGqc reads `dataset_description.json` and the per-modality file hierarchy (`sub-XX/ses-YY/{meg,eeg}/`), writes derivatives under `derivatives/MEEGqc/`, and uses the BIDS schema to validate downstream output.
 
@@ -98,6 +102,12 @@ pip install meg-qc        # canonical PyPI name, same code, same release cadence
 
 `meeg-qc` is a thin wrapper around `meg-qc`. Both ship from this repository in lockstep. Existing users keep `pip install meg-qc` and nothing changes.
 
+To add MEGnet's libraries (PyTorch and Keras, about 1 GB) at the same time, see [Plugins](#plugins):
+
+```bash
+pip install "meg-qc[megnet]"
+```
+
 Supported Python: 3.10, 3.11, 3.12, 3.13, 3.14.
 
 ## Launch the GUI
@@ -107,10 +117,10 @@ meegqc      # rebrand-aligned alias
 megqc       # legacy name, same entry point
 ```
 
-The GUI has two top tabs: **QA/QC calculation** (run the engine on a BIDS dataset) and **QA/QC plotting** (build the HTML reports). Inputs, Output folder, and Log live in collapsible sections. App preferences (theme, CPU cores, RAM) are in the **Settings** dialog; the analysis parameters that drive the metrics are in the **`settings.ini` editor**.
+The window has three sections that fold or detach: **Inputs** (the BIDS datasets and the analysis profile), **Output folder** (results inside each dataset, or in a folder of your choice) and **Pipeline orchestration**, with the **QA/QC calculation** tab (how many recordings run at once, and a memory guard that keeps them within the RAM) and the **QA/QC plotting** tab (which reports to build). The analysis parameters that drive the metrics are in the **`settings.ini` editor** (*Global settings...*); the app's theme is in **GUI settings**. **Plugins** and **Check updates** are in the bottom row.
 
 <p align="center">
-  <img src="docs/media/inputs_section_with_added_dataset_dark.png" width="780" alt="MEEGqc Inputs section after adding a BIDS dataset">
+  <img src="https://raw.githubusercontent.com/ANCPLabOldenburg/MEEGqc/main/docs/media/inputs_section_with_added_dataset_dark.png" width="780" alt="MEEGqc Inputs section after adding a BIDS dataset">
 </p>
 
 For the full step-by-step GUI walkthrough (with paired light / dark screenshots and a video of the analysis-settings dialog), see the [tutorial page](https://ancplaboldenburg.github.io/megqc_documentation/tutorial.html).
@@ -160,7 +170,7 @@ meegqc-plugins remove megnet
 
 | Plugin | What it adds |
 |---|---|
-| `megnet` | MEGnet's heartbeat and eye-movement components as ECG/EOG references, for MEG recordings without a usable ECG or EOG channel (MEGIN, CTF, 4D, KIT; at least 105 s). Brings PyTorch and Keras. |
+| `megnet` | MEGnet, a neural network that finds heartbeat and eye-movement components in MEG recordings (MEGIN and CTF; at least 105 s). The ECG and EOG metrics analyse them on their own every time, whatever the recorded or reconstructed reference gave (`independent`, the default), and, with `fallback`, in its place when it is missing or fails its checks. The report shows every component's class and how far MEGnet's heartbeats and blinks agree with the recorded ones. Its code ships with MEEGqc; installing it adds PyTorch and Keras (about 1 GB), as `pip install "meg-qc[megnet]"` does. |
 
 A plugin's settings are a section of `settings.ini` (MEGnet's is `[MEGNET]`). To
 write a plugin, see [`plugins/README.md`](https://github.com/ANCPLabOldenburg/MEEGqc/blob/main/plugins/README.md).
@@ -171,9 +181,12 @@ Default output tree inside the BIDS dataset's `derivatives/`:
 
 ```
 derivatives/MEEGqc/
-  calculation/        per-metric TSV + JSON summaries (the QA layer)
-  reports/            interactive HTML reports (one per recording, plus group reports)
-  summary_reports/    GQI artefacts (TSV + JSON), versioned via attempt files
+  calculation/        per-recording QA + QC derivatives (TSV + JSON), by modality and subject
+  config/             the settings.ini each run used
+  reports/            interactive HTML reports (one per subject, plus dataset reports)
+  summary_reports/    GQI tables and their settings, versioned via attempt files
+  logs/               one log per run: everything printed, by time, level and recording
+  .progress/          which recordings are done, so a stopped run resumes
 ```
 
 An external output keeps the same BIDS-style structure by default:
@@ -215,10 +228,10 @@ make_derivative_meg_qc(
 ```
 
 The GQI is written per-modality:
-`group_metrics/meg/Global_Quality_Index_attempt_<n>_meg.tsv` and
-`group_metrics/eeg/Global_Quality_Index_attempt_<n>_eeg.tsv`.
+`summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt<n>_meg.tsv` and
+`summary_reports/group_metrics/eeg/desc-GlobalQualityIndexAttempt<n>_eeg.tsv`.
 
-The four [report families](https://ancplaboldenburg.github.io/megqc_documentation/reports.html) (subject-level, dataset-level QA, dataset-level QC, multi-dataset-level) are documented in full with screenshots and videos on the docs site.
+The [report families](https://ancplaboldenburg.github.io/megqc_documentation/reports.html) (subject-level QA, dataset-level QA and QC, multi-dataset-level QA and QC) are documented in full with screenshots and videos on the docs site.
 
 ## A note on the brand
 
@@ -230,7 +243,7 @@ The tool started as MEG-only and has grown first-class EEG support. The extra **
 
 User-visible labels (GUI title, About dialog, log prefixes, version banner, installer apps and folders) all read MEEGqc.
 
-For the complete rebrand changelog (what changed, what intentionally did not), see [`docs/REBRANDING.md`](docs/REBRANDING.md). For EEG-specific implementation detail (the two glob fallbacks, the reference / montage / lobe handling, what each metric does on EEG vs MEG), see [`docs/EEG_Support_in_MEGqc.md`](docs/EEG_Support_in_MEGqc.md).
+For the complete rebrand changelog (what changed, what intentionally did not), see [`docs/REBRANDING.md`](https://github.com/ANCPLabOldenburg/MEEGqc/blob/main/docs/REBRANDING.md). For EEG-specific implementation detail (the two glob fallbacks, the reference / montage / lobe handling, what each metric does on EEG vs MEG), see [`docs/EEG_Support_in_MEGqc.md`](https://github.com/ANCPLabOldenburg/MEEGqc/blob/main/docs/EEG_Support_in_MEGqc.md).
 
 ## Source code
 
@@ -238,7 +251,7 @@ For the complete rebrand changelog (what changed, what intentionally did not), s
 
 ## Citing
 
-If you use MEEGqc in published work, please cite the software. The easiest way is the **Cite this repository** button on the right sidebar of the [GitHub page](https://github.com/ANCPLabOldenburg/MEEGqc), which generates APA / BibTeX from [`CITATION.cff`](CITATION.cff).
+If you use MEEGqc in published work, please cite the software. The easiest way is the **Cite this repository** button on the right sidebar of the [GitHub page](https://github.com/ANCPLabOldenburg/MEEGqc), which generates APA / BibTeX from [`CITATION.cff`](https://github.com/ANCPLabOldenburg/MEEGqc/blob/main/CITATION.cff).
 
 For convenience, the BibTeX entry:
 
@@ -246,7 +259,7 @@ For convenience, the BibTeX entry:
 @software{meegqc_2026,
   author    = {Lopez Vilaret, Karel and Gapontseva, Evgeniia and Reer, Aaron and Bosch, Jorge and Karaca, Erdal},
   title     = {{MEEGqc}: automated quality assessment and quality control for {MEG} and {EEG} data},
-  version   = {1.0.5},
+  version   = {1.2.0},
   year      = {2026},
   publisher = {ANCP Lab, University of Oldenburg},
   url       = {https://github.com/ANCPLabOldenburg/MEEGqc},
@@ -256,4 +269,4 @@ For convenience, the BibTeX entry:
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](https://github.com/ANCPLabOldenburg/MEEGqc/blob/main/LICENSE).

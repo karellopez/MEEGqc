@@ -78,3 +78,26 @@ def test_a_plugin_reference_is_written_and_reported(fake_plugin, one_meg, isolat
     html = "".join(p.read_text(encoding="utf-8", errors="replace")
                    for p in (root / "reports").rglob("*.html"))
     assert "FakeRef reference info" in html
+
+
+def test_an_independent_reference_is_analysed_when_there_is_no_ecg_at_all(
+        fake_plugin, named_dataset, isolated_dataset, full_config):
+    """``independent`` means every time: an EEG recording without an ECG
+    channel has no ECG metric of its own, and the plugin's reference is still
+    analysed and written (it used to stop with the main metric)."""
+    from meg_qc.test import run_calculation_dispatch
+
+    ds = isolated_dataset(named_dataset("ds_eeg_example_1"))
+    run_calculation_dispatch(dataset_paths=[str(ds)], config_file_path=str(full_config),
+                             internal_config_file_path=_internal_cfg(), n_jobs=1,
+                             analysis_mode="non-profile")
+    root = ds / "derivatives" / "MEEGqc"
+    assert not list((root / "calculation").rglob("*_desc-ECGchannel_*.tsv")), \
+        "this EEG recording has no ECG channel: no ECG reference of its own"
+    ref = list((root / "calculation").rglob("*_desc-ECGchannelfakeref_*.tsv"))
+    assert ref, "the plugin's ECG reference was not analysed"
+    header, first = ref[0].read_text().splitlines()[:2]
+    row = dict(zip(header.split("\t"), first.split("\t")))
+    assert int(float(row["n_events"])) > 0
+    logs = list((root / "logs").glob("*_calculation.log"))
+    assert logs and "FakeRef ECG reference" in logs[0].read_text(encoding="utf-8")

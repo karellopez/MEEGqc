@@ -3,7 +3,9 @@
 The calculation writes the reference it analysed as ``desc-ECGchannel`` /
 ``desc-EOGchannel`` (with ``desc-ECGs`` / ``desc-EOGs`` per channel). A
 plugin's reference analysed beside it (e.g. MEGnet's) is written under the
-plugin's name: ``desc-ECGchannel<source>`` and ``desc-ECGs<source>``. Each
+plugin's name: ``desc-ECGchannel<source>`` and ``desc-ECGs<source>``, and
+what the plugin found (MEGnet: its ICA components and their classes) as
+``desc-ECGcomponents<source>``. Each
 reference table records its source in ``signal_source`` ("recorded",
 "mne_reconstructed" or the plugin's name) and, for a plugin, how the plugin
 calls itself in ``signal_source_label``, so a report can name it whether or
@@ -21,7 +23,7 @@ from typing import Dict, Iterable, Optional, Set
 #: Sources the calculation itself provides.
 CORE_SOURCES = ("recorded", "mne_reconstructed")
 
-_DESC = re.compile(r"desc-(ECG|EOG)(channel|s)([a-z][a-z0-9]*)?(?=[_.])", re.IGNORECASE)
+_DESC = re.compile(r"desc-(ECG|EOG)(channel|components|s)([a-z][a-z0-9]*)?(?=[_.])", re.IGNORECASE)
 
 
 def plugin_source_of_name(name) -> Optional[str]:

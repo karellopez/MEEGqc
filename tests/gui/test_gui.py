@@ -442,3 +442,38 @@ def test_the_message_filter_is_installed_on_macos_only(monkeypatch):
     monkeypatch.setattr(megqcGUI.sys, "platform", "darwin")
     megqcGUI._quiet_stale_accessibility_messages()
     assert installed == [megqcGUI._qt_message]
+
+
+def test_head_settings_are_editable_numbers(settings_dialog, qapp):
+    """The [Head_movement] thresholds take decimals (2.5 mm), not whole numbers."""
+    from PyQt6.QtWidgets import QDoubleSpinBox, QSpinBox
+    dlg = settings_dialog
+    for key in ("dist_limit_mm", "displacement_threshold_mm", "fd_threshold_mm", "fd_radius_mm",
+                "chpi_step", "gof_limit", "min_fit_fraction"):
+        assert isinstance(dlg.widgets[("Head_movement", key)][0], QDoubleSpinBox), key
+    assert isinstance(dlg.widgets[("Head_movement", "probe_windows")][0], QSpinBox)
+
+
+def test_megnet_combine_settings_follow_their_switch(qapp, tmp_path, monkeypatch):
+    """max_components_per_class and probability_threshold act only with
+    combine_components; the editor greys them out without it."""
+    import meg_qc
+    from pathlib import Path
+    from meg_qc.miscellaneous.GUI.megqcGUI import SettingsEditorDialog
+    from meg_qc.plugins import megnet
+    ini = tmp_path / "settings.ini"
+    base = (Path(meg_qc.__file__).parent / "settings" / "settings.ini").read_text(encoding="utf-8")
+    ini.write_text(base + "\n" + megnet.plugin().default_settings, encoding="utf-8")
+    dlg = SettingsEditorDialog(ini, ini, "test")
+    try:
+        if ("MEGNET", "combine_components") not in dlg.widgets:
+            pytest.skip("the editor shows [MEGNET] only when MEGnet is installed")
+        combine = dlg.widgets[("MEGNET", "combine_components")][0]
+        assert not combine.isChecked()
+        assert not dlg.widgets[("MEGNET", "probability_threshold")][0].isEnabled()
+        combine.setChecked(True); qapp.processEvents()
+        assert dlg.widgets[("MEGNET", "probability_threshold")][0].isEnabled()
+        assert dlg.widgets[("MEGNET", "max_components_per_class")][0].isEnabled()
+        assert ("MEGNET", "megnet_ecg_class") not in dlg.widgets
+    finally:
+        dlg.close()

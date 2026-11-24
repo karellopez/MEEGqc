@@ -546,7 +546,10 @@ def run_plotting_dispatch(
     if not any([qa_subject, qa_dataset, qa_multi_dataset, qc_dataset, qc_multi_dataset, qa_all, qc_all, all_modes]):
         logger("No QA/QC plotting mode selected; defaulting to --qa-subject.")
 
+    from meg_qc import logs as meegqc_logs
+
     calculated = []
+    roots = {}
     for ds in ds_list:
         _, derivatives_root, megqc_root, resolved_analysis_id, _segments = resolve_analysis_root(
             dataset_path=ds,
@@ -561,6 +564,7 @@ def run_plotting_dispatch(
             f"{derivatives_root} (analysis_root={megqc_root}, "
             f"analysis_id={resolved_analysis_id or 'legacy'})"
         )
+        roots[ds] = megqc_root
         if _has_calculation_results(megqc_root):
             calculated.append(ds)
         else:
@@ -580,57 +584,66 @@ def run_plotting_dispatch(
             modes["qa_multi_dataset"] = False
             modes["qc_multi_dataset"] = False
 
+    def logged(ds, kind):
+        """The plotting log of a dataset (logs/<time>_<kind>.log)."""
+        return meegqc_logs.run_log(roots[ds], kind, {"Dataset": ds, "Jobs": njobs})
+
     if modes["qa_subject"]:
         for ds in ds_list:
             logger(f"Running QA subject plotting for dataset: {ds}")
-            make_plots_meg_qc(
-                ds,
-                n_jobs=njobs,
-                derivatives_base=dataset_outputs[ds],
-                analysis_mode=effective_mode,
-                analysis_id=effective_id,
-                output_layout=output_layout,
-            )
+            with logged(ds, "plotting-subject"):
+                make_plots_meg_qc(
+                    ds,
+                    n_jobs=njobs,
+                    derivatives_base=dataset_outputs[ds],
+                    analysis_mode=effective_mode,
+                    analysis_id=effective_id,
+                    output_layout=output_layout,
+                )
 
     if modes["qa_dataset"]:
         for ds in ds_list:
             logger(f"Running QA plotting for dataset: {ds}")
-            make_dataset_plots_meg_qc(
-                ds,
-                derivatives_base=dataset_outputs[ds],
-                n_jobs=njobs,
-                analysis_mode=effective_mode,
-                analysis_id=effective_id,
-                output_report_path=output_report,
-                output_layout=output_layout,
-            )
+            with logged(ds, "plotting-dataset"):
+                make_dataset_plots_meg_qc(
+                    ds,
+                    derivatives_base=dataset_outputs[ds],
+                    n_jobs=njobs,
+                    analysis_mode=effective_mode,
+                    analysis_id=effective_id,
+                    output_report_path=output_report,
+                    output_layout=output_layout,
+                )
 
+    # The multi-dataset reports log into the first dataset's logs.
     if modes["qa_multi_dataset"]:
         logger("Running QA multi-dataset plotting...")
         derivatives_bases = [dataset_outputs[ds] for ds in ds_list]
-        make_multi_dataset_plots_meg_qc(
-            dataset_paths=ds_list,
-            derivatives_bases=derivatives_bases,
-            output_report_path=output_report,
-            n_jobs=njobs,
-            analysis_mode=effective_mode,
-            analysis_id=effective_id,
-            output_layout=output_layout,
-        )
+        with logged(ds_list[0], "plotting-multi"):
+            make_multi_dataset_plots_meg_qc(
+                dataset_paths=ds_list,
+                derivatives_bases=derivatives_bases,
+                output_report_path=output_report,
+                n_jobs=njobs,
+                analysis_mode=effective_mode,
+                analysis_id=effective_id,
+                output_layout=output_layout,
+            )
 
     if modes["qc_dataset"]:
         if len(ds_list) == 1:
             logger(f"Running QC plotting for dataset: {ds_list[0]}")
-            make_dataset_qc_plots_meg_qc(
-                dataset_path=ds_list[0],
-                input_tsv=input_tsv,
-                output_html=output_report,
-                attempt=attempt,
-                derivatives_base=dataset_outputs[ds_list[0]],
-                analysis_mode=effective_mode,
-                analysis_id=effective_id,
-                output_layout=output_layout,
-            )
+            with logged(ds_list[0], "plotting-qc"):
+                make_dataset_qc_plots_meg_qc(
+                    dataset_path=ds_list[0],
+                    input_tsv=input_tsv,
+                    output_html=output_report,
+                    attempt=attempt,
+                    derivatives_base=dataset_outputs[ds_list[0]],
+                    analysis_mode=effective_mode,
+                    analysis_id=effective_id,
+                    output_layout=output_layout,
+                )
         else:
             if input_tsv:
                 raise ValueError(
@@ -638,28 +651,30 @@ def run_plotting_dispatch(
                 )
             for ds in ds_list:
                 logger(f"Running QC plotting for dataset: {ds}")
-                make_dataset_qc_plots_meg_qc(
-                    dataset_path=ds,
-                    input_tsv=None,
-                    output_html=None,
-                    attempt=attempt,
-                    derivatives_base=dataset_outputs[ds],
-                    analysis_mode=effective_mode,
-                    analysis_id=effective_id,
-                    output_layout=output_layout,
-                )
+                with logged(ds, "plotting-qc"):
+                    make_dataset_qc_plots_meg_qc(
+                        dataset_path=ds,
+                        input_tsv=None,
+                        output_html=None,
+                        attempt=attempt,
+                        derivatives_base=dataset_outputs[ds],
+                        analysis_mode=effective_mode,
+                        analysis_id=effective_id,
+                        output_layout=output_layout,
+                    )
 
     if modes["qc_multi_dataset"]:
         logger("Running QC multi-dataset plotting...")
-        make_dataset_qc_plots_multi_meg_qc(
-            dataset_paths=ds_list,
-            output_html=output_report,
-            attempt=attempt,
-            derivatives_base=derivatives_output,
-            analysis_mode=effective_mode,
-            analysis_id=effective_id,
-            output_layout=output_layout,
-        )
+        with logged(ds_list[0], "plotting-qc-multi"):
+            make_dataset_qc_plots_multi_meg_qc(
+                dataset_paths=ds_list,
+                output_html=output_report,
+                attempt=attempt,
+                derivatives_base=derivatives_output,
+                analysis_mode=effective_mode,
+                analysis_id=effective_id,
+                output_layout=output_layout,
+            )
 
     return modes
 
@@ -681,7 +696,8 @@ def run_megqc():
             f"--config (optional): path to a config file.\n"
             f"--subs (optional): list of subject IDs (defaults to all).\n"
             f"--n_jobs (optional): recordings processed in parallel.\n"
-            f"--derivatives_output (optional): external derivatives parent folder."
+            f"--derivatives_output (optional): external derivatives parent folder.\n"
+            f"Each run writes its log to <output>/MEEGqc/logs/<date>_<time>_calculation.log."
         ),
         formatter_class=argparse.RawTextHelpFormatter,
     )
@@ -1312,7 +1328,9 @@ def run_gqi_dispatch(
             f"(config={cfg_path}, analysis_id={resolved_analysis_id or 'legacy'})"
         )
         ds_start = time.time()
-        generate_gqi_summary(dataset_path, megqc_root, cfg_path)
+        from meg_qc import logs as meegqc_logs
+        with meegqc_logs.run_log(megqc_root, "gqi", {"Dataset": dataset_path, "Settings": cfg_path}):
+            generate_gqi_summary(dataset_path, megqc_root, cfg_path)
         ds_elapsed = time.time() - ds_start
         logger(
             f"[GQI] Dataset {idx}/{len(ds_list)} finished in {ds_elapsed:.2f}s: "

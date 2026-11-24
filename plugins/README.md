@@ -124,17 +124,31 @@ class YourProvider:
         ...                              # None, or why not
 
     def compute(self, raw, params, *, data_path, work_dir) -> ReferenceResult:
-        ecg = ReferenceSignal(signal, component_ids=[...], component_probs=[...])
-        return ReferenceResult("ok", ecg=ecg, eog=None)
+        ecg = ReferenceSignal(signal, component_ids=[...], component_probs=[...],
+                              description="ICA component 12 (cardiac, p = 0.83)")
+        return ReferenceResult("ok", ecg=ecg, eog=None,
+                               reason="no component was classified as blink",
+                               details={"components": [{"component": 0, "p_x": 0.9}, ...]})
 ```
+
+`raw` is the recording as recorded, read lazily (`preload=False`): read what
+you need from it a piece at a time rather than loading it whole. `reason`
+says, when the status is `ok`, why a signal is missing. `details["components"]`
+(one dict per row) is written as `desc-ECGcomponents<name>` and shown in the
+report.
 
 Its settings section must contain these standard keys. MEEGqc reads them
 itself:
 
 | Key | Values | Meaning |
 |---|---|---|
-| `ecg`, `eog` | `off`, `fallback`, `independent`, `both` | `fallback`: replaces a recorded or reconstructed channel that failed its checks. `independent`: analysed and reported beside it. |
-| `ecg_lowpass_h_freq`, `eog_lowpass_h_freq` | Hz, `0` = none | Low-pass applied before peaks are detected. |
+| `ecg`, `eog` | `off`, `fallback`, `independent`, `both` | `fallback`: stands in for the recorded or reconstructed reference when there is none or it fails its checks. `independent`: analysed on its own every time, whatever that reference gave. |
+| `ecg_lowpass_h_freq`, `eog_lowpass_h_freq` | Hz, `0` = none | Low-pass for the reference's mean heartbeat or blink and its plotted trace. |
+
+MEEGqc finds the events in your signal itself, whichever way it points:
+heartbeats with MNE's QRS detector, blinks above a threshold set from
+one-second maxima. Where a recorded or reconstructed reference exists too, it
+writes how far the two sets of events agree.
 
 What MEEGqc writes for an `independent` reference, and for one that replaced
 the channel:

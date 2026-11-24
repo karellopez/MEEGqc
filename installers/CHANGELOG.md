@@ -34,7 +34,7 @@ repository, the same as BIDS Manager's installer 2.0.3.
   and MEEGqc is installed without it.
 - `installation.json` in the install folder records the installer, uv,
   Python and MEEGqc versions, and how to call that uv. MEEGqc's update
-  button reads it: from the release after 1.1.2 it updates through this uv,
+  button reads it: from MEEGqc 1.2.0 it updates through this uv,
   and moves the installation to a newer Python when a release needs one
   (marked `moved_by_update`, so running the installer again keeps it).
 - macOS: MEEGqc.app declares `LSRequiresNativeExecution` and

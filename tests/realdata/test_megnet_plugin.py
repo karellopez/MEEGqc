@@ -19,9 +19,11 @@ if find("megnet") is None:
 
 def test_meegqc_finds_the_plugin():
     from meg_qc.plugins.registry import discover
-    found = {f.name: f for f in discover(refresh=True)}
-    assert "megnet" in found, found
-    assert found["megnet"].plugin is not None, found["megnet"].error
+    named = [f for f in discover(refresh=True) if f.name == "megnet"]
+    assert named, discover()
+    # The old separate package (meegqc-megnet), if still installed, is listed
+    # beside it with a note to remove it; the built-in plugin is the one loaded.
+    assert any(f.plugin is not None for f in named), [f.error for f in named]
 
 
 def test_megnet_is_not_run_on_an_eeg_recording(one_eeg, isolated_dataset, full_config, cli):

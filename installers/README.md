@@ -39,12 +39,12 @@ button moves the installation to a newer Python when a release needs one.
 
 ## Updating
 
-MEEGqc's Check updates button, or running the installer again. From the
-release after MEEGqc 1.1.2, the button updates through the installer's own
+MEEGqc's Check updates button, or running the installer again. From
+MEEGqc 1.2.0, the button updates through the installer's own
 uv, so an update leaves nothing outside the install folder; and when a new
 release needs a newer Python, it moves the installation to it, putting the
-previous one back if anything goes wrong. (1.1.2's button updates with pip,
-which works but keeps its download cache outside.)
+previous one back if anything goes wrong. (The button of 1.1.2 and earlier
+updates with pip, which works but keeps its download cache outside.)
 
 Plugins (MEEGqc's Plugins window, or `meegqc-plugins install`) go into the
 same environment, through the same uv. When an update has to build the

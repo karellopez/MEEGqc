@@ -6,6 +6,7 @@ import ancpbids
 from ancpbids.query import query_entities
 from ancpbids import DatasetOptions
 import time
+import contextlib
 import json
 import sys
 import mne
@@ -113,7 +114,8 @@ except ImportError:
 # PTP auto (MNE's annotate_amplitude) has been removed from the pipeline —
 # the manual PTP implementation is more reliable and better integrated.
 from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (ECG_meg_qc, EOG_meg_qc,)
-from meg_qc.calculation.references import compute_references, recording_as_recorded
+from meg_qc.calculation.references import component_tables, compute_references, recording_as_recorded
+from meg_qc import logs as meegqc_logs
 from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
 from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
 
@@ -1497,6 +1499,14 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
                 data_file, all_qc_params['default'], _work_root),
         )
 
+    # What each plugin found, component by component (MEGnet's class
+    # probabilities), for the report: written with the ECG results, or the
+    # EOG results when only EOG runs.
+    _components_kind = 'ECG' if all_qc_params['default']['run_ECG'] is True else 'EOG'
+    reference_tables = [QC_derivative(content=df, name=f'{_components_kind}components{src}',
+                                      content_type='df')
+                        for src, df in component_tables(references)]
+
     if all_qc_params['default']['run_ECG'] is True:
         print('___MEGqc___: ', 'Starting ECG...')
         start_time = time.time()
@@ -1558,6 +1568,7 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
             'Head',
             HEAD_movement_meg_qc,
             raw_cropped,
+            all_qc_params.get('Head'),
             n_outputs=5,
             empty_outputs=[[], [], '⚠ Head metric failed — see excluded_subjects_errors.json for details.', None, None],
         )
@@ -1638,6 +1649,12 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
     report_str_derivs = [QC_derivative(report_strings, 'ReportStrings', 'json')]
 
     # ORGANIZE QC DERIVATIVES
+    if reference_tables:
+        if all_qc_params['default']['run_ECG'] is True:
+            ecg_derivs = list(ecg_derivs) + reference_tables
+        else:
+            eog_derivs = list(eog_derivs) + reference_tables
+
     QC_derivs = {
         'Raw info': info_derivs,
         'Stimulus channels': stim_deriv,
@@ -1903,9 +1920,28 @@ def process_one_recording(
             'status': 'partial' if errors else 'ok', 'errors': errors}
 
 
-def process_one_recording_safe(**kwargs):
+def process_one_recording_safe(log_path: Optional[str] = None, **kwargs):
     """:func:`process_one_recording` with a catch-all, so one bad recording
-    cannot take down the pool."""
+    cannot take down the pool, and with its own log at ``log_path``
+    (``logs/<run>/<recording>.log``) written by the process that computes
+    it. The result says where the log is and which process wrote it, so the
+    run's log can take in the logs other processes wrote."""
+    expected = kwargs.get('expected_file')
+    if not log_path:
+        return _process_one_recording_caught(**kwargs)
+    label = os.path.basename(str(expected or '')).rstrip('/\\')
+    for ext in ('.fif', '.ds', '.edf', '.bdf', '.vhdr', '.set'):
+        if label.endswith(ext):
+            label = label[:-len(ext)]
+    with meegqc_logs.recording_log(log_path, label):
+        result = _process_one_recording_caught(**kwargs)
+    result = dict(result or {})
+    result['log_path'] = str(log_path)
+    result['log_pid'] = os.getpid()
+    return result
+
+
+def _process_one_recording_caught(**kwargs):
     import traceback as _tb
     sub = kwargs.get('sub')
     expected = kwargs.get('expected_file')
@@ -2136,6 +2172,20 @@ def make_derivative_meg_qc(
         config_dir = _config_dir_from_megqc_root(megqc_root)
         os.makedirs(config_dir, exist_ok=True)
 
+        # The run's log, beside its results (logs/<time>_calculation.log).
+        # Entered here and closed in the ``finally`` below, with the exception
+        # that ended the run if there was one.
+        log_stack = contextlib.ExitStack()
+        run_file = log_stack.enter_context(meegqc_logs.run_log(megqc_root, 'calculation', {
+            'Dataset': dataset_path,
+            'Output': megqc_root,
+            'Settings': default_config_file_path,
+            'Subjects': requested_sub_list,
+            'Jobs': n_jobs,
+            'Analysis mode': analysis_mode + (f' ({analysis_id})' if analysis_id else ''),
+            'Memory guard': 'on' if memory_guard else 'off',
+        }))
+
         # Ensure temporary intermediates are cleaned deterministically. On
         # failures, keep_temp_on_error allows retaining them for debugging.
         dataset_succeeded = False
@@ -2236,6 +2286,7 @@ def make_derivative_meg_qc(
                 # memory in its own worker and gives it back on recycle.
                 results = Parallel(n_jobs=_eff_jobs)(
                     delayed(process_one_recording_safe)(
+                        log_path=str(meegqc_logs.recording_log_path(megqc_root, run_file.path, _f)),
                         sub=_s,
                         file_ind=_i,
                         expected_file=_f,
@@ -2249,6 +2300,13 @@ def make_derivative_meg_qc(
                     )
                     for _s, _i, _f in _work
                 )
+
+            # Recordings computed by other processes wrote their own logs;
+            # the run's log takes them in, in the order they were queued
+            # (the ones computed here are in it already).
+            meegqc_logs.append_recording_logs(run_file, [
+                _r['log_path'] for _r in results
+                if _r and _r.get('log_path') and _r.get('log_pid') != os.getpid()])
 
             # ---------------------------------------------------------------
             # Aggregate per recording results back into the per-subject shape
@@ -2406,6 +2464,7 @@ def make_derivative_meg_qc(
                     "___MEGqc___: keep_temp_on_error=True, preserving temporary "
                     f"files under {os.path.join(megqc_root, '.tmp')}"
                 )
+            log_stack.__exit__(*sys.exc_info())
 
     end_time = time.time()
     elapsed_seconds = end_time - start_time

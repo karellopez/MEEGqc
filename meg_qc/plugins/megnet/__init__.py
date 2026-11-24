@@ -3,8 +3,8 @@
 MEGnet (Treacher et al., NeuroImage 2021; package ``megnet-neuro``) labels the
 ICA components of a MEG recording as heartbeat, blink, eye movement or other.
 This plugin gives MEEGqc's ECG and EOG metrics those components as reference
-signals, for recordings without a usable ECG or EOG channel or to compare with
-one.
+signals: analysed on their own every time (``independent``), standing in for
+a missing or failing ECG/EOG channel (``fallback``), or both.
 
 It is part of MEEGqc, and the only plugin that is: its code ships with every
 MEEGqc and is loaded only once its dependencies are installed (``megnet-neuro``,
@@ -29,23 +29,19 @@ def _bool(value) -> bool:
 
 
 def parse_settings(section: Mapping[str, str]) -> dict:
-    """The [MEGNET] section as MEGnet's parameters."""
+    """The [MEGNET] section as MEGnet's parameters. MEGnet's classes (blink,
+    cardiac, saccade) are fixed by its trained model, not settings."""
     params = {
         "probability_threshold": float(section.get("probability_threshold", 0.9)),
         "combine_components": _bool(section.get("combine_components", False)),
-        "max_components_per_class": int(float(section.get("max_components_per_class", 1))),
-        "megnet_ecg_class": int(float(section.get("megnet_ecg_class", 2))),
-        "megnet_eog_primary_class": int(float(section.get("megnet_eog_primary_class", 1))),
-        "megnet_eog_secondary_class": int(float(section.get("megnet_eog_secondary_class", 3))),
+        "max_components_per_class": int(float(section.get("max_components_per_class", 2))),
     }
     thr = params["probability_threshold"]
     if not 0.0 <= thr <= 1.0:
-        # Kept as given, so an existing configuration gives the same result,
-        # but said once: 9.0 was the shipped default until 2026-11 and made
-        # combine_components use a single component without saying why.
-        print(f"___MEGqc___: [MEGNET] probability_threshold = {thr} is outside "
-              "0-1 (MEGnet probabilities are 0-1), so no component reaches it "
-              "and only the most likely one is used. The default is 0.9.")
+        raise ValueError(f"probability_threshold = {thr} is outside 0-1 "
+                         "(MEGnet's probabilities are 0-1)")
+    if params["max_components_per_class"] < 1:
+        raise ValueError("max_components_per_class must be at least 1")
     return params
 
 

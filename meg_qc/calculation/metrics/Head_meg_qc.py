@@ -1,291 +1,424 @@
+"""Head motion during a MEG recording, from continuous head localisation.
+
+Where the positions come from:
+
+* **MEGIN (cHPI coils)**: MNE fits the coils' magnetic dipoles in short
+  windows (``mne.chpi``). That only works on the recording as acquired:
+  MaxFilter's SSS/tSSS (and its movement compensation or HPI subtraction)
+  removes or distorts the coil signals, and MNE then fits every window, finds
+  none good, and returns nothing after a long time (an 827 s recording took
+  many minutes). So the coils are first fitted in a handful of short windows
+  spread over the recording; when too few of them fit three coils, no
+  estimate is attempted and the reason is given. The estimate itself runs a
+  minute at a time and stops when the fits stay bad.
+* **CTF**: the system records the coil positions itself (``HLC`` channels).
+* **KIT**: marker coils, when the system measured them continuously.
+
+What is measured (``HeadMotion`` table, one row per second):
+
+* translation of the head (the origin of head coordinates, between the ears)
+  and rotation, both relative to the start of the recording;
+* framewise displacement (FD) as MRIQC computes it (Power et al. 2012): the
+  summed absolute changes of the three translations and of the three
+  rotations, rotations turned into millimetres on a sphere of
+  ``fd_radius_mm``, between consecutive seconds;
+* the head's position in the device, which is what decides whether runs can
+  be compared or combined without a head-position transformation.
+"""
+from __future__ import annotations
+
+import time
+from typing import Dict, List, Optional, Tuple
+
+import mne
 import numpy as np
 import pandas as pd
-import mne
-import time
-from typing import List
-from meg_qc.plotting.universal_plots import QC_derivative
+
 from meg_qc.calculation.initial_meg_qc import load_data
+from meg_qc.plotting.universal_plots import QC_derivative
+
+#: Defaults of the ``[Head_movement]`` settings (see settings.ini).
+DEFAULTS = {
+    'chpi_step': 0.1,
+    'gof_limit': 0.98,
+    'dist_limit_mm': 5.0,
+    'probe_windows': 8,
+    'min_fit_fraction': 0.5,
+    'displacement_threshold_mm': 5.0,
+    'fd_threshold_mm': 1.0,
+    'fd_radius_mm': 50.0,
+}
+
+#: MaxFilter's SSS job codes (mne.io.constants FIFFV_SSS_JOB_*).
+_SSS_JOBS = {2: 'SSS', 3: 'a transformation to another sensor array',
+             5: 'movement compensation', 6: 'movement compensation',
+             10: 'tSSS'}
 
 
-def compute_head_pos_std_and_max_rotation_movement(head_pos: np.ndarray):
-    """
-    Compute the standard deviation of the movement of the head over time and the maximum rotation and movement in 3 directions.
+# ── what processing the recording went through ───────────────────────────
 
-    Parameters
-    ----------
-    head_pos : np.ndarray
-        Head positions as numpy array calculated by MNE. The shape of the array should be (n_timepoints, 10).
-
-    Returns
-    -------
-    std_head_pos : float
-        Standard deviation of the movement of the head over time: X, Y, Z coordinates are calculated using Pythagorean theorem to get 1 float value.
-    std_head_rotations : float
-        Standard deviation of the rotation of the head over time: Q1, Q2, Q3 coordinates are calculated using Pythagorean theorem to get 1 float value.
-    max_movement_xyz : List
-        Maximum movement amplitude in 3 directions: X, Y, Z coordinates.
-    max_rotation_q : List
-        Maximum rotation amplitude in 3 directions: Q1, Q2, Q3 coordinates.
-    df_head_pos : pandas dataframe
-        Head positions as pandas dataframe just for visualization and check.
-
-    """
-
-    # head positions as data frame just for visualization and check:
-    df_head_pos = pd.DataFrame(head_pos, columns=['t', 'q1', 'q2', 'q3', 'x', 'y', 'z', 'gof', 'err',
-                                                  'v'])  # ..., goodness of fit, error, velocity
-
-    # get the head position in xyz coordinates:
-    head_pos_transposed = head_pos.transpose()
-
-    xyz_coords = np.array(
-        [[x, y, z] for x, y, z in zip(head_pos_transposed[4], head_pos_transposed[5], head_pos_transposed[6])])
-    q1q2q3_coords = np.array(
-        [[q1, q2, q3] for q1, q2, q3 in zip(head_pos_transposed[1], head_pos_transposed[2], head_pos_transposed[3])])
-
-    # Translate rotations into degrees: (360/2pi)*value . Not sure if the formila is correct.
-    # q1q2q3_coords=360/(2*np.pi)*q1q2q3_coords
-
-    # Calculate the maximum movement in 3 directions:
-    max_movement_x = (np.max(xyz_coords[:, 0]) - np.min(xyz_coords[:, 0]))
-    max_movement_y = (np.max(xyz_coords[:, 1]) - np.min(xyz_coords[:, 1]))
-    max_movement_z = (np.max(xyz_coords[:, 2]) - np.min(xyz_coords[:, 2]))
-
-    # Calculate the maximum rotation in 3 directions:
-    rotation_coords = np.array(
-        [[q1, q2, q3] for q1, q2, q3 in zip(head_pos_transposed[1], head_pos_transposed[2], head_pos_transposed[3])])
-    max_rotation_q1 = (np.max(rotation_coords[:, 0]) - np.min(rotation_coords[:, 0]))
-    max_rotation_q2 = (np.max(rotation_coords[:, 1]) - np.min(rotation_coords[:, 1]))
-    max_rotation_q3 = (np.max(rotation_coords[:, 2]) - np.min(rotation_coords[:, 2]))
-    # max_rotation_q1 = (df_head_pos['q1'].max()-df_head_pos['q1'].min()) #or like this using dataframes
-
-    # Calculate the standard deviation of the movement of the head over time:
-    # 1. Calculate the distances between each consecutive pair of coordinates. Like x2-x1, y2-y1, z2-z1
-    # Use Pythagorean theorem: the distance between two points (x1, y1, z1) and (x2, y2, z2) in 3D space 
-    # is the square root of (x2 - x1)^2 + (y2 - y1)^2 + (z2 - z1)^2.
-    # 2. Then calculate the standard deviation of the distances: σ = √(Σ(x_i - mean)^2 / n)
-
-    # 1. Calculate the distances between each consecutive pair of coordinates
-    distances_xyz = np.sqrt(np.sum((xyz_coords[1:] - xyz_coords[:-1]) ** 2, axis=1))
-    distances_q = np.sqrt(np.sum((q1q2q3_coords[1:] - q1q2q3_coords[:-1]) ** 2, axis=1))
-
-    # 2. Calculate the standard deviation
-    std_head_pos = np.std(distances_xyz)
-    std_head_rotations = np.std(distances_q)
-
-    return std_head_pos, std_head_rotations, [max_movement_x, max_movement_y, max_movement_z], [max_rotation_q1,
-                                                                                                max_rotation_q2,
-                                                                                                max_rotation_q3], df_head_pos
+def maxfilter_history(info) -> str:
+    """What MaxFilter (or MNE's Maxwell filter) did to this recording, in
+    words, or ``''`` when its history records no Maxwell filtering."""
+    done = []
+    creator = ''
+    for entry in info.get('proc_history') or []:
+        max_info = entry.get('max_info') or {}
+        sss = max_info.get('sss_info') or {}
+        if not sss and not max_info.get('max_st'):
+            continue
+        creator = creator or str(entry.get('creator') or '').strip()
+        job = sss.get('job')
+        if job in _SSS_JOBS:
+            done.append(_SSS_JOBS[job])
+        elif sss:
+            done.append('SSS')
+        if max_info.get('max_st'):
+            done.append('tSSS')
+    if not done:
+        return ''
+    unique = list(dict.fromkeys(done))
+    return f"{creator or 'Maxwell filtering'} ({', '.join(unique)})"
 
 
-def make_simple_metric_head(std_head_pos: float, std_head_rotations: float, max_movement_xyz: List,
-                            max_rotation_q: List):
-    """
-    Make simple metric for head positions.
-
-    Parameters
-    ----------
-    std_head_pos : float
-        Standard deviation of the movement of the head over time.
-    std_head_rotations : float
-        Standard deviation of the rotation of the head over time.
-    max_movement_xyz : List
-        Maximum movement amplitude in 3 directions: X, Y, Z coordinates.
-    max_rotation_q : List
-        Maximum rotation amplitude in 3 directions: Q1, Q2, Q3 coordinates.
-
-    Returns
-    -------
-    simple_metric : dict
-        Simple metric for head positions."""
-
-    simple_metric_details = {
-        'movement_amplitude_X': max_movement_xyz[0] * 1000,
-        'movement_amplitude_Y': max_movement_xyz[1] * 1000,
-        'movement_amplitude_Z': max_movement_xyz[2] * 1000,
-        'rotation_amplitude_Q1': max_rotation_q[0],
-        'rotation_amplitude_Q2': max_rotation_q[1],
-        'rotation_amplitude_Q3': max_rotation_q[2]}
-
-    simple_metric = {
-        'description': 'Head movement and rotation + their standard deviations calculated on base of 3 coordinates for each time point using Pythagorean theorem.',
-        'unit_movement_xyz': 'mm',
-        'unit_rotation_q1q2q3': 'quads',
-        'std_movement_xyz': std_head_pos,
-        'std_rotation_q1q2q3': std_head_rotations,
-        'details': simple_metric_details}
-
-    return simple_metric
-
-
-def head_pos_to_csv(file_name_prefix, head_pos):
-    """
-    Save head positions to csv file for future visualization.
-
-    Parameters
-    ----------
-    file_name_prefix : str
-        Prefix for the file name. Example: 'Head'.
-    head_pos : np.ndarray
-        Head positions as numpy array calculated by MNE. The shape of the array should be (n_timepoints, 10).
-
-    Returns 
-    -------
-    df_deriv : QC_derivative
-        QC derivative with head positions.
-    """
-
-    names = ['t', 'q1', 'q2', 'q3', 'x', 'y', 'z', 'gof', 'err', 'v']
-    df = pd.DataFrame(data=head_pos, columns=names)
-
-    df_deriv = [QC_derivative(content=df, name=file_name_prefix, content_type='df')]
-
-    return df_deriv
-
-
-def get_head_positions(raw: mne.io.Raw):
-    """
-    Get head positions and rotations using MNE
-
-    Parameters
-    ----------
-    raw : mne.io.Raw
-        Raw data.
-
-    Returns
-    -------
-    head_pos: np.ndarray
-        Head positions and rotations calculated by MNE.
-    no_head_pos_str: str
-        String with information about head positions if they were not calculated, otherwise empty.
-
-    """
-
-    no_head_pos_str = ''
-    head_pos = np.empty([0])
-
+def _hpi_frequencies(info) -> np.ndarray:
     try:
-        # for Neuromag use (3 steps):
-        chpi_freqs, ch_idx, chpi_codes = mne.chpi.get_chpi_info(info=raw.info)
-        # We can use mne.chpi.get_chpi_info to retrieve the coil frequencies, 
-        # the index of the channel indicating when which coil was switched on, 
-        # and the respective “event codes” associated with each coil’s activity.
-        # Output:
-        # - The frequency used for each individual cHPI coil.
-        # - The index of the STIM channel containing information about when which cHPI coils were switched on.
-        # - The values coding for the “on” state of each individual cHPI coil.
+        freqs, _, _ = mne.chpi.get_chpi_info(info, on_missing='ignore')
+    except Exception:
+        return np.array([])
+    return np.asarray(freqs, dtype=float)
 
-        print('___MEGqc___: ', f'cHPI coil frequencies extracted from raw: {chpi_freqs} Hz')
 
-        # Estimating continuous head position
-        print('___MEGqc___: ', 'Start Computing cHPI amplitudes and locations...')
-        start_time = time.time()
-        chpi_amplitudes = mne.chpi.compute_chpi_amplitudes(raw)
-        chpi_locs = mne.chpi.compute_chpi_locs(raw.info, chpi_amplitudes)
-        print('___MEGqc___: ', "Finished. --- Execution %s seconds ---" % (time.time() - start_time))
-        # print('___MEGqc___: ', 'chpi_locs:', chpi_locs)
+# ── estimating positions ─────────────────────────────────────────────────
 
-    except:
-        print('___MEGqc___: ', 'Neuromag approach to compute Head positions failed. Trying CTF approach...')
+def _rigid_fit(src: np.ndarray, dst: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """Rotation ``R`` and translation ``t`` with ``dst ~ R @ src + t`` (least
+    squares, Kabsch)."""
+    cs, cd = src.mean(axis=0), dst.mean(axis=0)
+    u, _, vt = np.linalg.svd((src - cs).T @ (dst - cd))
+    d = np.sign(np.linalg.det(vt.T @ u.T))
+    rot = vt.T @ np.diag([1.0, 1.0, d]) @ u.T
+    return rot, cd - rot @ cs
+
+
+def _fit_errors(dev_rrs: np.ndarray, head_rrs: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    rot, trans = _rigid_fit(dev_rrs, head_rrs)
+    return rot, trans, np.linalg.norm(dev_rrs @ rot.T + trans - head_rrs, axis=1)
+
+
+def choose_coils(locs: dict, head_rrs: np.ndarray, *, gof_limit: float, dist_limit: float) -> Tuple[int, ...]:
+    """The coils used for every head position of the recording.
+
+    MNE picks the coils afresh at each time point, keeping those that fit the
+    digitisation best. When the coils were digitised a few millimetres off
+    (two CamCAN coils by 2.7 and 4.6 mm), two subsets fit about equally well
+    and MNE alternates between them: the head seems to jump by 2 mm every few
+    seconds while it lies still. So one subset is chosen for the whole
+    recording: the one with the most coils whose fit stays within
+    ``dist_limit`` at the median time point (the smaller error between subsets
+    of the same size)."""
+    from itertools import combinations
+
+    gofs, rrs = np.asarray(locs['gofs']), np.asarray(locs['rrs'])
+    n_coils = head_rrs.shape[0]
+    sample = np.unique(np.linspace(0, len(gofs) - 1, min(len(gofs), 120)).astype(int))
+    for size in range(n_coils, 2, -1):
+        scored = []
+        for subset in combinations(range(n_coils), size):
+            cols = list(subset)
+            usable = [i for i in sample if np.all(gofs[i, cols] >= gof_limit)]
+            if len(usable) < max(3, len(sample) // 2):
+                continue
+            worst = np.median([_fit_errors(rrs[i, cols], head_rrs[cols])[2].max() for i in usable])
+            if worst <= dist_limit:
+                scored.append((worst, subset))
+        if scored:
+            return min(scored)[1]
+    return ()
+
+
+def positions_from_locs(info, locs: dict, *, gof_limit: float, dist_limit: float) -> np.ndarray:
+    """Head positions (MNE's columns ``t, q1, q2, q3, x, y, z, gof, err, v``)
+    from the coils' fitted positions, with one subset of coils for the whole
+    recording (:func:`choose_coils`). A time point where a coil of that subset
+    does not fit is left out."""
+    from mne.chpi import _get_hpi_initial_fit
+    from mne.transforms import rot_to_quat
+
+    head_rrs = np.asarray(_get_hpi_initial_fit(info, verbose='error'), dtype=float)
+    subset = choose_coils(locs, head_rrs, gof_limit=gof_limit, dist_limit=dist_limit)
+    if not subset:
+        return np.zeros((0, 10))
+    cols = list(subset)
+    rows, last = [], None
+    for t, rrs, gofs in zip(locs['times'], np.asarray(locs['rrs']), np.asarray(locs['gofs'])):
+        if np.any(gofs[cols] < gof_limit):
+            continue
+        rot, trans, errs = _fit_errors(rrs[cols], head_rrs[cols])
+        if errs.max() > dist_limit:
+            continue
+        v = 0.0 if last is None else float(np.linalg.norm(trans - last[1]) / max(t - last[0], 1e-6))
+        rows.append(np.concatenate([[t], rot_to_quat(rot), trans, [np.mean(gofs[cols])],
+                                    [np.mean(errs)], [v]]))
+        last = (t, trans)
+    return np.array(rows, dtype=float) if rows else np.zeros((0, 10))
+
+
+class HeadPositionUnavailable(Exception):
+    """No head positions for this recording; the message says why."""
+
+
+def _concat_locs(parts: List[dict]) -> dict:
+    keys = ('times', 'rrs', 'gofs', 'moments')
+    return {k: np.concatenate([p[k] for p in parts], axis=0) for k in keys}
+
+
+def _fits_three(gofs: np.ndarray, gof_limit: float) -> np.ndarray:
+    """For each fit time: did at least three coils reach ``gof_limit``?"""
+    return (np.asarray(gofs) >= gof_limit).sum(axis=1) >= 3
+
+
+def probe_chpi(raw, *, n_windows: int, gof_limit: float) -> Tuple[float, float]:
+    """Fit the cHPI coils in ``n_windows`` short windows spread over the
+    recording. Returns ``(share of windows where three coils fit, median
+    goodness of fit)``. A few seconds, whatever the recording's length."""
+    duration = float(raw.times[-1])
+    margin = min(2.0, duration / 10.0)
+    span = max(duration - 2 * margin, 0.5)
+    step = span / max(n_windows - 1, 1)
+    amps = mne.chpi.compute_chpi_amplitudes(raw, t_step_min=max(step, 0.01), tmin=margin,
+                                            tmax=margin + span, verbose='ERROR')
+    locs = mne.chpi.compute_chpi_locs(raw.info, amps, verbose='ERROR')
+    gofs = np.asarray(locs['gofs'])
+    if gofs.size == 0:
+        return 0.0, 0.0
+    return float(np.mean(_fits_three(gofs, gof_limit))), float(np.median(gofs))
+
+
+def _megin_positions(raw, settings: dict, log) -> Tuple[np.ndarray, str]:
+    """Head positions from the cHPI coils of a MEGIN recording."""
+    freqs = _hpi_frequencies(raw.info)
+    if freqs.size == 0:
+        raise HeadPositionUnavailable(
+            'The recording has no continuous HPI (no cHPI coil frequencies in its header).')
+    history = maxfilter_history(raw.info)
+    gof_limit = float(settings['gof_limit'])
+    need = float(settings['min_fit_fraction'])
+    t0 = time.time()
+    share, median_gof = probe_chpi(raw, n_windows=int(settings['probe_windows']), gof_limit=gof_limit)
+    log(f'Head position: cHPI test fit on {int(settings["probe_windows"])} windows: three coils fit '
+        f'in {share:.0%} (median goodness of fit {median_gof:.2f}), {time.time() - t0:.1f} s.')
+    if share < need:
+        reason = (f'The cHPI coils could not be fitted: in {share:.0%} of '
+                  f'{int(settings["probe_windows"])} test windows spread over the recording at '
+                  f'least three coils reached a goodness of fit of {gof_limit:g} (median '
+                  f'{median_gof:.2f}; {need:.0%} needed).')
+        if history:
+            reason += (f' The recording was processed with {history}, which removes or '
+                       'distorts the coil signals: head position needs the recording as acquired.')
+        raise HeadPositionUnavailable(reason)
+
+    step = float(settings['chpi_step'])
+    duration = float(raw.times[-1])
+    parts, fitted, total = [], 0, 0
+    start = 0.0
+    while start < duration:
+        stop = min(duration, start + 60.0)
+        amps = mne.chpi.compute_chpi_amplitudes(raw, t_step_min=step, tmin=start, tmax=stop,
+                                                verbose='ERROR')
+        locs = mne.chpi.compute_chpi_locs(raw.info, amps, verbose='ERROR')
+        if np.asarray(locs['gofs']).size:
+            parts.append(locs)
+            good = _fits_three(locs['gofs'], gof_limit)
+            fitted += int(good.sum())
+            total += int(good.size)
+        log(f'Head position: {stop:.0f} of {duration:.0f} s fitted.')
+        if total and stop >= min(duration, 120.0) and fitted / total < need:
+            raise HeadPositionUnavailable(
+                f'Stopped after {stop:.0f} of {duration:.0f} s: three coils fitted at only '
+                f'{fitted / total:.0%} of the time points ({need:.0%} needed).'
+                + (f' The recording was processed with {history}.' if history else ''))
+        start = stop
+    if not parts:
+        raise HeadPositionUnavailable('No cHPI fits could be made.')
+    return _positions(raw.info, _concat_locs(parts), settings), 'cHPI coils fitted by MNE'
+
+
+def _positions(info, locs: dict, settings: dict) -> np.ndarray:
+    """Positions with one coil subset (see :func:`positions_from_locs`), or
+    MNE's own choice per time point if that cannot be made."""
+    gof_limit = float(settings['gof_limit'])
+    dist_limit = float(settings['dist_limit_mm']) / 1000.0
+    try:
+        return positions_from_locs(info, locs, gof_limit=gof_limit, dist_limit=dist_limit)
+    except Exception as exc:
+        print(f'___MEGqc___: Head position: one coil subset could not be chosen ({exc}); '
+              "using MNE's choice per time point.")
+        return mne.chpi.compute_head_pos(info, locs, dist_limit=dist_limit, gof_limit=gof_limit,
+                                         verbose='ERROR')
+
+
+def head_positions(raw, settings: dict, log=print) -> Tuple[np.ndarray, str]:
+    """``(positions, source)``: MNE's head positions (rows ``t, q1, q2, q3, x,
+    y, z, gof, err, v``) and where they came from. Raises
+    :class:`HeadPositionUnavailable` with the reason when there are none."""
+    channel_names = set(raw.ch_names)
+    if any(name.startswith('HLC00') for name in channel_names):
+        locs = mne.chpi.extract_chpi_locs_ctf(raw, verbose='ERROR')
+        head_pos = _positions(raw.info, locs, settings)
+        source = 'CTF continuous head localisation'
+    elif _hpi_frequencies(raw.info).size:
+        head_pos, source = _megin_positions(raw, settings, log)
+    else:
         try:
-            # for CTF use:
-            chpi_locs = mne.chpi.extract_chpi_locs_ctf(raw)
-        except:
-            print('___MEGqc___: ', 'Also CTF appriach to compute Head positions failed. Trying KIT approach...')
-            try:
-                # for KIT use:
-                chpi_locs = mne.chpi.extract_chpi_locs_kit(raw)
-            except:
-                print('___MEGqc___: ',
-                      'Also KIT appriach to compute Head positions failed. Head positions can not be computed')
-                no_head_pos_str = 'Head positions can not be computed. They can only be calculated if they have been continuously recorded during the session.'
-                return head_pos, no_head_pos_str
+            locs = mne.chpi.extract_chpi_locs_kit(raw, verbose='ERROR')
+        except Exception:
+            history = maxfilter_history(raw.info)
+            raise HeadPositionUnavailable(
+                'The recording has no continuous head localisation (no cHPI coils, no '
+                'CTF HLC channels, no continuous KIT marker coils).'
+                + (f' It was processed with {history}.' if history else ''))
+        head_pos = _positions(raw.info, locs, settings)
+        source = 'KIT marker coils'
+    head_pos = np.asarray(head_pos, dtype=float)
+    if head_pos.size == 0 or head_pos.shape[0] < 2:
+        raise HeadPositionUnavailable(
+            'The coil positions could be read, but no three coils fitted their digitised '
+            f'positions within {settings["dist_limit_mm"]:g} mm with a goodness of fit of '
+            f'{settings["gof_limit"]:g} at two or more time points.')
+    return head_pos, source
 
-    # Next steps - for all systems:
-    print('___MEGqc___: ', 'Start computing head positions...')
-    start_time = time.time()
+
+# ── measures ─────────────────────────────────────────────────────────────
+
+def _rotation_angle_deg(rot_a: np.ndarray, rot_b: np.ndarray) -> np.ndarray:
+    """Angle of the rotation taking ``rot_a`` to ``rot_b`` (arrays of 3x3)."""
+    rel = np.einsum('nij,njk->nik', rot_b, np.transpose(rot_a, (0, 2, 1)))
+    cos = (np.trace(rel, axis1=1, axis2=2) - 1.0) / 2.0
+    return np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))
+
+
+def motion_table(head_pos: np.ndarray, *, fd_radius_mm: float, sfreq_out: float = 1.0) -> pd.DataFrame:
+    """Head motion once per second (``sfreq_out``), from MNE's positions.
+
+    Columns: ``t`` (s); ``x``, ``y``, ``z`` (mm), where the head's origin is
+    in the device, relative to the start; ``rot_x``, ``rot_y``, ``rot_z``
+    (degrees), the head's orientation relative to the start, as a rotation
+    vector; ``displacement`` (mm), how far the origin is from where it
+    started; ``rotation`` (degrees), how far it has turned; ``fd`` (mm),
+    framewise displacement since the previous second (MRIQC's definition)."""
+    from scipy.spatial.transform import Rotation
+
+    trans, rot, t = mne.chpi.head_pos_to_trans_rot_t(head_pos)
+    # The head's origin in device coordinates: the inverse of device->head.
+    origin = -np.einsum('nji,nj->ni', rot, trans) * 1000.0
+    grid = np.arange(t[0], t[-1] + 1e-9, 1.0 / sfreq_out) if t[-1] > t[0] else t[:1]
+    # Positions hold between estimates (MNE keeps the last good one).
+    idx = np.clip(np.searchsorted(t, grid, side='right') - 1, 0, len(t) - 1)
+    origin, rot = origin[idx], rot[idx]
+    # Orientation of the head in the device (device->head inverted).
+    head_in_dev = Rotation.from_matrix(np.transpose(rot, (0, 2, 1)))
+    rotvec = (head_in_dev * head_in_dev[0].inv()).as_rotvec(degrees=True)
+    rel = origin - origin[0]
+    step_t = np.vstack([np.zeros((1, 3)), np.diff(rel, axis=0)])
+    step_r = np.vstack([np.zeros((1, 3)), np.diff(np.radians(rotvec), axis=0)])
+    fd = np.abs(step_t).sum(axis=1) + float(fd_radius_mm) * np.abs(step_r).sum(axis=1)
+    return pd.DataFrame({
+        't': np.round(grid, 3),
+        'x': rel[:, 0], 'y': rel[:, 1], 'z': rel[:, 2],
+        'rot_x': rotvec[:, 0], 'rot_y': rotvec[:, 1], 'rot_z': rotvec[:, 2],
+        'displacement': np.linalg.norm(rel, axis=1),
+        'rotation': _rotation_angle_deg(np.repeat(rot[:1], len(rot), axis=0), rot),
+        'fd': fd,
+        'origin_x': origin[:, 0], 'origin_y': origin[:, 1], 'origin_z': origin[:, 2],
+    })
+
+
+def motion_metrics(table: pd.DataFrame, head_pos: np.ndarray, *, settings: dict,
+                   source: str, duration_s: float) -> Dict:
+    """The recording's head motion in a few numbers (``SimpleMetrics`` 'HEAD')."""
+    disp_thr = float(settings['displacement_threshold_mm'])
+    fd_thr = float(settings['fd_threshold_mm'])
+    fd = table['fd'].to_numpy()[1:]
+    covered = float(head_pos[-1, 0] - head_pos[0, 0]) if len(head_pos) > 1 else 0.0
+    return {
+        'description': (
+            'Head motion from continuous head localisation (' + source + '). Displacement: '
+            'distance of the head origin (between the ears) from its position at the '
+            'start. FD: framewise displacement between consecutive seconds, as MRIQC '
+            f'computes it (rotations on a sphere of {settings["fd_radius_mm"]:g} mm).'),
+        'source': source,
+        'n_positions': int(len(head_pos)),
+        'coverage_percent': round(100.0 * min(covered / duration_s, 1.0), 1) if duration_s > 0 else 0.0,
+        'max_displacement_mm': round(float(table['displacement'].max()), 3),
+        'mean_displacement_mm': round(float(table['displacement'].mean()), 3),
+        'max_rotation_deg': round(float(table['rotation'].max()), 3),
+        'fd_mean_mm': round(float(np.mean(fd)), 4) if fd.size else 0.0,
+        'fd_max_mm': round(float(np.max(fd)), 4) if fd.size else 0.0,
+        'fd_threshold_mm': fd_thr,
+        'fd_num': int(np.sum(fd > fd_thr)),
+        'fd_percent': round(100.0 * float(np.mean(fd > fd_thr)), 2) if fd.size else 0.0,
+        'displacement_threshold_mm': disp_thr,
+        'percent_time_above_displacement': round(100.0 * float(np.mean(table['displacement'] > disp_thr)), 2),
+        'median_gof': round(float(np.median(head_pos[:, 7])), 4),
+        'median_fit_error_mm': round(1000.0 * float(np.median(head_pos[:, 8])), 3),
+        'mean_head_position_mm': [round(float(table[c].mean()), 2)
+                                  for c in ('origin_x', 'origin_y', 'origin_z')],
+        'unit_displacement': 'mm',
+        'unit_rotation': 'degrees',
+    }
+
+
+def head_pos_to_csv(file_name_prefix: str, head_pos: np.ndarray) -> List[QC_derivative]:
+    """MNE's head positions as a table (``t, q1, q2, q3, x, y, z, gof, err, v``)."""
+    names = ['t', 'q1', 'q2', 'q3', 'x', 'y', 'z', 'gof', 'err', 'v']
+    return [QC_derivative(content=pd.DataFrame(data=head_pos, columns=names),
+                          name=file_name_prefix, content_type='df')]
+
+
+def HEAD_movement_meg_qc(data_path: str, head_settings: Optional[dict] = None):
+    """Head motion of one recording.
+
+    Returns ``(derivatives, simple metric, report text, head positions as a
+    table or None, head positions or None)``. When there are no positions the
+    derivatives are empty and the text says why."""
+    settings = dict(DEFAULTS)
+    settings.update({k: v for k, v in (head_settings or {}).items() if v is not None})
+    raw, _shielding, meg_system, _modality = load_data(data_path, preload=False)
+    duration = float(raw.times[-1]) if raw.n_times else 0.0
+
+    def log(message):
+        print(f'___MEGqc___: {message}')
+
+    t0 = time.time()
     try:
-        head_pos = mne.chpi.compute_head_pos(raw.info, chpi_locs)
-    except (AssertionError, RuntimeError, ValueError) as exc:
-        print(f'___MEGqc___: compute_head_pos failed: {exc}')
-        no_head_pos_str = (
-            'Head positions could not be computed. '
-            'This typically happens when fewer than 3 HPI coil positions '
-            'were digitised or the initial HPI fit is missing from the file. '
-            'Ensure the recording includes valid HPI digitisation points.'
-        )
-        return head_pos, no_head_pos_str
-    print('___MEGqc___: ',
-          "Finished computing head positions. --- Execution %s seconds ---" % (time.time() - start_time))
-    # print('___MEGqc___: ', 'Head positions:', head_pos)
+        head_pos, source = head_positions(raw, settings, log)
+    except HeadPositionUnavailable as exc:
+        head_str = f'Head positions not estimated. {exc}'
+        log(head_str)
+        return [], {'description': head_str, 'skipped': True, 'reason': str(exc)}, head_str, None, None
+    log(f'Head position: {len(head_pos)} positions ({source}) in {time.time() - t0:.1f} s.')
+    # MNE times the fits on the acquisition's clock (a MEGIN recording's first
+    # sample is often tens of seconds in); the report counts from its start.
+    head_pos = head_pos.copy()
+    head_pos[:, 0] -= float(raw.first_time)
 
-    return head_pos, no_head_pos_str
-
-
-def HEAD_movement_meg_qc(data_path: str):
-    """
-    Main function for head movement. Calculates:
-
-    - head positions (x, y, z) and rotations (q1, q2, q3)
-    - maximum amplitude of positions and rotations
-    - std of positions and rotations over whole time series: 
-        1) calculate 1 value for positions and 1 value for rotations using Pythagorean theorem - for each time point.
-        2) calculate std of these values and get 1 std for positions and 1 std for rotations over whole time series.
-
-
-    Parameters
-    ----------
-    raw : mne.io.Raw
-        Raw data.
-
-    Returns
-    -------
-    head_derivs : List
-        List of QC derivatives with figures.
-    simple_metrics_head : dict
-        Dictionary with simple metrics for head movement.
-    head_str : str
-        String with information about head positions if they were not calculated, otherwise empty. For report
-    df_head_pos : pandas dataframe
-        Head positions as pandas dataframe just for visualization and check.
-    head_pos : np.ndarray
-        Head positions and rotations calculated by MNE.
-
-    """
-    raw, shielding_str, meg_system, _modality = load_data(data_path)
-
-    # Compute head positions using mne:
-    head_pos, head_str = get_head_positions(raw)
-    if head_pos.size == 0:
-        head_str = 'Head positions can not be computed. They can only be calculated if they have been continuously recorded during the session.'
-        print('___MEGqc___: ', head_str)
-        simple_metric_head = {'description': 'Head positions could not be computed.'}
-        return [], simple_metric_head, head_str, None, None
-
-    # Optional! translate rotation columns [1:4] in head_pos.T into degrees: (360/2pi)*value: 
-    # (we assume they are in radients. But in the plot it says they are in quat! 
-    # see: https://en.wikipedia.org/wiki/Quaternions_and_spatial_rotation)
-
-    head_pos_degrees = head_pos.T.copy()
-    for q in range(1, 4):
-        head_pos_degrees[q] = 360 / (2 * np.pi) * head_pos_degrees[q]
-    head_pos_degrees = head_pos_degrees.transpose()
-    # Currently we dont use these.
-
-    head_derivs = head_pos_to_csv('Head', head_pos)
-
-    # Calculate the standard deviation of the movement of the head over time:
-    std_head_pos, std_head_rotations, max_movement_xyz, max_rotation_q, df_head_pos = compute_head_pos_std_and_max_rotation_movement(
-        head_pos)
-
-    print('___MEGqc___: ', 'Std of head positions in mm: ', std_head_pos * 1000)
-    print('___MEGqc___: ', 'Std of head rotations in quat: ', std_head_rotations)
-    print('___MEGqc___: ', 'Max movement (x, y, z) in mm: ', [m * 1000 for m in max_movement_xyz])
-    print('___MEGqc___: ', 'Max rotation (q1, q2, q3) in quat: ', max_rotation_q)
-
-    # Make a simple metric:
-    simple_metrics_head = make_simple_metric_head(std_head_pos, std_head_rotations, max_movement_xyz, max_rotation_q)
-
-    return head_derivs, simple_metrics_head, head_str, df_head_pos, head_pos
-
-
+    table = motion_table(head_pos, fd_radius_mm=float(settings['fd_radius_mm']))
+    metrics = motion_metrics(table, head_pos, settings=settings, source=source, duration_s=duration)
+    head_str = (
+        f'Head positions from {source}: {metrics["n_positions"]} estimates covering '
+        f'{metrics["coverage_percent"]:g} % of the recording. Largest displacement from the start '
+        f'{metrics["max_displacement_mm"]:.2f} mm, largest rotation {metrics["max_rotation_deg"]:.2f} '
+        f'degrees; mean framewise displacement {metrics["fd_mean_mm"]:.3f} mm per second, '
+        f'{metrics["fd_num"]} second(s) above {metrics["fd_threshold_mm"]:g} mm.')
+    log(head_str)
+    # The thresholds and the source, once (first row), for the report's lines.
+    for key, value in (('displacement_threshold_mm', float(settings['displacement_threshold_mm'])),
+                       ('fd_threshold_mm', float(settings['fd_threshold_mm'])),
+                       ('fd_radius_mm', float(settings['fd_radius_mm'])),
+                       ('source', source)):
+        table[key] = [value] + [None] * (len(table) - 1)
+    derivs = head_pos_to_csv('Head', head_pos)
+    derivs.append(QC_derivative(content=table, name='HeadMotion', content_type='df'))
+    df_head_pos = derivs[0].content
+    return derivs, metrics, head_str, df_head_pos, head_pos

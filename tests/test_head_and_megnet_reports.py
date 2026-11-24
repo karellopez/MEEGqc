@@ -1,0 +1,120 @@
+"""The reports' new figures: head motion (subject and dataset reports) and a
+reference plugin's component table. Synthetic derivative tables, no test data."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from meg_qc.plotting import universal_plots as up
+
+
+def _motion_table(path, *, displacement, fd, origin_z=-60.0):
+    n = len(displacement)
+    df = pd.DataFrame({
+        "t": np.arange(n, dtype=float),
+        "x": np.zeros(n), "y": np.zeros(n), "z": np.asarray(displacement, dtype=float),
+        "rot_x": np.zeros(n), "rot_y": np.zeros(n), "rot_z": np.linspace(0, 1, n),
+        "displacement": displacement, "rotation": np.linspace(0, 1, n), "fd": fd,
+        "origin_x": np.zeros(n), "origin_y": np.zeros(n), "origin_z": np.full(n, origin_z),
+    })
+    for key, value in (("displacement_threshold_mm", 5.0), ("fd_threshold_mm", 1.0),
+                       ("fd_radius_mm", 50.0), ("source", "CTF continuous head localisation")):
+        df[key] = [value] + [None] * (n - 1)
+    df.to_csv(path, sep="\t", index=False)
+    return path
+
+
+def test_the_head_tab_shows_motion_with_its_thresholds(tmp_path):
+    path = _motion_table(tmp_path / "sub-01_task-rest_desc-HeadMotion_meg.tsv",
+                         displacement=[0, 1, 2, 6, 6], fd=[0, 1, 1, 4, 0])
+    derivs = up.plot_head_motion_csv(str(path))
+    assert [d.name for d in derivs] == ["Head_motion_displacement", "Head_motion_translation_rotation"]
+    fig = derivs[0].content
+    shapes = [s for s in fig.layout.shapes]
+    assert sorted(round(s.y0, 3) for s in shapes) == [1.0, 5.0]      # both threshold lines
+    assert "CTF continuous head localisation" in fig.layout.title.text
+    assert len(derivs[1].content.data) == 6                           # x, y, z and 3 rotations
+
+
+def test_other_tables_give_no_head_motion_figure(tmp_path):
+    other = tmp_path / "sub-01_task-rest_desc-STDs_meg.tsv"
+    pd.DataFrame({"a": [1]}).to_csv(other, sep="\t", index=False)
+    assert up.plot_head_motion_csv(str(other)) == []
+    assert up.plot_head_fit_csv(str(other)) == []
+
+
+def test_the_localisation_quality_is_plotted_in_millimetres(tmp_path):
+    path = tmp_path / "sub-01_task-rest_desc-Head_meg.tsv"
+    pd.DataFrame({"t": [0, 1, 2], "q1": 0, "q2": 0, "q3": 0, "x": 0, "y": 0, "z": 0.04,
+                  "gof": [0.99, 0.995, 0.999], "err": [0.001, 0.0005, 0.0007], "v": 0}).to_csv(
+        path, sep="\t")                                  # with a pandas index column
+    (deriv,) = up.plot_head_fit_csv(str(path))
+    assert list(deriv.content.data[1].y) == pytest.approx([1.0, 0.5, 0.7])
+
+
+def test_the_component_table_is_a_heatmap_with_the_used_components_marked(tmp_path):
+    path = tmp_path / "sub-01_task-rest_desc-ECGcomponentsmegnet_meg.tsv"
+    pd.DataFrame({"source": "megnet", "source_label": "MEGnet", "component": [0, 1, 2],
+                  "class": ["cardiac", "brain or other", "blink"],
+                  "p_brain": [0.05, 0.9, 0.2], "p_blink": [0.02, 0.05, 0.7],
+                  "p_cardiac": [0.9, 0.03, 0.05], "p_saccade": [0.03, 0.02, 0.05],
+                  "used_for": ["ECG", None, "EOG"]}).to_csv(path, sep="\t", index=False)
+    (deriv,) = up.plot_reference_components_csv(str(path))
+    heat = deriv.content.data[0]
+    assert list(heat.y) == ["brain", "blink", "cardiac", "saccade"]
+    assert list(heat.x) == ["0  (ECG)", "1", "2  (EOG)"]
+    assert "MEGnet" in deriv.content.layout.title.text
+
+
+def test_the_component_table_belongs_to_its_plugin():
+    from meg_qc.plotting.reference_sources import plugin_source_of_name
+    assert plugin_source_of_name("sub-01_task-rest_desc-ECGcomponentsmegnet_meg.tsv") == "megnet"
+    assert plugin_source_of_name("sub-01_task-rest_desc-ECGchannel_meg.tsv") is None
+
+
+def test_the_dataset_report_reads_each_recordings_head_motion(tmp_path):
+    from meg_qc.plotting import meg_qc_dataset_plots as dp
+    path = _motion_table(tmp_path / "sub-01_task-a_desc-HeadMotion_meg.tsv",
+                         displacement=[0, 2, 3], fd=[0, 2, 0.5])
+    out = dp._head_motion_summary(str(path))
+    assert out["head_max_displacement"] == 3
+    assert out["head_fd_mean"] == pytest.approx(1.25)
+    assert out["head_fd_percent"] == pytest.approx(50.0)
+    assert out["head_origin_z"] == pytest.approx(-60.0)
+
+
+def test_runs_far_from_their_subjects_usual_position_stand_out():
+    from meg_qc.plotting import meg_qc_dataset_plots as dp
+    rows = pd.DataFrame({
+        "run_key": ["a", "a", "b", "c", "d"], "subject": ["01", "01", "01", "01", "02"],
+        "channel_type": ["mag", "grad", "mag", "mag", "mag"],
+        "head_max_displacement": [1.0, 1.0, 2.0, 1.5, 0.5],
+        "head_origin_x": [0.0, 0.0, 0.0, 10.0, 0.0], "head_origin_y": 0.0,
+        "head_origin_z": [-60.0, -60.0, -60.0, -60.0, -50.0],
+    })
+    head = dp._head_motion_frame(rows)
+    assert list(head["run_key"]) == ["a", "b", "c", "d"]           # one row per recording
+    from_usual = dict(zip(head["run_key"], head["head_from_usual"]))
+    assert from_usual["a"] == 0 and from_usual["c"] == 10
+    assert np.isnan(from_usual["d"])                               # a subject's only recording
+
+
+def test_the_dataset_report_says_how_far_a_plugin_agreed_with_the_recordings(tmp_path):
+    from meg_qc.plotting import meg_qc_dataset_plots as dp
+    paths = {}
+    for i, (prec, rec) in enumerate(((0.98, 0.95), (0.90, 0.85))):
+        path = tmp_path / f"sub-0{i}_desc-ECGchannelmegnet_meg.tsv"
+        pd.DataFrame({"MEGnet_ECG": [1.0, 2.0], "agreement_precision": [prec, None],
+                      "agreement_recall": [rec, None]}).to_csv(path, sep="\t", index=False)
+        paths[i] = path
+    rows = pd.DataFrame({
+        "run_key": ["a", "a", "b"],
+        "plugin_agreement": [dp._plugin_agreement({"ECGchannelmegnet": paths[0], "ECGs": paths[0]}),
+                             dp._plugin_agreement({"ECGchannelmegnet": paths[0]}),
+                             dp._plugin_agreement({"ECGchannelmegnet": paths[1]})],
+    })
+    assert rows.loc[0, "plugin_agreement"] == "megnet:ECG:0.9800:0.9500"
+    ((source, kind, n, prec, rec, low),) = dp.plugin_agreement_summary(rows)
+    assert (source, kind, n) == ("megnet", "ECG", 2)        # one per recording
+    assert prec == pytest.approx(0.94) and rec == pytest.approx(0.90) and low == pytest.approx(0.85)

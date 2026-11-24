@@ -3442,67 +3442,146 @@ def plot_muscle_annotations_mne(raw: mne.io.Raw, m_or_g: str, annot_muscle: mne.
     return fig_derivs
 
 
-def plot_head_pos_csv(f_path: str):
+def _first_value(df: pd.DataFrame, column: str, default=None):
+    """A one-value column (written in the first row only)."""
+    if column not in df.columns:
+        return default
+    values = df[column].dropna()
+    return values.iloc[0] if len(values) else default
 
-    """
-    Plot positions and rotations of the head. On base of data from tsv file.
 
-    Parameters
-    ----------
-    f_path: str
-        Path to a file with data.
+def plot_head_motion_csv(f_path: str) -> List[QC_derivative]:
+    """Head motion from the ``desc-HeadMotion`` table (one row per second):
+    displacement from the start and framewise displacement with their
+    thresholds, then translations and rotations relative to the start."""
+    if 'desc-headmotion' not in os.path.basename(f_path).lower():
+        return []
+    df = pd.read_csv(f_path, sep='\t')
+    if df.empty or 'displacement' not in df.columns:
+        return []
+    t = df['t'].to_numpy()
+    disp_thr = _first_value(df, 'displacement_threshold_mm')
+    fd_thr = _first_value(df, 'fd_threshold_mm')
+    radius = _first_value(df, 'fd_radius_mm', 50)
+    source = _first_value(df, 'source', 'continuous head localisation')
 
-    Returns
-    -------
-    head_derivs : List
-        List of QC_derivative objects containing figures with head positions and rotations.
-    head_pos_baselined : np.ndarray
-        Head positions and rotations starting from 0 instead of the mne detected starting point. Can be used for plotting.
-    """
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
+                        subplot_titles=('Distance of the head from where it started',
+                                        'Framewise displacement (movement from one second to the next)'))
+    fig.add_trace(go.Scatter(x=t, y=df['displacement'], mode='lines', name='Displacement',
+                             line=dict(width=1.6),
+                             hovertemplate='%{x:.0f} s<br>%{y:.2f} mm<extra>Displacement</extra>'),
+                  row=1, col=1)
+    fig.add_trace(go.Scatter(x=t, y=df['fd'], mode='lines', name='Framewise displacement',
+                             line=dict(width=1.2),
+                             hovertemplate='%{x:.0f} s<br>%{y:.3f} mm<extra>FD</extra>'),
+                  row=2, col=1)
+    for row, thr, label in ((1, disp_thr, 'threshold'), (2, fd_thr, 'threshold')):
+        if thr is not None:
+            fig.add_hline(y=float(thr), line_dash='dash', line_width=1, line_color='#d62728',
+                          annotation_text=f'{float(thr):g} mm {label}',
+                          annotation_position='top left', row=row, col=1)
+    fig.update_yaxes(title_text='mm', rangemode='tozero', row=1, col=1)
+    fig.update_yaxes(title_text='mm', rangemode='tozero', row=2, col=1)
+    fig.update_xaxes(title_text='Time, s', row=2, col=1)
+    fig.update_layout(
+        title={'text': f'Head motion ({source})', 'x': 0.5, 'xanchor': 'center'},
+        showlegend=False, height=560, margin=dict(t=90))
+    derivs = [QC_derivative(
+        fig, 'Head_motion_displacement', 'plotly', fig_order=1,
+        description_for_user=(
+            'Top: how far the head origin (between the ears) is from its position at the '
+            'start, each second. Bottom: framewise displacement as MRIQC computes it: the '
+            'summed changes of the three translations and the three rotations between '
+            f'consecutive seconds, rotations as arcs on a sphere of {float(radius):g} mm. '
+            'Dashed lines: the thresholds of the [Head_movement] settings.'))]
 
-    head_pos = pd.read_csv(f_path, sep='\t')
+    fig2 = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
+                         subplot_titles=('Translation from the start', 'Rotation from the start'))
+    for col, name in (('x', 'x (right)'), ('y', 'y (front)'), ('z', 'z (up)')):
+        fig2.add_trace(go.Scatter(x=t, y=df[col], mode='lines', name=name, legendgroup='t',
+                                  hovertemplate='%{x:.0f} s<br>%{y:.2f} mm<extra>' + name + '</extra>'),
+                       row=1, col=1)
+    for col, name in (('rot_x', 'about x'), ('rot_y', 'about y'), ('rot_z', 'about z')):
+        fig2.add_trace(go.Scatter(x=t, y=df[col], mode='lines', name=name, legendgroup='r',
+                                  hovertemplate='%{x:.0f} s<br>%{y:.2f} degrees<extra>' + name + '</extra>'),
+                       row=2, col=1)
+    fig2.update_yaxes(title_text='mm', row=1, col=1)
+    fig2.update_yaxes(title_text='degrees', row=2, col=1)
+    fig2.update_xaxes(title_text='Time, s', row=2, col=1)
+    fig2.update_layout(title={'text': 'Head position and orientation, relative to the start',
+                              'x': 0.5, 'xanchor': 'center'}, height=560, margin=dict(t=90))
+    derivs.append(QC_derivative(
+        fig2, 'Head_motion_translation_rotation', 'plotly', fig_order=2,
+        description_for_user=(
+            'Where the head origin moved in the device (x to the right, y to the front, z '
+            'up) and how the head turned, both relative to the start of the recording.')))
+    return derivs
 
-    # Drop a spurious index column if one was written when the TSV was saved.
-    # Only drop if the first column looks like an unnamed pandas index.
-    first_col = head_pos.columns[0]
-    if str(first_col).startswith("Unnamed") or str(first_col).isdigit():
-        head_pos.drop(columns=first_col, inplace=True)
 
-    # Check if all specified columns are empty or contain only NaN values
-    columns_to_check = ['x', 'y', 'z', 'q1', 'q2', 'q3']
-    if head_pos[columns_to_check].isna().all().all() or head_pos[columns_to_check].empty:
-        return [],[]
+def plot_head_fit_csv(f_path: str) -> List[QC_derivative]:
+    """How well the coils were fitted (``desc-Head``: MNE's positions with
+    their goodness of fit and fit error)."""
+    base = os.path.basename(f_path).lower()
+    if 'desc-head_' not in base and 'desc-head.' not in base:
+        return []
+    df = pd.read_csv(f_path, sep='\t')
+    first = df.columns[0]
+    if str(first).startswith('Unnamed'):
+        df = df.drop(columns=first)
+    if df.empty or not {'t', 'gof', 'err'}.issubset(df.columns):
+        return []
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.1,
+                        subplot_titles=('Goodness of fit of the coils', 'Coil fit error'))
+    fig.add_trace(go.Scatter(x=df['t'], y=df['gof'], mode='lines', name='goodness of fit',
+                             hovertemplate='%{x:.1f} s<br>%{y:.4f}<extra></extra>'), row=1, col=1)
+    fig.add_trace(go.Scatter(x=df['t'], y=1000 * df['err'], mode='lines', name='error',
+                             hovertemplate='%{x:.1f} s<br>%{y:.2f} mm<extra></extra>'), row=2, col=1)
+    fig.update_yaxes(title_text='0 to 1', row=1, col=1)
+    fig.update_yaxes(title_text='mm', rangemode='tozero', row=2, col=1)
+    fig.update_xaxes(title_text='Time, s', row=2, col=1)
+    fig.update_layout(title={'text': 'Head localisation quality', 'x': 0.5, 'xanchor': 'center'},
+                      showlegend=False, height=460, margin=dict(t=90))
+    return [QC_derivative(
+        fig, 'Head_localisation_quality', 'plotly', fig_order=3,
+        description_for_user=(
+            'For each head position: the mean goodness of fit of the coils used (1 is a '
+            'perfect dipole fit) and their mean distance from where they were digitised. '
+            'One set of coils is used for the whole recording.'))]
 
-    #plot head_pos using PLOTLY:
 
-    # First, for each head position subtract the first point from all the other points to make it always deviate from 0:
-    head_pos_baselined=head_pos.copy()
-    #head_pos_baselined=head_pos_degrees.copy()
-    for column in ['x', 'y', 'z', 'q1', 'q2', 'q3']:
-        head_pos_baselined[column] -= head_pos_baselined[column][0]
-
-    t = head_pos['t']
-
-    fig1p = make_subplots(rows=3, cols=2, subplot_titles=("Position (mm)", "Rotation (quat)"))
-
-    names_pos=['x', 'y', 'z']
-    names_rot=['q1', 'q2', 'q3']
-    for counter in [0, 1, 2]:
-        position=1000*-head_pos[names_pos[counter]]
-        #position=1000*-head_pos_baselined[names_pos[counter]]
-        fig1p.add_trace(go.Scatter(x=t, y=position, mode='lines', name=names_pos[counter]), row=counter+1, col=1)
-        fig1p.update_yaxes(title_text=names_pos[counter], row=counter+1, col=1)
-        rotation=head_pos[names_rot[counter]]
-        #rotation=head_pos_baselined[names_rot[counter]]
-        fig1p.add_trace(go.Scatter(x=t, y=rotation, mode='lines', name=names_rot[counter]), row=counter+1, col=2)
-        fig1p.update_yaxes(title_text=names_rot[counter], row=counter+1, col=2)
-
-    fig1p.update_xaxes(title_text='Time (s)', row=3, col=1)
-    fig1p.update_xaxes(title_text='Time (s)', row=3, col=2)
-
-    head_derivs = [QC_derivative(fig1p, 'Head_position_rotation_average_plotly', 'plotly', description_for_user = 'The green horizontal lines - original head position. Red lines - the new head position averaged over all the time points.')]
-
-    return head_derivs, head_pos_baselined
+def plot_reference_components_csv(f_path: str) -> List[QC_derivative]:
+    """What a reference plugin found, component by component
+    (``desc-ECGcomponents<plugin>``): MEGnet's probability of each class for
+    every ICA component, the components used marked."""
+    base = os.path.basename(f_path).lower()
+    if 'components' not in base:
+        return []
+    df = pd.read_csv(f_path, sep='\t')
+    prob_cols = [c for c in df.columns if c.startswith('p_')]
+    if df.empty or not prob_cols:
+        return []
+    label = str(_first_value(df, 'source_label', 'Plugin'))
+    names = [c[2:] for c in prob_cols]
+    used = df.get('used_for', pd.Series([''] * len(df))).fillna('').astype(str)
+    rows = [f"{int(c)}{'  (' + u + ')' if u else ''}" for c, u in zip(df['component'], used)]
+    z = df[prob_cols].to_numpy().T
+    fig = go.Figure(go.Heatmap(
+        z=z, x=rows, y=names, zmin=0, zmax=1, colorscale='Blues',
+        colorbar=dict(title='probability'),
+        text=np.round(z, 2), texttemplate='%{text}', textfont=dict(size=10),
+        hovertemplate='component %{x}<br>%{y}: %{z:.3f}<extra></extra>'))
+    fig.update_layout(
+        title={'text': f'{label}: class probabilities of each ICA component', 'x': 0.5,
+               'xanchor': 'center'},
+        xaxis=dict(title='ICA component (used for)', type='category', tickangle=-45),
+        yaxis=dict(title='class'), height=380, margin=dict(t=80, b=110))
+    return [QC_derivative(
+        fig, f'{label}_component_classes', 'plotly', fig_order=0,
+        description_for_user=(
+            f'{label} gives every ICA component a probability for each class; a component '
+            'belongs to its most probable class. The components used as the ECG and EOG '
+            'references are marked under the axis.'))]
 
 
 def make_head_pos_plot_mne(raw: mne.io.Raw, head_pos: np.ndarray):
@@ -3673,12 +3752,16 @@ def plot_ECG_EOG_channel_csv(f_path):
     if events_rate is not None:
         title_parts.append(f"{events_rate} per min")
 
+    from_plugin = plugin_source_of_name(base_name) is not None or (
+        'signal_source' in df.columns and str(df['signal_source'].dropna().iloc[0]
+                                              if df['signal_source'].notna().any() else '')
+        not in ('', 'recorded', 'mne_reconstructed', 'nan'))
     fig.update_layout(
                 xaxis_title='Time, s',
                 yaxis = dict(
                 showexponent = 'all',
                 exponentformat = 'e'),
-                yaxis_title='Amplitude, V',
+                yaxis_title='Amplitude, arbitrary units' if from_plugin else 'Amplitude, V',
                 title={
                 'text': ' -- '.join(title_parts),
                 'y':0.85,
@@ -4368,6 +4451,9 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
                 _extend_safe(psd_derivs, plot_3d_topomap_psd_csv, tsv_path, ch_type=m_or_g)
                 _extend_safe(psd_derivs, plot_2d_topomap_psd_csv, tsv_path, ch_type=m_or_g)
 
+        elif 'ECG' in metric.upper() and 'components' in basename.lower():
+            _extend_safe(ecg_derivs, plot_reference_components_csv, tsv_path)
+
         elif 'ECG' in metric.upper():
             if include_sensor_plots:
                 _extend_safe(ecg_derivs, plot_sensors_3d_csv, tsv_path)
@@ -4378,6 +4464,9 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
                 _extend_safe(ecg_derivs, plot_artif_per_ch_3_groups, tsv_path, m_or_g, 'ECG', flip_data=False)
                 _extend_safe(ecg_derivs, plot_3d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'ECG')
                 _extend_safe(ecg_derivs, plot_2d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'ECG')
+
+        elif 'EOG' in metric.upper() and 'components' in basename.lower():
+            _extend_safe(eog_derivs, plot_reference_components_csv, tsv_path)
 
         elif 'EOG' in metric.upper():
             if include_sensor_plots:
@@ -4394,12 +4483,8 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
             _extend_safe(muscle_derivs, plot_muscle_csv, tsv_path)
 
         elif 'HEAD' in metric.upper():
-            try:
-                head_pos_derivs, _ = plot_head_pos_csv(tsv_path)
-                if head_pos_derivs:
-                    head_derivs += head_pos_derivs
-            except Exception as exc:
-                print(f"___MEGqc___: Skipping plot 'plot_head_pos_csv' for '{basename}': {exc}")
+            _extend_safe(head_derivs, plot_head_motion_csv, tsv_path)
+            _extend_safe(head_derivs, plot_head_fit_csv, tsv_path)
 
     qc_derivs = {
         'TIME_SERIES': time_series_derivs,

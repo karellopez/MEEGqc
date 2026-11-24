@@ -88,24 +88,45 @@ def test_the_default_settings_parse_to_the_documented_defaults():
     assert section["ecg"] == section["eog"] == "independent"
     assert (section["ecg_lowpass_h_freq"], section["eog_lowpass_h_freq"]) == ("40", "20")
     params = meegqc_megnet.parse_settings(section)
-    assert params["probability_threshold"] == 0.9 and params["max_components_per_class"] == 1
-    for dead in ("megnet_optional_dependency", "save_full_ica_timeseries",
+    assert params == {"probability_threshold": 0.9, "combine_components": False,
+                      "max_components_per_class": 2}
+    # MEGnet's classes are fixed by its trained model: not settings.
+    for dead in ("megnet_ecg_class", "megnet_eog_primary_class", "megnet_eog_secondary_class",
+                 "megnet_optional_dependency", "save_full_ica_timeseries",
                  "megnet_component_strategy"):
         assert dead not in section
 
 
-def test_an_old_threshold_above_one_is_kept_and_explained(capsys):
-    """An existing configuration gives the same result as before, and says why."""
-    assert meegqc_megnet.parse_settings({"probability_threshold": "9.0"})["probability_threshold"] == 9.0
-    assert "outside 0-1" in capsys.readouterr().out
+@pytest.mark.parametrize("bad", [{"probability_threshold": "9.0"},
+                                 {"probability_threshold": "-0.1"},
+                                 {"max_components_per_class": "0"}])
+def test_impossible_settings_are_refused(bad):
+    """A threshold above 1 (the shipped default was 9.0 for a while) silently
+    used one component; now the plugin refuses it, and MEEGqc says so."""
+    with pytest.raises(ValueError):
+        meegqc_megnet.parse_settings(bad)
+
+
+def test_a_run_says_when_megnet_settings_cannot_be_read(capsys):
+    import configparser
+    from meg_qc.plugins.registry import settings_for_run
+    if meegqc_megnet.plugin().name not in {p.name for p in __import__(
+            "meg_qc.plugins.registry", fromlist=["plugins"]).plugins()}:
+        pytest.skip("MEGnet's libraries (megnet-neuro) are not installed here")
+    cfg = configparser.ConfigParser()
+    cfg.read_string("[MEGNET]\nprobability_threshold = 9\n")
+    assert "megnet" not in settings_for_run(cfg)
+    assert "could not be read" in capsys.readouterr().out
 
 
 def test_meegqc_loads_the_installed_plugin():
     from meg_qc.plugins.registry import discover
-    found = {f.name: f for f in discover(refresh=True)}
-    if "megnet" not in found:
+    named = [f for f in discover(refresh=True) if f.name == "megnet"]
+    if not named:
         pytest.skip("MEGnet's libraries (megnet-neuro) are not installed here")
-    assert found["megnet"].plugin is not None, found["megnet"].error
+    # The old separate package (meegqc-megnet), if still installed, is listed
+    # beside it with a note to remove it; the built-in plugin is the one loaded.
+    assert any(f.plugin is not None for f in named), [f.error for f in named]
 
 
 # ── component choice ──────────────────────────────────────────────────────
@@ -137,6 +158,92 @@ def test_without_combining_only_the_most_likely_is_used():
 
 
 def test_combined_components_are_weighted_by_probability():
-    ts = np.array([[1.0, 1.0], [3.0, 3.0]])
-    assert compose_signal(ts, np.array([0, 1]), np.array([1.0, 3.0])).tolist() == [2.5, 2.5]
+    """Each component counts at unit variance, weighted by its probability."""
+    ts = np.array([[1.0, -1.0, 1.0, -1.0], [2.0, 0.0, 2.0, 0.0]])
+    out = compose_signal(ts, np.array([0, 1]), np.array([1.0, 3.0]))
+    assert np.allclose(out, [1.0, -1.0, 1.0, -1.0])
     assert compose_signal(ts, np.array([], dtype=int), np.array([])).size == 0
+
+
+def test_combined_components_of_opposite_sign_do_not_cancel():
+    """ICA gives a component either sign; two carrying the same heartbeat with
+    opposite signs used to cancel out."""
+    beat = np.sin(np.linspace(0, 20, 400))
+    ts = np.vstack([beat, -3.0 * beat])
+    out = compose_signal(ts, np.array([0, 1]), np.array([0.9, 0.9]))
+    assert np.corrcoef(out, beat)[0, 1] > 0.999
+
+
+def test_one_component_is_used_as_it_is():
+    ts = np.array([[1.0, 5.0, -2.0]])
+    assert compose_signal(ts, np.array([0]), np.array([0.7])).tolist() == [1.0, 5.0, -2.0]
+
+
+# ── the windows MEGnet classifies ─────────────────────────────────────────
+
+from meg_qc.plugins.megnet.run import OVERLAP, WINDOW, classify, prepare_input, vote_windows
+
+
+def test_the_first_window_is_used_and_the_last_ends_at_the_end():
+    """megnet-neuro 0.3.6 never used the window starting at 0 s."""
+    starts, weights = vote_windows(26250)          # 105 s at 250 Hz
+    assert starts == [0, 11250] and np.allclose(weights, [0.5, 0.5])
+    starts, weights = vote_windows(700000)          # 2800 s
+    assert starts[0] == 0 and starts[-1] + WINDOW == 700000
+    assert all(b - a == WINDOW - OVERLAP for a, b in zip(starts[:-2], starts[1:-1]))
+    assert np.isclose(weights.sum(), 1.0) and np.all(weights > 0)
+
+
+def test_a_recording_shorter_than_one_window_is_one_window():
+    starts, weights = vote_windows(10000)
+    assert starts == [0] and weights.tolist() == [1.0]
+
+
+class _Model:
+    """Says what the scaled windows looked like: class 2 for the component
+    whose window has the largest mean (none after scaling: all zero)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def predict(self, inputs, verbose=0):
+        maps, ts = inputs
+        self.calls.append(ts.copy())
+        out = np.full((ts.shape[0], 4), 0.1)
+        out[:, 2] += np.abs(ts).max(axis=1) / 4.0
+        return out
+
+
+def test_every_window_is_scaled_like_megnet_scales_it_and_weighted():
+    rng = np.random.default_rng(0)
+    ts = rng.normal(size=(3, 30000))
+    model = _Model()
+    probs = classify(model, ts, np.zeros((3, 120, 120, 3)))
+    assert len(model.calls) == len(vote_windows(30000)[0])
+    for win in model.calls:
+        assert win.shape == (3, WINDOW)
+        assert np.allclose(win.mean(axis=1), 0.0, atol=1e-9)
+        assert np.allclose(win.max(axis=1) - win.min(axis=1), 8.0)
+    assert probs.shape == (3, 4) and np.allclose(probs.sum(axis=1), 1.0)
+
+
+def test_megnet_input_is_made_a_piece_at_a_time_and_equals_the_whole():
+    """The recording is never held at its own sampling rate: each minute is
+    resampled to 250 Hz, and the pieces join to what resampling it all at once
+    gives."""
+    from scipy.signal import firwin, resample_poly
+    from meg_qc.plugins.megnet.run import _ratio
+    sfreq, seconds = 1200.0, 130
+    info = mne.create_info([f"MEG{i:03d}" for i in range(4)], sfreq, "mag")
+    rng = np.random.default_rng(1)
+    data = rng.normal(size=(4, int(sfreq * seconds))) * 1e-12
+    raw = mne.io.RawArray(data, info, verbose=False)
+    prepared = prepare_input(raw, chunk_seconds=20.0, log=lambda m: None)
+    assert prepared.info["sfreq"] == 250.0
+    up, down = _ratio(sfreq)
+    half = 10 * max(up, down)
+    whole = resample_poly(data, up, down, axis=-1,
+                          window=firwin(2 * half + 1, 1.0 / max(up, down), window=("kaiser", 5.0)),
+                          padtype="line")
+    assert prepared.get_data().shape == whole.shape
+    assert np.max(np.abs(prepared.get_data() - whole)) < 1e-3 * np.std(whole)

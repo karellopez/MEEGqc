@@ -57,6 +57,9 @@ class ReferenceSignal:
     signal: np.ndarray
     component_ids: List[int] = field(default_factory=list)
     component_probs: List[float] = field(default_factory=list)
+    #: What the signal is, in words, for logs and reports
+    #: ("ICA component 12 (cardiac, p = 0.71)").
+    description: str = ""
 
 
 @dataclass
@@ -64,14 +67,18 @@ class ReferenceResult:
     """What a provider produced for one recording.
 
     ``status`` is ``"ok"`` (``ecg``/``eog`` hold the signals it found; either
-    may be ``None``), ``"skipped"`` (the provider does not apply; ``reason``
-    says why, in a sentence a user can act on) or ``"failed"``.
+    may be ``None``, and ``reason`` then says why), ``"skipped"`` (the
+    provider does not apply; ``reason`` says why, in a sentence a user can act
+    on) or ``"failed"``. ``details`` is what the provider wants shown about
+    how it found them; a ``"components"`` list of dicts (one row each) is
+    written as a table beside the references and shown in the report.
     """
 
     status: str
     reason: str = ""
     ecg: Optional[ReferenceSignal] = None
     eog: Optional[ReferenceSignal] = None
+    details: dict = field(default_factory=dict)
 
 
 @runtime_checkable

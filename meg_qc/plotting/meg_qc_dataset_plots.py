@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import html
 import re
 import warnings
 from collections import Counter, defaultdict
@@ -23,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+from functools import lru_cache
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -176,6 +178,19 @@ class RunMetricRow:
     # Plugins whose own reference was analysed for this recording (beside the
     # recorded one or instead of it): "megnet:MEGnet".
     plugin_references: str = ""
+    # Head motion of the recording (desc-HeadMotion; one value per recording,
+    # repeated on its rows of each channel type).
+    head_max_displacement: float = np.nan
+    head_fd_mean: float = np.nan
+    head_fd_percent: float = np.nan
+    head_max_rotation: float = np.nan
+    head_origin_x: float = np.nan
+    head_origin_y: float = np.nan
+    head_origin_z: float = np.nan
+    # How far a plugin's events agreed with the recorded (or reconstructed)
+    # reference of the same recording: "megnet:ECG:0.98:0.95;megnet:EOG:..."
+    # (source, kind, precision, recall).
+    plugin_agreement: str = ""
 
 
 @dataclass
@@ -2808,6 +2823,25 @@ def _reference_provenance_html(df: pd.DataFrame, *, scope_label: str = "") -> st
     # recording looks identical in the report to one where it was never on.
     base = df.drop_duplicates(subset=["run_key"]) if "run_key" in df.columns else df
     avail = contribution_html(base, ("ecg_signal_source", "eog_signal_source"))
+    agreement = plugin_agreement_summary(df)
+    agreement_html = ""
+    if agreement:
+        tolerance = {"ECG": "80 ms", "EOG": "250 ms"}
+        body = "".join(
+            f"<tr><td>{html.escape(describe_source(src))}</td><td>{kind}</td><td>{n}</td>"
+            f"<td>{100 * prec:.0f} %</td><td>{100 * rec:.0f} %</td><td>{100 * low:.0f} %</td>"
+            f"<td>{tolerance.get(kind, '')}</td></tr>"
+            for src, kind, n, prec, rec, low in agreement)
+        agreement_html = (
+            "<h3>Agreement with the recorded references</h3>"
+            "<table class='meta-table'><thead><tr><th>Plugin</th><th>Metric</th>"
+            "<th>Recordings compared</th><th>Its events matching the recorded ones (median)</th>"
+            "<th>Recorded events it found (median)</th><th>Lowest</th><th>Within</th></tr></thead>"
+            "<tbody>" + body + "</tbody></table>"
+            "<p class='summary-shared-note'>Where a recording has both a recorded (or "
+            "reconstructed) reference and a plugin's, their events are matched: a plugin "
+            "that finds most of the recorded heartbeats or blinks, and little else, can be "
+            "trusted on the recordings that have no channel.</p>")
 
     return (
         "<section><h2>ECG/EOG signal provenance" + (f" - {scope_label}" if scope_label else "") + "</h2>"
@@ -2820,7 +2854,8 @@ def _reference_provenance_html(df: pd.DataFrame, *, scope_label: str = "") -> st
         "channel; when none exists MEEGqc reconstructs one from the MEG sensors, and a plugin "
         "such as MEGnet can supply a synthetic component instead. Values derived from reconstructed or synthetic "
         "references are not directly comparable with values from a recorded channel, so a dataset "
-        "dominated by one provenance should be interpreted accordingly.</p></section>"
+        "dominated by one provenance should be interpreted accordingly.</p>"
+        + agreement_html + "</section>"
     )
 
 
@@ -2838,6 +2873,8 @@ def _run_rows_dataframe(rows: List[RunMetricRow]) -> pd.DataFrame:
         "ptp_mean", "ptp_median", "ptp_upper_tail", "ptp_median_norm", "ptp_upper_tail_norm",
         "mains_ratio", "mains_harmonics_ratio", "ecg_mean_abs_corr", "ecg_p95_abs_corr",
         "eog_mean_abs_corr", "eog_p95_abs_corr", "muscle_mean", "muscle_median", "muscle_p95",
+        "head_max_displacement", "head_fd_mean", "head_fd_percent", "head_max_rotation",
+        "head_origin_x", "head_origin_y", "head_origin_z",
     ]
     for col in numeric_cols:
         if col in df.columns:
@@ -5231,6 +5268,58 @@ def _summary_shared_controls_panel_html(summary_group_id: str) -> str:
     )
 
 
+def _head_motion_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """One row per recording with head motion, and how far its mean head
+    position lies from the median position of its subject's recordings."""
+    if df.empty or "head_max_displacement" not in df.columns:
+        return pd.DataFrame()
+    head = df[np.isfinite(pd.to_numeric(df["head_max_displacement"], errors="coerce"))]
+    if head.empty:
+        return head
+    head = head.drop_duplicates("run_key").copy()
+    origin = head[["head_origin_x", "head_origin_y", "head_origin_z"]].to_numpy(dtype=float)
+    usual = head.groupby("subject")[["head_origin_x", "head_origin_y", "head_origin_z"]].transform("median")
+    head["head_from_usual"] = np.linalg.norm(origin - usual.to_numpy(dtype=float), axis=1)
+    many = head.groupby("subject")["run_key"].transform("count") > 1
+    head.loc[~many.to_numpy(), "head_from_usual"] = np.nan
+    return head
+
+
+def _head_motion_cards(df: pd.DataFrame, summary_group_id: str) -> str:
+    """The summary strip's head motion block, or nothing without head motion."""
+    head = _head_motion_frame(df)
+    if head.empty:
+        return ""
+    defs = [
+        ("Head displacement", "head_max_displacement", "Largest displacement (mm)", "#4C6A92"),
+        ("Framewise displacement", "head_fd_mean", "Mean FD (mm)", "#6D597A"),
+        ("Movement seconds", "head_fd_percent", "Seconds above FD threshold (%)", "#B56576"),
+        ("Head rotation", "head_max_rotation", "Largest rotation (degrees)", "#355070"),
+        ("Position between runs", "head_from_usual", "Distance from the subject's usual position (mm)", "#2A9D8F"),
+    ]
+    cards = []
+    for name, col, y_label, color in defs:
+        vals = pd.to_numeric(head[col], errors="coerce").to_numpy(dtype=float)
+        if not np.isfinite(vals).any():
+            continue
+        fig = _plot_summary_distribution_recordings(
+            head, col, title=name, y_label=y_label, color=color,
+            enable_style_controls=False, show_counts_annotation=False)
+        n_rec = int(np.isfinite(vals).sum())
+        n_sub = int(head.loc[np.isfinite(vals), "subject"].nunique())
+        cards.append(
+            "<div class='summary-dist-card'>"
+            + f"<div class='summary-card-meta'>N recordings={n_rec}; N subjects={n_sub}</div>"
+            + "<div class='fig summary-strip-fig'>"
+            + _figure_to_div(fig, include_axis_size_control=False, include_plot_controls=False)
+            + "</div></div>")
+    if not cards:
+        return ""
+    return ("<div class='summary-category-block'><h3>Head motion</h3>"
+            f"<div class='summary-dist-grid' data-summary-group='{summary_group_id}'>"
+            + "".join(cards) + "</div></div>")
+
+
 def _build_summary_distributions_section(
     acc: ChTypeAccumulator,
     amplitude_unit: str,
@@ -5354,6 +5443,7 @@ def _build_summary_distributions_section(
 
     env_defs = metric_defs[:3]
     phys_defs = metric_defs[3:]
+    head_block = _head_motion_cards(df, summary_group_id)
     return (
         "<section>"
         "<h2>Summary distributions</h2>"
@@ -5367,6 +5457,7 @@ def _build_summary_distributions_section(
         "<h3>Physiological noise</h3>"
         + _metric_cards(phys_defs)
         + "</div>"
+        + head_block
         + "</div>"
         + _summary_shared_controls_panel_html(summary_group_id)
         + (
@@ -5374,7 +5465,14 @@ def _build_summary_distributions_section(
             "Each panel is one metric. One dot is one recording summary (subject x task x run); hover shows recording entities. "
             "Violin + box represent pooled recording distribution. "
             "Units: STD/PtP use amplitude units shown on each y-axis, PSD is mains relative power, ECG/EOG are |r| magnitudes, and Muscle is score."
-            "</div>"
+            + (" Head motion (recordings with continuous head localisation): the largest "
+               "distance of the head origin from where it started, the mean framewise "
+               "displacement between consecutive seconds (MRIQC's measure), the share of "
+               "seconds above the FD threshold, the largest rotation, and how far each "
+               "recording's mean head position lies from the median of its subject's "
+               "recordings (runs far apart need a head-position transformation before "
+               "they are combined)." if head_block else "")
+            + "</div>"
         )
         + "<h3>Pooled channel topomaps</h3>"
         + _build_subtabs_html(f"summary-topo-main-{tab_token}", topo_tabs, level=2)
@@ -7347,6 +7445,78 @@ def _build_report_html(
 """
 
 
+_AGREEMENT_DESC = re.compile(r"^(ECG|EOG)channel([a-z][a-z0-9]*)$")
+
+
+def _plugin_agreement(files: Dict[str, Path]) -> str:
+    """Each plugin reference's agreement with the recording's own reference,
+    from the first row of its ``desc-<kind>channel<plugin>`` table."""
+    parts = []
+    for desc, path in sorted(files.items()):
+        match = _AGREEMENT_DESC.match(str(desc))
+        if not match:
+            continue
+        try:
+            row = pd.read_csv(path, sep="\t", nrows=1)
+        except Exception:
+            continue
+        if {"agreement_precision", "agreement_recall"} <= set(row.columns):
+            prec, rec = row["agreement_precision"].iloc[0], row["agreement_recall"].iloc[0]
+            if pd.notna(prec) and pd.notna(rec):
+                parts.append(f"{match.group(2)}:{match.group(1)}:{float(prec):.4f}:{float(rec):.4f}")
+    return ";".join(parts)
+
+
+def plugin_agreement_summary(df: pd.DataFrame) -> List[Tuple[str, str, int, float, float, float]]:
+    """``(source, kind, recordings, median precision, median recall, lowest
+    recall)`` over the recordings where a plugin's events could be compared
+    with the recording's own reference."""
+    if df is None or df.empty or "plugin_agreement" not in df.columns:
+        return []
+    base = df.drop_duplicates(subset=["run_key"]) if "run_key" in df.columns else df
+    values: Dict[Tuple[str, str], List[Tuple[float, float]]] = defaultdict(list)
+    for text in base["plugin_agreement"].fillna("").astype(str):
+        for item in filter(None, text.split(";")):
+            try:
+                source, kind, prec, rec = item.split(":")
+                values[(source, kind)].append((float(prec), float(rec)))
+            except ValueError:
+                continue
+    out = []
+    for (source, kind), pairs in sorted(values.items()):
+        arr = np.asarray(pairs, dtype=float)
+        out.append((source, kind, len(pairs), float(np.median(arr[:, 0])),
+                    float(np.median(arr[:, 1])), float(np.min(arr[:, 1]))))
+    return out
+
+
+@lru_cache(maxsize=4096)
+def _head_motion_summary(path: str) -> Dict[str, float]:
+    """A recording's head motion in a few numbers, from its ``desc-HeadMotion``
+    table (one row per second): largest displacement from the start, mean
+    framewise displacement, share of seconds above the FD threshold, largest
+    rotation, and the mean position of the head origin in the device."""
+    try:
+        df = pd.read_csv(path, sep="\t")
+    except Exception:
+        return {}
+    if df.empty or "displacement" not in df.columns:
+        return {}
+    fd = pd.to_numeric(df["fd"], errors="coerce").to_numpy(dtype=float)[1:]
+    thr = pd.to_numeric(df.get("fd_threshold_mm"), errors="coerce").dropna()
+    thr = float(thr.iloc[0]) if len(thr) else 1.0
+    out = {
+        "head_max_displacement": float(np.nanmax(df["displacement"])),
+        "head_fd_mean": float(np.nanmean(fd)) if fd.size else np.nan,
+        "head_fd_percent": float(100.0 * np.nanmean(fd > thr)) if fd.size else np.nan,
+        "head_max_rotation": float(np.nanmax(df["rotation"])) if "rotation" in df.columns else np.nan,
+    }
+    for axis in "xyz":
+        col = f"origin_{axis}"
+        out[f"head_{col}"] = float(np.nanmean(df[col])) if col in df.columns else np.nan
+    return out
+
+
 def _update_accumulator_for_loaded_run(
     acc_by_type: Dict[str, ChTypeAccumulator],
     record: RunRecord,
@@ -7421,6 +7591,8 @@ def _update_accumulator_for_loaded_run(
             eog_signal_source_label=_SIGNAL_SOURCE_LABELS.get(str(files.get("EOGchannel")), ""),
             plugin_references=format_plugin_references(plugin_references_in(
                 files, lambda desc: _plugin_label(files[desc]))),
+            **(_head_motion_summary(str(files["HeadMotion"])) if "HeadMotion" in files else {}),
+            plugin_agreement=_plugin_agreement(files),
         )
 
         if ch_type in std_data:

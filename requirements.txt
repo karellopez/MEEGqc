@@ -1,13 +1,9 @@
-# ── MEGqc dev requirements ─────────────────────────────────────────
-# All dependency versions are defined in pyproject.toml (single source
-# of truth).  This file just points there so `pip install -r
-# requirements.txt` still works for convenience.
+# MEEGqc development requirements
+# All dependency versions are defined in pyproject.toml (the single source
+# of truth). This file only points there, so `pip install -r
+# requirements.txt` still works.
 #
 # Install variants:
-#   pip install .            → core only (headless / HPC)
-#   pip install .[gui]       → core + desktop GUI
-#   pip install .[accel]     → core + numba acceleration
-#   pip install .[all]       → everything
-#   pip install -e .[all]    → editable dev install (recommended)
-# ───────────────────────────────────────────────────────────────────
--e .[all]
+#   pip install -e .            MEEGqc, editable (recommended for development)
+#   pip install -e ".[megnet]"  plus MEGnet's libraries (PyTorch and Keras, about 1 GB)
+-e .

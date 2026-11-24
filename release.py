@@ -3,8 +3,10 @@
 
 The two distributions ship from this repo and are always released at the
 same version. This script bumps the version in both pyproject.toml files,
-keeps the wrapper's exact `meg_qc==X.Y.Z` pin in sync, then builds (and
-optionally uploads) both distributions.
+keeps the wrapper's exact `meg_qc==X.Y.Z` pins in sync (its dependency and its
+`megnet` extra), writes the version and today's date into CITATION.cff and the
+README's BibTeX entry, then builds both distributions, checks them with
+`twine check`, and optionally uploads them.
 
 Usage:
     python release.py NEW_VERSION [--dry-run] [--no-build] [--upload]
@@ -22,6 +24,7 @@ Requirements:
 from __future__ import annotations
 
 import argparse
+import datetime
 import re
 import shutil
 import subprocess
@@ -32,14 +35,26 @@ REPO_ROOT = Path(__file__).resolve().parent
 MAIN_PYPROJECT = REPO_ROOT / "pyproject.toml"
 WRAPPER_DIR = REPO_ROOT / "packaging" / "meeg-qc"
 WRAPPER_PYPROJECT = WRAPPER_DIR / "pyproject.toml"
+CITATION = REPO_ROOT / "CITATION.cff"
+README = REPO_ROOT / "README.md"
+
+# The license field is an SPDX expression (`license = "MIT"`), which
+# setuptools reads from version 77 on; older ones stop with a cryptic error.
+MIN_SETUPTOOLS = (77, 0)
 
 # Matches the top-level static `version = "..."` field in pyproject.toml.
 # Anchored to start-of-line + MULTILINE so we don't match any version-looking
 # string deep inside the file (e.g. classifier strings, dependency pins).
 VERSION_RE = re.compile(r'^(version\s*=\s*)"([^"]+)"', re.MULTILINE)
 
-# Matches the wrapper's exact pin on the main distribution.
-MEG_QC_PIN_RE = re.compile(r'"meg_qc==[^"]+"')
+# Matches the wrapper's exact pins on the main distribution: the dependency
+# ("meg_qc==X") and the extra ("meg_qc[megnet]==X").
+MEG_QC_PIN_RE = re.compile(r'"meg_qc(\[[^\]]*\])?==[^"]+"')
+
+# CITATION.cff fields and the README's BibTeX version line.
+CFF_VERSION_RE = re.compile(r'^(version:\s*)"[^"]*"', re.MULTILINE)
+CFF_DATE_RE = re.compile(r'^(date-released:\s*)"[^"]*"', re.MULTILINE)
+BIBTEX_VERSION_RE = re.compile(r'^(\s*version\s*=\s*)\{[^}]*\}', re.MULTILINE)
 
 # Accepts PEP 440-ish versions: X.Y.Z plus optional suffix
 # (e.g. 1.2.3, 1.2.3a1, 1.2.3.dev0, 1.2.3rc1, 1.2.3.post1, 1.2.3+local.0).
@@ -69,11 +84,53 @@ def update_version(pyproject: Path, new_version: str, dry_run: bool) -> None:
 
 def update_meg_qc_pin(pyproject: Path, new_version: str, dry_run: bool) -> None:
     text = pyproject.read_text(encoding="utf-8")
-    new_text, n = MEG_QC_PIN_RE.subn(f'"meg_qc=={new_version}"', text)
+    new_text, n = MEG_QC_PIN_RE.subn(
+        lambda m: f'"meg_qc{m.group(1) or ""}=={new_version}"', text)
     if n == 0:
         die(f"no meg_qc==... pin found in {pyproject}")
     if not dry_run:
         pyproject.write_text(new_text, encoding="utf-8")
+
+
+def update_citation(new_version: str, today: str, dry_run: bool) -> None:
+    """The version and release date in CITATION.cff and the README's BibTeX."""
+    text = CITATION.read_text(encoding="utf-8")
+    text, n1 = CFF_VERSION_RE.subn(rf'\1"{new_version}"', text, count=1)
+    text, n2 = CFF_DATE_RE.subn(rf'\1"{today}"', text, count=1)
+    if n1 != 1 or n2 != 1:
+        die(f"could not find version/date-released in {CITATION}")
+    readme = README.read_text(encoding="utf-8")
+    readme, n3 = BIBTEX_VERSION_RE.subn(rf'\g<1>{{{new_version}}}', readme, count=1)
+    if n3 != 1:
+        die(f"could not find the BibTeX version line in {README}")
+    if not dry_run:
+        CITATION.write_text(text, encoding="utf-8")
+        README.write_text(readme, encoding="utf-8")
+
+
+def check_tools() -> None:
+    """Stop before changing anything when the build tools are missing or old."""
+    try:
+        import build  # noqa: F401
+    except ImportError:
+        die("the 'build' package is missing: pip install build twine")
+    import setuptools
+    found = tuple(int(x) for x in re.findall(r"\d+", setuptools.__version__)[:2])
+    if found < MIN_SETUPTOOLS:
+        die(f"setuptools {setuptools.__version__} is too old to build this project "
+            f"(needs {'.'.join(map(str, MIN_SETUPTOOLS))} or newer): "
+            "pip install --upgrade setuptools")
+    try:
+        import twine  # noqa: F401  (twine check runs after every build)
+    except ImportError:
+        die("the 'twine' package is missing: pip install build twine")
+
+
+def twine_check(artifacts: list[Path]) -> None:
+    """The checks PyPI runs on the metadata and README, before anything is uploaded."""
+    result = subprocess.run([sys.executable, "-m", "twine", "check", *map(str, artifacts)])
+    if result.returncode != 0:
+        die("twine check failed: fix the package metadata before uploading")
 
 
 def build_dist(label: str, work_dir: Path, dry_run: bool) -> None:
@@ -143,6 +200,9 @@ def main() -> int:
         die(f"invalid version format: {new_version!r}")
     if args.upload and args.no_build:
         die("--upload requires a build (do not combine with --no-build)")
+    if not args.no_build and not args.dry_run:
+        check_tools()
+    today = datetime.date.today().isoformat()
 
     main_current = read_version(MAIN_PYPROJECT)
     wrapper_current = read_version(WRAPPER_PYPROJECT)
@@ -159,28 +219,32 @@ def main() -> int:
     update_version(MAIN_PYPROJECT, new_version, args.dry_run)
     update_version(WRAPPER_PYPROJECT, new_version, args.dry_run)
     update_meg_qc_pin(WRAPPER_PYPROJECT, new_version, args.dry_run)
+    update_citation(new_version, today, args.dry_run)
 
     if args.dry_run:
         print("\n[dry-run] no files modified.")
     else:
-        print("\n[+] pyproject.toml files updated.")
+        print(f"\n[+] pyproject.toml files, CITATION.cff and README.md updated ({today}).")
 
     if not args.no_build:
         build_dist("meg_qc",  REPO_ROOT,   args.dry_run)
         build_dist("meeg_qc", WRAPPER_DIR, args.dry_run)
 
+    artifacts = sorted(
+        list((REPO_ROOT / "dist").glob("*"))
+        + list((WRAPPER_DIR / "dist").glob("*"))
+    )
+    if not args.no_build and not args.dry_run:
+        twine_check(artifacts)
+
     if args.upload:
-        artifacts = sorted(
-            list((REPO_ROOT / "dist").glob("*"))
-            + list((WRAPPER_DIR / "dist").glob("*"))
-        )
         twine_upload(artifacts, args.dry_run)
 
     if not args.dry_run:
         print("\n[i] Next steps:")
         if not args.upload and not args.no_build:
             print("    twine upload dist/* packaging/meeg-qc/dist/*")
-        print("    git add pyproject.toml packaging/meeg-qc/pyproject.toml")
+        print("    git add pyproject.toml packaging/meeg-qc/pyproject.toml CITATION.cff README.md")
         print(f'    git commit -m "release: meg_qc + meeg_qc {new_version}"')
         print(f"    git tag v{new_version}")
         print("    git push && git push --tags")

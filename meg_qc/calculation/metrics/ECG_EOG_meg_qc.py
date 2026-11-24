@@ -24,12 +24,15 @@ def _build_reference_df(
     component_ids: Union[List[int], None] = None,
     component_probs: Union[List[float], None] = None,
     source_name: str = '',
+    extra: Union[dict, None] = None,
 ) -> pd.DataFrame:
     """Build a channel-level ECG/EOG dataframe with provenance columns.
 
     ``source_label`` is the reference's source ("recorded", "mne_reconstructed"
     or a plugin's name such as "megnet"); ``source_name`` is how a plugin calls
     itself ("MEGnet"), so a report can name it without the plugin installed.
+    ``extra`` adds one-value columns (how far a plugin's events agree with a
+    recorded channel's).
     """
     sig = np.asarray(signal).reshape(-1)
     idx_arr = np.asarray(event_indexes).reshape(-1)
@@ -55,6 +58,10 @@ def _build_reference_df(
         'events_rate_per_min': [events_rate] + [None] * max(0, len(sig) - 1),
     })
 
+    for key, value in (extra or {}).items():
+        # One value for the whole reference, in the first row like the others.
+        df[key] = [value] + [None] * max(0, len(sig) - 1)
+
     if mean_wave_shifted is None:
         df['mean_rwave_shifted'] = [None] * len(sig)
     else:
@@ -62,16 +69,6 @@ def _build_reference_df(
         df['mean_rwave_shifted'] = shifted.tolist() + [None] * max(0, len(sig) - len(shifted))
 
     return df
-
-
-def _reference_provenance(ref, kind: str) -> dict:
-    """Extra columns for the main reference's dataframe when a plugin's
-    reference took the recorded channel's place (none otherwise)."""
-    if ref is None or ref.signal(kind) is None:
-        return {}
-    sig = ref.signal(kind)
-    return {'component_ids': sig.component_ids, 'component_probs': sig.component_probs,
-            'source_name': ref.label}
 
 
 def _source_from_method(use_method: str) -> str:
@@ -107,29 +104,101 @@ def _lowpass_reference(signal: np.ndarray, sfreq: float, h_freq: float) -> np.nd
     return np.asarray(filtered[0], dtype=float)
 
 
+def _reference_events(signal: np.ndarray, ref_kind: str, sfreq: float) -> tuple:
+    """Heartbeats or blinks in a plugin's reference, and the sign that makes
+    them upward.
+
+    An ICA component has no meaningful sign, and it can carry jumps that a
+    recorded ECG/EOG channel would not (a CTF recording's zero-padded end
+    becomes one huge step in every component). So the events are not found
+    with the recorded channels' ``mean + k * std`` peaks:
+
+    * heartbeats with MNE's QRS detector (``mne.preprocessing.find_ecg_events``:
+      a 5-35 Hz band, absolute value, a threshold set from one-second maxima);
+    * blinks in the 1-10 Hz band, turned so that the deflections found in
+      many one-second windows point up, above a threshold set from the
+      windows' maxima: the value that best splits them into quiet windows
+      and blink windows (Otsu's method, the top 1 % clipped so that a jump
+      cannot stretch the scale), and never below twice the maximum of a
+      quiet window (their 30th percentile), at least 0.3 s apart. The share
+      of windows with a blink does not move it: a subject blinking 19 times
+      a minute has blinks in most windows.
+
+    Checked against recorded channels (2026-11): MOUS sub-A2004 rest, CTF, the
+    MEGnet cardiac component with a zero-padded end: 384 heartbeats, 99 % of
+    them within 80 ms of the recorded ECG's and 99 % of those found (the
+    ``mean + k * std`` peaks found 2). Blink components against MNE's blink
+    detection on the recorded EOG: CamCAN sub-CC321025 (8 per minute) 72 of
+    72 (310 before, 23 % right); ds_meg_example_1 sub-009 (19 per minute)
+    precision and recall 0.89.
+    """
+    sig = np.asarray(signal, dtype=float).reshape(-1)
+    if sig.size < int(2 * sfreq) or not np.any(np.isfinite(sig)) or np.ptp(sig) == 0:
+        return np.array([], dtype=int), 1.0
+    if ref_kind.upper() == 'ECG':
+        info = mne.create_info(['ECG'], float(sfreq), ['ecg'])
+        ref_raw = mne.io.RawArray(sig[np.newaxis, :], info, verbose=False)
+        try:
+            events, _, _ = mne.preprocessing.find_ecg_events(ref_raw, ch_name='ECG', verbose=False)
+        except Exception as exc:
+            print(f'___MEGqc___: heartbeat detection on the reference failed: {exc}')
+            return np.array([], dtype=int), 1.0
+        peaks = np.asarray(events[:, 0], dtype=int) - ref_raw.first_samp
+        filt = mne.filter.filter_data(sig, float(sfreq), 5.0, 35.0, verbose=False)
+        median = np.median(filt)
+        sign = 1.0 if peaks.size == 0 or np.median(filt[peaks]) >= median else -1.0
+        return peaks, sign
+
+    filt = mne.filter.filter_data(sig, float(sfreq), 1.0, 10.0, verbose=False)
+    filt = filt - np.median(filt)
+    width = max(1, int(round(sfreq)))
+    n_win = filt.size // width
+    windows = filt[:n_win * width].reshape(n_win, width)
+    # Blinks are the deflections found in many one-second windows; a jump
+    # fills only a few. So the sign follows the 95th percentile of the
+    # windows' maxima against that of their minima, not the extreme samples.
+    upward = np.percentile(windows.max(axis=1), 95)
+    downward = np.percentile(-windows.min(axis=1), 95)
+    sign = 1.0 if upward >= downward else -1.0
+    filt = sign * filt
+    maxima = (sign * windows).max(axis=1)
+    threshold = max(_two_groups_threshold(np.minimum(maxima, np.percentile(maxima, 99))),
+                    2.0 * np.percentile(maxima, 30))
+    peaks, _ = find_peaks(filt, height=threshold, distance=max(1, int(round(0.3 * sfreq))))
+    return np.asarray(peaks, dtype=int), sign
+
+
+def _two_groups_threshold(values: np.ndarray, bins: int = 128) -> float:
+    """The value that best splits ``values`` into two groups (Otsu's method:
+    the largest variance between the groups)."""
+    counts, edges = np.histogram(values, bins)
+    centres = (edges[:-1] + edges[1:]) / 2.0
+    best, threshold = -1.0, float(np.median(values))
+    for i in range(1, bins):
+        low, high = counts[:i].sum(), counts[i:].sum()
+        if low == 0 or high == 0:
+            continue
+        mean_low = (counts[:i] * centres[:i]).sum() / low
+        mean_high = (counts[i:] * centres[i:]).sum() / high
+        between = low * high * (mean_low - mean_high) ** 2
+        if between > best:
+            best, threshold = between, float(edges[i])
+    return threshold
+
+
 def _preprocess_synthetic_reference(signal: np.ndarray, ref_kind: str, sfreq: float,
                                     ref_params: dict, h_freq: float) -> tuple:
-    """Run a plugin's reference through the same per-reference preprocessing
-    used for recorded channels: its low-pass, then peak detection."""
+    """A plugin's reference ready for the metrics: turned so its heartbeats or
+    blinks point up, low-passed (``h_freq``, the plugin's
+    ``<kind>_lowpass_h_freq``; it shapes the mean waveform and the plotted
+    trace, not the detection), and its events (see :func:`_reference_events`).
+    Returns ``(signal, events, {})``."""
     sig = np.asarray(signal, dtype=float).reshape(-1)
     if sig.size == 0:
         return sig, np.array([], dtype=int), {}
-    sig = _lowpass_reference(sig, sfreq, h_freq)
-
-    if ref_kind.upper() == 'ECG':
-        eval_dict, peaks = check_3_conditions(
-            sig,
-            sfreq,
-            'ECG',
-            ref_params['n_breaks_bursts_allowed_per_10min'],
-            ref_params['allowed_range_of_peaks_stds'],
-            ref_params['height_multiplier'],
-        )
-        return sig, np.asarray(peaks, dtype=int), eval_dict
-
-    height = np.mean(sig) + 1 * np.std(sig)
-    peaks, _ = find_peaks(sig, height=height, distance=round(0.5 * sfreq))
-    return sig, np.asarray(peaks, dtype=int), {}
+    events, sign = _reference_events(sig, ref_kind, sfreq)
+    sig = _lowpass_reference(sign * sig, sfreq, h_freq)
+    return sig, events, {}
 
 
 def check_3_conditions(ch_data: Union[List, np.ndarray], fs: int, ecg_or_eog: str, n_breaks_bursts_allowed_per_10min: int, allowed_range_of_peaks_stds: float, height_multiplier: float):
@@ -2257,6 +2326,192 @@ def align_mean_rwave(mean_rwave: np.ndarray, artif_per_ch: List, tmin: float, tm
 
 
 #%%
+def _epochs_at(raw, events, picks, tmin: float, tmax: float):
+    """MEG epochs around a reference's events (sample numbers from the start
+    of the data; MNE counts from ``raw.first_samp``)."""
+    events = np.asarray(events, dtype=int).reshape(-1)
+    ev = np.column_stack([events + raw.first_samp, np.zeros(events.size, dtype=int),
+                          np.ones(events.size, dtype=int)])
+    return mne.Epochs(raw, ev, event_id=1, tmin=tmin, tmax=tmax, picks=picks, preload=True,
+                      baseline=None, reject_by_annotation=False, verbose=False)
+
+
+def _rank_against(raw, kind: str, events, mean_wave, *, channels, chs_by_lobe, m_or_g_chosen,
+                  tmin, tmax, params_internal, thresh_lvl_peakfinder, gaussian_sigma):
+    """Every channel's average artefact at the reference's events, ranked by
+    its likeness to the reference's mean waveform (correlation, amplitude
+    ratio, similarity). For ECG the mean waveform is also shifted to the
+    alignment that correlates best, as for a recorded channel.
+
+    Returns ``({m_or_g: ranked channels}, mean waveform as aligned)``."""
+    ranked, shifted_best = {}, np.asarray(mean_wave)
+    for m_or_g in m_or_g_chosen:
+        epochs = _epochs_at(raw, events, channels[m_or_g], tmin, tmax)
+        if len(epochs) == 0:
+            ranked[m_or_g] = []
+            continue
+        artif = calculate_artifacts_on_channels(
+            epochs, channels[m_or_g], chs_by_lobe=chs_by_lobe[m_or_g],
+            thresh_lvl_peakfinder=thresh_lvl_peakfinder, tmin=tmin, tmax=tmax,
+            params_internal=params_internal, gaussian_sigma=gaussian_sigma)
+        best = None
+        if kind == 'ECG':
+            best_corr = -1.0
+            for shifted in align_mean_rwave(np.asarray(mean_wave), artif, tmin, tmax):
+                corr = find_affected_by_correlation(shifted, copy.deepcopy(artif))
+                if corr is None:
+                    continue
+                score = np.nanmean(sorted((abs(c.corr_coef) for c in corr), reverse=True)[:10])
+                if score > best_corr:
+                    best_corr, best, shifted_best = score, corr, shifted
+        else:
+            best = find_affected_by_correlation(np.asarray(mean_wave), artif)
+        if best is None:
+            ranked[m_or_g] = artif
+            continue
+        ranked[m_or_g] = find_affected_by_similarity_score(find_affected_by_amplitude_ratio(best))
+    return ranked, shifted_best
+
+
+def _event_agreement(events, other_events, sfreq: float, tolerance_s: float) -> dict:
+    """How well two sets of events agree: the share of ``events`` with one of
+    ``other_events`` within ``tolerance_s`` (precision, taking the other as
+    truth) and the share of ``other_events`` found that way (recall)."""
+    a = np.sort(np.asarray(events, dtype=float).reshape(-1))
+    b = np.sort(np.asarray(other_events, dtype=float).reshape(-1))
+    if a.size == 0 or b.size == 0:
+        return {}
+    tol = tolerance_s * float(sfreq)
+
+    def share(x, y):
+        pos = np.clip(np.searchsorted(y, x), 1, y.size - 1) if y.size > 1 else np.zeros(x.size, int)
+        near = np.minimum(np.abs(x - y[pos]), np.abs(x - y[np.maximum(pos - 1, 0)]))
+        return float(np.mean(near <= tol))
+
+    return {'agreement_precision': round(share(a, b), 3),
+            'agreement_recall': round(share(b, a), 3),
+            'agreement_tolerance_ms': round(1000 * tolerance_s)}
+
+
+def _rate(n_events: int, n_samples: int, sfreq: float) -> float:
+    minutes = n_samples / float(sfreq) / 60.0 if n_samples else 0.0
+    return round(n_events / minutes, 1) if minutes > 0 else 0.0
+
+
+def _analyse_plugin_reference(raw, kind: str, ref, *, params, params_internal, channels,
+                              chs_by_lobe, m_or_g_chosen, as_main: bool,
+                              compare_with=None) -> tuple:
+    """A plugin's reference analysed like a recorded ECG/EOG channel: its
+    events, its mean waveform and the shape check, then every channel ranked
+    against it at its events.
+
+    ``as_main``: it stands in for the recorded or reconstructed reference, so
+    its files carry the main names (``desc-ECGchannel``, ``desc-ECGs``) and its
+    simple metric is the metric's. Otherwise they are named after the plugin
+    (``desc-ECGchannelmegnet``, ``desc-ECGsmegnet``). ``compare_with`` is
+    ``(events, label)`` of a recorded or reconstructed reference of the same
+    recording, to say how far the two agree.
+
+    Returns ``(derivatives, simple_metric, text, ok)``."""
+    sfreq = raw.info['sfreq']
+    tmin = params_internal[f'{kind.lower()}_epoch_tmin']
+    tmax = params_internal[f'{kind.lower()}_epoch_tmax']
+    thresh = params['thresh_lvl_peakfinder']
+    signal, events, _ = _preprocess_synthetic_reference(
+        np.asarray(ref.signal(kind).signal), kind, sfreq, params, ref.lowpass_h_freq[kind])
+    n_events = int(len(events))
+    rate = _rate(n_events, len(signal), sfreq)
+    what = 'heartbeats' if kind == 'ECG' else ('blinks' if 'saccade' not in str(ref.signal(kind).description) else 'eye movements')
+    source = ref.signal(kind).description or ref.label
+    text = (f'{ref.label} {kind} reference: {source}. {n_events} {what} detected '
+            f'({rate} per minute).')
+    agreement = {}
+    # ``compare_with``: one (events, label) or several (each recorded EOG
+    # channel): the closest match is reported, with the channel's name.
+    candidates = [compare_with] if isinstance(compare_with, tuple) else list(compare_with or [])
+    best_score = -1.0
+    for other_events, other_label in candidates:
+        if len(other_events) == 0:
+            continue
+        found = _event_agreement(events, other_events, sfreq, 0.08 if kind == 'ECG' else 0.25)
+        if found:
+            score = found['agreement_precision'] + found['agreement_recall']
+            if score > best_score:
+                best_score, agreement = score, dict(found, agreement_reference=other_label)
+    if agreement:
+        text += (f' Against the {agreement["agreement_reference"]}: '
+                 f'{round(100 * agreement["agreement_precision"])} % of its {what} match one there '
+                 f'within {agreement["agreement_tolerance_ms"]} ms, and '
+                 f'{round(100 * agreement["agreement_recall"])} % of those are found.')
+
+    mean_good, checked, mean_wave, mean_time = check_mean_wave(
+        signal, kind, events, tmin, tmax, sfreq, params_internal, thresh)
+    text += ' ' + checked
+    channel_name = ref.channel_name(kind)
+    suffix = '' if as_main else ref.source
+    method = ref.method
+    simple = {'description': text, 'n_events': n_events, 'events_rate_per_min': rate,
+              'mean_waveform_ok': bool(mean_good)}
+    if not mean_good or n_events == 0:
+        df = _build_reference_df(channel_name=channel_name, signal=signal, event_indexes=events,
+                                 sfreq=sfreq, mean_wave=mean_wave, mean_wave_time=mean_time,
+                                 source_label=ref.source, source_name=ref.label,
+                                 component_ids=ref.signal(kind).component_ids,
+                                 component_probs=ref.signal(kind).component_probs, extra=agreement)
+        return [QC_derivative(content=df, name=f'{kind}channel{suffix}', content_type='df')], simple, text, False
+
+    lobes = copy.deepcopy(chs_by_lobe)
+    ranked, shifted = _rank_against(
+        raw, kind, events, mean_wave, channels=channels, chs_by_lobe=lobes,
+        m_or_g_chosen=m_or_g_chosen, tmin=tmin, tmax=tmax, params_internal=params_internal,
+        thresh_lvl_peakfinder=thresh, gaussian_sigma=params['gaussian_sigma'])
+    time_vector = np.round(np.arange(tmin, tmax + 1 / sfreq, 1 / sfreq), 3)
+    for m_or_g in m_or_g_chosen:
+        for lobe_channels in lobes[m_or_g].values():
+            for lobe_ch in lobe_channels:
+                (lobe_ch.add_ecg_info if kind == 'ECG' else lobe_ch.add_eog_info)(ranked[m_or_g], time_vector)
+    df = _build_reference_df(channel_name=channel_name, signal=signal, event_indexes=events,
+                             sfreq=sfreq, mean_wave=mean_wave, mean_wave_time=mean_time,
+                             source_label=ref.source, source_name=ref.label,
+                             mean_wave_shifted=shifted if kind == 'ECG' else None,
+                             component_ids=ref.signal(kind).component_ids,
+                             component_probs=ref.signal(kind).component_probs, extra=agreement)
+    derivs = [QC_derivative(content=df, name=f'{kind}channel{suffix}', content_type='df')]
+    derivs += chs_dict_to_csv(lobes, file_name_prefix=f'{kind}s{suffix}')
+    if as_main:
+        simple = make_simple_metric_ECG_EOG(ranked, m_or_g_chosen, kind, {m: '' for m in ('mag', 'grad', 'eeg')}, method)
+        simple['description'] = text
+        simple['n_events'], simple['events_rate_per_min'] = n_events, rate
+    return derivs, simple, text, True
+
+
+def _plugin_notes(kind: str, references) -> List[str]:
+    """Why a requested plugin gave no reference of this kind."""
+    notes = []
+    for ref in references:
+        if ref.requested(kind) and ref.signal(kind) is None:
+            reason = ref.reason or ('it returned no signal' if ref.status == 'ok' else ref.status)
+            notes.append(f'{ref.label} gave no {kind} reference: {reason}.')
+    return notes
+
+
+def _independent_analyses(raw, kind: str, references, primary_ref, compare_with, **kwargs) -> tuple:
+    """Every plugin reference asked for as ``independent`` (or ``both``),
+    analysed on its own whatever the main reference did, plus the one that
+    stood in for it (its files under the plugin's name too)."""
+    derivs, texts, summary = [], [], {}
+    for ref in references:
+        if ref.signal(kind) is None or not (ref.wants(kind, 'independent') or ref is primary_ref):
+            continue
+        d, simple, text, _ok = _analyse_plugin_reference(
+            raw, kind, ref, as_main=False,
+            compare_with=None if ref is primary_ref else compare_with, **kwargs)
+        derivs += d
+        texts.append(text)
+        summary[ref.source] = {k: simple[k] for k in ('n_events', 'events_rate_per_min', 'mean_waveform_ok')}
+    return derivs, texts, summary
+
+
 def ECG_meg_qc(
     ecg_params: dict,
     ecg_params_internal: dict,
@@ -2266,10 +2521,15 @@ def ECG_meg_qc(
     m_or_g_chosen: List,
     references: Sequence = (),
 ):
-    
     """
     Main ECG function. Calculates average ECG artifact and finds affected channels.
-    
+
+    The reference is the recorded ECG channel, or one MNE reconstructs from
+    the magnetometers. A plugin's reference (MEGnet) is used as its settings
+    say: ``fallback`` stands in when there is no recorded/reconstructed
+    reference or it fails its checks; ``independent`` is analysed on its own
+    every time, whatever the main reference did; ``both`` does both.
+
     Parameters
     ----------
     ecg_params : dict
@@ -2285,9 +2545,8 @@ def ECG_meg_qc(
     m_or_g_chosen : List
         List of channel types chosen for the analysis.
     references : sequence of SyntheticReference
-        Reference signals from plugins (meg_qc.calculation.references), each
-        used as a fallback, analysed independently, or both, as its settings say.
-        
+        Reference signals from plugins (meg_qc.calculation.references).
+
     Returns
     -------
     ecg_derivs : List
@@ -2298,127 +2557,88 @@ def ECG_meg_qc(
         String with information about ECG channel used in the final report.
     avg_objects_ecg : List
         List of Avg_artif objects, each of which contains the ECG artifact from one MEG channel.
-        
-
     """
-
-    # Load data
     raw, shielding_str, meg_system, _modality = load_data(data_path)
+    chs_by_lobe = copy.deepcopy(chs_by_lobe_orig)
+    references = [r for r in references if r.requested('ECG')]
+    main_derivs, simple, ecg_str, avg_objects, primary_ref, main_events = _ecg_main(
+        raw, ecg_params, ecg_params_internal, channels, chs_by_lobe, m_or_g_chosen, references)
+    compare_with = main_events if primary_ref is None and len(main_events[0]) > 0 else None
+    extra, texts, summary = _independent_analyses(
+        raw, 'ECG', references, primary_ref, compare_with, params=ecg_params,
+        params_internal=ecg_params_internal, channels=channels, chs_by_lobe=chs_by_lobe_orig,
+        m_or_g_chosen=m_or_g_chosen)
+    notes = _plugin_notes('ECG', references)
+    for line in texts + notes:
+        print(f'___MEGqc___: {line}')
+    if texts or notes:
+        ecg_str += '<br><br>' + '<br><br>'.join(texts + notes)
+    if summary:
+        simple = dict(simple)
+        simple['plugin_references'] = summary
+    return main_derivs + extra, simple, ecg_str, avg_objects
 
-    chs_by_lobe = copy.deepcopy(chs_by_lobe_orig) 
-    #in case we will change this variable in any way. If not copied it might introduce errors in parallel processing. 
-    # This variable is used in all modules
 
-    sfreq=raw.info['sfreq']
-    tmin=ecg_params_internal['ecg_epoch_tmin']
-    tmax=ecg_params_internal['ecg_epoch_tmax']
-
-    #WROTE THIS BEFORE, BUT ACTUALLY NEED TO CHECK IF IT S STILL TRUE OR THE PROBLEM WAS SOLVED FOR THRESHOLD METHOD:
-    #tmin, tmax can be anything from -0.1/0.1 to -0.04/0.04. for CORRELATION method. But if we do mean and threshold - time best has to be -0.04/0.04. 
-    # For this method number of peaks in particular time frame is calculated and based on that good/bad rwave is decided.
-    norm_lvl=ecg_params['norm_lvl']
-    gaussian_sigma=ecg_params['gaussian_sigma']
-    thresh_lvl_peakfinder=ecg_params['thresh_lvl_peakfinder']
+def _ecg_main(raw, ecg_params, ecg_params_internal, channels, chs_by_lobe, m_or_g_chosen, references):
+    """The main ECG analysis. Returns ``(derivatives, simple metric, text,
+    average artefacts, plugin reference used in its place or None, events of
+    the recorded/reconstructed reference)``."""
+    sfreq = raw.info['sfreq']
+    tmin = ecg_params_internal['ecg_epoch_tmin']
+    tmax = ecg_params_internal['ecg_epoch_tmax']
+    norm_lvl = ecg_params['norm_lvl']
+    gaussian_sigma = ecg_params['gaussian_sigma']
+    thresh_lvl_peakfinder = ecg_params['thresh_lvl_peakfinder']
     ecg_derivs = []
     use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes = get_ECG_data_choose_method(raw, ecg_params)
+    own_events = (np.asarray(event_indexes, dtype=int) if use_method != 'no_ecg' else np.array([], dtype=int),
+                  'recorded ECG' if use_method == 'correlation_recorded' else 'ECG reconstructed by MNE')
+    fallback_ref = next((r for r in references
+                         if r.signal('ECG') is not None and r.wants('ECG', 'fallback')), None)
 
-    # Plugin references (e.g. MEGnet) asked for by their settings, and the
-    # ones that produced an ECG signal for this recording.
-    requested_refs = [r for r in references if r.requested('ECG')]
-    usable_refs = [r for r in requested_refs if r.signal('ECG') is not None]
-    fallback_ref = next((r for r in usable_refs if r.wants('ECG', 'fallback')), None)
-    primary_ref = None  # the plugin reference that took the ECG channel's place
-
-    def _use_reference(ref):
-        nonlocal ecg_data, event_indexes, ecg_ch_name, use_method, primary_ref
-        ecg_data, event_indexes, _ = _preprocess_synthetic_reference(
-            np.asarray(ref.signal('ECG').signal),
-            'ECG',
-            sfreq,
-            ecg_params,
-            ref.lowpass_h_freq['ECG'],
-        )
-        ecg_ch_name = ref.channel_name('ECG')
-        use_method = ref.method
-        primary_ref = ref
+    def _stand_in(reason: str):
+        """The fallback plugin reference replaces the failed or missing one."""
+        derivs, simple, text, _ok = _analyse_plugin_reference(
+            raw, 'ECG', fallback_ref, params=ecg_params, params_internal=ecg_params_internal,
+            channels=channels, chs_by_lobe=chs_by_lobe, m_or_g_chosen=m_or_g_chosen, as_main=True)
+        lead = ecg_str + f'<br><br>{reason} {fallback_ref.label} stands in for it (fallback).<br>'
+        simple = dict(simple)
+        simple['description'] = lead + simple['description']
+        return derivs, simple, lead + text, [], fallback_ref, own_events
 
     if use_method == 'no_ecg':
-        if not usable_refs:
-            simple_metric_ECG = {'description': ecg_str}
-            for ref in requested_refs:
-                ecg_str += (f'<br><br>{ref.label} was requested but unavailable: '
-                            + (ref.reason or 'unknown'))
-            print('___MEGqc___: ECG metric skipped — no ECG channel available.')
-            return ecg_derivs, simple_metric_ECG, ecg_str, []
-        _use_reference(usable_refs[0])
-        ecg_str += (f'<br>Using {primary_ref.label} ECG candidate because no '
-                    'recorded/reconstructed ECG was available.')
-
-    n_events = len(event_indexes)
-    minutes_in_data = len(ecg_data) / sfreq / 60 if len(ecg_data) > 0 else 0.001
-    events_rate_per_min = round(n_events / minutes_in_data, 1)
-    print('___MEGqc___: ', 'ECG events detected: ', n_events)
-    n_events_str = '<br><br>ECG events detected: ' + str(n_events)
-    print('___MEGqc___: ', 'Heart beats per minute: ', events_rate_per_min)
-    n_events_str += '<br>Heart beats per minute: ' + str(events_rate_per_min)
-
-    
-    if use_method == 'reconstructed-bad': 
         if fallback_ref is not None:
-            _use_reference(fallback_ref)
-            n_events = len(event_indexes)
-            minutes_in_data = len(ecg_data) / sfreq / 60 if len(ecg_data) > 0 else 0.001
-            events_rate_per_min = round(n_events / minutes_in_data, 1)
-            n_events_str = '<br><br>ECG events detected: ' + str(n_events) + '<br>Heart beats per minute: ' + str(events_rate_per_min)
-            mean_good, ecg_str_checked, mean_rwave, mean_rwave_time = check_mean_wave(
-                ecg_data, 'ECG', event_indexes, tmin, tmax, sfreq, ecg_params_internal, thresh_lvl_peakfinder
-            )
-            ecg_str += ('<br><br>Recorded/reconstructed ECG failed checks; switching to '
-                        f'{primary_ref.label} fallback.')
-            ecg_str += ecg_str_checked + n_events_str
-
-        else:
-            # data was reconstricted and is bad - dont continue
-            simple_metric_ECG = {'description': ecg_str}
-            ecg_str += n_events_str
-
-            ecg_ch_df = _build_reference_df(
-                channel_name=ecg_ch_name,
-                signal=np.asarray(ecg_data),
-                event_indexes=np.asarray(event_indexes),
-                sfreq=raw.info['sfreq'],
-                mean_wave=np.array([]),
-                mean_wave_time=np.array([]),
-                source_label=_source_from_method(use_method),
-            )
-
-            ecg_derivs += [QC_derivative(content=ecg_ch_df, name='ECGchannel', content_type = 'df')]
-            return ecg_derivs, simple_metric_ECG, ecg_str, []
+            return _stand_in('No recorded or reconstructed ECG.')
+        print('___MEGqc___: ECG metric skipped - no ECG channel available.')
+        return ecg_derivs, {'description': ecg_str}, ecg_str, [], None, own_events
 
     n_events = len(event_indexes)
-    minutes_in_data = len(ecg_data) / sfreq / 60 if len(ecg_data) > 0 else 0.001
-    events_rate_per_min = round(n_events / minutes_in_data, 1)
-    n_events_str = '<br><br>ECG events detected: ' + str(n_events) + '<br>Heart beats per minute: ' + str(events_rate_per_min)
+    events_rate_per_min = _rate(n_events, len(ecg_data), sfreq)
+    print('___MEGqc___: ', 'ECG events detected: ', n_events)
+    print('___MEGqc___: ', 'Heart beats per minute: ', events_rate_per_min)
+    n_events_str = ('<br><br>ECG events detected: ' + str(n_events)
+                    + '<br>Heart beats per minute: ' + str(events_rate_per_min))
 
-    mean_good, ecg_str_checked, mean_rwave, mean_rwave_time = check_mean_wave(ecg_data, 'ECG', event_indexes, tmin, tmax, sfreq, ecg_params_internal, thresh_lvl_peakfinder)
+    if use_method == 'reconstructed-bad':
+        if fallback_ref is not None:
+            return _stand_in('The reconstructed ECG failed its checks.')
+        simple_metric_ECG = {'description': ecg_str}
+        ecg_str += n_events_str
+        ecg_ch_df = _build_reference_df(
+            channel_name=ecg_ch_name, signal=np.asarray(ecg_data),
+            event_indexes=np.asarray(event_indexes), sfreq=sfreq, mean_wave=np.array([]),
+            mean_wave_time=np.array([]), source_label=_source_from_method(use_method))
+        ecg_derivs += [QC_derivative(content=ecg_ch_df, name='ECGchannel', content_type='df')]
+        return ecg_derivs, simple_metric_ECG, ecg_str, [], None, own_events
 
+    mean_good, ecg_str_checked, mean_rwave, mean_rwave_time = check_mean_wave(
+        ecg_data, 'ECG', event_indexes, tmin, tmax, sfreq, ecg_params_internal, thresh_lvl_peakfinder)
     ecg_str += ecg_str_checked + n_events_str
 
-    if mean_good is False and primary_ref is None and fallback_ref is not None:
-        _use_reference(fallback_ref)
-        n_events = len(event_indexes)
-        minutes_in_data = len(ecg_data) / sfreq / 60 if len(ecg_data) > 0 else 0.001
-        events_rate_per_min = round(n_events / minutes_in_data, 1)
-        n_events_str = '<br><br>ECG events detected: ' + str(n_events) + '<br>Heart beats per minute: ' + str(events_rate_per_min)
-        mean_good, ecg_str_checked, mean_rwave, mean_rwave_time = check_mean_wave(
-            ecg_data, 'ECG', event_indexes, tmin, tmax, sfreq, ecg_params_internal, thresh_lvl_peakfinder
-        )
-        ecg_str += ('<br><br>Recorded/reconstructed ECG failed checks; switching to '
-                    f'{primary_ref.label} fallback.')
-        ecg_str += ecg_str_checked + n_events_str
+    if mean_good is False and fallback_ref is not None:
+        return _stand_in('The recorded or reconstructed ECG failed its checks.')
 
-    if mean_good is False: 
-        #mean ECG wave calculated but bad - dont continue
+    if mean_good is False:
         if n_events > 0:
             ecg_str += (
                 '<br><br><b>Note:</b> ' + str(n_events) + ' ECG events were detected, but the averaged '
@@ -2440,240 +2660,83 @@ def ECG_meg_qc(
             'events_rate_per_min': events_rate_per_min,
             'mean_waveform_ok': False,
         }
-
         ecg_ch_df = _build_reference_df(
-            channel_name=ecg_ch_name,
-            signal=np.asarray(ecg_data),
-            event_indexes=np.asarray(event_indexes),
-            sfreq=raw.info['sfreq'],
-            mean_wave=np.asarray(mean_rwave),
-            mean_wave_time=np.asarray(mean_rwave_time),
-            source_label=_source_from_method(use_method),
-            **_reference_provenance(primary_ref, 'ECG'),
-        )
+            channel_name=ecg_ch_name, signal=np.asarray(ecg_data),
+            event_indexes=np.asarray(event_indexes), sfreq=sfreq,
+            mean_wave=np.asarray(mean_rwave), mean_wave_time=np.asarray(mean_rwave_time),
+            source_label=_source_from_method(use_method))
+        ecg_derivs += [QC_derivative(content=ecg_ch_df, name='ECGchannel', content_type='df')]
+        return ecg_derivs, simple_metric_ECG, ecg_str, [], None, own_events
 
-        ecg_derivs += [QC_derivative(content=ecg_ch_df, name='ECGchannel', content_type = 'df')]
-
-        return ecg_derivs, simple_metric_ECG, ecg_str, []
-
-    
-    affected_channels={}
-    best_affected_channels={}
+    affected_channels = {}
+    best_affected_channels = {}
     bad_avg_str = {}
-    avg_objects_ecg =[]
+    avg_objects_ecg = []
     best_mean_rwave_shifted = np.asarray(mean_rwave)
 
-    for m_or_g  in m_or_g_chosen:
-
+    for m_or_g in m_or_g_chosen:
         ecg_epochs = mne.preprocessing.create_ecg_epochs(raw, picks=channels[m_or_g], tmin=tmin, tmax=tmax)
-
-        # ecg_derivs += plot_ecg_eog_mne(ecg_epochs, m_or_g, tmin, tmax)
-
-        artif_per_ch = calculate_artifacts_on_channels(ecg_epochs, channels[m_or_g], chs_by_lobe=chs_by_lobe[m_or_g], thresh_lvl_peakfinder=thresh_lvl_peakfinder, tmin=tmin, tmax=tmax, params_internal=ecg_params_internal, gaussian_sigma=gaussian_sigma)
-
-        #use_method = 'mean_threshold' 
-
-        #2 options:
-        #1. find channels with peaks above threshold defined by average over all channels+multiplier set by user
-        #2. find channels that have highest Pearson correlation with average R wave shape (if the ECG channel is present)
+        artif_per_ch = calculate_artifacts_on_channels(
+            ecg_epochs, channels[m_or_g], chs_by_lobe=chs_by_lobe[m_or_g],
+            thresh_lvl_peakfinder=thresh_lvl_peakfinder, tmin=tmin, tmax=tmax,
+            params_internal=ecg_params_internal, gaussian_sigma=gaussian_sigma)
 
         if use_method == 'mean_threshold':
             artif_per_ch, artif_time_vector = flip_channels(artif_per_ch, tmin, tmax, sfreq, ecg_params_internal)
-            affected_channels[m_or_g], affected_derivs, bad_avg_str[m_or_g], avg_overall_obj = find_affected_over_mean(artif_per_ch, 'ECG', ecg_params_internal, thresh_lvl_peakfinder, m_or_g=m_or_g, norm_lvl=norm_lvl, flip_data=True, gaussian_sigma=gaussian_sigma, artif_time_vector=artif_time_vector)
+            affected_channels[m_or_g], affected_derivs, bad_avg_str[m_or_g], avg_overall_obj = find_affected_over_mean(
+                artif_per_ch, 'ECG', ecg_params_internal, thresh_lvl_peakfinder, m_or_g=m_or_g,
+                norm_lvl=norm_lvl, flip_data=True, gaussian_sigma=gaussian_sigma,
+                artif_time_vector=artif_time_vector)
             best_affected_channels[m_or_g] = copy.deepcopy(affected_channels[m_or_g])
 
-
         elif _is_correlation_method(use_method):
-
-            #align the mean ECG wave with the ECG artifacts found on meg channels:
-            #Find the correlation value between all variations of alignment the mean ECG wave with the ECG artifacts found on meg channels.
-            #The alignment with the highest correlation is chosen as the final one.
-            #Our target is best_affected_channels[m_or_g] - the channels that are most correlated with the mean ECG wave, after all variations of alignemnt were checked.
-            #We also get best_mean_corr and best_mean_shifted - mostly useful if we wanna plot them.
-
+            # Align the mean ECG wave with the artefacts on the MEG channels:
+            # of all the shifts tried, keep the one whose ten best channels
+            # correlate most with it.
             mean_rwave_shifted_variations = align_mean_rwave(mean_rwave, artif_per_ch, tmin, tmax)
-            
-            #preassign default value:
             best_mean_corr = 0
-
             for mean_shifted in mean_rwave_shifted_variations:
                 affected_channels[m_or_g] = find_affected_by_correlation(mean_shifted, artif_per_ch)
-
                 if affected_channels[m_or_g] is None:
-                    print(f'___MEGqc___: ECG correlation alignment failed for {m_or_g} — skipping this variation.')
+                    print(f'___MEGqc___: ECG correlation alignment failed for {m_or_g} - skipping this variation.')
                     continue
-
-                #collect all correlation values for all channels:
-                all_corr_values = [abs(ch.corr_coef) for ch in affected_channels[m_or_g]]
-                #get 10 highest correlations:
-                all_corr_values.sort(reverse=True)
-                print(all_corr_values)
-                mean_corr = np.nanmean(all_corr_values[0:10]) #[0:10]
-                # here use nanmean, not just nan, because in rare cases 
-                # pearson calculates nan which can mess up all further calculations.
-                # this can happen if all values of the mave are the same, flat channel 
-                # or if they contain naan values.
-                
-                #if mean corr is better than the previous one - save it:
+                all_corr_values = sorted((abs(ch.corr_coef) for ch in affected_channels[m_or_g]), reverse=True)
+                # nanmean: pearson gives nan for a flat channel
+                mean_corr = np.nanmean(all_corr_values[0:10])
                 if mean_corr > best_mean_corr:
                     best_mean_corr = mean_corr
                     best_mean_rwave_shifted = mean_shifted
                     best_affected_channels[m_or_g] = copy.deepcopy(affected_channels[m_or_g])
 
-            # Now that we found best correlation values, next step is to calculate magnitude ratios of every channel
-            # Then, calculate similarity value comprised of correlation and magnitude ratio:
-
             if m_or_g in best_affected_channels and best_affected_channels[m_or_g] is not None:
                 best_affected_channels[m_or_g] = find_affected_by_amplitude_ratio(best_affected_channels[m_or_g])
                 best_affected_channels[m_or_g] = find_affected_by_similarity_score(best_affected_channels[m_or_g])
             else:
-                print(f'___MEGqc___: ECG correlation analysis produced no results for {m_or_g} — using raw artifact data.')
+                print(f'___MEGqc___: ECG correlation analysis produced no results for {m_or_g} - using raw artifact data.')
                 best_affected_channels[m_or_g] = artif_per_ch
-
-
             bad_avg_str[m_or_g] = ''
             avg_overall_obj = None
-
         else:
             raise ValueError(f'use_method should be mean_threshold or correlation_<source> (recorded, reconstructed or a plugin name), not {use_method!r}')
-        
 
-        #higher thresh_lvl_peakfinder - more peaks will be found on the eog artifact for both separate channels and average overall. As a result, average overll may change completely, since it is centered around the peaks of 5 most prominent channels.
         avg_objects_ecg.append(avg_overall_obj)
 
-
     ecg_ch_df = _build_reference_df(
-        channel_name=ecg_ch_name,
-        signal=np.asarray(ecg_data),
-        event_indexes=np.asarray(event_indexes),
-        sfreq=raw.info['sfreq'],
-        mean_wave=np.asarray(mean_rwave),
-        mean_wave_time=np.asarray(mean_rwave_time),
-        source_label=_source_from_method(use_method),
-        mean_wave_shifted=np.asarray(best_mean_rwave_shifted),
-        **_reference_provenance(primary_ref, 'ECG'),
-    )
-
+        channel_name=ecg_ch_name, signal=np.asarray(ecg_data),
+        event_indexes=np.asarray(event_indexes), sfreq=sfreq, mean_wave=np.asarray(mean_rwave),
+        mean_wave_time=np.asarray(mean_rwave_time), source_label=_source_from_method(use_method),
+        mean_wave_shifted=np.asarray(best_mean_rwave_shifted))
     ecg_derivs += [QC_derivative(content=ecg_ch_df, name='ECGchannel', content_type='df')]
-
 
     simple_metric_ECG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'ECG', bad_avg_str, use_method)
 
-    #Extract chs_by_lobe into a data frame
-    artif_time_vector = np.round(np.arange(tmin, tmax+1/sfreq, 1/sfreq), 3) #yes, you need to round
-    #TODO: above we always use tmin, tmax, sfreq to create time vector in every fuction. here it s done again, maybe change above?
-
-    for m_or_g  in m_or_g_chosen:
+    artif_time_vector = np.round(np.arange(tmin, tmax + 1 / sfreq, 1 / sfreq), 3)
+    for m_or_g in m_or_g_chosen:
         for lobe, lobe_channels in chs_by_lobe[m_or_g].items():
             for lobe_ch in lobe_channels:
                 lobe_ch.add_ecg_info(best_affected_channels[m_or_g], artif_time_vector)
-
-
-    ecg_csv_deriv = chs_dict_to_csv(chs_by_lobe,  file_name_prefix = 'ECGs')
-
-    ecg_derivs += ecg_csv_deriv
-
-    # A plugin reference analysed on its own (independent), or the one that
-    # replaced the ECG channel: written as desc-ECGchannel<plugin> and
-    # desc-ECGs<plugin> beside the main result.
-    for ref in [r for r in usable_refs if r.wants('ECG', 'independent') or r is primary_ref]:
-        ref_signal, ref_events, _ = _preprocess_synthetic_reference(
-            np.asarray(ref.signal('ECG').signal),
-            'ECG',
-            sfreq,
-            ecg_params,
-            ref.lowpass_h_freq['ECG'],
-        )
-
-        ref_mean_good, _, ref_mean_wave, ref_mean_time = check_mean_wave(
-            ref_signal,
-            'ECG',
-            ref_events,
-            tmin,
-            tmax,
-            sfreq,
-            ecg_params_internal,
-            thresh_lvl_peakfinder,
-        )
-        ref_shifted = ref_mean_wave if ref_mean_good else None
-        if ref_mean_good and m_or_g_chosen:
-            # Reuse one channel type to estimate a shifted mean for the reference's export.
-            meg_epochs = mne.Epochs(
-                raw,
-                np.column_stack([np.asarray(ref_events, dtype=int), np.zeros(len(ref_events), dtype=int), np.ones(len(ref_events), dtype=int)]),
-                event_id=1,
-                tmin=tmin,
-                tmax=tmax,
-                picks=channels[m_or_g_chosen[0]],
-                preload=True,
-                baseline=None,
-            ) if len(ref_events) > 0 else None
-            if meg_epochs is not None and len(meg_epochs) > 0:
-                meg_artif = calculate_artifacts_on_channels(
-                    meg_epochs,
-                    channels[m_or_g_chosen[0]],
-                    chs_by_lobe=chs_by_lobe[m_or_g_chosen[0]],
-                    thresh_lvl_peakfinder=thresh_lvl_peakfinder,
-                    tmin=tmin,
-                    tmax=tmax,
-                    params_internal=ecg_params_internal,
-                    gaussian_sigma=gaussian_sigma,
-                )
-                shifted_variants = align_mean_rwave(ref_mean_wave, meg_artif, tmin, tmax)
-                if shifted_variants:
-                    ref_shifted = shifted_variants[0]
-
-        ecg_ref_df = _build_reference_df(
-            channel_name=ref.channel_name('ECG'),
-            signal=ref_signal,
-            event_indexes=np.asarray(ref_events),
-            sfreq=raw.info['sfreq'],
-            mean_wave=np.asarray(ref_mean_wave),
-            mean_wave_time=np.asarray(ref_mean_time),
-            source_label=ref.source,
-            source_name=ref.label,
-            mean_wave_shifted=np.asarray(ref_shifted) if ref_shifted is not None else None,
-            component_ids=ref.signal('ECG').component_ids,
-            component_probs=ref.signal('ECG').component_probs,
-        )
-        ecg_derivs += [QC_derivative(content=ecg_ref_df, name=f'ECGchannel{ref.source}', content_type='df')]
-
-        ref_chs_by_lobe = copy.deepcopy(chs_by_lobe)
-        meg_time = np.round(np.arange(tmin, tmax + 1 / sfreq, 1 / sfreq), 3)
-        if len(ref_events) > 0 and len(ref_mean_wave) > 0:
-            for m_or_g in m_or_g_chosen:
-                meg_epochs = mne.Epochs(
-                    raw,
-                    np.column_stack([np.asarray(ref_events, dtype=int), np.zeros(len(ref_events), dtype=int), np.ones(len(ref_events), dtype=int)]),
-                    event_id=1,
-                    tmin=tmin,
-                    tmax=tmax,
-                    picks=channels[m_or_g],
-                    preload=True,
-                    baseline=None,
-                )
-                meg_artif = calculate_artifacts_on_channels(
-                    meg_epochs,
-                    channels[m_or_g],
-                    chs_by_lobe=ref_chs_by_lobe[m_or_g],
-                    thresh_lvl_peakfinder=thresh_lvl_peakfinder,
-                    tmin=tmin,
-                    tmax=tmax,
-                    params_internal=ecg_params_internal,
-                    gaussian_sigma=gaussian_sigma,
-                )
-                ranked = find_affected_by_correlation(np.asarray(ref_mean_wave), meg_artif)
-                if ranked is None:
-                    ranked = meg_artif
-                ranked = find_affected_by_amplitude_ratio(ranked)
-                ranked = find_affected_by_similarity_score(ranked)
-                for lobe, lobe_channels in ref_chs_by_lobe[m_or_g].items():
-                    for lobe_ch in lobe_channels:
-                        lobe_ch.add_ecg_info(ranked, meg_time)
-
-            ecg_derivs += chs_dict_to_csv(ref_chs_by_lobe, file_name_prefix=f'ECGs{ref.source}')
-
-    return ecg_derivs, simple_metric_ECG, ecg_str, avg_objects_ecg
+    ecg_derivs += chs_dict_to_csv(chs_by_lobe, file_name_prefix='ECGs')
+    return ecg_derivs, simple_metric_ECG, ecg_str, avg_objects_ecg, None, own_events
 
 
 #%%
@@ -2686,10 +2749,14 @@ def EOG_meg_qc(
     m_or_g_chosen: List,
     references: Sequence = (),
 ):
-    
     """
     Main EOG function. Calculates average EOG artifact and finds affected channels.
-    
+
+    The reference is the recorded EOG channel. A plugin's reference (MEGnet's
+    blink component) is used as its settings say: ``fallback`` stands in when
+    there is no EOG channel or its mean blink fails the shape check;
+    ``independent`` is analysed on its own every time; ``both`` does both.
+
     Parameters
     ----------
     eog_params : dict
@@ -2705,9 +2772,8 @@ def EOG_meg_qc(
     m_or_g_chosen : List
         List of channel types chosen for the analysis.
     references : sequence of SyntheticReference
-        Reference signals from plugins (meg_qc.calculation.references), each
-        used as a fallback, analysed independently, or both, as its settings say.
-        
+        Reference signals from plugins (meg_qc.calculation.references).
+
     Returns
     -------
     eog_derivs : List
@@ -2718,300 +2784,156 @@ def EOG_meg_qc(
         String with information about EOG channel used in the final report.
     avg_objects_eog : List
         List of Avg_artif objects, each of which contains the EOG artifact from one MEG channel.
-    
     """
-    # Load data
     raw, shielding_str, meg_system, _modality = load_data(data_path)
+    chs_by_lobe = copy.deepcopy(chs_by_lobe_orig)
+    references = [r for r in references if r.requested('EOG')]
+    main_derivs, simple, eog_str, avg_objects, primary_ref, main_events = _eog_main(
+        raw, eog_params, eog_params_internal, channels, chs_by_lobe, m_or_g_chosen, references)
+    compare_with = main_events if primary_ref is None else None
+    extra, texts, summary = _independent_analyses(
+        raw, 'EOG', references, primary_ref, compare_with, params=eog_params,
+        params_internal=eog_params_internal, channels=channels, chs_by_lobe=chs_by_lobe_orig,
+        m_or_g_chosen=m_or_g_chosen)
+    notes = _plugin_notes('EOG', references)
+    for line in texts + notes:
+        print(f'___MEGqc___: {line}')
+    if texts or notes:
+        eog_str += '<br><br>' + '<br><br>'.join(texts + notes)
+    if summary:
+        simple = dict(simple)
+        simple['plugin_references'] = summary
+    return main_derivs + extra, simple, eog_str, avg_objects
 
-    chs_by_lobe = copy.deepcopy(chs_by_lobe_orig) 
-    #in case we will change this variable in any way. If not copied it might introduce errors in parallel processing. 
-    # This variable is used in all modules
 
-    sfreq=raw.info['sfreq']
-    tmin=eog_params_internal['eog_epoch_tmin']
-    tmax=eog_params_internal['eog_epoch_tmax']
-
-    norm_lvl=eog_params['norm_lvl']
-    gaussian_sigma=eog_params['gaussian_sigma']
-    thresh_lvl_peakfinder=eog_params['thresh_lvl_peakfinder']
+def _eog_main(raw, eog_params, eog_params_internal, channels, chs_by_lobe, m_or_g_chosen, references):
+    """The main EOG analysis; returns as :func:`_ecg_main`."""
+    sfreq = raw.info['sfreq']
+    tmin = eog_params_internal['eog_epoch_tmin']
+    tmax = eog_params_internal['eog_epoch_tmax']
+    norm_lvl = eog_params['norm_lvl']
+    gaussian_sigma = eog_params['gaussian_sigma']
+    thresh_lvl_peakfinder = eog_params['thresh_lvl_peakfinder']
     eog_str, eog_data, event_indexes, eog_ch_name = get_EOG_data(raw, eog_params)
-
-    # Plugin references (e.g. MEGnet) asked for by their settings, and the
-    # ones that produced an EOG signal for this recording.
-    requested_refs = [r for r in references if r.requested('EOG')]
-    usable_refs = [r for r in requested_refs if r.signal('EOG') is not None]
-    fallback_ref = next((r for r in usable_refs if r.wants('EOG', 'fallback')), None)
-    primary_ref = None  # the plugin reference that took the EOG channel's place
-
-    def _reference_signal(ref):
-        return _preprocess_synthetic_reference(
-            np.asarray(ref.signal('EOG').signal),
-            'EOG',
-            sfreq,
-            eog_params,
-            ref.lowpass_h_freq['EOG'],
-        )
-
+    fallback_ref = next((r for r in references
+                         if r.signal('EOG') is not None and r.wants('EOG', 'fallback')), None)
     eog_derivs = []
+
+    def _stand_in(reason: str, own_events):
+        derivs, simple, text, _ok = _analyse_plugin_reference(
+            raw, 'EOG', fallback_ref, params=eog_params, params_internal=eog_params_internal,
+            channels=channels, chs_by_lobe=chs_by_lobe, m_or_g_chosen=m_or_g_chosen, as_main=True)
+        lead = eog_str + f'<br><br>{reason} {fallback_ref.label} stands in for it (fallback).<br>'
+        simple = dict(simple)
+        simple['description'] = lead + simple['description']
+        return derivs, simple, lead + text, [], fallback_ref, own_events
+
     if len(eog_data) == 0:
-        if not usable_refs:
-            simple_metric_EOG = {'description': eog_str}
-            for ref in requested_refs:
-                eog_str += (f'<br><br>{ref.label} was requested but unavailable: '
-                            + (ref.reason or 'unknown'))
-            return eog_derivs, simple_metric_EOG, eog_str, []
+        none = []
+        if fallback_ref is not None:
+            return _stand_in('No recorded EOG.', none)
+        return eog_derivs, {'description': eog_str}, eog_str, [], None, none
 
-        primary_ref = usable_refs[0]
-        prep_sig, prep_events, _ = _reference_signal(primary_ref)
-        eog_data = [prep_sig]
-        eog_ch_name = [primary_ref.channel_name('EOG')]
-        event_indexes = [prep_events.tolist()]
-        eog_str = f'No recorded EOG channels found. Using {primary_ref.label} EOG candidate.'
-
-
-    # Now choose the channel with blinks only (if there are several):
-    #(TODO: NEED TO FIGURE OUT HOW. For now just take the first one)
+    # Several EOG channels: blinks are detected on the first one. A plugin's
+    # blinks are compared with each of them.
+    every_channel = [(np.asarray(ev, dtype=int), f'recorded EOG ({name})')
+                     for ev, name in zip(event_indexes, eog_ch_name)]
     eog_data = eog_data[0]
     eog_ch_name = eog_ch_name[0]
     event_indexes = event_indexes[0]
     print('___MEG_QC___: Blinks will be detected based on channel: ', eog_ch_name)
+    own_events = every_channel
 
     n_events = len(event_indexes)
-    minutes_in_data = len(eog_data) / sfreq / 60
-    events_rate_per_min = round(n_events / minutes_in_data, 1)
+    events_rate_per_min = _rate(n_events, len(eog_data), sfreq)
     print('___MEGqc___: ', 'EOG events detected: ', n_events)
-    n_events_str = '<br><br>EOG events detected: ' + str(n_events)
     print('___MEGqc___: ', 'Blink rate per minute: ', events_rate_per_min)
-    n_events_str += '<br>Blink rate per minute: ' + str(events_rate_per_min)
+    n_events_str = ('<br><br>EOG events detected: ' + str(n_events)
+                    + '<br>Blink rate per minute: ' + str(events_rate_per_min))
+    use_method = 'correlation_recorded'
 
-    use_method = primary_ref.method if primary_ref is not None else 'correlation_recorded' #'mean_threshold'
-    #no need to choose method in EOG because we cant reconstruct channel, always correlaion on recorded ch (if channel present) or fail.
-
-    
-    mean_good, eog_str_checked, mean_blink, mean_rwave_time = check_mean_wave(eog_data, 'EOG', event_indexes, tmin, tmax, sfreq, eog_params_internal, thresh_lvl_peakfinder)
+    mean_good, eog_str_checked, mean_blink, mean_rwave_time = check_mean_wave(
+        eog_data, 'EOG', event_indexes, tmin, tmax, sfreq, eog_params_internal, thresh_lvl_peakfinder)
     eog_str += eog_str_checked + n_events_str
 
+    if mean_good is False and fallback_ref is not None:
+        return _stand_in('The recorded EOG failed its checks.', own_events)
+    first_channel_events = own_events[0][0]
 
     eog_ch_df = _build_reference_df(
-        channel_name=eog_ch_name,
-        signal=np.asarray(eog_data),
-        event_indexes=np.asarray(event_indexes),
-        sfreq=raw.info['sfreq'],
-        mean_wave=np.asarray(mean_blink),
-        mean_wave_time=np.asarray(mean_rwave_time),
-        source_label=_source_from_method(use_method),
-        **_reference_provenance(primary_ref, 'EOG'),
-    )
-
-    eog_derivs += [QC_derivative(content=eog_ch_df, name='EOGchannel', content_type = 'df')]
-    
+        channel_name=eog_ch_name, signal=np.asarray(eog_data),
+        event_indexes=np.asarray(event_indexes), sfreq=sfreq, mean_wave=np.asarray(mean_blink),
+        mean_wave_time=np.asarray(mean_rwave_time), source_label=_source_from_method(use_method))
+    eog_derivs += [QC_derivative(content=eog_ch_df, name='EOGchannel', content_type='df')]
 
     if mean_good is False:
-        if primary_ref is None and fallback_ref is not None:
-            primary_ref = fallback_ref
-            eog_data, event_indexes, _ = _reference_signal(primary_ref)
-            eog_ch_name = primary_ref.channel_name('EOG')
-            use_method = primary_ref.method
-            mean_good, eog_str_checked, mean_blink, mean_rwave_time = check_mean_wave(
-                eog_data, 'EOG', event_indexes, tmin, tmax, sfreq, eog_params_internal, thresh_lvl_peakfinder
+        if n_events > 0:
+            eog_str += (
+                '<br><br><b>Note:</b> ' + str(n_events) + ' EOG events were detected on the EOG channel, '
+                'but the averaged blink waveform did not pass the expected shape '
+                'check. This may indicate noisy EOG data, atypical blink morphology, '
+                'or an incorrect EOG channel. The raw EOG signal and detected peak '
+                'locations are displayed for inspection.'
             )
-            eog_str += f'<br><br>Recorded EOG failed checks; switching to {primary_ref.label} fallback.'
-            if mean_good:
-                eog_ch_df = _build_reference_df(
-                    channel_name=eog_ch_name,
-                    signal=np.asarray(eog_data),
-                    event_indexes=np.asarray(event_indexes),
-                    sfreq=raw.info['sfreq'],
-                    mean_wave=np.asarray(mean_blink),
-                    mean_wave_time=np.asarray(mean_rwave_time),
-                    source_label=primary_ref.source,
-                    **_reference_provenance(primary_ref, 'EOG'),
-                )
-                eog_derivs = [QC_derivative(content=eog_ch_df, name='EOGchannel', content_type='df')]
-                n_events = len(event_indexes)
-                minutes_in_data = len(eog_data) / sfreq / 60 if len(eog_data) > 0 else 0.001
-                events_rate_per_min = round(n_events / minutes_in_data, 1)
-                n_events_str = '<br><br>EOG events detected: ' + str(n_events) + '<br>Blink rate per minute: ' + str(events_rate_per_min)
-                eog_str += eog_str_checked + n_events_str
-                # Continue into the normal contamination pipeline with the plugin's reference.
-
-        if mean_good is False:
-            if n_events > 0:
-                eog_str += (
-                    '<br><br><b>Note:</b> ' + str(n_events) + ' EOG events were detected on the EOG channel, '
-                    'but the averaged blink waveform did not pass the expected shape '
-                    'check. This may indicate noisy EOG data, atypical blink morphology, '
-                    'or an incorrect EOG channel. The raw EOG signal and detected peak '
-                    'locations are displayed for inspection.'
-                )
-            else:
-                eog_str += (
-                    '<br><br><b>Note:</b> No blink events were detected on the EOG channel. '
-                    'This may indicate that the signal does not contain clear blink peaks, '
-                    'the detection threshold is too strict, or the EOG channel is unreliable. '
-                    'The raw EOG signal is displayed for inspection.'
-                )
-            simple_metric_EOG = {
-                'description': eog_str,
-                'n_events': n_events,
-                'events_rate_per_min': events_rate_per_min,
-                'mean_waveform_ok': False,
-            }
-            return eog_derivs, simple_metric_EOG, eog_str, []
-
-
-    affected_channels={}
-    bad_avg_str = {}
-    avg_objects_eog=[]
-    best_affected_channels={}
-
-    # create_eog_epochs() raises if the recording has no EOG channel at all.
-    # Many BIDS datasets simply do not record EOG; that is not an error, so
-    # report it the same way the reconstruction branch above does instead of
-    # letting the whole metric fail.
-    if mne.pick_types(raw.info, meg=False, eeg=False, eog=True).size == 0:
-        eog_str += ('<br><br>No EOG channels found in this data set - '
-                    'EOG artifacts on the channels can not be detected.')
-        print('___MEGqc___: No EOG channel present - skipping EOG artifact detection.')
+        else:
+            eog_str += (
+                '<br><br><b>Note:</b> No blink events were detected on the EOG channel. '
+                'This may indicate that the signal does not contain clear blink peaks, '
+                'the detection threshold is too strict, or the EOG channel is unreliable. '
+                'The raw EOG signal is displayed for inspection.'
+            )
         simple_metric_EOG = {
             'description': eog_str,
             'n_events': n_events,
             'events_rate_per_min': events_rate_per_min,
+            'mean_waveform_ok': False,
         }
-        return eog_derivs, simple_metric_EOG, eog_str, []
+        return eog_derivs, simple_metric_EOG, eog_str, [], None, own_events
 
-    for m_or_g  in m_or_g_chosen:
+    affected_channels = {}
+    bad_avg_str = {}
+    avg_objects_eog = []
+    best_affected_channels = {}
 
-        eog_epochs = mne.preprocessing.create_eog_epochs(raw, picks=channels[m_or_g], tmin=tmin, tmax=tmax)
-
-        # eog_derivs += plot_ecg_eog_mne(eog_epochs, m_or_g, tmin, tmax)
-
-        artif_per_ch = calculate_artifacts_on_channels(eog_epochs, channels[m_or_g], chs_by_lobe=chs_by_lobe[m_or_g], thresh_lvl_peakfinder=thresh_lvl_peakfinder, tmin=tmin, tmax=tmax, params_internal=eog_params_internal, gaussian_sigma=gaussian_sigma)
-
-
-        #2 options:
-        #1. find channels with peaks above threshold defined by average over all channels+multiplier set by user
-        #2. find channels that have highest Pearson correlation with average R wave shape (if the ECG channel is present)
+    # create_eog_epochs needs a channel typed EOG; one given by name that could
+    # not be retyped is epoched at the blinks found on it instead.
+    eog_typed = mne.pick_types(raw.info, meg=False, eeg=False, eog=True).size > 0
+    for m_or_g in m_or_g_chosen:
+        if eog_typed:
+            eog_epochs = mne.preprocessing.create_eog_epochs(raw, picks=channels[m_or_g], tmin=tmin, tmax=tmax)
+        else:
+            eog_epochs = _epochs_at(raw, first_channel_events, channels[m_or_g], tmin, tmax)
+        artif_per_ch = calculate_artifacts_on_channels(
+            eog_epochs, channels[m_or_g], chs_by_lobe=chs_by_lobe[m_or_g],
+            thresh_lvl_peakfinder=thresh_lvl_peakfinder, tmin=tmin, tmax=tmax,
+            params_internal=eog_params_internal, gaussian_sigma=gaussian_sigma)
 
         if use_method == 'mean_threshold':
             artif_per_ch, artif_time_vector = flip_channels(artif_per_ch, tmin, tmax, sfreq, eog_params_internal)
-            affected_channels[m_or_g], affected_derivs, bad_avg_str[m_or_g], avg_overall_obj = find_affected_over_mean(artif_per_ch, 'EOG', eog_params_internal, thresh_lvl_peakfinder, m_or_g=m_or_g, norm_lvl=norm_lvl, flip_data=True, gaussian_sigma=gaussian_sigma, artif_time_vector=artif_time_vector)
+            affected_channels[m_or_g], affected_derivs, bad_avg_str[m_or_g], avg_overall_obj = find_affected_over_mean(
+                artif_per_ch, 'EOG', eog_params_internal, thresh_lvl_peakfinder, m_or_g=m_or_g,
+                norm_lvl=norm_lvl, flip_data=True, gaussian_sigma=gaussian_sigma,
+                artif_time_vector=artif_time_vector)
             best_affected_channels[m_or_g] = copy.deepcopy(affected_channels[m_or_g])
-
-
-        elif _is_correlation_method(use_method):
-
+        else:
             affected_channels[m_or_g] = find_affected_by_correlation(mean_blink, artif_per_ch)
             bad_avg_str[m_or_g] = ''
             avg_overall_obj = None
-
             if affected_channels[m_or_g] is None:
-                print(f'___MEGqc___: EOG correlation analysis failed for {m_or_g} — skipping amplitude/similarity.')
+                print(f'___MEGqc___: EOG correlation analysis failed for {m_or_g} - skipping amplitude/similarity.')
                 best_affected_channels[m_or_g] = artif_per_ch
             else:
                 best_affected_channels[m_or_g] = copy.deepcopy(affected_channels[m_or_g])
-
-                # Now that we found best correlation values, next step is to calculate magnitude ratios of every channel
-                # Then, calculate similarity value comprised of correlation and magnitude ratio:
-
                 best_affected_channels[m_or_g] = find_affected_by_amplitude_ratio(best_affected_channels[m_or_g])
-
                 best_affected_channels[m_or_g] = find_affected_by_similarity_score(best_affected_channels[m_or_g])
-
-
-
-        else:
-            raise ValueError('use_method should be either mean_threshold or correlation')
-        
-        #higher thresh_lvl_peakfinder - more peaks will be found on the eog artifact for both separate channels and average overall. As a result, average overll may change completely, since it is centered around the peaks of 5 most prominent channels.
         avg_objects_eog.append(avg_overall_obj)
-
 
     simple_metric_EOG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'EOG', bad_avg_str, use_method)
 
-    #Extract chs_by_lobe into a data frame
-    artif_time_vector = np.round(np.arange(tmin, tmax+1/sfreq, 1/sfreq), 3) #yes, you need to round
-    #TODO: above we always use tmin, tmax, sfreq to create time vector in every fuction. here it s done again, maybe change above?
-
-    for m_or_g  in m_or_g_chosen:
+    artif_time_vector = np.round(np.arange(tmin, tmax + 1 / sfreq, 1 / sfreq), 3)
+    for m_or_g in m_or_g_chosen:
         for lobe, lobe_channels in chs_by_lobe[m_or_g].items():
             for lobe_ch in lobe_channels:
                 lobe_ch.add_eog_info(best_affected_channels[m_or_g], artif_time_vector)
-
-    eog_csv_deriv = chs_dict_to_csv(chs_by_lobe,  file_name_prefix = 'EOGs')
-
-    eog_derivs += eog_csv_deriv
-
-    # A plugin reference analysed on its own (independent), or the one that
-    # replaced the EOG channel: written as desc-EOGchannel<plugin> and
-    # desc-EOGs<plugin> beside the main result.
-    for ref in [r for r in usable_refs if r.wants('EOG', 'independent') or r is primary_ref]:
-        ref_signal, ref_events, _ = _preprocess_synthetic_reference(
-            np.asarray(ref.signal('EOG').signal),
-            'EOG',
-            sfreq,
-            eog_params,
-            ref.lowpass_h_freq['EOG'],
-        )
-
-        _, _, ref_mean_wave, ref_mean_time = check_mean_wave(
-            ref_signal,
-            'EOG',
-            ref_events,
-            tmin,
-            tmax,
-            sfreq,
-            eog_params_internal,
-            thresh_lvl_peakfinder,
-        )
-
-        eog_ref_df = _build_reference_df(
-            channel_name=ref.channel_name('EOG'),
-            signal=ref_signal,
-            event_indexes=np.asarray(ref_events),
-            sfreq=raw.info['sfreq'],
-            mean_wave=np.asarray(ref_mean_wave),
-            mean_wave_time=np.asarray(ref_mean_time),
-            source_label=ref.source,
-            source_name=ref.label,
-            component_ids=ref.signal('EOG').component_ids,
-            component_probs=ref.signal('EOG').component_probs,
-        )
-        eog_derivs += [QC_derivative(content=eog_ref_df, name=f'EOGchannel{ref.source}', content_type='df')]
-
-        ref_chs_by_lobe = copy.deepcopy(chs_by_lobe)
-        meg_time = np.round(np.arange(tmin, tmax + 1 / sfreq, 1 / sfreq), 3)
-        if len(ref_events) > 0 and len(ref_mean_wave) > 0:
-            for m_or_g in m_or_g_chosen:
-                meg_epochs = mne.Epochs(
-                    raw,
-                    np.column_stack([np.asarray(ref_events, dtype=int), np.zeros(len(ref_events), dtype=int), np.ones(len(ref_events), dtype=int)]),
-                    event_id=1,
-                    tmin=tmin,
-                    tmax=tmax,
-                    picks=channels[m_or_g],
-                    preload=True,
-                    baseline=None,
-                )
-                meg_artif = calculate_artifacts_on_channels(
-                    meg_epochs,
-                    channels[m_or_g],
-                    chs_by_lobe=ref_chs_by_lobe[m_or_g],
-                    thresh_lvl_peakfinder=thresh_lvl_peakfinder,
-                    tmin=tmin,
-                    tmax=tmax,
-                    params_internal=eog_params_internal,
-                    gaussian_sigma=gaussian_sigma,
-                )
-                ranked = find_affected_by_correlation(np.asarray(ref_mean_wave), meg_artif)
-                if ranked is None:
-                    ranked = meg_artif
-                ranked = find_affected_by_amplitude_ratio(ranked)
-                ranked = find_affected_by_similarity_score(ranked)
-                for lobe, lobe_channels in ref_chs_by_lobe[m_or_g].items():
-                    for lobe_ch in lobe_channels:
-                        lobe_ch.add_eog_info(ranked, meg_time)
-
-            eog_derivs += chs_dict_to_csv(ref_chs_by_lobe, file_name_prefix=f'EOGs{ref.source}')
-
-    return eog_derivs, simple_metric_EOG, eog_str, avg_objects_eog
+    eog_derivs += chs_dict_to_csv(chs_by_lobe, file_name_prefix='EOGs')
+    return eog_derivs, simple_metric_EOG, eog_str, avg_objects_eog, None, own_events

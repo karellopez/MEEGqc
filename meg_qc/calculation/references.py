@@ -33,6 +33,7 @@ class SyntheticReference:
     status: str = "skipped"      # "ok", "skipped" or "failed"
     reason: str = ""
     signals: Dict[str, Optional[ReferenceSignal]] = field(default_factory=dict)
+    details: dict = field(default_factory=dict)   # the provider's own account (components)
 
     def requested(self, kind: str) -> bool:
         return self.use.get(kind, "off") != "off"
@@ -66,7 +67,8 @@ def _fit(sig: Optional[ReferenceSignal], n_times: int) -> Optional[ReferenceSign
     if sig is None or np.asarray(sig.signal).size == 0:
         return None
     return ReferenceSignal(resample_to_length(sig.signal, n_times),
-                           list(sig.component_ids), list(sig.component_probs))
+                           list(sig.component_ids), list(sig.component_probs),
+                           description=getattr(sig, "description", ""))
 
 
 def recording_as_recorded(data_file, default_settings: dict, work_root: str):
@@ -168,12 +170,28 @@ def compute_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_e
             result = ReferenceResult("failed", f"{plugin.label} returned {type(result).__name__}, "
                                                "not a ReferenceResult")
         ref.status, ref.reason = result.status, result.reason
+        ref.details = dict(getattr(result, "details", None) or {})
         ref.signals = {"ECG": _fit(result.ecg, raw.n_times), "EOG": _fit(result.eog, raw.n_times)}
         found = [k for k in KINDS if ref.signals.get(k) is not None]
-        missing = [k for k in KINDS if ref.requested(k) and k not in found]
-        detail = (f"; found {' and '.join(found) or 'no'} reference"
-                  + (f", no {' or '.join(missing)} component" if missing else "")
-                  if result.status == "ok" else "")
+        detail = (f"; {' and '.join(found) or 'no'} reference found" if result.status == "ok" else "")
         print(f"___MEGqc___: {plugin.label}: {result.status}{detail}"
               + (f" - {result.reason}" if result.reason else ""))
     return refs
+
+
+def component_tables(refs: List[SyntheticReference]):
+    """``(source, DataFrame)`` for each plugin that reported its components
+    (MEGnet: every ICA component, its class probabilities and what it was
+    used for), written as ``desc-ECGcomponents<source>`` (``EOG...`` when only
+    the EOG metric runs)."""
+    import pandas as pd
+
+    out = []
+    for ref in refs:
+        rows = (ref.details or {}).get("components")
+        if ref.status == "ok" and rows:
+            df = pd.DataFrame(rows)
+            df.insert(0, "source", ref.source)
+            df.insert(1, "source_label", ref.label)
+            out.append((ref.source, df))
+    return out

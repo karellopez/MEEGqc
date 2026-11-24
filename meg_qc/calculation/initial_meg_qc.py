@@ -28,11 +28,19 @@ def _report_ignored_settings(config: configparser.ConfigParser) -> None:
     known = configparser.ConfigParser()
     known.read(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             'settings', 'settings.ini'))
-    plugin_sections = {p.settings_section for p in installed_plugins() if p.settings_section}
+    plugin_keys = {}
+    for plugin in installed_plugins():
+        if plugin.settings_section:
+            own = configparser.ConfigParser()
+            own.read_string(plugin.default_settings)
+            plugin_keys[plugin.settings_section] = (
+                set(own[plugin.settings_section]) if plugin.settings_section in own else set())
     shared = set(config.defaults())
     ignored = []
     for section in config.sections():
-        if section in plugin_sections:
+        if section in plugin_keys:
+            ignored += [f'[{section}] {key}' for key in config[section]
+                        if key not in plugin_keys[section] and key not in shared]
             continue
         if section not in known:
             ignored.append(f'[{section}]')
@@ -43,7 +51,7 @@ def _report_ignored_settings(config: configparser.ConfigParser) -> None:
         return
     print('___MEGqc___: These settings are not used by this MEEGqc and are ignored: '
           + ', '.join(ignored) + '.')
-    if any('megnet' in item.lower() for item in ignored):
+    if any('megnet' in item.lower() and not item.startswith('[MEGNET]') for item in ignored):
         print('___MEGqc___: MEGnet is a plugin now: install it with '
               '`meegqc-plugins install megnet`; its options are its [MEGNET] section '
               '(ecg/eog = off, fallback, independent or both).')
@@ -249,8 +257,12 @@ def get_all_config_params(config_file_path: str):
             'thresh_lvl_peakfinder': eog_section.getfloat('thresh_lvl_peakfinder'),
             'fixed_channel_names': eog_fixed_ch})
 
-        head_section = config['Head_movement']
-        all_qc_params['Head'] = dict({})
+        from meg_qc.calculation.metrics.Head_meg_qc import DEFAULTS as _HEAD_DEFAULTS
+        head_section = config['Head_movement'] if 'Head_movement' in config else {}
+        all_qc_params['Head'] = {}
+        for key, default in _HEAD_DEFAULTS.items():
+            value = float(head_section.get(key, '') or default)
+            all_qc_params['Head'][key] = int(value) if isinstance(default, int) else value
 
         muscle_section = config['Muscle']
         list_thresholds = muscle_section['threshold_muscle']

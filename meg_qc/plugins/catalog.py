@@ -41,8 +41,9 @@ CATALOG: Tuple[CatalogEntry, ...] = (
         package="megnet-neuro",
         summary=(
             "Finds heartbeat and eye-movement components with a neural network "
-            "(MEGnet) and gives the ECG and EOG metrics a reference when a "
-            "recording has no usable ECG or EOG channel. MEG recordings from "
+            "(MEGnet) and analyses them as ECG and EOG references: on their own "
+            "every time, and, if set, in place of a missing or failing ECG or EOG "
+            "channel. MEG recordings from "
             "MEGIN, CTF, 4D and KIT systems, at least 105 s long. Part of "
             "MEEGqc; installing it adds the libraries it needs, PyTorch and "
             "Keras (about 1 GB)."

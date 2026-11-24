@@ -16,7 +16,9 @@ is equivalent to:
 pip install meg-qc
 ```
 
-Both deliver the same installed result: the `meg_qc` Python package plus every CLI entry point in both naming families (`megqc`, `run-megqc`, `run-megqc-plotting`, `get-megqc-config`, `globalqualityindex`, **and** the new `meegqc`, `run-meeqc`, `run-meeqc-plotting`, `get-meeqc-config` aliases that point at the same underlying functions).
+Both deliver the same installed result: the `meg_qc` Python package plus every CLI entry point in both naming families (`megqc`, `run-megqc`, `run-megqc-plotting`, `get-megqc-config`, `globalqualityindex`, **and** the new `meegqc`, `run-meegqc`, `run-meegqc-plotting`, `get-meegqc-config` aliases that point at the same underlying functions), and `meegqc-plugins` for plugins.
+
+MEGnet's libraries (PyTorch and Keras, about 1 GB) are an optional extra: `pip install "meeg-qc[megnet]"` (or `"meg-qc[megnet]"`), or install them later from MEEGqc's Plugins window.
 
 The Python import name remains `meg_qc`:
 

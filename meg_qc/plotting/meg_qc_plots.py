@@ -648,8 +648,23 @@ def _safe_load_raw_info_html(raw_info_path: Optional[str]) -> str:
 def _human_derivative_tab_label(metric_key: str, raw_name: str) -> str:
     """Map internal derivative names to concise plot labels."""
     name = str(raw_name or "").strip()
+    # A plugin's figures carry its name as a suffix ("-megnet") to keep them
+    # apart; their tab already says whose they are.
+    name = re.sub(r"-[a-z][a-z0-9]*$", "", name) or name
     name_l = name.lower()
     metric_l = str(metric_key or "").lower()
+
+    if name_l.endswith("_component_classes"):
+        return "ICA component classes"
+    if re.fullmatch(r"[a-z0-9]+_(ecg|eog)", name_l):
+        return "Reference trace"
+    if "head" in metric_l:
+        if name_l == "head_motion_displacement":
+            return "Displacement and framewise displacement"
+        if name_l == "head_motion_translation_rotation":
+            return "Translation and rotation"
+        if name_l == "head_localisation_quality":
+            return "Localisation quality"
 
     if name_l == "sensors_positions":
         return "Channel layout (3D)"
@@ -1111,6 +1126,18 @@ def _infer_metric_source_from_tsv(path: str) -> str:
     return "MEGqc"
 
 
+def _plain_number(value, unit: str = "") -> str:
+    """1491.0 -> '1491', 74.8 -> '74.8'; '-' when missing."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "-"
+    if number != number:
+        return "-"
+    text = f"{number:.0f}" if number == int(number) else f"{number:g}"
+    return text + unit
+
+
 def _build_reference_info_html(metric_key: str, source_paths: Sequence[str], source: str) -> str:
     """Render a plugin reference's channel metadata from its reference table."""
     want = f"{str(metric_key).lower()[:-1]}channel{source}"
@@ -1144,10 +1171,24 @@ def _build_reference_info_html(metric_key: str, source_paths: Sequence[str], sou
             ("Source", first_row.get("signal_source") or first_row.get("recorded_or_reconstructed") or source),
             ("Component IDs", first_row.get("synthetic_component_ids") or "-"),
             ("Component probabilities", first_row.get("synthetic_component_probs") or "-"),
-            ("Detected events", first_row.get("n_events") or "-"),
-            ("Events per minute", first_row.get("events_rate_per_min") or "-"),
-            ("Sampling frequency", first_row.get("fs") or "-"),
+            ("Detected events", _plain_number(first_row.get("n_events"))),
+            ("Events per minute", _plain_number(first_row.get("events_rate_per_min"))),
+            ("Sampling frequency", _plain_number(first_row.get("fs"), " Hz")),
         ]
+        # How far its events agree with the recorded or reconstructed
+        # reference of the same recording (written when both exist).
+        try:
+            precision = float(first_row.get("agreement_precision") or "nan")
+            recall = float(first_row.get("agreement_recall") or "nan")
+            tolerance = float(first_row.get("agreement_tolerance_ms") or "nan")
+        except ValueError:
+            precision = recall = tolerance = float("nan")
+        if precision == precision and recall == recall:
+            other = first_row.get("agreement_reference") or "recorded reference"
+            info_pairs.append((
+                f"Agreement with the {other}",
+                f"{round(100 * precision)} % of its events have one there within "
+                f"{tolerance:g} ms; {round(100 * recall)} % of those are found"))
         body = "".join(
             "<tr>"
             f"<td>{html.escape(str(label))}</td>"
@@ -1372,7 +1413,7 @@ def _build_metric_run_panel(
             'waveform_ok', 'mean_waveform', 'skipped', 'not calculated',
             'not computed', 'too noisy', 'unreliable', 'dropped from',
             'for inspection', 'no heartbeat', 'no blink',
-            'head positions could not',
+            'head positions could not', 'not estimated', 'gave no',
         ])
         if is_warning:
             blocks.append(
@@ -3150,6 +3191,17 @@ def _build_subject_report_html(
 """
 
 
+def _report_string(report_str_path, section: str) -> str:
+    """One section of a run's ReportStrings JSON ('' when absent)."""
+    if not report_str_path:
+        return ''
+    try:
+        with open(report_str_path, 'r', encoding='utf-8') as f:
+            return str(json.load(f).get(section, '') or '').strip()
+    except Exception:
+        return ''
+
+
 def _build_metric_derivatives(
     raw_info_path: str,
     metric: str,
@@ -3575,7 +3627,10 @@ def process_subject(
 
         for metric in metrics_to_plot:
             tsv_paths = [d.path for d in derivs_for_this_raw if d.metric == metric]
-            if not tsv_paths:
+            # Head motion that could not be estimated writes no table, only
+            # its reason: the Head tab still says why.
+            if not tsv_paths and not (metric == 'Head'
+                                      and _report_string(report_str_path, 'HEAD')):
                 continue
 
             try:
@@ -3972,6 +4027,10 @@ def make_plots_meg_qc(
         'METRIC': all_metrics
     }
 
+    # Head motion's tab also shows when no recording got positions (the
+    # reasons are in the report strings).
+    if 'Head' not in chosen_entities['METRIC']:
+        chosen_entities['METRIC'].append('Head')
     # And now you can append or pop, etc.
     chosen_entities['METRIC'].append('stimulus')
     chosen_entities['METRIC'].append('EventSummary')
@@ -4020,7 +4079,10 @@ def make_plots_meg_qc(
                 kind = metric[:3]
                 query_args['desc'] = [f'{kind}channel', f'{kind}s'] + [
                     f'{kind}{part}{src}' for src in sorted(plugin_sources)
-                    for part in ('channel', 's')]
+                    for part in ('channel', 's', 'components')]
+            elif metric == 'Head':
+                # MNE's positions (with the fit quality) and the motion table.
+                query_args['desc'] = ['Head', 'HeadMotion']
             else:
                 query_args['desc'] = [metric]
 

@@ -271,6 +271,7 @@ from meg_qc.calculation.resource_budget import (
 from meg_qc import __version__ as MEGQC_VERSION
 # Output monitoring: live terminal streaming + CLI launcher
 from .output_monitoring import LiveTerminalDialog, open_cli_terminal
+from .log_panel import LogPanel
 from .settings_store import settings_store
 
 def _use_c_time_locale() -> None:
@@ -780,6 +781,7 @@ class SettingsEditorDialog(QDialog):
         self._wire_apply_filtering_toggle()
         self._wire_epoching_strategy_toggle()
         self._wire_metric_section_toggles()
+        self._wire_megnet_combine_toggle()
 
         btn_row = QHBoxLayout()
         self.btn_reset = QPushButton("Reset to defaults")
@@ -870,6 +872,21 @@ class SettingsEditorDialog(QDialog):
 
         chk_widget.stateChanged.connect(_set_enabled)
         # Apply initial state on dialog open
+        _set_enabled(chk_widget.isChecked())
+
+    def _wire_megnet_combine_toggle(self):
+        """MEGnet's ``max_components_per_class`` and ``probability_threshold``
+        only act with ``combine_components``: grey them out without it."""
+        if ("MEGNET", "combine_components") not in self.widgets:
+            return
+        chk_widget, _ = self.widgets[("MEGNET", "combine_components")]
+
+        def _set_enabled(state):
+            for key in ("max_components_per_class", "probability_threshold"):
+                if ("MEGNET", key) in self.widgets:
+                    self._set_row_enabled("MEGNET", key, bool(state))
+
+        chk_widget.stateChanged.connect(_set_enabled)
         _set_enabled(chk_widget.isChecked())
 
     def _wire_epoching_strategy_toggle(self):
@@ -1952,8 +1969,7 @@ class MainWindow(QMainWindow):
         self.spinner_idx += 1
 
     def _log(self, message: str) -> None:
-        ts = time.strftime("%H:%M:%S")
-        self.log.appendPlainText(f"[{ts}] {message}")
+        self.log_panel.message(message)
 
     def _start_task_timer(self, key: str) -> None:
         self.task_started_at[key] = time.time()
@@ -2426,16 +2442,9 @@ class MainWindow(QMainWindow):
         )
         lay.addWidget(self.section_orchestration)
 
-        # — Log output —
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        # Header row: "Log:" label + action buttons side by side
-        log_header = QWidget()
-        log_header_lay = QHBoxLayout(log_header)
-        log_header_lay.setContentsMargins(0, 0, 0, 2)
-        log_header_lay.setSpacing(6)
-        log_header_lay.addWidget(QLabel("Log:"))
-        log_header_lay.addStretch(1)
+        # — Log output — (messages, warnings and errors of every task, by level)
+        self.log_panel = LogPanel(w)
+        log_header_lay = self.log_panel.header_layout
         self.btn_live_output = QPushButton("Live terminal output")
         self.btn_live_output.setToolTip(
             "Open a floating window that streams real-time stdout/stderr "
@@ -2450,8 +2459,7 @@ class MainWindow(QMainWindow):
         )
         self.btn_open_cli.clicked.connect(self._open_cli_terminal)
         log_header_lay.addWidget(self.btn_open_cli)
-        lay.addWidget(log_header)
-        lay.addWidget(self.log, stretch=1)
+        lay.addWidget(self.log_panel, stretch=1)
         lay.addSpacing(10)
 
         bottom_row = QWidget()
@@ -3703,11 +3711,10 @@ class MainWindow(QMainWindow):
         dialog.activateWindow()
 
     def _wire_worker_output(self, worker: Worker) -> None:
-        """Connect a new worker's output_ready signal to the Live Output dialog.
-
-        If the dialog is not open, the signal simply has no receiver and the
-        output is silently discarded — no error.
-        """
+        """Connect a new worker's output to the log panel (MEEGqc's messages,
+        warnings and errors) and to the Live Output dialog when it is open
+        (everything)."""
+        worker.output_ready.connect(self.log_panel.feed)
         term = LiveTerminalDialog._instance
         if term is not None and term.isVisible():
             try:
@@ -3732,15 +3739,12 @@ class MainWindow(QMainWindow):
     # generic worker wrapper           #
     # ──────────────────────────────── #
     def _run_task(self, key: str, func, *args):
-        self.log.appendPlainText(f"Starting {key} …")
+        self._log(f"Starting {key} …")
         worker = Worker(func, *args)
-        worker.finished.connect(
-            lambda k=key: self.log.appendPlainText(f"{k.capitalize()} finished")
-        )
-        worker.error.connect(
-            lambda e, k=key: self.log.appendPlainText(f"{k.capitalize()} error: {e}")
-        )
+        worker.finished.connect(lambda k=key: self._log(f"{k.capitalize()} finished"))
+        worker.error.connect(lambda e, k=key: self._log(f"{k.capitalize()} error: {e}"))
         worker.start()
+        self._wire_worker_output(worker)
         self.workers[key] = worker
 
 
