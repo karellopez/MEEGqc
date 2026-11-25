@@ -1,0 +1,53 @@
+# Changelog
+
+What changed in MEEGqc, newest first. Each entry says what a user notices and, for a fix,
+what was wrong before. Releases before 1.2.0 are described on the documentation's
+Updates page.
+
+## Unreleased
+
+### Fixed
+
+- The Settings editor no longer rounds small numbers. Values such as `ptp_top_limit = 1e-12`
+  or `muscle_end = 0.0001` were shown in a box with three decimals, and pressing OK without
+  editing anything saved them as 0. They are now edited exactly as written.
+- On Windows, MEEGqc no longer closes the console it prints to. The calculation and the GUI's
+  worker replaced the console streams with new ones, which closed the original when they were
+  dropped (the test suite stopped at 123 of 631 tests). The console is now switched to UTF-8
+  in place.
+- The ECG and EOG texts no longer say a reference was reconstructed when it was not.
+- Recordings that store ECG or EOG on channels typed EEG (for example MOUS) now get their
+  ECG and EOG found and named by their channel label.
+- No empty figure is drawn for a channel type a recording does not have.
+- In profile mode, the `derivatives/MEEGqc/` folder gets MEEGqc's own
+  `dataset_description.json` instead of a copy of the raw dataset's.
+
+### Changed
+
+- The EOG channel is chosen by the shape of the blinks it carries, not by its position or its
+  energy. On 15 benchmark recordings the right channel was chosen 15 times (the first channel:
+  5, MNE's energy rule: 13), and recordings without blinks no longer report dozens of false
+  blinks per minute. The EOG table gains `blink_polarity`, `blink_amplitude_uV`,
+  `blink_times_noise`, `carries_blinks` and `channel_choice`.
+- MEGnet has three modes: `off`, `fallback` (the default: only when a recording's own ECG or
+  EOG is missing or fails) and `always`. The ECG reference is taken from the recording, then
+  from a plugin, then from MNE's reconstruction, and every ECG and EOG result records where its
+  reference came from (`reference_source`, also in the GQI tables).
+- Recordings are read lazily and a whole recording is no longer copied before processing,
+  which lowers memory use.
+- MEEGqc writes its own `dataset_description.json`, with one `GeneratedBy` entry per version
+  that wrote to the folder.
+- The GUI uses bundled typefaces on every system: Inter for the interface and JetBrains Mono
+  for logs and terminals.
+- The active-tasks text in the GUI shortens itself instead of widening the window.
+- US spelling throughout texts, figure titles and controls. The "Color map" control was
+  renamed with it, so its saved plot setting resets once. Settings keys and output column
+  names keep their names.
+
+### Added
+
+- Timings: every calculation and subject-report log ends with a table of how long each stage,
+  recording and subject took, also written as `logs/<log>_timings.tsv`. Durations read
+  `0 d 00 h 06 min 13 s`.
+- Code-quality checks for contributors: ruff, codespell, a quality workflow, pre-commit hooks
+  and `CONTRIBUTING.md`.

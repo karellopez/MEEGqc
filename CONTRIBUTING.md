@@ -43,3 +43,6 @@ shows the total and each file in its summary.
   the accepted ones.
 - Durations are written with `meg_qc.timing.format_duration`.
 - Messages say what happened and what to do, in plain sentences.
+- Every change a user can notice gets a line in `CHANGELOG.md` under
+  "Unreleased" (Fixed, Changed or Added): what a user sees and, for a fix, what
+  was wrong before.

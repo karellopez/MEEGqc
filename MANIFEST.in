@@ -4,3 +4,4 @@ include requirements.txt
 include README.md
 include LICENSE
 recursive-include meg_qc/miscellaneous/GUI/assets *
+include CHANGELOG.md
