@@ -32,11 +32,14 @@ from meg_qc.plotting.style_controls import (
 from plotly.utils import PlotlyJSONEncoder
 from plotly.offline import get_plotlyjs
 import mne
-from meg_qc.calculation.meg_qc_pipeline import resolve_analysis_root
-from meg_qc.output_paths import (
+# The pipeline module, imported for what its import does: the ancpbids patch
+# for empty JSON sidecars and the UTF-8 Windows console (meg_qc_pipeline.py).
+import meg_qc.calculation.meg_qc_pipeline  # noqa: F401
+from meg_qc.outputs.location import (
     derivative_scope,
     ensure_root_description,
     normalize_output_layout,
+    resolve_analysis_root,
     resolve_output_roots as _resolve_output_roots,
 )
 

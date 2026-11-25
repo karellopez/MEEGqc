@@ -1,0 +1,160 @@
+"""What a recording is called, and what a file name says.
+
+An output of a recording is named after the recording's raw file: its BIDS
+entities, labels verbatim (``run-01`` stays ``run-01``, a split part keeps
+``split-01``), in :data:`ENTITY_ORDER`, then ``desc-<what>`` and the modality
+(``sub-009_ses-1_task-deduction_run-1_desc-STDs_meg.tsv``). This module turns
+a raw file into a :class:`Recording` and a file name into its parts; it does
+no I/O.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+#: The order of the BIDS entities in a name: the union of the three schema
+#: models ancpbids writes with (1.8.0, 1.9.0, 1.10.0), each of which orders
+#: its own entities the same way (a test checks). 1.8.0 has ``atlas`` where
+#: the later two have ``seg``; neither is in a MEG or EEG raw name.
+ENTITY_ORDER: Tuple[str, ...] = (
+    "sub", "ses", "sample", "task", "tracksys", "acq", "nuc", "voi", "ce", "trc", "stain",
+    "rec", "dir", "run", "mod", "echo", "flip", "inv", "mt", "part", "proc", "hemi", "space",
+    "split", "recording", "chunk", "seg", "atlas", "res", "den", "label", "desc",
+)
+_RANK = {key: i for i, key in enumerate(ENTITY_ORDER)}
+
+#: A ``key-label`` pair in a raw file name: the rule the calculation has used
+#: since 1.1.1 to re-apply the raw labels (``_raw_entities``).
+_RAW_ENTITY = re.compile(r"([a-zA-Z]+)-([a-zA-Z0-9]+)")
+_ENTITY = re.compile(r"([a-zA-Z]+)-([a-zA-Z0-9]+)")
+_SUFFIX = re.compile(r"[a-zA-Z0-9]+")
+
+
+class UnknownEntity(KeyError):
+    """A raw file name holds an entity that no BIDS schema MEEGqc writes with
+    knows, so no output name can be made for it."""
+
+    def __str__(self):
+        return str(self.args[0]) if self.args else ""
+
+
+@dataclass(frozen=True)
+class Recording:
+    """One recording, as its outputs are named: its entities (labels verbatim,
+    in :data:`ENTITY_ORDER`, without ``desc``) and its modality."""
+
+    entities: Tuple[Tuple[str, str], ...]
+    #: "meg" or "eeg": the folder and suffix of its outputs (an EEG-typed
+    #: channel of a MEG recording writes ``_meg`` files).
+    modality: str
+
+    def entity(self, key: str) -> Optional[str]:
+        """The label of entity ``key``, None when the name has none."""
+        for k, v in self.entities:
+            if k == key:
+                return v
+        return None
+
+    @property
+    def subject(self) -> Optional[str]:
+        return self.entity("sub")
+
+    @property
+    def session(self) -> Optional[str]:
+        return self.entity("ses")
+
+    @property
+    def stem(self) -> str:
+        """``sub-009_ses-1_task-deduction_run-1``: the entities as a name."""
+        return "_".join(f"{k}-{v}" for k, v in self.entities)
+
+    @property
+    def unsplit(self) -> str:
+        """:attr:`stem` without ``split``: the temporary copies' name (MNE
+        reads a split recording's parts as one)."""
+        return "_".join(f"{k}-{v}" for k, v in self.entities if k != "split")
+
+
+def ordered(entities, modality: str) -> Recording:
+    """A :class:`Recording` from ``(key, label)`` pairs in any order;
+    :class:`UnknownEntity` for a key outside :data:`ENTITY_ORDER`."""
+    pairs = dict(entities)
+    pairs.pop("desc", None)
+    unknown = [k for k in pairs if k not in _RANK]
+    if unknown:
+        raise UnknownEntity(
+            f"the entity {unknown[0]!r} is not a BIDS entity MEEGqc can name an output with "
+            f"(it knows {', '.join(ENTITY_ORDER)})")
+    if "sub" not in pairs:
+        raise UnknownEntity("a recording's name must have a subject (sub-<label>)")
+    return Recording(tuple(sorted(pairs.items(), key=lambda kv: _RANK[kv[0]])), modality)
+
+
+def recording_from_raw(raw_path, modality: str) -> Recording:
+    """The recording of the raw file ``raw_path`` (a FIF, a CTF ``.ds``
+    folder, an EEG file): its entities from its name, labels verbatim; a
+    ``desc`` in a raw name is not kept (the output's desc replaces it, as
+    ancpbids did). :class:`UnknownEntity` (a ``KeyError``, as ancpbids
+    raised) for a key no schema has."""
+    name = os.path.basename(os.fspath(raw_path).rstrip("/\\"))
+    return ordered(_RAW_ENTITY.findall(name.split(".")[0]), modality)
+
+
+@dataclass(frozen=True)
+class NameParts:
+    """A BIDS-like file name taken apart: ``<entities>[_desc-<desc>]_<suffix><extension>``."""
+
+    entities: Tuple[Tuple[str, str], ...]
+    desc: Optional[str]
+    suffix: str
+    extension: str
+
+
+def parse_name(file_name: str) -> Optional[NameParts]:
+    """``sub-009_ses-1_desc-STDs_meg.tsv`` as its parts, or None when the name
+    is not ``[<key>-<label>_...][desc-<desc>_]<suffix><extension>``. The desc
+    is everything between ``desc-`` and the suffix, so released versions'
+    names with underscores in it (``desc-Noisy_epochs_on_std_base_mag``) are
+    read too. The extension starts at the first dot."""
+    if not file_name or file_name.startswith("."):
+        return None
+    body, dot, rest = file_name.partition(".")
+    extension = dot + rest
+    desc = None
+    if body.startswith("desc-"):
+        head, tail = "", body[len("desc-"):]
+    else:
+        head, sep, tail = body.partition("_desc-")
+        if not sep:
+            head, tail = body, None
+    if tail is not None:
+        desc, sep, suffix = tail.rpartition("_")
+        if not sep or not desc:
+            return None
+    else:
+        head, sep, suffix = head.rpartition("_")
+        if not sep and _ENTITY.fullmatch(suffix):
+            return None
+    if not _SUFFIX.fullmatch(suffix):
+        return None
+    entities = []
+    for token in head.split("_") if head else ():
+        found = _ENTITY.fullmatch(token)
+        if not found:
+            return None
+        entities.append((found.group(1), found.group(2)))
+    return NameParts(tuple(entities), desc, suffix, extension)
+
+
+@dataclass(frozen=True)
+class Matched:
+    """What a layout read from a path: the kind, the recording (None above the
+    recording level), the values of its name, and which released form."""
+
+    kind: str
+    recording: Optional[Recording]
+    params: Tuple[Tuple[str, str], ...]
+    layout: str
+    variant: str

@@ -19,7 +19,7 @@ from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.calculation import meg_qc_pipeline as pipeline
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc.calculation.objects import QC_channel
-from meg_qc.output_paths import stored_path
+from meg_qc.outputs.location import stored_path
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import universal_plots as up
 from meg_qc.plotting.meg_qc_plots import METRIC_ORDER, in_report_order

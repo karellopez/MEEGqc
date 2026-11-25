@@ -257,8 +257,10 @@ from meg_qc.test import (
     run_gqi_dispatch,
     validate_plot_request,
 )
-from meg_qc.calculation.meg_qc_pipeline import list_analysis_profiles
-from meg_qc.output_paths import dataset_derivatives_output
+# The pipeline module, imported for what its import does: the ancpbids patch
+# for empty JSON sidecars and the UTF-8 Windows console (meg_qc_pipeline.py).
+import meg_qc.calculation.meg_qc_pipeline  # noqa: F401
+from meg_qc.outputs.location import dataset_derivatives_output, list_analysis_profiles
 from meg_qc.plugins.api import USES as REFERENCE_USES
 from meg_qc.plugins.registry import plugins as registry_plugins, reference_providers
 from meg_qc.calculation.resource_budget import (
@@ -3494,7 +3496,7 @@ class MainWindow(QMainWindow):
         derivatives_dir = self.derivatives_dir.text().strip() or None
         # Block reporting on derivatives produced by an older, pre-BIDS-rename
         # MEEGqc version (old 'Meg_QC' folder / non-BIDS metric names).
-        from meg_qc.calculation.meg_qc_pipeline import (
+        from meg_qc.outputs.location import (
             has_only_legacy_derivatives,
             LEGACY_DERIVATIVES_HINT,
         )

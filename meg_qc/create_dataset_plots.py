@@ -2,7 +2,7 @@
 
 import argparse
 
-from meg_qc.calculation.meg_qc_pipeline import resolve_output_roots
+from meg_qc.outputs.location import resolve_output_roots
 from meg_qc.plotting.meg_qc_dataset_plots import make_dataset_plots_meg_qc
 
 

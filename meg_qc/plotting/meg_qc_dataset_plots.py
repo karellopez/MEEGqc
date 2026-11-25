@@ -52,8 +52,11 @@ except Exception:
     delayed = None
 
 import meg_qc
-from meg_qc.calculation.meg_qc_pipeline import resolve_analysis_root
-from meg_qc.output_paths import resolve_output_roots as _resolve_output_roots
+# The pipeline module, imported for what its import does: the ancpbids patch
+# for empty JSON sidecars and the UTF-8 Windows console (meg_qc_pipeline.py).
+import meg_qc.calculation.meg_qc_pipeline  # noqa: F401
+from meg_qc.outputs.location import resolve_analysis_root
+from meg_qc.outputs.location import resolve_output_roots as _resolve_output_roots
 from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, BLUE_RED_COLORSCALE
 from meg_qc.plotting.universal_plots import amplitude_scale_unit, _add_colormap_menu_3d
 # Shared "Plot settings" panel (issue #136): one source of truth for the panel

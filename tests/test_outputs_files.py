@@ -1,0 +1,480 @@
+"""meg_qc.outputs.files: writing exactly what today's writers write, reading it
+back, atomic replacement, scanning, and the analysis folder."""
+
+from __future__ import annotations
+
+import configparser
+import json
+import os
+from pathlib import Path
+
+import mne
+import numpy as np
+import pandas as pd
+import pytest
+
+from meg_qc.outputs import (
+    Analysis,
+    analysis_for,
+    find,
+    find_one,
+    next_attempt,
+    path_for,
+    read,
+    recording_from_raw,
+    scan,
+    select,
+    write,
+)
+from meg_qc.outputs import files as F
+from meg_qc.outputs import location
+
+RAW = "sub-01_ses-02_task-rest_acq-x_run-01_proc-sss_split-01_meg.fif"
+
+
+def _analysis(root: Path, **kw) -> Analysis:
+    return Analysis(root=root, source=kw.pop("source", root), dataset=root.parent / "dataset", **kw)
+
+
+def _info():
+    info = mne.create_info(["MEG0111", "MEG0112", "EEG001"], 250.0, ["mag", "grad", "eeg"])
+    info["line_freq"] = 50.0
+    return info
+
+
+def _tables():
+    by_channel = pd.DataFrame({"0": [1.5, np.nan], "mean": [0.25, 1e-13]},
+                              index=pd.Index(["MEG0111", "MEG0112"]))
+    plain = pd.DataFrame({"Name": ["MEG0111", "MEG0112"], "Type": ["mag", "grad"], "STD all": [1e-12, 3.5e-13]})
+    return by_channel, plain
+
+
+# --------------------------------------------------------------------------- #
+# The same bytes as today's writers
+# --------------------------------------------------------------------------- #
+def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
+    """The calculation's writer today (meg_qc_pipeline._register_and_write,
+    through ancpbids) against ``write``: the same names (risk R1, an entity
+    order and labels kept verbatim) and the same bytes."""
+    import ancpbids
+    from meg_qc.calculation.meg_qc_pipeline import _register_and_write
+    from meg_qc.calculation.objects import QC_derivative
+
+    source = tmp_path / "dataset"
+    (source / "sub-01" / "ses-02" / "meg").mkdir(parents=True)
+    (source / "dataset_description.json").write_text('{"Name": "s", "BIDSVersion": "1.8.0"}', encoding="utf-8")
+    (source / "sub-01" / "ses-02" / "meg" / RAW).touch()
+    dataset = ancpbids.load_dataset(str(source))
+    entities = dataset.query(suffix="meg", extension=".fif", scope="raw")
+    by_channel, plain = _tables()
+    summary = {"STD": {"value": 0.5, "nan": float("nan"), "text": "µV ü"}, "n": [1, 2]}
+    derivs = [QC_derivative(by_channel, "NoisyEpochsOnSTDBaseMag", "df"),
+              QC_derivative(plain, "STDs", "df"),
+              QC_derivative(summary, "SimpleMetrics", "json"),
+              QC_derivative(_info(), "RawInfo", "info")]
+    _register_and_write({"file_ind": 0, "meg_system": "MEG", "QC_derivs": {"all": derivs}},
+                        dataset=dataset, sub="01", entities_per_file=entities, analysis_segments=[],
+                        output_root=str(source))
+    theirs = source / "derivatives" / "MEEGqc"
+    mine = tmp_path / "mine" / "MEEGqc"
+    analysis = _analysis(mine)
+    rec = recording_from_raw(RAW, "meg")
+    written = [write(analysis, "std_noisy_epochs", by_channel, recording=rec, ch="Mag"),
+               write(analysis, "std_per_channel", plain, recording=rec),
+               write(analysis, "simple_metrics", summary, recording=rec),
+               write(analysis, "recording_info", _info(), recording=rec)]
+    theirs_files = sorted(p.relative_to(theirs).as_posix() for p in theirs.rglob("*") if p.is_file())
+    assert sorted(p.relative_to(mine).as_posix() for p in written) == theirs_files
+    for path in written:
+        other = theirs / path.relative_to(mine)
+        if path.suffix == ".fif":  # MNE writes a file id with the time: compare the Info
+            a, b = mne.io.read_info(path, verbose="ERROR"), mne.io.read_info(other, verbose="ERROR")
+            assert a["ch_names"] == b["ch_names"] and a["sfreq"] == b["sfreq"]
+            assert [c["kind"] for c in a["chs"]] == [c["kind"] for c in b["chs"]]
+        else:
+            assert path.read_bytes() == other.read_bytes(), path.name
+
+
+def test_the_settings_snapshot_is_written_by_today_s_writer(tmp_path):
+    from meg_qc.calculation.meg_qc_pipeline import _write_used_settings
+
+    settings = tmp_path / "given.ini"
+    settings.write_bytes("[GENERAL]\nrun_STD = True\n; commentaire é\n".encode("utf-8"))
+    expected = tmp_path / "expected.ini"
+    _write_used_settings(str(settings), str(expected))
+    path = write(_analysis(tmp_path / "M"), "used_settings", settings, stamp="Date20261125Time193347")
+    assert path.as_posix().endswith("config/desc-UsedSettingsDate20261125Time193347_settings.ini")
+    assert path.read_bytes() == expected.read_bytes()
+
+    listing = {"UsedSettingsDate20261125Time193347": ["sub-01_task-rest_meg.fif"]}
+    expected_json = tmp_path / "expected.json"
+    with open(expected_json, "w") as fh:  # create_config_artifact, meg_qc_pipeline.py
+        json.dump(listing, fh, indent=4)
+    path = write(_analysis(tmp_path / "M"), "used_settings_recordings", listing, stamp="Date20261125Time193347")
+    assert path.read_bytes() == expected_json.read_bytes()
+
+
+def test_the_manifest_and_the_descriptions_are_today_s_bytes(tmp_path):
+    from meg_qc.calculation.meg_qc_pipeline import _write_profile_manifest
+    from meg_qc.derivative_description import write_description
+
+    theirs = tmp_path / "theirs"
+    settings = tmp_path / "s.ini"
+    settings.write_text("[GENERAL]\n", encoding="utf-8")
+    _write_profile_manifest(str(theirs), analysis_mode="non-profile", analysis_id=None,
+                            config_file_path=str(settings), existing_config_policy="provided",
+                            processed_subjects_policy="skip")
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    (dataset / "dataset_description.json").write_text('{"Name": "Ünïcode", "BIDSVersion": "1.8.0"}',
+                                                      encoding="utf-8")
+    write_description(theirs, str(dataset), "calculation")
+    mine = _analysis(tmp_path / "mine")
+    for kind, name in (("profile_manifest", "profile_manifest.json"), ("description", "dataset_description.json")):
+        content = json.loads((theirs / name).read_text(encoding="utf-8"))
+        assert write(mine, kind, content).read_bytes() == (theirs / name).read_bytes(), name
+
+
+def test_the_external_root_s_description_stub_is_today_s_bytes(tmp_path):
+    from meg_qc.outputs.location import ensure_root_description
+
+    out = tmp_path / "out" / "ds"
+    out.mkdir(parents=True)
+    ensure_root_description(str(out), str(tmp_path / "no_dataset"))  # no description: the stub
+    content = json.loads((out / "dataset_description.json").read_text(encoding="utf-8"))
+    mine = _analysis(tmp_path / "x" / "derivatives" / "MEEGqc", external_root=tmp_path / "x")
+    path = write(mine, "external_root_description", content)
+    assert path == tmp_path / "x" / "dataset_description.json"
+    assert path.read_bytes() == (out / "dataset_description.json").read_bytes()
+
+
+def test_the_other_writers_options(tmp_path):
+    """Writers whose call is inline today: the exact call, copied (file:line)."""
+    mine = _analysis(tmp_path / "M")
+    expected = tmp_path / "expected"
+    expected.mkdir()
+    # meg_qc_plots._write_subject_metric_log: indent 2, ensure_ascii=False
+    log = {"subject": "009", "metrics": [{"message": "Fehler: Größe"}]}
+    with open(expected / "log.json", "w", encoding="utf-8") as fh:
+        json.dump(log, fh, indent=2, ensure_ascii=False)
+    got = write(mine, "metric_log", log, subject="009", modality="meg")
+    assert got.read_bytes() == (expected / "log.json").read_bytes()
+    assert got.as_posix().endswith("reports/meg/sub-009/sub-009_desc-MetricLog_meg.json")
+    # meg_qc_pipeline.make_derivative_meg_qc: excluded_subjects_errors.json
+    errors = [{"subject": "01", "failure_type": "total", "error_message": "ä"}]
+    with open(expected / "errors.json", "w", encoding="utf-8") as fh:
+        json.dump(errors, fh, indent=4)
+    assert write(mine, "subject_errors", errors).read_bytes() == (expected / "errors.json").read_bytes()
+    # summary_report_GQI.generate_gqi_summary: the group table and the settings
+    table = pd.DataFrame([{"task": "rest", "subject": "sub-01", "GQI": 88.5}])
+    table.to_csv(expected / "gqi.tsv", sep="\t", index=False)
+    got = write(mine, "gqi_table", table, attempt=2, modality="meg")
+    assert got.read_bytes() == (expected / "gqi.tsv").read_bytes()
+    cfg = configparser.ConfigParser()
+    cfg["GlobalQualityIndex"] = {"compute_gqi": "True", "ch_weight": "0.3"}
+    with open(expected / "gqi.ini", "w") as fh:
+        cfg.write(fh)
+    assert write(mine, "gqi_settings", cfg, attempt=2).read_bytes() == (expected / "gqi.ini").read_bytes()
+    # The reports (write_text) and the plain list of excluded subjects.
+    html = "<html><body>é\nline</body></html>\n"
+    (expected / "r.html").write_text(html, encoding="utf-8")
+    assert write(mine, "dataset_qa_report", html, modality="meg").read_bytes() == \
+        (expected / "r.html").read_bytes()
+    with open(expected / "excl", "w", encoding="utf-8") as fh:
+        for sub in ("01", "02"):
+            fh.write(str(sub) + "\n")
+    assert write(mine, "excluded_subjects", "01\n02\n").read_bytes() == (expected / "excl").read_bytes()
+
+
+def test_the_timings_and_the_progress_are_written_as_their_modules_write_them(tmp_path):
+    from meg_qc.calculation.recording_progress import RecordingProgress
+    from meg_qc.timing import write_timings
+
+    rows = [{"subject": "009", "recording": "sub-009_task-x_meg", "stage": "STD", "started": 1.7e9,
+             "seconds": 1.23456, "process": 77}]
+    expected = write_timings(tmp_path / "expected_timings.tsv", rows)
+    mine = _analysis(tmp_path / "M")
+    got = write(mine, "timings", rows, run_log="2026-11-25_193347_calculation")
+    assert got.as_posix().endswith("logs/2026-11-25_193347_calculation_timings.tsv")
+    assert got.read_bytes() == expected.read_bytes()
+
+    progress = RecordingProgress(str(tmp_path / "theirs"), "009")
+    progress.record("sub-009_task-x_meg.fif", "ok")
+    progress.record("sub-009_task-y_meg.fif", "failed", [{"metric": "ECG"}])
+    entries = [json.loads(line) for line in progress.path.read_text(encoding="utf-8").splitlines()]
+    got = write(mine, "progress", entries, subject="009")
+    assert got.read_bytes() == progress.path.read_bytes()
+
+
+# --------------------------------------------------------------------------- #
+# Reading back
+# --------------------------------------------------------------------------- #
+def test_every_form_reads_back_as_written(tmp_path):
+    analysis = _analysis(tmp_path / "M")
+    rec = recording_from_raw(RAW, "meg")
+    by_channel, plain = _tables()
+    write(analysis, "std_noisy_epochs", by_channel, recording=rec, ch="Mag")
+    write(analysis, "std_per_channel", plain, recording=rec)
+    write(analysis, "simple_metrics", {"a": [1, 2.5]}, recording=rec)
+    write(analysis, "recording_info", _info(), recording=rec)
+    write(analysis, "progress", [{"recording": "r", "status": "ok"}], subject="01")
+    write(analysis, "subject_report", "<html></html>", subject="01", modality="meg")
+    inventory = scan(analysis)
+    one = {f.kind: f for f in inventory.found}
+    # An index that is not a RangeIndex is written (channel names) and comes back as the first column.
+    epochs = read(one["std_noisy_epochs"])
+    assert epochs.columns[0] == "Unnamed: 0" and list(epochs["Unnamed: 0"]) == ["MEG0111", "MEG0112"]
+    pd.testing.assert_frame_equal(read(one["std_per_channel"]), plain)
+    assert read(one["std_per_channel"], columns=["Name"], rows=1)["Name"].tolist() == ["MEG0111"]
+    assert read(one["std_per_channel"], dtype=str)["STD all"].tolist() == ["1e-12", "3.5e-13"]
+    assert read(one["simple_metrics"]) == {"a": [1, 2.5]}
+    assert read(one["recording_info"])["ch_names"] == ["MEG0111", "MEG0112", "EEG001"]
+    assert read(one["progress"]) == [{"recording": "r", "status": "ok"}]
+    assert read(one["subject_report"]) == "<html></html>"
+
+
+# --------------------------------------------------------------------------- #
+# Atomic
+# --------------------------------------------------------------------------- #
+def _leftovers(folder: Path):
+    return sorted(p.name for p in folder.iterdir() if p.name.startswith("."))
+
+
+def test_a_write_leaves_no_temporary_file(tmp_path):
+    analysis = _analysis(tmp_path / "M")
+    path = write(analysis, "profile_manifest", {"a": 1})
+    assert _leftovers(path.parent) == []
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1}
+
+
+def test_a_write_that_fails_keeps_the_old_file_and_leaves_nothing(tmp_path):
+    analysis = _analysis(tmp_path / "M")
+    rec = recording_from_raw(RAW, "meg")
+    _, plain = _tables()
+    path = write(analysis, "std_per_channel", plain, recording=rec)
+    before = path.read_bytes()
+
+    class Broken(pd.DataFrame):
+        def to_csv(self, target, *args, **kwargs):
+            Path(target).write_text("half a tab", encoding="utf-8")  # a partial file, then a crash
+            raise OSError("disk full")
+
+    with pytest.raises(OSError, match="disk full"):
+        write(analysis, "std_per_channel", Broken(plain), recording=rec)
+    assert path.read_bytes() == before
+    assert _leftovers(path.parent) == []
+    with pytest.raises(TypeError):
+        write(analysis, "simple_metrics", {"not json": object()}, recording=rec)
+    assert _leftovers(path.parent) == []
+
+
+def test_a_file_another_program_holds_is_retried_then_named(tmp_path, monkeypatch):
+    analysis = _analysis(tmp_path / "M")
+    real = os.replace
+    calls = []
+
+    def busy_twice(a, b):
+        calls.append(b)
+        if len(calls) <= 2:
+            raise PermissionError(13, "in use")
+        return real(a, b)
+
+    monkeypatch.setattr(F, "_REPLACE_WAIT", 0.0)
+    monkeypatch.setattr(F.os, "replace", busy_twice)
+    path = write(analysis, "profile_manifest", {"a": 1})
+    assert len(calls) == 3 and json.loads(path.read_text(encoding="utf-8")) == {"a": 1}
+
+    monkeypatch.setattr(F.os, "replace", lambda a, b: (_ for _ in ()).throw(PermissionError(13, "in use")))
+    with pytest.raises(PermissionError, match="could not write .*profile_manifest.json: another program"):
+        write(analysis, "profile_manifest", {"a": 2})
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1}
+    assert _leftovers(path.parent) == []
+
+
+def test_a_long_windows_path_gets_the_extended_prefix():
+    long_path = "C:\\Users\\someone\\" + "x" * 250 + "\\file.tsv"
+    assert F.os_path(long_path, windows=True) == "\\\\?\\" + long_path
+    unc = "\\\\server\\share\\" + "y" * 250
+    assert F.os_path(unc, windows=True) == "\\\\?\\UNC\\server\\share\\" + "y" * 250
+    assert F.os_path("C:\\short\\file.tsv", windows=True) == "C:\\short\\file.tsv"
+    assert F.os_path("/" + "z" * 300, windows=False) == "/" + "z" * 300
+
+
+def test_write_refuses_a_kind_no_version_writes_any_more(tmp_path):
+    with pytest.raises(ValueError, match="not written since MEEGqc 0.9.5"):
+        write(_analysis(tmp_path / "M"), "ptp_auto_annotations", pd.DataFrame(),
+              recording=recording_from_raw(RAW, "meg"), ch="Mag")
+
+
+def test_the_bids_layout_refuses_to_write_what_it_does_not_define(tmp_path):
+    from meg_qc.outputs import NotDecided
+
+    analysis = _analysis(tmp_path / "M", layout="bids")
+    with pytest.raises(NotDecided, match="does not define stimulus yet"):
+        write(analysis, "stimulus", pd.DataFrame(), recording=recording_from_raw(RAW, "meg"))
+    assert not (tmp_path / "M").exists()
+
+
+# --------------------------------------------------------------------------- #
+# Scanning and selecting
+# --------------------------------------------------------------------------- #
+def _touch(root: Path, rel: str) -> Path:
+    path = root.joinpath(*rel.split("/"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    return path
+
+
+STEM = "sub-009_ses-1_task-deduction_run-1"
+
+
+def test_a_scan_skips_temporary_files_other_profiles_and_system_files(tmp_path, monkeypatch):
+    root = tmp_path / "MEEGqc"
+    kept = [f"calculation/meg/sub-009/ses-1/{STEM}_desc-STDs_meg.tsv", ".progress/sub-009.jsonl",
+            "dataset_description.json"]
+    for rel in kept + [".tmp/sub-009/x_meg_CROPPED.fif", "temp/old.fif", ".DS_Store",
+                       "calculation/meg/._sub-009", f"calculation/meg/sub-009/ses-1/.{STEM}_desc-STDs_meg.tsv.1.2.tmp",
+                       f"profiles/p1/calculation/meg/sub-009/ses-1/{STEM}_desc-PSDs_meg.tsv",
+                       "calculation/meg/sub-009/notes.txt"]:
+        _touch(root, rel)
+    listed = []
+    real_scandir = F.os.scandir
+
+    def recording_scandir(folder):
+        listed.append(Path(folder))
+        return real_scandir(folder)
+
+    monkeypatch.setattr(F.os, "scandir", recording_scandir)
+    inventory = scan(_analysis(root))
+    assert sorted(f.relpath for f in inventory.found) == sorted(kept)
+    assert inventory.unknown == ("calculation/meg/sub-009/notes.txt",)
+    # The folders of other analyses (profiles) and of temporary files are not even listed.
+    assert not any(part in ("profiles", ".tmp", "temp") for folder in listed for part in folder.parts)
+    # In a profile, its own folder is scanned (and nothing above it but the descriptions).
+    profile = root / "profiles" / "p1"
+    inventory = scan(_analysis(profile, holder=root, profile="p1"))
+    assert [f.relpath for f in inventory.found] == ["../../dataset_description.json",
+                                                    f"calculation/meg/sub-009/ses-1/{STEM}_desc-PSDs_meg.tsv"]
+    assert inventory.found[0].kind == "holder_description"
+
+
+def test_reports_apart_from_the_calculation_read_both_folders(tmp_path):
+    """Scenario C: the calculation in the dataset, the reports elsewhere."""
+    source = tmp_path / "ds" / "derivatives" / "MEEGqc"
+    root = tmp_path / "out" / "ds" / "derivatives" / "MEEGqc"
+    _touch(source, f"calculation/meg/sub-009/ses-1/{STEM}_desc-STDs_meg.tsv")
+    _touch(source, "dataset_description.json")
+    _touch(root, "reports/meg/desc-datasetQaReport_meg.html")
+    _touch(root, "dataset_description.json")
+    _touch(root.parent.parent, "dataset_description.json")
+    analysis = Analysis(root=root, source=source, dataset=tmp_path / "ds", external_root=root.parent.parent)
+    inventory = scan(analysis)
+    paths = {(f.kind, f.path) for f in inventory.found}
+    assert ("std_per_channel", source / "calculation" / "meg" / "sub-009" / "ses-1"
+            / f"{STEM}_desc-STDs_meg.tsv") in paths
+    assert ("dataset_qa_report", root / "reports" / "meg" / "desc-datasetQaReport_meg.html") in paths
+    # Each folder's own description, not one the duplicate of the other.
+    assert ("description", source / "dataset_description.json") in paths
+    assert ("description", root / "dataset_description.json") in paths
+    assert ("external_root_description", root.parent.parent / "dataset_description.json") in paths
+    assert inventory.duplicates == ()
+
+
+def test_paths_are_spelled_from_the_folder_given(tmp_path):
+    """Through a link, a found path keeps the caller's spelling
+    (CROSS_PLATFORM_RULES 1.5)."""
+    real = tmp_path / "real"
+    _touch(real, f"calculation/meg/sub-009/ses-1/{STEM}_desc-STDs_meg.tsv")
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links need a privilege on Windows (CROSS_PLATFORM_RULES 2.2)")
+    found = scan(_analysis(link)).found
+    assert len(found) == 1 and found[0].path.parts[: len(link.parts)] == link.parts
+
+
+def test_select_by_kind_recording_subject_and_values(tmp_path):
+    root = tmp_path / "MEEGqc"
+    for rel in (f"calculation/meg/sub-009/ses-1/{STEM}_desc-ECGchannel_meg.tsv",
+                f"calculation/meg/sub-009/ses-1/{STEM}_desc-ECGchannelmegnet_meg.tsv",
+                f"calculation/meg/sub-009/ses-1/{STEM}_desc-PSDwavesMag_meg.tsv",
+                f"calculation/meg/sub-009/ses-1/{STEM}_desc-PSDwavesGrad_meg.tsv",
+                "calculation/meg/sub-012/ses-1/sub-012_ses-1_task-deduction_run-1_desc-PSDwavesMag_meg.tsv",
+                "reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html",
+                "summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv",
+                "summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt2_meg.tsv"):
+        _touch(root, rel)
+    analysis = _analysis(root)
+    inventory = scan(analysis)
+    rec = recording_from_raw(f"{STEM}_meg.fif", "meg")
+    assert [f.param("source") for f in select(inventory, "ecg_reference", recording=rec)] == ["", "megnet"]
+    assert [f.param("source") for f in select(inventory, "ecg_reference", source="")] == [""]
+    assert len(select(inventory, "psd_waves", ch="Mag")) == 2
+    assert len(select(inventory, "psd_waves", subject="009")) == 2
+    assert len(select(inventory, subject="009")) == 5  # four calculation files and the report
+    assert select(inventory, "head_motion") == []
+    assert find_one(analysis, "gqi_table", attempt=2).relpath.endswith("Attempt2_meg.tsv")
+    assert find_one(analysis, "muscle") is None
+    with pytest.raises(LookupError, match="2 files of gqi_table match"):
+        find_one(analysis, "gqi_table")
+    assert len(find(analysis, "psd_waves")) == 3
+
+
+def test_next_attempt(tmp_path):
+    analysis = _analysis(tmp_path / "M")
+    assert next_attempt(analysis) == 1
+    for name in ("global_quality_index_1", "global_quality_index_10", "global_quality_index_2",
+                 "global_quality_index_x", "group_metrics"):
+        (tmp_path / "M" / "summary_reports" / name).mkdir(parents=True)
+    assert next_attempt(analysis) == 11
+
+
+def test_path_for_names_the_folder_a_description_belongs_to(tmp_path):
+    analysis = _analysis(tmp_path / "MEEGqc")
+    with pytest.raises(ValueError, match="is not a profile"):
+        path_for(analysis, "holder_description")
+    with pytest.raises(ValueError, match="has no external BIDS-style output folder"):
+        path_for(analysis, "external_root_description")
+    with pytest.raises(ValueError, match="named after a recording"):
+        path_for(analysis, "std_per_channel")
+
+
+# --------------------------------------------------------------------------- #
+# The analysis folder
+# --------------------------------------------------------------------------- #
+def _dataset(path: Path) -> Path:
+    path.mkdir(parents=True)
+    (path / "dataset_description.json").write_text('{"Name": "d", "BIDSVersion": "1.8.0"}', encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("mode, profile", [("non-profile", None), ("new-profile", "p1")])
+@pytest.mark.parametrize("output, layout", [(None, "bids"), ("out", "bids"), ("out", "literal")])
+def test_analysis_for_follows_resolve_analysis_root(tmp_path, mode, profile, output, layout):
+    ds = _dataset(tmp_path / "ds")
+    out = str(tmp_path / output) if output else None
+    analysis = analysis_for(ds, out, layout, mode, profile, create=True)
+    *_, megqc_root, resolved, _segments = location.resolve_analysis_root(
+        str(ds), out, mode, profile, create_if_missing=True, output_layout=layout)
+    assert analysis.root == Path(megqc_root) and analysis.profile == resolved
+    assert (analysis.holder is not None) == (profile is not None)
+    if profile:
+        assert analysis.holder / "profiles" / profile == analysis.root
+    assert (analysis.external_root is not None) == (output is not None and layout == "bids")
+    if analysis.external_root is not None:
+        assert analysis.external_root == tmp_path / "out" / "ds"
+    # With an output folder and no calculation there, the calculation is the dataset's own.
+    if output:
+        assert analysis.source == ds.joinpath("derivatives", "MEEGqc", *(["profiles", profile] if profile else []))
+        (analysis.root / "calculation").mkdir(parents=True)
+        assert analysis_for(ds, out, layout, mode, profile).source == analysis.root
+    else:
+        assert analysis.source == analysis.root
+
+
+def test_an_analysis_travels_to_a_worker():
+    import pickle
+
+    analysis = Analysis(root=Path("/a/M"), source=Path("/a/M"), dataset=Path("/a"), profile="p")
+    assert pickle.loads(pickle.dumps(analysis)) == analysis

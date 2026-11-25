@@ -1,0 +1,35 @@
+"""One interface to MEEGqc's outputs (roadmap M2.2): the registry of kinds,
+the layouts that place them, one scan, one reader and one writer.
+
+Qt-free; pandas and MNE are imported only by the functions that read or
+write a table or a recording's Info. See the modules for the details:
+:mod:`.kinds` (the registry and the folder names), :mod:`.names`
+(recordings and file names), :mod:`.location` (where an analysis folder is),
+:mod:`.layout_meegqc` and :mod:`.layout_bids` (where each kind goes),
+:mod:`.files` (finding, reading, writing).
+"""
+from .files import (
+    LAYOUTS,
+    Found,
+    Inventory,
+    detect,
+    find,
+    find_one,
+    next_attempt,
+    path_for,
+    read,
+    scan,
+    select,
+    write,
+)
+from .kinds import KINDS, Kind, NotInLayout, kind, kind_for_desc, kind_for_old_desc
+from .layout_bids import NotDecided
+from .location import Analysis, analysis_for
+from .names import ENTITY_ORDER, NameParts, Recording, UnknownEntity, parse_name, recording_from_raw
+
+__all__ = [
+    "Analysis", "ENTITY_ORDER", "Found", "Inventory", "KINDS", "Kind", "LAYOUTS", "NameParts",
+    "NotDecided", "NotInLayout", "Recording", "UnknownEntity", "analysis_for", "detect", "find",
+    "find_one", "kind", "kind_for_desc", "kind_for_old_desc", "next_attempt", "parse_name",
+    "path_for", "read", "recording_from_raw", "scan", "select", "write",
+]

@@ -99,29 +99,20 @@ from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
 from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
 
 import os
-from typing import Optional, Tuple
+from typing import Optional
 
 from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
-from meg_qc.output_paths import (
-    MEEGQC_FOLDER,
+from meg_qc.outputs.location import (
     dataset_derivatives_output,
-    derivative_write_context,
     normalize_output_layout,
-    profiles_folder,
+    resolve_analysis_root,
     stored_path,
     validate_literal_dataset_names,
-    resolve_output_roots,
 )
 from meg_qc.calculation.resource_budget import (
     effective_jobs, DEFAULT_EXPANSION, DEFAULT_MEM_FRACTION,
 )
 from meg_qc.calculation.recording_progress import RecordingProgress, recording_id
-
-
-# Analysis-mode names. The top-level choice is "non-profile" (write straight to
-# derivatives/MEEGqc, no versioning) vs a "profile" run (versioned under
-# derivatives/MEEGqc/profiles/<id>) with one of three profile actions.
-_ANALYSIS_MODES = {"non-profile", "new-profile", "reuse-profile", "latest-profile"}
 
 
 # Prompt-based policies were removed to guarantee non-blocking execution in
@@ -152,186 +143,6 @@ def _raw_entities(raw_name) -> dict:
     if not raw_name:
         return {}
     return dict(_BIDS_ENTITY_RE.findall(str(raw_name).split(".")[0]))
-
-
-def _timestamp_analysis_id() -> str:
-    """Return a compact profile identifier suitable for filesystem paths."""
-    return dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-
-
-def _scan_profile_dir(profiles_root: str) -> List[Tuple[str, float]]:
-    """Scan one profiles directory and return ``(name, mtime)`` pairs sorted by mtime desc.
-
-    Returns an empty list when the directory does not exist.
-    """
-    if not os.path.isdir(profiles_root):
-        return []
-    candidates = []
-    for entry in os.listdir(profiles_root):
-        full = os.path.join(profiles_root, entry)
-        if os.path.isdir(full):
-            try:
-                mtime = os.path.getmtime(full)
-            except OSError:
-                mtime = 0.0
-            candidates.append((entry, mtime))
-    candidates.sort(key=lambda item: item[1], reverse=True)
-    return candidates
-
-
-def list_analysis_profiles(
-    dataset_path: str,
-    external_derivatives_root: Optional[str] = None,
-    output_layout: str = "bids",
-) -> List[str]:
-    """List available MEGqc profile IDs for one dataset.
-
-    Profiles are discovered under ``derivatives/MEEGqc/profiles/<analysis_id>``.
-    Returned IDs are sorted by latest modification time first.
-
-    When an external derivatives root is provided **both** the external output
-    location and the original dataset's derivatives folder are searched.
-    External profiles take precedence; original-dataset profiles are appended
-    for any IDs not already found in the external location.
-
-    This makes profile mode work correctly for Scenario C: the user ran
-    calculation without an external path (so profiles live inside the original
-    BIDS dataset) but now wants to direct plotting reports to an external
-    output path.  Without this dual search the GUI "Load profiles" dialog shows
-    nothing and ``resolve_analysis_root`` raises ``FileNotFoundError``.
-    """
-    _, derivatives_root = resolve_output_roots(
-        dataset_path,
-        external_derivatives_root,
-        output_layout=output_layout,
-    )
-    primary_profiles_root = profiles_folder(os.path.join(derivatives_root, MEEGQC_FOLDER))
-    candidates = _scan_profile_dir(primary_profiles_root)
-
-    # Also search the original dataset when an external path is set and the two
-    # locations differ (covers the case where calc ran without --derivatives_output).
-    if external_derivatives_root is not None:
-        original_profiles_root = profiles_folder(
-            os.path.join(dataset_path, "derivatives", MEEGQC_FOLDER)
-        )
-        if os.path.abspath(original_profiles_root) != os.path.abspath(primary_profiles_root):
-            original_candidates = _scan_profile_dir(original_profiles_root)
-            existing_names = {name for name, _ in candidates}
-            for name, mtime in original_candidates:
-                if name not in existing_names:
-                    candidates.append((name, mtime))
-            candidates.sort(key=lambda item: item[1], reverse=True)
-
-    return [name for name, _ in candidates]
-
-
-LEGACY_DERIVATIVES_HINT = (
-    "Incompatible derivatives detected. This MEEGqc version writes BIDS-compliant "
-    "derivative names under 'derivatives/MEEGqc' (the folder was previously named "
-    "'derivatives/Meg_QC', and some metric file names were not BIDS-valid). "
-    "Derivatives produced by an older MEEGqc version cannot be used to build "
-    "reports. Please re-run the CALCULATION module first to regenerate the "
-    "derivatives, then generate the reports."
-)
-
-
-def has_only_legacy_derivatives(
-    dataset_path: str,
-    external_derivatives_root: Optional[str] = None,
-    output_layout: str = "bids",
-) -> bool:
-    """Return True if old-style ('Meg_QC') derivatives exist but no new ('MEEGqc') ones.
-
-    Lets the CLI and GUI show a clear, actionable message when a user tries to
-    build reports from derivatives produced by a pre-BIDS-rename MEEGqc version.
-    """
-    try:
-        _output_root, derivatives_root = resolve_output_roots(
-            dataset_path,
-            external_derivatives_root,
-            output_layout=output_layout,
-        )
-    except Exception:
-        return False
-    bases = [derivatives_root]
-    if dataset_path:
-        # Also the in-dataset derivatives tree (external/Scenario-C layouts).
-        bases.append(os.path.join(dataset_path, "derivatives"))
-    legacy = any(os.path.isdir(os.path.join(b, "Meg_QC")) for b in bases)
-    current = any(os.path.isdir(os.path.join(b, "MEEGqc")) for b in bases)
-    return legacy and not current
-
-
-def resolve_analysis_root(
-    dataset_path: str,
-    external_derivatives_root: Optional[str] = None,
-    analysis_mode: str = "non-profile",
-    analysis_id: Optional[str] = None,
-    create_if_missing: bool = False,
-    output_layout: str = "bids",
-) -> Tuple[str, str, str, Optional[str], List[str]]:
-    """Resolve output roots plus profile-specific MEGqc folder.
-
-    Returns
-    -------
-    tuple
-        ``(output_root, derivatives_root, megqc_root, resolved_analysis_id, analysis_segments)``
-        where ``analysis_segments`` is ``[]`` in non-profile mode and
-        ``["profiles", resolved_analysis_id]`` otherwise.
-    """
-    mode = str(analysis_mode or "non-profile").strip().lower()
-    if mode not in _ANALYSIS_MODES:
-        raise ValueError(
-            f"Invalid analysis_mode '{analysis_mode}'. Supported modes: "
-            f"{', '.join(sorted(_ANALYSIS_MODES))}."
-        )
-
-    output_root, derivatives_root = resolve_output_roots(
-        dataset_path,
-        external_derivatives_root,
-        output_layout=output_layout,
-    )
-    non_profile_root = os.path.join(derivatives_root, MEEGQC_FOLDER)
-    if mode == "non-profile":
-        if create_if_missing:
-            os.makedirs(non_profile_root, exist_ok=True)
-        return output_root, derivatives_root, non_profile_root, None, []
-
-    profiles_root = profiles_folder(non_profile_root)
-    if create_if_missing:
-        os.makedirs(profiles_root, exist_ok=True)
-
-    resolved_id = analysis_id.strip() if isinstance(analysis_id, str) and analysis_id.strip() else None
-    available = list_analysis_profiles(
-        dataset_path,
-        external_derivatives_root,
-        output_layout=output_layout,
-    )
-
-    if mode == "new-profile":
-        resolved_id = resolved_id or _timestamp_analysis_id()
-    elif mode == "reuse-profile":
-        if not resolved_id:
-            raise ValueError("analysis_mode='reuse-profile' requires analysis_id.")
-        if resolved_id not in available and not create_if_missing:
-            raise FileNotFoundError(
-                f"Profile '{resolved_id}' not found under {profiles_root}."
-            )
-    elif mode == "latest-profile":
-        if available:
-            resolved_id = available[0]
-        else:
-            raise FileNotFoundError(
-                f"No analysis profiles found under {profiles_root}. "
-                "Use analysis_mode='new-profile' to create one, or 'non-profile'."
-            )
-
-    profile_root = os.path.join(profiles_root, str(resolved_id))
-    if create_if_missing:
-        os.makedirs(profile_root, exist_ok=True)
-
-    analysis_segments = ["profiles", str(resolved_id)]
-    return output_root, derivatives_root, profile_root, resolved_id, analysis_segments
 
 
 def _config_dir_from_megqc_root(megqc_root: str) -> str:
@@ -753,6 +564,30 @@ def create_config_artifact(root_folder, config_file_path: str, f_name_to_save: s
     config_json_artifact.extension = '.json'
 
     return f_name_to_save
+
+
+@contextlib.contextmanager
+def derivative_write_context(dataset, derivative, output_root: str, output_layout: str):
+    """Temporarily point an ANCPBIDS derivative at its selected output root."""
+    layout = normalize_output_layout(output_layout)
+    original_base = getattr(dataset, "base_dir_", None)
+    original_name = getattr(dataset, "name", None)
+    original_parent = getattr(derivative, "parent_object_", None)
+
+    dataset.base_dir_ = output_root
+    if layout == "literal":
+        # ANCPBIDS normally places derivatives below a fixed ``derivatives``
+        # parent. Reparenting only for the write makes ``MEEGqc`` land directly
+        # below output_root while leaving the in-memory dataset graph unchanged.
+        derivative.parent_object_ = dataset
+        dataset.name = os.path.basename(os.path.normpath(output_root))
+
+    try:
+        yield
+    finally:
+        derivative.parent_object_ = original_parent
+        dataset.base_dir_ = original_base
+        dataset.name = original_name
 
 
 def _release_derivative(dataset, derivative) -> None:

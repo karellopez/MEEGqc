@@ -39,7 +39,7 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
 
 from meg_qc.timing import Laps, end_log_with_timings, format_duration
 from meg_qc.derivative_description import write_description
-from meg_qc.output_paths import (
+from meg_qc.outputs.location import (
     dataset_derivatives_output,
     normalize_output_layout,
     validate_literal_dataset_names,
@@ -469,7 +469,7 @@ def run_plotting_dispatch(
         make_dataset_qc_plots_meg_qc,
         make_dataset_qc_plots_multi_meg_qc,
     )
-    from meg_qc.calculation.meg_qc_pipeline import (
+    from meg_qc.outputs.location import (
         resolve_analysis_root,
         has_only_legacy_derivatives,
         LEGACY_DERIVATIVES_HINT,
@@ -1027,7 +1027,7 @@ def run_megqc():
         logger=print,
     )
 
-    from meg_qc.output_paths import output_roots
+    from meg_qc.outputs.location import output_roots
 
     dataset_paths = _normalize_dataset_paths(args.inputdata)
     for dataset_path in dataset_paths:
@@ -1280,7 +1280,8 @@ def run_gqi_dispatch(
 ) -> None:
     """Shared dispatcher for GQI regeneration over one or multiple datasets."""
     from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
-    from meg_qc.calculation.meg_qc_pipeline import (
+    import meg_qc.calculation.meg_qc_pipeline  # noqa: F401  (what its import does, see the plotting modules)
+    from meg_qc.outputs.location import (
         resolve_analysis_root,
         has_only_legacy_derivatives,
         LEGACY_DERIVATIVES_HINT,

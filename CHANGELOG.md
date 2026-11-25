@@ -67,3 +67,7 @@ Updates page.
   `0 d 00 h 06 min 13 s`.
 - Code-quality checks for contributors: ruff, codespell, a quality workflow, pre-commit hooks
   and `CONTRIBUTING.md`.
+- For contributors: `scripts/golden_runs.py` runs five whole analyses (calculation, Global
+  Quality Index and reports, in each place an output can go) on a source tree or a commit, and
+  `scripts/compare_outputs.py` compares their outputs with a reference run, so a change that
+  must not alter any output can be checked (`tests/README.md`).

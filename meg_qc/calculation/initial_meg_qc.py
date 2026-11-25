@@ -13,7 +13,7 @@ import warnings
 from dataclasses import dataclass
 from typing import List, Optional
 from meg_qc.calculation.objects import QC_derivative, QC_channel
-from meg_qc.output_paths import stored_path
+from meg_qc.outputs.location import stored_path
 from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
 
 # Canonical set of channel types the package can process.

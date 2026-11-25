@@ -8,10 +8,10 @@ from pathlib import Path
 import ancpbids
 import pytest
 
-from meg_qc.output_paths import (
+from meg_qc.calculation.meg_qc_pipeline import derivative_write_context
+from meg_qc.outputs.location import (
     dataset_derivatives_output,
     derivative_scope,
-    derivative_write_context,
     resolve_output_roots,
     validate_literal_dataset_names,
 )
@@ -194,7 +194,7 @@ def test_unknown_output_layout_is_rejected(tmp_path):
 def test_computing_the_output_path_creates_nothing(tmp_path):
     """The CLI's closing "Results are available under" message only computes
     the path; resolve_output_roots, which creates folders, is for writing."""
-    from meg_qc.output_paths import output_roots, resolve_output_roots
+    from meg_qc.outputs.location import output_roots, resolve_output_roots
     ds, out = tmp_path / "ds", tmp_path / "out"
     for layout in ("bids", "literal"):
         _, root = output_roots(str(ds), str(out), output_layout=layout)

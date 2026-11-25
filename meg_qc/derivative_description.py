@@ -27,7 +27,7 @@ import os
 from pathlib import Path
 from typing import List, Optional
 
-from meg_qc.output_paths import holding_meegqc_folder, profiles_folder
+from meg_qc.outputs.location import holding_meegqc_folder, profiles_folder
 
 #: The program in GeneratedBy.
 GENERATOR = "MEEGqc"

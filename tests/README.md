@@ -86,6 +86,42 @@ CI pulls it from `https://github.com/<repo>/releases/download/<FIXTURES_TAG>/mee
 To publish a new bundle, bump `FIXTURES_TAG` in the workflow and upload under
 the new tag (the old cache key stops matching, so runners fetch the new one).
 
+## Golden outputs: did a change alter what a run writes?
+
+Two scripts compare whole runs, for changes that must not alter any output
+(the M2.2 refactoring steps) or must alter only what they say:
+
+```bash
+# Run the five variants (G1 to G5: in the dataset, an external BIDS-style
+# folder with a profile, the literal layout with two datasets, EEG, a split
+# FIF and CTF; calculation, GQI and the reports) on a source tree or a commit.
+export MEEGQC_TEST_DATA=/path/to/meegqc_test_data
+python scripts/golden_runs.py --ref HEAD --tag ref            # about 21 minutes
+python scripts/golden_runs.py --tree . --tag mine --only G1,G4
+
+# Compare one variant with a reference: exit 0 when equal.
+python scripts/compare_outputs.py --strict-order \
+    /tmp/meegqc_golden_ref/out_ref/G1 /tmp/meegqc_golden_mine/out_mine/G1
+```
+
+`golden_runs.py` keeps everything of a run in one work folder (default
+`/tmp/meegqc_golden_<tag>`): the dataset copies, the settings used, every
+command's output and time (`logs/<tag>/`) and the outputs (`out_<tag>/<G>/`).
+It runs MEEGqc with the Python it is run with, from the tree through
+PYTHONPATH, and the runs record the tree's own version. `compare_outputs.py`
+states its rules in its docstring: the same file set once run stamps are
+masked, numbers equal within a relative 1e-9 (and counted when not
+bit-identical), tables row by row, JSON by value, reports by their figure data;
+`--strict-order` makes order part of the content. Since M1 1.14 two runs of the
+same tree are equal under `--strict-order`, so anything else is a change.
+
+`tests/realdata/test_golden_outputs.py` does both for each variant against a
+reference folder: it needs `MEEGQC_TEST_DATA` and `MEEGQC_GOLDEN` (the folder
+holding `G1` to `G5` of a reference run, never in the repository) and is
+skipped without them. `tests/fixtures/golden_output_names.tsv` lists the name
+of every file of the reference (made by `tests/fixtures/make_golden_names.py`),
+so the layout tests check every name without the outputs.
+
 ## What is covered
 
 CLI: `get-meegqc-config`; `run-meegqc` on **every** dataset/format (BIDS-valid

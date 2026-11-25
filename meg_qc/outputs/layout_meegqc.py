@@ -1,0 +1,286 @@
+"""The MEEGqc layout: where today's version puts every kind, and how every
+released version's files are read back.
+
+Two functions, the same in every layout (:data:`meg_qc.outputs.files.LAYOUTS`):
+:func:`relpath` names the file of a kind (POSIX, relative to the analysis
+folder ``<M>``), :func:`match` says which kind a relative path is, for today's
+names and for every form a released version wrote (``Matched.variant``: the
+generation, :data:`meg_qc.outputs.kinds.GENERATIONS`).
+
+Today's form, relative to ``<M>``:
+
+* a recording's results: ``calculation/<mod>/sub-X/[ses-Y/]<stem>_desc-<desc>_<mod><ext>``;
+* the GQI: ``summary_reports/global_quality_index_<N>/sub-X/<stem>_desc-GlobalSummaryReportAttempt<N>_<mod>.json``,
+  ``summary_reports/group_metrics/<mod>/desc-GlobalQualityIndexAttempt<N>_<mod>.tsv``,
+  ``summary_reports/config/desc-GlobalQualityIndexAttempt<N>_settings.ini``;
+* the reports: ``reports/<mod>/sub-X/sub-X_desc-subjectQaReport_<mod>.html`` (and
+  the metric logs beside it, always ``_meg``), ``reports/<mod>/desc-datasetQaReport_<mod>.html``,
+  ``desc-datasetQcReport[Attempt<N>]``, ``desc-multiDatasetQaReport<stamp>``,
+  ``desc-multiDatasetQcReport[Attempt<N>]<stamp>``;
+* the run: ``config/desc-UsedSettings<stamp>_settings.{ini,json}``,
+  ``logs/<started>_<run>[-<n>].log``, ``logs/<run log>/<stem>_<mod>.log``,
+  ``logs/<run log>_timings.tsv``, ``.progress/sub-X.jsonl``,
+  ``dataset_description.json``, ``profile_manifest.json``, ``excluded_subjects``,
+  ``excluded_subjects_errors.json``;
+* temporary: ``.tmp/sub-X/<stem without split>_<mod>_<step>.fif``,
+  ``.tmp/plugins/recording_<hash>_raw.fif``, ``.tmp/<plugin>_cache/``.
+"""
+from __future__ import annotations
+
+from typing import Dict, List, Mapping, Optional, Tuple
+
+from . import kinds as K
+from .kinds import NotInLayout, compiled, fill, generation_of, kind_for_desc, kind_for_old_desc, values_of
+from .names import Matched, Recording, UnknownEntity, ordered, parse_name
+
+LAYOUT = "meegqc"
+
+def _join(*parts: str) -> str:
+    return "/".join(parts)
+
+
+_SUBJECT_REPORTS = (_join(K.REPORTS, "{modality}", "sub-{subject}"), _join(K.REPORTS, "sub-{subject}"))
+
+#: Today's name of every kind outside a recording's calculation folder,
+#: relative to the folder the kind lives in (``<M>``; the holder or the
+#: external root for their descriptions, see files.path_for). ``{DESC}`` is
+#: the kind's desc. A pair: (with a modality, without one).
+PATHS: Dict[str, object] = {
+    "gqi_recording": _join(K.SUMMARY_REPORTS, K.GQI_ATTEMPT_FOLDER, "sub-{sub}",
+                           "{stem}_desc-{DESC}_{mod}.json"),
+    "recording_log": _join(K.LOGS, "{run_log}", "{stem}_{mod}.log"),
+    "subject_report": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_{modality}.html",
+                       _SUBJECT_REPORTS[1] + "/sub-{subject}_desc-{DESC}_meg.html"),
+    # The metric logs are always _meg (inventory, inconsistency 1).
+    "metric_log": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_meg.json",
+                   _SUBJECT_REPORTS[1] + "/sub-{subject}_desc-{DESC}_meg.json"),
+    "metric_log_text": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_meg.txt",
+                        _SUBJECT_REPORTS[1] + "/sub-{subject}_desc-{DESC}_meg.txt"),
+    "progress": _join(K.PROGRESS, "sub-{subject}.jsonl"),
+    "gqi_table": _join(K.SUMMARY_REPORTS, K.GROUP_METRICS, "{modality}", "desc-{DESC}_{modality}.tsv"),
+    "gqi_settings": _join(K.SUMMARY_REPORTS, K.CONFIG, "desc-{DESC}_settings.ini"),
+    "dataset_qa_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
+    "dataset_qc_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
+    "description": K.DESCRIPTION_FILE,
+    "holder_description": K.DESCRIPTION_FILE,
+    "used_settings": _join(K.CONFIG, "desc-{DESC}_settings.ini"),
+    "used_settings_recordings": _join(K.CONFIG, "desc-{DESC}_settings.json"),
+    "profile_manifest": K.PROFILE_MANIFEST_FILE,
+    "run_log": _join(K.LOGS, "{started}_{run}[-{n}].log"),
+    "timings": _join(K.LOGS, "{run_log}_timings.tsv"),
+    "excluded_subjects": K.EXCLUDED_SUBJECTS_FILE,
+    "subject_errors": K.SUBJECT_ERRORS_FILE,
+    "external_root_description": K.DESCRIPTION_FILE,
+    "multi_qa_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
+    "multi_qc_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
+    "temp_recording": _join(K.TEMPORARY, "sub-{sub}", "{unsplit}_{mod}_{step}.fif"),
+    "temp_plugin_recording": _join(K.TEMPORARY, K.PLUGIN_RECORDINGS, "recording_{hash}_raw.fif"),
+    "temp_plugin_cache": _join(K.TEMPORARY, K.PLUGIN_CACHE),
+}
+
+#: Kinds this layout does not write.
+NOT_WRITTEN = {
+    "readme": "the MEEGqc layout writes no README (the BIDS layout will, roadmap 2.4)",
+    "bidsignore": "the MEEGqc layout writes no .bidsignore (the BIDS layout will, roadmap 2.4)",
+}
+
+#: The forms released versions wrote and today's does not, read by
+#: :func:`match` only: (template, kind, generation, fixed values). Every
+#: template is taken from the code of the release commits named beside it
+#: (kinds.GENERATIONS lists them).
+OLD_PATHS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
+    # The GQI before 305d1f88 (summary_report_GQI.generate_gqi_summary at
+    # 751ba29e, 12a387f6, dd42ece4, 43de63d5): "_attempt" names.
+    (_join(K.SUMMARY_REPORTS, K.GQI_ATTEMPT_FOLDER, "sub-{sub}",
+           "{stem}_desc-GlobalSummaryReport_attempt{attempt}_{mod}.json"), "gqi_recording", "0.9.0", {}),
+    # dd42ece4 to 43de63d5: one table per modality.
+    (_join(K.SUMMARY_REPORTS, K.GROUP_METRICS, "{modality}",
+           "Global_Quality_Index_attempt_{attempt}_{modality}.tsv"), "gqi_table", "0.9.0", {}),
+    # 751ba29e to 9f217b50: one table, MEG only.
+    (_join(K.SUMMARY_REPORTS, K.GROUP_METRICS, "Global_Quality_Index_attempt_{attempt}.tsv"),
+     "gqi_table", "0.7.0", {"modality": "meg"}),
+    # 751ba29e only: the table drawn as a figure.
+    (_join(K.SUMMARY_REPORTS, K.GROUP_METRICS, "Global_Quality_Index_attempt_{attempt}.png"),
+     "gqi_figure", "0.6.1", {}),
+    # 751ba29e to 43de63d5.
+    (_join(K.SUMMARY_REPORTS, K.CONFIG, "global_quality_index_{attempt}.ini"), "gqi_settings", "0.9.0", {}),
+    # The settings snapshot up to 9f217b50 had the suffix "meg"
+    # (create_config_artifact, a66c6c50 to 9f217b50).
+    (_join(K.CONFIG, "desc-UsedSettings{stamp}_meg.ini"), "used_settings", "0.7.0", {}),
+    (_join(K.CONFIG, "desc-UsedSettings{stamp}_meg.json"), "used_settings_recordings", "0.7.0", {}),
+    # Subject reports, 12a387f6 to 43de63d5 (meg_qc_plots.process_subject);
+    # the folder without a modality is also 1.0.7's fallback.
+    (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-subject_qa_report_{modality}.html",
+     "subject_report", "0.9.0", {}),
+    (_SUBJECT_REPORTS[1] + "/sub-{subject}_desc-subject_qa_report_meg.html",
+     "subject_report", "0.9.0", {"modality": ""}),
+    # Dataset and multi-dataset reports, dd42ece4 to 43de63d5 (modality
+    # folder; meg_qc_group_plots, meg_qc_group_qc_plots,
+    # meg_qc_multi_sample_group_plots); a QC report of one attempt ends with
+    # "_attempt_<N>".
+    (_join(K.REPORTS, "{modality}", "QC_group_report_multi_{any}[_attempt_{attempt}]_{modality}.html"), "multi_qc_report",
+     "0.9.0", {}),
+    (_join(K.REPORTS, "{modality}", "QC_group_report_{any}[_attempt_{attempt}]_{modality}.html"), "dataset_qc_report",
+     "0.9.0", {}),
+    (_join(K.REPORTS, "{modality}", "QA_group_report_{any}_{modality}.html"), "dataset_qa_report",
+     "0.9.0", {}),
+    (_join(K.REPORTS, "{modality}", "QA_multi_sample_report_{any}_{modality}.html"), "multi_qa_report",
+     "0.9.0", {}),
+    # 12a387f6 to 9f217b50: no modality folder.
+    (_join(K.REPORTS, "QC_group_report_multi_{any}[_attempt_{attempt}].html"), "multi_qc_report", "0.7.0", {}),
+    (_join(K.REPORTS, "QC_group_report_{any}[_attempt_{attempt}].html"), "dataset_qc_report", "0.7.0", {}),
+    (_join(K.REPORTS, "QA_group_report_{any}.html"), "dataset_qa_report", "0.7.0", {}),
+    (_join(K.REPORTS, "QA_multi_sample_report_{any}.html"), "multi_qa_report", "0.7.0", {}),
+    # Reports written per metric through ancpbids, a66c6c50 and 751ba29e
+    # (meg_qc_plots.make_plots_meg_qc: desc = the metric).
+    (_join(K.REPORTS, "sub-{sub}", "{stem}_desc-summary_qc_report_{mod}.html"), "summary_qc_report",
+     "0.6.1", {}),
+    (_join(K.REPORTS, "sub-{sub}", "{stem}_desc-{any}_{mod}.html"), "metric_report", "0.6.1", {}),
+)
+
+# Files a plugin's working folder holds.
+_IN_PLUGIN_CACHE = _join(K.TEMPORARY, K.PLUGIN_CACHE, "{any}")
+
+
+def _template(kind: K.Kind, values: Mapping[str, object]) -> str:
+    path = PATHS[kind.name]
+    if isinstance(path, tuple):
+        path = path[0] if values.get("modality") else path[1]
+    return path.replace("{DESC}", kind.desc or "")
+
+
+def _need_recording(recording: Optional[Recording], kind: K.Kind) -> Recording:
+    if recording is None:
+        raise ValueError(f"{kind.name} is named after a recording: give recording=")
+    return recording
+
+
+def _recording_values(recording: Recording) -> Dict[str, str]:
+    return {"sub": recording.subject, "ses": recording.session or "", "stem": recording.stem,
+            "unsplit": recording.unsplit, "mod": recording.modality}
+
+
+def relpath(kind, recording: Optional[Recording] = None, params: Optional[Mapping] = None) -> str:
+    """Where ``kind`` goes, POSIX, relative to the folder it lives in."""
+    k = K.kind(kind)
+    values = {key: value for key, value in dict(params or {}).items() if value is not None}
+    if k.until is not None:
+        raise NotInLayout(f"{k.name} is not written since MEEGqc {k.until}")
+    if k.name in NOT_WRITTEN:
+        raise NotInLayout(NOT_WRITTEN[k.name])
+    if k.name in K.IN_RECORDING_FOLDER:
+        rec = _need_recording(recording, k)
+        folder = [K.CALCULATION, rec.modality, f"sub-{rec.subject}"]
+        if rec.session:
+            folder.append(f"ses-{rec.session}")
+        return _join(*folder, f"{rec.stem}_desc-{fill(k.desc, values)}_{rec.modality}{k.extension}")
+    template = _template(k, values)
+    if "{stem}" in template or "{sub}" in template or "{unsplit}" in template:
+        values.update(_recording_values(_need_recording(recording, k)))
+    return fill(template, values)
+
+
+# --------------------------------------------------------------------------- #
+# Reading names back
+# --------------------------------------------------------------------------- #
+def _rules() -> Dict[str, List[Tuple[object, K.Kind, str, Mapping[str, str]]]]:
+    """Every template :func:`match` tries, grouped by the path's first segment
+    ("" for a file at the top), today's forms first."""
+    rules: Dict[str, List] = {}
+
+    def add(template, kind_name, variant, fixed):
+        head = template.split("/", 1)[0] if "/" in template else ""
+        rules.setdefault(head, []).append((compiled(template), K.kind(kind_name), variant, fixed))
+
+    for name, path in PATHS.items():
+        k = K.kind(name)
+        if name in ("holder_description", "external_root_description"):
+            continue  # outside <M>: the files of the holder and the external root
+        if isinstance(path, tuple):
+            add(path[0].replace("{DESC}", k.desc or ""), name, K.CURRENT, {})
+            add(path[1].replace("{DESC}", k.desc or ""), name, K.CURRENT, {"modality": ""})
+        else:
+            add(path.replace("{DESC}", k.desc or ""), name, K.CURRENT, {})
+    add(_IN_PLUGIN_CACHE, "temp_plugin_cache", K.CURRENT, {})
+    for template, name, variant, fixed in OLD_PATHS:
+        add(template, name, variant, fixed)
+    return rules
+
+
+_RULES = _rules()
+
+
+def _recording_from(stem: str, modality: str) -> Optional[Recording]:
+    """The recording a name's entities describe, or None when they are not a
+    name MEEGqc writes (unknown entity, not in ENTITY_ORDER)."""
+    pairs = [tuple(token.split("-", 1)) for token in stem.split("_")]
+    try:
+        rec = ordered(pairs, modality)
+    except UnknownEntity:
+        return None
+    return rec if list(rec.entities) == pairs else None
+
+
+def _older(variant: str, other: str) -> str:
+    return min(variant, other, key=K.GENERATIONS.index)
+
+
+def _match_calculation(parts: List[str]) -> Optional[Matched]:
+    found = parse_name(parts[-1])
+    if found is None or found.desc is None or found.suffix not in K.MODALITIES:
+        return None
+    current = kind_for_desc(found.desc)
+    of_today = current is not None
+    k, values = current if of_today else (kind_for_old_desc(found.desc) or (None, None))
+    if k is None or found.extension != k.extension:
+        return None
+    try:
+        rec = ordered(found.entities, found.suffix)
+    except UnknownEntity:
+        return None
+    if list(rec.entities) != list(found.entities):
+        return None
+    folders = parts[1:-1]
+    if folders == [f"sub-{rec.subject}"]:
+        variant = "0.7.0"  # calculation/sub-X/: up to 0.7.9
+    elif folders[:2] == [rec.modality, f"sub-{rec.subject}"] and len(folders) in (2, 3):
+        if len(folders) == 3:  # calculation/<mod>/sub-X/ses-Y/: 1.1.1 on
+            if not of_today or folders[2] != f"ses-{rec.session}":
+                return None
+            variant = K.CURRENT
+        elif not of_today:
+            variant = "0.9.0"  # underscore names: 0.9.0 to 1.0.7
+        elif rec.session:
+            variant = "1.0.8"  # a session without its folder: 1.0.8 to 1.1.0
+        else:
+            variant = K.CURRENT
+    else:
+        return None
+    if k.until is not None:
+        variant = _older(variant, generation_of(k.until))
+    return Matched(k.name, rec, tuple((p, values.get(p, "")) for p in k.params), LAYOUT, variant)
+
+
+def match(relpath: str) -> Optional[Matched]:
+    """Which kind ``relpath`` (POSIX, relative to ``<M>``) is, in today's
+    form or a released version's; None when no version wrote such a name."""
+    parts = relpath.split("/")
+    if parts[0] == K.CALCULATION:
+        return _match_calculation(parts) if len(parts) > 2 else None
+    head = parts[0] if len(parts) > 1 else ""
+    for regex, k, variant, fixed in _RULES.get(head, ()):
+        found = regex.fullmatch(relpath)
+        if not found:
+            continue
+        values = values_of(found)
+        values.update(fixed)
+        rec = None
+        stem = values.get("stem") or values.get("unsplit")
+        if stem is not None:
+            rec = _recording_from(stem, values["mod"])
+            if rec is None or ("sub" in values and values["sub"] != rec.subject):
+                continue
+        if k.until is not None:
+            variant = _older(variant, generation_of(k.until))
+        return Matched(k.name, rec, tuple((p, values.get(p, "")) for p in k.params), LAYOUT, variant)
+    return None

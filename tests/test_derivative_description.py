@@ -161,7 +161,7 @@ def test_non_profile_mode_writes_only_the_meegqc_folder(tmp_path, dataset):
 
 
 def test_only_a_profile_folder_has_a_meegqc_folder_above_it(tmp_path):
-    from meg_qc.output_paths import holding_meegqc_folder
+    from meg_qc.outputs.location import holding_meegqc_folder
     assert Path(holding_meegqc_folder(_profile(tmp_path))) == tmp_path / "derivatives" / "MEEGqc"
     assert Path(holding_meegqc_folder(tmp_path / "out" / "MEEGqc" / "profiles" / "p1")) == tmp_path / "out" / "MEEGqc"
     assert holding_meegqc_folder(tmp_path / "derivatives" / "MEEGqc") is None
@@ -170,8 +170,7 @@ def test_only_a_profile_folder_has_a_meegqc_folder_above_it(tmp_path):
 
 
 def test_the_pipeline_puts_a_profile_where_the_description_looks_for_it(tmp_path):
-    from meg_qc.calculation.meg_qc_pipeline import resolve_analysis_root
-    from meg_qc.output_paths import holding_meegqc_folder
+    from meg_qc.outputs.location import holding_meegqc_folder, resolve_analysis_root
     raw = tmp_path / "ds"
     raw.mkdir()
     _, derivatives, profile, _, _ = resolve_analysis_root(str(raw), analysis_mode="new-profile", analysis_id="p1")

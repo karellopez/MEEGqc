@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from meg_qc.calculation.meg_qc_pipeline import resolve_output_roots
+from meg_qc.outputs.location import resolve_output_roots
 from meg_qc.plotting.meg_qc_dataset_qc_plots import (
     make_dataset_qc_plots_meg_qc,
     make_dataset_qc_plots_multi_meg_qc,
