@@ -82,7 +82,7 @@ From: continuumio/miniconda3
     # Conda / Python on PATH
     export PATH="/opt/conda/bin:$PATH"
 
-    # Locale — ensures consistent behaviour across all systems
+    # Locale — ensures consistent behavior across all systems
     # (fix initiated by Alexandre Pastor-Bernier, MNI/McGill)
     export LC_ALL=C
 

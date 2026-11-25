@@ -153,24 +153,42 @@ def test_event_agreement_counts_both_ways():
     assert ee._event_agreement([], [1, 2], 1000.0, 0.01) == {}
 
 
-# ── how a plugin's reference is used: independent always, fallback if needed ─
+# ── how a plugin's reference is used: always, or only when needed ─────────
 
 class _Ref:
+    """A plugin reference: computed on ensure(), as SyntheticReference is."""
+
     def __init__(self, use, has_signal=True, reason=''):
         self.source, self.label, self.use = 'fake', 'Fake', {'ECG': use, 'EOG': use}
         self.lowpass_h_freq = {'ECG': 40.0, 'EOG': 20.0}
-        self.status, self.reason = 'ok', reason
+        self.status, self.reason = 'not run', reason
         self._has = has_signal
+        self.computations = 0
 
     def requested(self, kind):
         return self.use.get(kind, 'off') != 'off'
 
-    def wants(self, kind, how):
-        return self.use.get(kind, 'off') in (how, 'both')
+    def stands_in(self, kind):
+        return self.use.get(kind, 'off') in ('fallback', 'always')
+
+    def beside(self, kind):
+        return self.use.get(kind, 'off') == 'always'
+
+    @property
+    def computed(self):
+        return self.status != 'not run'
+
+    def ensure(self):
+        if not self.computed:
+            self.status = 'ok'
+            self.computations += 1
+        return self
 
     def signal(self, kind):
+        if self.status != 'ok' or not self._has:
+            return None
         return SimpleNamespace(signal=np.zeros(10), component_ids=[0], component_probs=[0.9],
-                               description='component 0') if self._has else None
+                               description='component 0')
 
 
 @pytest.fixture
@@ -180,11 +198,11 @@ def ecg_parts(monkeypatch):
     calls = []
     monkeypatch.setattr(ee, 'load_data', lambda path: (None, '', 'Triux', 'meg'))
 
-    def analyse(raw, kind, ref, *, as_main, compare_with=None, **kw):
+    def analyze(raw, kind, ref, *, as_main, compare_with=None, **kw):
         calls.append(('main' if as_main else 'own', ref.source, compare_with))
         return [SimpleNamespace(name=f'{kind}channel{"" if as_main else ref.source}')], \
             {'n_events': 5, 'events_rate_per_min': 60.0, 'mean_waveform_ok': True}, 'text', True
-    monkeypatch.setattr(ee, '_analyse_plugin_reference', analyse)
+    monkeypatch.setattr(ee, '_analyze_plugin_reference', analyze)
     return calls
 
 
@@ -193,42 +211,90 @@ def _main(outcome):
     (it failed its checks) or 'missing' (no ECG at all)."""
     def fake(raw, params, internal, channels, lobes, chosen, references):
         events = (np.array([10, 20]), 'recorded ECG') if outcome == 'ok' else (np.array([], int), 'recorded ECG')
-        fallback = next((r for r in references if r.signal('ECG') is not None and r.wants('ECG', 'fallback')), None)
-        if outcome != 'ok' and fallback is not None:
-            return [], {'description': 'stood in'}, 'stood in', [], fallback, events
+        stand_in = None if outcome == 'ok' else ee.stand_in_reference(references, 'ECG')
+        if stand_in is not None:
+            return [], {'description': 'stood in'}, 'stood in', [], stand_in, events
         return [], {'description': outcome}, outcome, [], None, events
     return fake
 
 
 @pytest.mark.parametrize("outcome", ["ok", "failed", "missing"])
-def test_independent_runs_whatever_the_main_reference_did(ecg_parts, monkeypatch, outcome):
+def test_always_runs_whatever_the_main_reference_did(ecg_parts, monkeypatch, outcome):
     monkeypatch.setattr(ee, '_ecg_main', _main(outcome))
-    derivs, simple, text, _ = ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('independent')])
+    derivs, simple, text, _ = ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('always')])
     assert [c[:2] for c in ecg_parts] == [('own', 'fake')]
     assert 'ECGchannelfake' in {d.name for d in derivs}
     assert simple['plugin_references']['fake']['n_events'] == 5
 
 
-def test_independent_is_compared_with_the_recorded_reference_when_there_is_one(ecg_parts, monkeypatch):
+def test_always_is_compared_with_the_recorded_reference_when_there_is_one(ecg_parts, monkeypatch):
     monkeypatch.setattr(ee, '_ecg_main', _main('ok'))
-    ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('independent')])
+    ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('always')])
     (_, _, compare_with), = ecg_parts
     assert compare_with[1] == 'recorded ECG' and list(compare_with[0]) == [10, 20]
 
 
-@pytest.mark.parametrize("outcome, expected", [("ok", []), ("failed", [('own', 'fake')]),
-                                                ("missing", [('own', 'fake')])])
-def test_fallback_runs_only_when_the_main_reference_is_missing_or_fails(ecg_parts, monkeypatch, outcome, expected):
-    """With ``fallback`` the plugin stands in (its files also under its own
-    name), and nothing runs when the recorded reference is fine."""
+@pytest.mark.parametrize("outcome, expected, computed", [("ok", [], 0), ("failed", [('own', 'fake')], 1),
+                                                          ("missing", [('own', 'fake')], 1)])
+def test_fallback_runs_only_when_the_main_reference_is_missing_or_fails(
+        ecg_parts, monkeypatch, outcome, expected, computed):
+    """With ``fallback`` the plugin is computed and stands in (its files also
+    under its own name) only when the recording's own reference is missing or
+    fails; otherwise it never runs."""
     monkeypatch.setattr(ee, '_ecg_main', _main(outcome))
-    ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('fallback')])
+    ref = _Ref('fallback')
+    _, _, text, _ = ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[ref])
     assert [c[:2] for c in ecg_parts] == expected
+    assert ref.computations == computed
+    if outcome == 'ok':
+        assert "Fake did not run: the recording's own ECG passed its checks (ecg = fallback)." in text
 
 
 def test_a_plugin_without_a_reference_says_why(ecg_parts, monkeypatch):
     monkeypatch.setattr(ee, '_ecg_main', _main('ok'))
-    ref = _Ref('independent', has_signal=False, reason='no component was classified as cardiac')
+    ref = _Ref('always', has_signal=False, reason='no component was classified as cardiac')
     _, _, text, _ = ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[ref])
     assert ecg_parts == []
     assert 'Fake gave no ECG reference: no component was classified as cardiac.' in text
+
+
+# ── the ECG's priority: recorded, then a plugin, then MNE's reconstruction ─
+
+def _no_recorded_ecg(monkeypatch, plugin_ok):
+    """_ecg_main on a recording without an ECG channel: which of the plugin
+    and the reconstruction ran, in order."""
+    order = []
+    monkeypatch.setattr(ee, 'get_ECG_data_choose_method',
+                        lambda raw, params, reconstruct=True: ('needs_reconstruction', 'No ECG channel found. ', '',
+                                                               np.array([]), np.array([])))
+
+    def analyze(raw, kind, ref, *, as_main, compare_with=None, **kw):
+        order.append('plugin')
+        return [], {'description': 'plugin', 'n_events': 5, 'events_rate_per_min': 60.0,
+                    'mean_waveform_ok': plugin_ok}, 'plugin', plugin_ok
+    monkeypatch.setattr(ee, '_analyze_plugin_reference', analyze)
+
+    def reconstructed(raw, params):
+        order.append('reconstruction')
+        return 'reconstructed-bad', 'The ECG is reconstructed from the magnetometers. ', 'ECG rec', \
+            np.zeros(2000), np.array([100, 900])
+    monkeypatch.setattr(ee, '_reconstructed_ecg', reconstructed)
+    raw = SimpleNamespace(info={'sfreq': 1000.0}, ch_names=[])
+    internal = {'ecg_epoch_tmin': -0.04, 'ecg_epoch_tmax': 0.04}
+    params = {'norm_lvl': 1, 'gaussian_sigma': 4, 'thresh_lvl_peakfinder': 5}
+    out = ee._ecg_main(raw, params, internal, {}, {}, ['mag'], [_Ref('fallback')])
+    return order, out
+
+
+def test_a_plugin_comes_before_the_reconstruction(monkeypatch):
+    order, out = _no_recorded_ecg(monkeypatch, plugin_ok=True)
+    assert order == ['plugin']
+    assert out[4].source == 'fake'          # it stood in
+    assert 'No usable recorded ECG. Fake stands in for it (fallback).' in out[2]
+
+
+def test_the_reconstruction_is_tried_when_the_plugin_fails(monkeypatch):
+    order, out = _no_recorded_ecg(monkeypatch, plugin_ok=False)
+    assert order == ['plugin', 'reconstruction']
+    assert out[4] is None
+    assert "Fake's heartbeats failed their checks too." in out[2]

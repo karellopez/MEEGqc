@@ -1,5 +1,5 @@
 """Headless GUI tests (offscreen). Cover construction, the profile-mode controls,
-and the settings-dialog grey-out system."""
+and the settings-dialog gray-out system."""
 import os
 
 import pytest
@@ -87,24 +87,58 @@ def settings_dialog(qapp):
     dlg.close()
 
 
-def test_metric_switch_greys_whole_section(settings_dialog, qapp):
-    """Turning a [GENERAL] metric off greys that metric's whole section box."""
+def test_ok_without_edits_keeps_every_number_as_written(settings_dialog):
+    """The decimal boxes show 3 decimals; 1e-12 and 0.0001 were saved as 0."""
+    import configparser
+    original = configparser.ConfigParser()
+    original.optionxform = str
+    original.read(settings_dialog.defaults_path)
+    saved = settings_dialog.to_config()
+    changed = []
+    for section in saved.sections():
+        for key, value in saved[section].items():
+            if section not in original or key not in original[section]:
+                continue
+            try:
+                before = float(original[section][key])
+            except ValueError:
+                continue
+            if float(value) != before:
+                changed.append(f"[{section}] {key}: {original[section][key]} -> {value}")
+    assert not changed, changed
+    assert saved["GlobalQualityIndex"]["muscle_end"] == "0.0001"
+
+
+def test_a_tiny_value_is_edited_as_written(settings_dialog):
+    widget, kind = settings_dialog.widgets[("PTP_manual", "ptp_top_limit")]
+    assert kind == "exact_float" and widget.text() == "1e-12"
+    widget.setText("2.5e-13")
+    assert settings_dialog.to_config()["PTP_manual"]["ptp_top_limit"] == "2.5e-13"
+    widget.setText("1e-")              # half typed: the value it had is kept
+    assert settings_dialog.to_config()["PTP_manual"]["ptp_top_limit"] == "1e-12"
+
+
+def test_metric_switch_grays_whole_section(settings_dialog, qapp):
+    """Turning a [GENERAL] metric off grays that metric's whole section box."""
     dlg = settings_dialog
     std = dlg.widgets[("GENERAL", "STD")][0]
-    std.setChecked(False); qapp.processEvents()
+    std.setChecked(False)
+    qapp.processEvents()
     assert not dlg.section_boxes["STD"].isEnabled()
-    std.setChecked(True); qapp.processEvents()
+    std.setChecked(True)
+    qapp.processEvents()
     assert dlg.section_boxes["STD"].isEnabled()
-    # Head defaults to False -> its section is greyed on open.
+    # Head defaults to False -> its section is grayed on open.
     assert not dlg.section_boxes["Head_movement"].isEnabled()
 
 
-def test_compute_gqi_greys_rows_but_keeps_switch(settings_dialog, qapp):
-    """compute_gqi=off greys the other GQI rows (widget + label) but the switch stays live."""
+def test_compute_gqi_grays_rows_but_keeps_switch(settings_dialog, qapp):
+    """compute_gqi=off grays the other GQI rows (widget + label) but the switch stays live."""
     dlg = settings_dialog
     gqi = dlg.widgets[("GlobalQualityIndex", "compute_gqi")][0]
     others = [k for (s, k) in dlg.widgets if s == "GlobalQualityIndex" and k != "compute_gqi"]
-    gqi.setChecked(False); qapp.processEvents()
+    gqi.setChecked(False)
+    qapp.processEvents()
     assert gqi.isEnabled()
     for k in others:
         assert not dlg.widgets[("GlobalQualityIndex", k)][0].isEnabled()
@@ -122,15 +156,20 @@ def test_njobs_default_is_safe_and_all_cores_toggles(main_window, qapp):
     # Use a value within the CPU-capped range: the spinbox max is os.cpu_count()
     # (few cores on CI runners), so a hard-coded 4 would clamp to the maximum.
     n = w.jobs.maximum()
-    w.jobs.setValue(n); qapp.processEvents()
-    w.chk_all_cores.setChecked(True); qapp.processEvents()
+    w.jobs.setValue(n)
+    qapp.processEvents()
+    w.chk_all_cores.setChecked(True)
+    qapp.processEvents()
     assert w.jobs.value() == -1 and not w.jobs.isEnabled()
-    w.chk_all_cores.setChecked(False); qapp.processEvents()
+    w.chk_all_cores.setChecked(False)
+    qapp.processEvents()
     assert w.jobs.value() == n and w.jobs.isEnabled()
 
-    w.chk_plot_all_cores.setChecked(True); qapp.processEvents()
+    w.chk_plot_all_cores.setChecked(True)
+    qapp.processEvents()
     assert w.plot_jobs.value() == -1 and not w.plot_jobs.isEnabled()
-    w.chk_plot_all_cores.setChecked(False); qapp.processEvents()
+    w.chk_plot_all_cores.setChecked(False)
+    qapp.processEvents()
     assert w.plot_jobs.value() == 1 and w.plot_jobs.isEnabled()
 
 
@@ -142,12 +181,15 @@ def test_reset_parallel_defaults_and_persistence(qapp):
     try:
         # Value within the CPU-capped range (spinbox max is os.cpu_count()).
         n = w.jobs.maximum()
-        w.jobs.setValue(n); w.chk_plot_all_cores.setChecked(True); qapp.processEvents()
+        w.jobs.setValue(n)
+        w.chk_plot_all_cores.setChecked(True)
+        qapp.processEvents()
         w2 = MainWindow()  # restores from QSettings
         try:
             assert w2.jobs.value() == n
             assert w2.chk_plot_all_cores.isChecked() and w2.plot_jobs.value() == -1
-            w2._reset_parallel_defaults(); qapp.processEvents()
+            w2._reset_parallel_defaults()
+            qapp.processEvents()
             assert w2.jobs.value() == 1 and not w2.chk_all_cores.isChecked()
             assert w2.plot_jobs.value() == 1 and not w2.chk_plot_all_cores.isChecked()
         finally:
@@ -156,15 +198,17 @@ def test_reset_parallel_defaults_and_persistence(qapp):
         w.close()
 
 
-def test_greyout_dims_label_not_just_field(settings_dialog, qapp):
-    """The label dims alongside the field (the colour fix)."""
+def test_grayout_dims_label_not_just_field(settings_dialog, qapp):
+    """The label dims alongside the field (the color fix)."""
     dlg = settings_dialog
     cmb = dlg.widgets[("Epoching", "epoching_strategy")][0]
-    cmb.setCurrentText("fixed"); qapp.processEvents()
+    cmb.setCurrentText("fixed")
+    qapp.processEvents()
     assert not dlg.widgets[("Epoching", "event_dur")][0].isEnabled()
     assert not dlg.labels[("Epoching", "event_dur")].isEnabled()
     assert dlg.widgets[("Epoching", "fixed_epoch_duration")][0].isEnabled()
-    cmb.setCurrentText("events"); qapp.processEvents()
+    cmb.setCurrentText("events")
+    qapp.processEvents()
     assert dlg.widgets[("Epoching", "event_dur")][0].isEnabled()
     assert not dlg.widgets[("Epoching", "fixed_epoch_duration")][0].isEnabled()
 
@@ -177,10 +221,12 @@ def test_every_setting_name_is_shown_whole(settings_dialog, qapp):
     for every column, and a narrower window scrolls sideways instead."""
     from PyQt6.QtWidgets import QScrollArea
     dlg = settings_dialog
-    dlg.show(); qapp.processEvents()
+    dlg.show()
+    qapp.processEvents()
     assert not dlg.findChild(QScrollArea).horizontalScrollBar().isVisible()
     for width in (dlg.width(), 700):
-        dlg.resize(width, 760); qapp.processEvents()
+        dlg.resize(width, 760)
+        qapp.processEvents()
         cut = [k for k, lab in dlg.labels.items()
                if lab.width() < lab.sizeHint().width()
                or lab.height() < lab.sizeHint().height()]
@@ -248,7 +294,8 @@ def test_memory_guard_defaults_to_on_and_balanced(main_window):
 def test_choosing_a_level_fills_in_its_numbers(main_window, qapp):
     from meg_qc.calculation.resource_budget import level_values
     w = main_window
-    w.mem_level.setCurrentIndex(w.mem_level.findData("cautious")); qapp.processEvents()
+    w.mem_level.setCurrentIndex(w.mem_level.findData("cautious"))
+    qapp.processEvents()
     fraction, reserve, expansion = level_values("cautious")
     assert (w.mem_fraction.value(), w.mem_reserve.value(), w.mem_expansion.value()) == (
         round(fraction * 100), pytest.approx(reserve), pytest.approx(expansion))
@@ -256,19 +303,23 @@ def test_choosing_a_level_fills_in_its_numbers(main_window, qapp):
 
 def test_editing_a_number_makes_it_custom_and_back(main_window, qapp):
     w = main_window
-    w.mem_fraction.setValue(70); qapp.processEvents()
+    w.mem_fraction.setValue(70)
+    qapp.processEvents()
     assert w.mem_level.currentData() == "custom"
-    w.mem_fraction.setValue(50); qapp.processEvents()   # balanced's numbers again
+    w.mem_fraction.setValue(50)
+    qapp.processEvents()   # balanced's numbers again
     assert w.mem_level.currentData() == "balanced"
 
 
-def test_switching_the_guard_off_greys_its_controls(main_window, qapp):
+def test_switching_the_guard_off_grays_its_controls(main_window, qapp):
     w = main_window
-    w.chk_mem_guard.setChecked(False); qapp.processEvents()
+    w.chk_mem_guard.setChecked(False)
+    qapp.processEvents()
     for widget in (w.mem_level, w.mem_fraction, w.mem_reserve, w.mem_expansion):
         assert not widget.isEnabled()
     assert w.mem_status.text().startswith("Off:")
-    w.chk_mem_guard.setChecked(True); qapp.processEvents()
+    w.chk_mem_guard.setChecked(True)
+    qapp.processEvents()
     assert w.mem_level.isEnabled() and w.mem_status.text().startswith("Now:")
 
 
@@ -276,15 +327,18 @@ def test_memory_guard_settings_persist(qapp):
     from meg_qc.miscellaneous.GUI.megqcGUI import MainWindow
     w = MainWindow()
     try:
-        w.mem_reserve.setValue(1.5); w.mem_expansion.setValue(7.0)
-        w.chk_mem_guard.setChecked(False); qapp.processEvents()
+        w.mem_reserve.setValue(1.5)
+        w.mem_expansion.setValue(7.0)
+        w.chk_mem_guard.setChecked(False)
+        qapp.processEvents()
         w2 = MainWindow()
         try:
             assert not w2.chk_mem_guard.isChecked()
             assert w2.mem_level.currentData() == "custom"
             assert w2.mem_reserve.value() == pytest.approx(1.5)
             assert w2.mem_expansion.value() == pytest.approx(7.0)
-            w2._reset_parallel_defaults(); qapp.processEvents()
+            w2._reset_parallel_defaults()
+            qapp.processEvents()
             assert w2.chk_mem_guard.isChecked()
             assert w2.mem_level.currentData() == "balanced"
         finally:
@@ -300,7 +354,8 @@ def test_a_saved_level_follows_the_machine(qapp, monkeypatch):
     from meg_qc.miscellaneous.GUI.megqcGUI import MainWindow
     w = MainWindow()
     try:
-        w.mem_level.setCurrentIndex(w.mem_level.findData("balanced")); qapp.processEvents()
+        w.mem_level.setCurrentIndex(w.mem_level.findData("balanced"))
+        qapp.processEvents()
         w._persist_parallel_options()
     finally:
         w.close()
@@ -326,7 +381,8 @@ def test_run_buttons_send_the_guard_settings(main_window, qapp, monkeypatch, but
     w.jobs.setValue(min(4, w.jobs.maximum()))
     w.mem_level.setCurrentIndex(w.mem_level.findData("permissive"))
     w.mem_expansion.setValue(5.0)
-    w.chk_mem_guard.setChecked(False); qapp.processEvents()
+    w.chk_mem_guard.setChecked(False)
+    qapp.processEvents()
     getattr(w, button)()
     assert len(sent) == 1
     guard = {k: sent[0]["kwargs"][k] for k in
@@ -343,11 +399,13 @@ def test_run_buttons_send_the_guard_settings(main_window, qapp, monkeypatch, but
 def test_output_layout_needs_an_output_folder(main_window, qapp):
     w = main_window
     assert not w.output_layout.isEnabled() and w._output_layout() == "bids"
-    w.derivatives_dir.setText("/tmp/meegqc_out"); qapp.processEvents()
+    w.derivatives_dir.setText("/tmp/meegqc_out")
+    qapp.processEvents()
     assert w.output_layout.isEnabled()
     w.output_layout.setCurrentIndex(w.output_layout.findData("literal"))
     assert w._output_layout() == "literal"
-    w.derivatives_dir.setText(""); qapp.processEvents()
+    w.derivatives_dir.setText("")
+    qapp.processEvents()
     assert not w.output_layout.isEnabled() and w._output_layout() == "bids"
 
 
@@ -369,7 +427,8 @@ def test_every_run_action_sends_the_output_layout(main_window, qapp, monkeypatch
     monkeypatch.setattr(w, "_collect_dataset_paths", lambda: [str(ds)])
     w._set_analysis_mode("non-profile")   # plotting a new profile needs an ID
     w.derivatives_dir.setText(str(tmp_path / "out"))
-    w.output_layout.setCurrentIndex(w.output_layout.findData("literal")); qapp.processEvents()
+    w.output_layout.setCurrentIndex(w.output_layout.findData("literal"))
+    qapp.processEvents()
     getattr(w, button)()
     assert len(sent) == 1, f"{button} did not start a worker; dialogs: {dialogs}"
     assert sent[0]["kwargs"]["output_layout"] == "literal"
@@ -456,7 +515,7 @@ def test_head_settings_are_editable_numbers(settings_dialog, qapp):
 
 def test_megnet_combine_settings_follow_their_switch(qapp, tmp_path, monkeypatch):
     """max_components_per_class and probability_threshold act only with
-    combine_components; the editor greys them out without it."""
+    combine_components; the editor grays them out without it."""
     import meg_qc
     from pathlib import Path
     from meg_qc.miscellaneous.GUI.megqcGUI import SettingsEditorDialog
@@ -471,9 +530,89 @@ def test_megnet_combine_settings_follow_their_switch(qapp, tmp_path, monkeypatch
         combine = dlg.widgets[("MEGNET", "combine_components")][0]
         assert not combine.isChecked()
         assert not dlg.widgets[("MEGNET", "probability_threshold")][0].isEnabled()
-        combine.setChecked(True); qapp.processEvents()
+        combine.setChecked(True)
+        qapp.processEvents()
         assert dlg.widgets[("MEGNET", "probability_threshold")][0].isEnabled()
         assert dlg.widgets[("MEGNET", "max_components_per_class")][0].isEnabled()
         assert ("MEGNET", "megnet_ecg_class") not in dlg.widgets
     finally:
         dlg.close()
+
+
+def test_active_tasks_show_their_time_at_a_fixed_width(main_window):
+    import time
+    w = main_window
+    w.task_started_at = {"calc": time.time() - 65.2}
+    w._refresh_elapsed_label()
+    assert w.elapsed_label.text() == "Active tasks: calc 0 d 00 h 01 min 05 s"
+    w.task_started_at = {}
+    w._refresh_elapsed_label()
+    assert w.elapsed_label.text() == "Active tasks: none"
+
+
+def test_a_running_task_does_not_widen_the_window(main_window, qapp):
+    """The "Active tasks" label never sets the window's minimum width: it is
+    the same idle and with a task running, whatever the task and its time,
+    and a window at that width keeps its size."""
+    import time
+    w = main_window
+    w.show()
+    qapp.processEvents()
+    idle_min = w.minimumSizeHint().width()
+    w.resize(idle_min, w.height())
+    qapp.processEvents()
+    size = w.size()
+    for key in ("calc", "plot", "gqi", "all"):
+        w._start_task_timer(key)
+        try:
+            for seconds in (0.0, 373.2, 86399.0):
+                w.task_started_at[key] = time.time() - seconds
+                w._refresh_elapsed_label()
+                qapp.processEvents()
+                assert w.minimumSizeHint().width() == idle_min, w.elapsed_label.text()
+                assert w.size() == size, w.elapsed_label.text()
+        finally:
+            w._stop_task_timer(key)
+    qapp.processEvents()
+    assert w.minimumSizeHint().width() == idle_min
+
+
+def test_the_active_tasks_text_is_whole_with_room_and_elided_without(main_window, qapp):
+    """Whole when the row has room (the window opens with room for the idle
+    text), elided at the start when it has not, the whole text on hover."""
+    import time
+    w = main_window
+    label = w.elapsed_label
+    w.show()
+    qapp.processEvents()
+    assert label.shown_text() == "Active tasks: none"
+    assert label.toolTip() == "Active tasks: none"
+
+    w.resize(w.minimumSizeHint().width(), w.height())
+    w.task_started_at = {"calc": time.time() - 373.2}
+    w._refresh_elapsed_label()
+    qapp.processEvents()
+    text = "Active tasks: calc 0 d 00 h 06 min 13 s"
+    assert label.text() == text and label.toolTip() == text
+    assert label.width() < label.sizeHint().width()   # no room at the minimum width
+    shown = label.shown_text()
+    assert shown.startswith("…") and text.endswith(shown[1:])
+    assert label.fontMetrics().horizontalAdvance(shown) <= label.contentsRect().width()
+
+    w.resize(w.width() + label.sizeHint().width(), w.height())
+    qapp.processEvents()
+    assert label.shown_text() == text
+    w.task_started_at = {}
+    w._refresh_elapsed_label()
+
+
+def test_eeg_typed_channels_are_chosen_from_a_list(settings_dialog, qapp):
+    """[ECG]/[EOG] eeg_typed_channels: off, suggest (default) or use, never typed."""
+    from PyQt6.QtWidgets import QComboBox
+    for section in ("ECG", "EOG"):
+        combo = settings_dialog.widgets[(section, "eeg_typed_channels")][0]
+        assert isinstance(combo, QComboBox), section
+        assert [combo.itemText(i) for i in range(combo.count())] == ["off", "suggest", "use"]
+        assert combo.currentText() == "suggest"
+    # The EOG settings that were never read are not offered any more.
+    assert ("EOG", "allowed_range_of_peaks_stds") not in settings_dialog.widgets

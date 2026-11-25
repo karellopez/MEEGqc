@@ -27,7 +27,7 @@ Concurrency: recordings are computed by joblib worker processes, so several
 recordings of one subject can append to that subject's file at the same moment,
 each from its own process and its own ``RecordingProgress``. Each entry is one
 short line appended in one write, so in practice it lands whole. Nothing locks
-the file across processes (no file locking, which keeps the behaviour identical
+the file across processes (no file locking, which keeps the behavior identical
 on Linux, Windows and macOS); a line torn anyway is skipped when the file is
 read, so at worst a resumed run computes that recording again. The lock below
 only matters when threads of one process share one ``RecordingProgress``.

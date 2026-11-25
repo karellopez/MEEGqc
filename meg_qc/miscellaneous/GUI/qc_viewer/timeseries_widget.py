@@ -10,7 +10,7 @@ Features
 * Resampling & decimation
 * Filtering: high-pass, low-pass, band-pass, notch (via MNE)
 * PSD computation popup
-* MEEGqc annotation overlays (coloured regions + channel label tinting)
+* MEEGqc annotation overlays (colored regions + channel label tinting)
 * Epoch grid overlay
 * Events.tsv overlay from EventSummary JSON
 * Thicker event lines with width/color controls
@@ -42,7 +42,7 @@ from .annotation_manager import (
 )
 
 
-# Colour scheme for annotation overlays
+# Color scheme for annotation overlays
 ANNOTATION_COLORS = {
     "std_noisy":        (255, 100, 100, 50),
     "std_flat":         (100, 100, 255, 50),
@@ -1112,7 +1112,7 @@ class TimeSeriesWidget(QWidget):
                 if ref_range <= 0:
                     ref_range = 1.0
                 offset = (n_shown - 1 - i)
-                # Centre signal around offset: remove mean so it sits on its baseline
+                # Center signal around offset: remove mean so it sits on its baseline
                 y = ((trace - np.mean(trace)) / ref_range) * scale + offset
                 color = self._get_channel_color(ch_name, ch_type, flagged_channels)
                 pen = pg.mkPen(color=color, width=1)
@@ -1389,7 +1389,7 @@ class TimeSeriesWidget(QWidget):
                 self._plot_widget.addItem(rect)
                 self._overlay_items.append(rect)
 
-    # Colour palette for distinct event IDs
+    # Color palette for distinct event IDs
     _EVENT_COLORS = [
         (255, 215, 0), (0, 200, 255), (255, 100, 200), (100, 255, 100),
         (255, 150, 50), (150, 100, 255), (0, 255, 200), (255, 80, 80),
@@ -1422,7 +1422,7 @@ class TimeSeriesWidget(QWidget):
             step = len(visible) // 500
             visible = visible[::step]
 
-        # Map event IDs to colours
+        # Map event IDs to colors
         unique_ids = sorted(set(e.event_id for e in visible))
         id_color_map = {}
         for i, eid in enumerate(unique_ids):
@@ -1994,10 +1994,14 @@ class TimeSeriesWidget(QWidget):
             scored = []
             for pfx in prefixes:
                 score = 0
-                if sub_entity and sub_entity in pfx: score += 10
-                if ses_match and ses_match.group(1) in pfx: score += 5
-                if task_match and task_match.group(1) in pfx: score += 3
-                if run_match and run_match.group(1) in pfx: score += 2
+                if sub_entity and sub_entity in pfx:
+                    score += 10
+                if ses_match and ses_match.group(1) in pfx:
+                    score += 5
+                if task_match and task_match.group(1) in pfx:
+                    score += 3
+                if run_match and run_match.group(1) in pfx:
+                    score += 2
                 scored.append((score, pfx))
             scored.sort(key=lambda x: -x[0])
             if scored and scored[0][0] > 0:
@@ -2196,7 +2200,7 @@ class TimeSeriesWidget(QWidget):
 
         # X axis (bottom): sits inside the plot canvas frame.
         # Its text must contrast with the CANVAS background (dark_plot flag),
-        # NOT with the application theme colour.
+        # NOT with the application theme color.
         x_fg = "#cccccc" if self._dark_plot else "#222222"
 
         # Y axis (left) and channel-label area: these QWidget strips inherit
@@ -2218,7 +2222,7 @@ class TimeSeriesWidget(QWidget):
         y_axis.setPen(pg.mkPen(color=y_fg))
         y_axis.setTextPen(pg.mkPen(color=y_fg))
     def refresh_theme(self):
-        # Re-apply axis/background colours for the new app theme, then redraw.
+        # Re-apply axis/background colors for the new app theme, then redraw.
         self._apply_plot_theme()
         if self._raw is not None:
             self._redraw()

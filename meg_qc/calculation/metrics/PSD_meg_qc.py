@@ -17,12 +17,12 @@ from meg_qc.plotting.universal_html_report import simple_metric_basic
 def add_log_buttons(fig: go.Figure):
 
     """
-    Add buttons to switch scale between log and linear. For some reason only swithcing the Y scale works so far.
+    Add buttons to switch scale between log and linear. For some reason only switching the Y scale works so far.
 
     Parameters
     ----------
     fig : go.Figure
-        The figure to be modified withot buttons
+        The figure to be modified without buttons
         
     Returns
     -------
@@ -92,7 +92,7 @@ def get_bands_amplitude_per_ch(freq_bands: List, freqs: List, psds: Union[List, 
         list of frequencies.
     psds : np.ndarray or list
         numpy array (or list) of power spectrum dencities. Expects array of arrays: channels*psds. (or list of lists)
-        Will not work properly if 1 dimentional array given. In this case do: np.array([your_1d_array])
+        Will not work properly if 1 dimensional array given. In this case do: np.array([your_1d_array])
     channels : List
         list of channel names. Expects list of strings: ['MEG 0111', 'MEG 0112', ...] 
         If only one channel is given, it should be a list of one string: ['Average]
@@ -117,7 +117,7 @@ def get_bands_amplitude_per_ch(freq_bands: List, freqs: List, psds: Union[List, 
 
     """
 
-    #Check that freq_bands correspond to band names corectly:
+    #Check that freq_bands correspond to band names correctly:
     if bands_names is None:
         bands_as_str=[str(band[0])+'-'+str(band[1])+'Hz' for band in freq_bands]
     else:
@@ -160,7 +160,7 @@ def get_bands_amplitude_per_ch(freq_bands: List, freqs: List, psds: Union[List, 
             #Calculate how much of the total amplitude of the average signal goes into each of the noise freqs:
             band_ampl_relative_to_signal_df.iloc[ch_n, band_n] = band_ampl / total_signal_amplitude[ch_n] # relative amplitude: % of this band in the total bands amplitude for this channel:
 
-            #devide the amplitude of band by the  number of frequencies in the band, to compare with RMSE later:
+            #divide the amplitude of band by the  number of frequencies in the band, to compare with RMSE later:
             ampl_by_Nfreq_per_ch_list_df.iloc[ch_n, band_n] = band_ampl/sum(idx_band)
 
 
@@ -245,17 +245,17 @@ def split_blended_freqs_at_the_lowest_point(noisy_bands_indexes:List[List], one_
     Parameters
     ----------
     noisy_bands_indexes : List[list]
-        list of lists with indexes of noisy bands. Indexes! not frequency bands themselves. Index is defined by fequency/freq_resolution.
+        list of lists with indexes of noisy bands. Indexes! not frequency bands themselves. Index is defined by frequency/freq_resolution.
     one_psd : List
         vector if psd values for 1 channel (or 1 average over all channels)
     noisy_freqs_indexes : List
-        list of indexes of noisy frequencies. Indexes! not frequencies themselves. Index is defined by fequency/freq_resolution.
+        list of indexes of noisy frequencies. Indexes! not frequencies themselves. Index is defined by frequency/freq_resolution.
 
     Returns
     -------
     noisy_bands_final_indexes : List[list]
         list of lists with indexes of noisy bands After the split.
-        Indexes! not frequency bands themselves. Index is defined by fequency/freq_resolution.
+        Indexes! not frequency bands themselves. Index is defined by frequency/freq_resolution.
     split_indexes : List
         list of indexes at which the bands were split (used later for plotting only).
     
@@ -275,7 +275,7 @@ def split_blended_freqs_at_the_lowest_point(noisy_bands_indexes:List[List], one_
                 #print('split at the lowest point between 2 peaks', split_point)
 
                 noisy_bands_final_indexes[i][1]=split_ind #assign end of the previous band
-                noisy_bands_final_indexes[i+1][0]=split_ind #assigne beginnning of the current band
+                noisy_bands_final_indexes[i+1][0]=split_ind #assign beginning of the current band
                 split_indexes.append(int(split_ind))
 
     #print('split_indexes', split_indexes, 'noisy_bands_final_indexes', noisy_bands_final_indexes)
@@ -290,7 +290,7 @@ def cut_the_noise_from_psd(noisy_bands_indexes: List[dict], freqs: List, one_psd
     Cut the noise peaks out of PSD curve. 
     If turned on, in the next steps, the area under the curve will be calculated only for the cut out peaks.
     
-    This was one of the earlier approaches, but we cant just cut the noise peaks out of psd.
+    This was one of the earlier approaches, but we can't just cut the noise peaks out of psd.
     In reality we can not define, which part of the 'noisy' frequency is signal and which is noise. 
     In case later, during preprocessing this noise will be filtered out, it will be done completely: both the peak and the main psd area.
 
@@ -305,7 +305,7 @@ def cut_the_noise_from_psd(noisy_bands_indexes: List[dict], freqs: List, one_psd
     Parameters
     ----------
     noisy_bands_indexes : List[list]
-        list of lists with indexes of noisy bands. Indexes! Not frequency bands themselves. Index is defined by fequency/freq_resolution.
+        list of lists with indexes of noisy bands. Indexes! Not frequency bands themselves. Index is defined by frequency/freq_resolution.
     freqs : List
         vector of frequencies
     one_psd : List
@@ -315,7 +315,7 @@ def cut_the_noise_from_psd(noisy_bands_indexes: List[dict], freqs: List, one_psd
     ch_name : str, optional
         channel name, by default '', used for plot display
     noisy_freqs_indexes : List, optional
-        list of indexes of noisy frequencies. Indexes! not frequencies themselves. Index is defined by fequency/freq_resolution., 
+        list of indexes of noisy frequencies. Indexes! not frequencies themselves. Index is defined by frequency/freq_resolution., 
         by default [] because we might have no noisy frequencies at all. Used for plot display.
     unit : str, optional
         unit of the psd values, by default '', used for plot display
@@ -412,7 +412,7 @@ def plot_one_psd(ch_name: str, freqs: List, one_psd: List, peak_indexes: List, n
     peak_indexes : List
         list of indexes of the noise peaks in the psd
     noisy_freq_bands_indexes : List[list]
-        list of lists of indexes of the noisy frequency bands in the psd. Indexes! Not frequency bands themselves. Index is defined by fequency/freq_resolution.
+        list of lists of indexes of the noisy frequency bands in the psd. Indexes! Not frequency bands themselves. Index is defined by frequency/freq_resolution.
     unit : str
         unit of the psd values. For example 'T/Hz'
 
@@ -451,7 +451,7 @@ def find_noisy_freq_bands_complex(ch_name: str, freqs: List, one_psd: List, help
     Complex approach: This function is trying to detect the actual start and end of peaks.
 
     1. Bands around the noise frequencies are created based on detected peak_width.
-    2. If the found bands overlap, they are cut at the lowest point between 2 neighbouring noise peaks on PSD curve.
+    2. If the found bands overlap, they are cut at the lowest point between 2 neighboring noise peaks on PSD curve.
 
     This function is not used by default, becausesuch a complex approach, even though can accurately find start and end of the noise bands, 
     is not very robust. It can sometimes take too much of the area around the noise peak, leading to a large part of the signel folsely counted as noise.
@@ -538,7 +538,7 @@ def find_noisy_freq_bands_simple(ch_name: str, freqs: List, one_psd: List, helpe
     Simple approach: used by default.
 
     1. Create frequency band around central noise frequency just by adding -x...+x Hz around.
-    2. If the found bands overlap, they are cut at the lowest point between 2 neighbouring noise peaks on PSD curve.
+    2. If the found bands overlap, they are cut at the lowest point between 2 neighboring noise peaks on PSD curve.
 
     Parameters
     ----------
@@ -592,10 +592,10 @@ def find_noisy_freq_bands_simple(ch_name: str, freqs: List, one_psd: List, helpe
         bend_start_ind = round(noisy_freqs_indexes[i] - band_half_length/freq_res)
         #need to round the indexes. because freq_res has sometimes many digits after coma, 
         # like 0.506686867543 instead of 0.5, so the indexes might become floats if we dont round.
-        if bend_start_ind < 0: #index cant be negative
+        if bend_start_ind < 0: #index can't be negative
             bend_start_ind = 0
         bend_end_ind = round(noisy_freqs_indexes[i] + band_half_length/freq_res)
-        if bend_end_ind > len(freqs)-1: #index cant go over the limit of freq range
+        if bend_end_ind > len(freqs)-1: #index can't go over the limit of freq range
             bend_end_ind = len(freqs)-1
         noisy_bands_indexes.append([bend_start_ind, bend_end_ind])
         
@@ -694,7 +694,7 @@ def find_number_and_ampl_of_noise_freqs(ch_name: str, freqs: List, one_psd: List
         noise_ampl_df, noise_ampl_relative_to_signal_df, _, _ = get_bands_amplitude_per_ch(noisy_bands_final, freqs, [psd_noise_final], [ch_name])
         #convert results to a list:
 
-        noise_ampl = noise_ampl_df.iloc[0, :].values.tolist() #take the first and only raw, because there is only one channel calculated by this fucntion
+        noise_ampl = noise_ampl_df.iloc[0, :].values.tolist() #take the first and only raw, because there is only one channel calculated by this function
         noise_ampl_relative_to_signal=noise_ampl_relative_to_signal_df.iloc[0, :].values.tolist()
     else:
         noise_ampl = []
@@ -755,7 +755,7 @@ def get_ampl_of_noisy_freqs(channels: List, freqs: List, avg_psd: List, psds: Li
     Returns
     -------
     noise_pie_derivative : QC_derivative object or empty list 
-        QC_derivative containig a pie chart of SNR
+        QC_derivative containing a pie chart of SNR
     noise_ampl_global : dict
         dictionary for simple metric with info about noisy frequencies in the average PSD, absolute values for bands
     noise_ampl_relative_to_all_signal_global : dict
@@ -795,7 +795,7 @@ def make_dict_global_psd(mean_brain_waves_dict: dict, noisy_freqs_global: List, 
     Parameters
     ----------
     mean_brain_waves_dict : dict
-        dictionary with the mean brain waves (alpha, beta, etc) metrics in the form: {wave band name: {mean realtive value, mean absolute value}, ...}
+        dictionary with the mean brain waves (alpha, beta, etc) metrics in the form: {wave band name: {mean relative value, mean absolute value}, ...}
     noisy_freqs_global : List
         list of noisy frequencies
     noise_ampl_global : List
@@ -865,7 +865,7 @@ def make_simple_metric_psd(mean_brain_waves_dict: dict, noise_ampl_global:dict, 
     Parameters
     ----------
     mean_brain_waves_dict : dict
-        dictionary with mean brain waves (alpha, beta, etc) for each channel type. Inside each channel type: dictionary in the form: {wave band name: {mean realtive value, mean absolute value}, ...}
+        dictionary with mean brain waves (alpha, beta, etc) for each channel type. Inside each channel type: dictionary in the form: {wave band name: {mean relative value, mean absolute value}, ...}
     noise_ampl_global : dict
         dictionary with noise amplitudes for each noisy frequency band 
     noise_ampl_relative_to_all_signal_global : dict
@@ -910,7 +910,7 @@ def get_nfft_nperseg(raw: mne.io.Raw, psd_step_size: float):
     
     """
     Get nfft and nperseg parameters for Welch psd function. 
-    Allowes to always have the step size in psd which is chosen by the user. Recommended 0.5 Hz.
+    Allows to always have the step size in psd which is chosen by the user. Recommended 0.5 Hz.
     
     Parameters
     ----------
@@ -964,7 +964,7 @@ def assign_psds_to_channels(chs_by_lobe: dict, freqs: List, psds: List, ch_order
         psd values, one row per channel of ``ch_order``
     ch_order : List, optional
         channel names in the same order as the rows of ``psds``. If omitted,
-        the legacy positional behaviour is kept for backwards compatibility.
+        the legacy positional behavior is kept for backwards compatibility.
 
     Returns
     -------
@@ -1058,7 +1058,7 @@ def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_b
 
     # raw.load_data()
 
-    # these parameters will be saved into a dictionary. this allowes to calculate for mag or grad or both:
+    # these parameters will be saved into a dictionary. this allows to calculate for mag or grad or both:
     freqs = {}
     psds = {}
     derivs_psd = []
@@ -1124,7 +1124,7 @@ def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_b
     # Make a simple metric for PSD:
     simple_metric=make_simple_metric_psd(mean_brain_waves_dict, noise_ampl_global, noise_ampl_relative_to_all_signal_global, noisy_freqs_global, noise_ampl_local, noise_ampl_relative_to_all_signal_local, noisy_freqs_local, m_or_g_chosen, freqs, channels)
 
-    psd_str = '' #blank for now. maybe wil need to add notes later.
+    psd_str = '' #blank for now. maybe will need to add notes later.
 
     #Extract chs_by_lobe into a data frame
     df_deriv = chs_dict_to_csv(chs_by_lobe_psd,  file_name_prefix = 'PSDs')

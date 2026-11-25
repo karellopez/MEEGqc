@@ -2,7 +2,7 @@
 qc_viewer_annotation_manager.py – Parse MEEGqc derivative files and provide annotation data.
 
 Loads TSV / JSON derivative files produced by MEEGqc and exposes a uniform
-API for the time-series viewer to overlay coloured highlights.
+API for the time-series viewer to overlay colored highlights.
 
 Integrated into meg_qc package as part of the QC Viewer module.
 """
@@ -79,7 +79,7 @@ class AnnotationSet:
     noisy_epochs_ptp: Dict[str, EpochAnnotation] = field(default_factory=dict)
     flat_epochs_ptp: Dict[str, EpochAnnotation] = field(default_factory=dict)
 
-    # Muscle artefact intervals
+    # Muscle artifact intervals
     muscle_intervals: List[TimeInterval] = field(default_factory=list)
     muscle_scores_times: Optional[np.ndarray] = None
     muscle_scores: Optional[np.ndarray] = None
@@ -592,7 +592,7 @@ class AnnotationManager:
                     epoch_cols = [c for c in df.columns if str(c).isdigit()]
                     if not epoch_cols:
                         continue
-                    # New format has no channel-name column; synthesise names
+                    # New format has no channel-name column; synthesize names
                     ch_names = [f"ch_{i}" for i in range(len(df))]
                     # If a 'mean' column exists, drop it from epoch columns
                     epoch_cols = [c for c in epoch_cols if c != "mean"]

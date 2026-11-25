@@ -93,7 +93,7 @@ Brand pass on the bootstrap installers under `installers/installers/`:
 
 - Renamed scripts: `install_MEGqc.{command,sh,bat}` -> `install_MEEGqc.{command,sh,bat}`.
 - All three: window titles, banner ASCII, install dir (`~/MEGqc` -> `~/MEEGqc`), launcher app names, bundle identifier (macOS), launcher binary name (e.g., `MEEGqc.app` / `MEEGqc.exe`), desktop entry names, icon filenames, log filenames, GitHub URLs.
-- The `installers.zip` rolled-up artefact was rebuilt to match.
+- The `installers.zip` rolled-up artifact was rebuilt to match.
 
 **Kept unchanged on purpose**:
 - `PYPI_PKG="meg-qc"` in all three installers. Existing users keep upgrading the canonical package; they do not need to know `meeg-qc` exists. The wrapper is for new users discovering the tool under its current branding.
@@ -139,7 +139,7 @@ The `ANCP` organization name (first arg to `QSettings`) stays. Only the applicat
 |-------------------------------------------------------------------|-------------------------------------------------------------------------|
 | `packaging/meeg-qc/pyproject.toml`                                | Build definition for the meta-package distribution.                     |
 | `packaging/meeg-qc/README.md`                                     | User-facing explanation of the alias relationship.                      |
-| `packaging/meeg-qc/LICENSE`                                       | MIT licence (matches main).                                             |
+| `packaging/meeg-qc/LICENSE`                                       | MIT license (matches main).                                             |
 | `release.py`                                                      | Lockstep version bump + build + (optional) twine upload for both PyPI distributions. |
 | `meg_qc/miscellaneous/GUI/updater.py`                             | Qt-free PyPI version-check helpers (stable only).                       |
 | `meg_qc/miscellaneous/GUI/_update_helper.py`                      | Detached self-update process (Windows-safe; waits for GUI to exit).     |

@@ -1,6 +1,6 @@
 import argparse
+import contextlib
 import os
-import shutil
 import sys
 import time
 import datetime as dt
@@ -37,11 +37,23 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
                              else given["assume_expansion"]),
     }
 
+from meg_qc.timing import Laps, end_log_with_timings, format_duration
+from meg_qc.derivative_description import write_description
 from meg_qc.output_paths import (
     dataset_derivatives_output,
     normalize_output_layout,
     validate_literal_dataset_names,
 )
+
+
+#: How each plotting log's run is named when it says how long it took.
+_REPORT_KINDS = {
+    "plotting-subject": "Subject reports",
+    "plotting-dataset": "Dataset QA report",
+    "plotting-multi": "Multi-dataset QA report",
+    "plotting-qc": "Dataset QC report",
+    "plotting-qc-multi": "Multi-dataset QC report",
+}
 
 
 def _invocation_name(fallback: str) -> str:
@@ -318,14 +330,12 @@ def run_calculation_dispatch(
             keep_temp_on_error=keep_temp_on_error,
             output_layout=output_layout,
         )
-        ds_elapsed = time.time() - ds_start
         logger(
             f"[Calculation] Dataset {idx}/{len(ds_list)} finished in "
-            f"{ds_elapsed:.2f}s: {dataset_path}"
+            f"{format_duration(time.time() - ds_start)}: {dataset_path}"
         )
 
-    total_elapsed = time.time() - total_start
-    logger(f"[Calculation] All datasets finished in {total_elapsed:.2f}s.")
+    logger(f"[Calculation] All datasets finished in {format_duration(time.time() - total_start)}.")
 
 
 def _normalize_plot_modes(
@@ -584,15 +594,24 @@ def run_plotting_dispatch(
             modes["qa_multi_dataset"] = False
             modes["qc_multi_dataset"] = False
 
+    @contextlib.contextmanager
     def logged(ds, kind):
-        """The plotting log of a dataset (logs/<time>_<kind>.log)."""
-        return meegqc_logs.run_log(roots[ds], kind, {"Dataset": ds, "Jobs": njobs})
+        """The plotting log of a dataset (logs/<time>_<kind>.log), ending
+        with how long the reports took."""
+        with meegqc_logs.run_log(roots[ds], kind, {"Dataset": ds, "Jobs": njobs}) as log_file:
+            clock = Laps()
+            yield log_file, clock
+            print(f"___MEGqc___: {_REPORT_KINDS.get(kind, kind)} took "
+                  f"{format_duration(clock.elapsed())}.")
+            if not kind.endswith("multi"):
+                label = _REPORT_KINDS.get(kind, kind)
+                write_description(roots[ds], ds, label[:1].lower() + label[1:])
 
     if modes["qa_subject"]:
         for ds in ds_list:
             logger(f"Running QA subject plotting for dataset: {ds}")
-            with logged(ds, "plotting-subject"):
-                make_plots_meg_qc(
+            with logged(ds, "plotting-subject") as (log_file, clock):
+                rows = make_plots_meg_qc(
                     ds,
                     n_jobs=njobs,
                     derivatives_base=dataset_outputs[ds],
@@ -600,6 +619,8 @@ def run_plotting_dispatch(
                     analysis_id=effective_id,
                     output_layout=output_layout,
                 )
+                end_log_with_timings(log_file, rows or [], wall_seconds=clock.elapsed(),
+                                     workers=njobs if njobs > 0 else os.cpu_count(), unit="report")
 
     if modes["qa_dataset"]:
         for ds in ds_list:
@@ -691,13 +712,13 @@ def run_megqc():
     plot_cmd = _plotting_invocation(cmd)
     dataset_path_parser = argparse.ArgumentParser(
         description=(
-            f"Command-line argument parser for MEEGqc calculation.\n"
-            f"--inputdata (required): one or more BIDS dataset paths.\n"
-            f"--config (optional): path to a config file.\n"
-            f"--subs (optional): list of subject IDs (defaults to all).\n"
-            f"--n_jobs (optional): recordings processed in parallel.\n"
-            f"--derivatives_output (optional): external derivatives parent folder.\n"
-            f"Each run writes its log to <output>/MEEGqc/logs/<date>_<time>_calculation.log."
+            "Command-line argument parser for MEEGqc calculation.\n"
+            "--inputdata (required): one or more BIDS dataset paths.\n"
+            "--config (optional): path to a config file.\n"
+            "--subs (optional): list of subject IDs (defaults to all).\n"
+            "--n_jobs (optional): recordings processed in parallel.\n"
+            "--derivatives_output (optional): external derivatives parent folder.\n"
+            "Each run writes its log to <output>/MEEGqc/logs/<date>_<time>_calculation.log."
         ),
         formatter_class=argparse.RawTextHelpFormatter,
     )
@@ -1331,13 +1352,11 @@ def run_gqi_dispatch(
         from meg_qc import logs as meegqc_logs
         with meegqc_logs.run_log(megqc_root, "gqi", {"Dataset": dataset_path, "Settings": cfg_path}):
             generate_gqi_summary(dataset_path, megqc_root, cfg_path)
-        ds_elapsed = time.time() - ds_start
         logger(
-            f"[GQI] Dataset {idx}/{len(ds_list)} finished in {ds_elapsed:.2f}s: "
-            f"{dataset_path}"
+            f"[GQI] Dataset {idx}/{len(ds_list)} finished in "
+            f"{format_duration(time.time() - ds_start)}: {dataset_path}"
         )
-    total_elapsed = time.time() - total_start
-    logger(f"[GQI] All datasets finished in {total_elapsed:.2f}s.")
+    logger(f"[GQI] All datasets finished in {format_duration(time.time() - total_start)}.")
 
 
 def run_all_dispatch(

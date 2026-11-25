@@ -6,7 +6,7 @@ Every button names the traces it changes. A restyle that lists a value for
 EVERY trace also reaches traces meant to stay invisible: the quantile bands of
 the channel x epoch heatmaps are drawn as a fill between two zero-width lines,
 and a thickness button that set every line's width drew those edges in
-plotly's default colours. A ``None`` in such a list does not help either:
+plotly's default colors. A ``None`` in such a list does not help either:
 plotly reads it as "reset to the default" (a 2 px line). The buttons are also
 replayed by the report's Plot settings panel, which passes all their
 arguments on, so naming the traces covers that path too.

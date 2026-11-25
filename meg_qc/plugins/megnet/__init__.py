@@ -3,14 +3,16 @@
 MEGnet (Treacher et al., NeuroImage 2021; package ``megnet-neuro``) labels the
 ICA components of a MEG recording as heartbeat, blink, eye movement or other.
 This plugin gives MEEGqc's ECG and EOG metrics those components as reference
-signals: analysed on their own every time (``independent``), standing in for
-a missing or failing ECG/EOG channel (``fallback``), or both.
+signals: computed only for the recordings whose own ECG or EOG is missing or
+fails its checks, and standing in for it (``fallback``, the default), or
+computed for every recording, analyzed beside the recorded references and
+standing in when they fail (``always``).
 
 It is part of MEEGqc, and the only plugin that is: its code ships with every
 MEEGqc and is loaded only once its dependencies are installed (``megnet-neuro``,
 which brings PyTorch and Keras), from MEEGqc's Plugins window, with
 ``meegqc-plugins install megnet`` or with ``pip install meg_qc[megnet]``.
-Nothing imports MEGnet, Keras or PyTorch before a recording is analysed with it
+Nothing imports MEGnet, Keras or PyTorch before a recording is analyzed with it
 (``run.py`` does, inside ``compute``). The catalog entry
 (``meg_qc.plugins.catalog``) says where the plugin is and what it needs.
 """

@@ -38,7 +38,7 @@ def test_each_line_gets_its_level(line, level):
     assert logs.level_of(line) == level
 
 
-def test_the_prefix_and_colour_codes_are_not_kept():
+def test_the_prefix_and_color_codes_are_not_kept():
     assert logs.clean("___MEGqc___: \x1b[1mbold\x1b[0m text   ") == "bold text"
     assert logs.clean("___MEG_QC___: Blinks will be detected") == "Blinks will be detected"
 
@@ -149,8 +149,51 @@ def test_mne_messages_reach_the_log(tmp_path):
 
 def test_a_console_that_cannot_show_a_character_still_gets_the_line(tmp_path):
     import io
-    narrow = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    # newline="\n": a text stream on Windows would otherwise write "\r\n".
+    narrow = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict", newline="\n")
     tee = logs._Tee(narrow, lambda line: None)
     tee.write("⚠ STD metric failed\n")
     narrow.flush()
     assert narrow.buffer.getvalue() == b"? STD metric failed\n"
+
+
+class _Console:
+    def __init__(self):
+        self.reconfigured = None
+
+    def reconfigure(self, **kwargs):
+        self.reconfigured = kwargs
+
+
+def test_a_windows_console_is_made_utf8_in_place(monkeypatch):
+    """A new wrapper over the same buffer closed that buffer when it was
+    dropped (pytest's capture file, any host's console); the streams are
+    changed in place instead."""
+    import sys
+    out, err = _Console(), _Console()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    logs.utf8_console("win32")
+    assert sys.stdout is out and sys.stderr is err
+    assert out.reconfigured == err.reconfigured == {
+        "encoding": "utf-8", "errors": "replace", "line_buffering": True}
+    import os
+    assert os.environ["PYTHONIOENCODING"] == "utf-8"
+
+
+def test_a_stream_that_cannot_be_changed_is_left_alone(monkeypatch):
+    import sys
+    plain = object()
+    monkeypatch.setattr(sys, "stdout", plain)
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)
+    logs.utf8_console("win32")
+    assert sys.stdout is plain
+
+
+def test_other_systems_keep_their_console(monkeypatch):
+    import sys
+    out = _Console()
+    monkeypatch.setattr(sys, "stdout", out)
+    logs.utf8_console("darwin")
+    assert out.reconfigured is None

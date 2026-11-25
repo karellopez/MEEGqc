@@ -1,7 +1,5 @@
 import argparse
 import os
-import sys
-import shutil
 
 def run_megqc():
     from meg_qc.calculation.meg_qc_pipeline import make_derivative_meg_qc
@@ -27,7 +25,7 @@ def run_megqc():
     data_directory = args.inputdata
     print(data_directory)
 
-    if args.config == None:
+    if args.config is None:
         url_megqc_book = 'https://aaronreer.github.io/docker_workshop_setup/settings_explanation.html'
         text = 'The settings explanation section of our MEGqc User Jupyterbook'
 
@@ -35,7 +33,7 @@ def run_megqc():
         print(f"\033]8;;{url_megqc_book}\033\\{text}\033]8;;\033\\")
         print("\n \n")
         user_input = input('Do you want to proceed with the default settings? (y/n): ').lower().strip() == 'y' 
-        if user_input == True:
+        if user_input:
             config_file_path = path_to_megqc_installation + '/settings/settings.ini'
         else:
             print("Use the \n \n get-megqc-config --target_directory <path/to/your/target/directory> \n \n 2command line prompt. This will copy the config file to a target destination on your machine.YOu can edit this file, e.g adjust all user parameters to your needs, and run the pipeline command again \n run-megqc \n with the \n --config parameter \n providing a path to your customized config file") 
@@ -57,7 +55,7 @@ def run_megqc():
 
     user_input = input('Do you want to run the MEGqc plotting module on the MEGqc results? (y/n): ').lower().strip() == 'y'
 
-    if user_input == True:
+    if user_input:
         make_plots_meg_qc(data_directory, derivatives_base=args.derivatives_output)
         return
     else:

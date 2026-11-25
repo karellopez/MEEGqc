@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass
 from itertools import count
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -413,12 +413,13 @@ def _read_first_signal_source(path: Path) -> str:
 def _attach_signal_provenance(df: pd.DataFrame, megqc_root) -> pd.DataFrame:
     """Add ecg_signal_source / eog_signal_source to a QC table.
 
-    The QC table comes from the GQI summaries, which do not record where the
-    ECG/EOG reference signal came from. The calculation module writes that per
-    recording into desc-ECGchannel / desc-EOGchannel TSVs, so those are matched
-    back on the BIDS entities (subject, session, task, run) parsed from their
-    filenames. Recordings with no match keep "n/a", which is also what older
-    outputs produce - the column is additive and never removes rows.
+    GQI tables written since MEEGqc 1.3 carry these columns; older ones do
+    not record where the ECG/EOG reference signal came from. The calculation
+    writes that per recording into desc-ECGchannel / desc-EOGchannel TSVs, so
+    those are matched back on the BIDS entities (subject, session, task, run)
+    parsed from their filenames, which gives the same values for new tables
+    and fills old ones. Recordings with no match keep "n/a" - the column is
+    additive and never removes rows.
     """
     if df is None or df.empty:
         return df
@@ -434,7 +435,7 @@ def _attach_signal_provenance(df: pd.DataFrame, megqc_root) -> pd.DataFrame:
     found: Dict[Tuple[str, str, str, str], Dict[str, str]] = {}
     for desc, col in (("ECGchannel", "ecg_signal_source"), ("EOGchannel", "eog_signal_source")):
         # "_" after the desc value: the primary reference only. Without it
-        # the pattern also matched desc-ECGchannelmegnet (MEGnet's independent
+        # the pattern also matched desc-ECGchannelmegnet (MEGnet's own
         # reference), which then overwrote the primary reference's source.
         for tsv in calc_dir.rglob(f"*desc-{desc}_*.tsv"):
             m = _PROV_ENTITY_RE.search(tsv.name)
@@ -447,7 +448,7 @@ def _attach_signal_provenance(df: pd.DataFrame, megqc_root) -> pd.DataFrame:
                 str(m.group("run") or ""),
             )
             found.setdefault(key, {})[col] = _read_first_signal_source(tsv)
-    # A plugin's own reference (desc-ECGchannelmegnet): analysed for the
+    # A plugin's own reference (desc-ECGchannelmegnet): analyzed for the
     # recording whether or not it replaced the recorded one.
     for tsv in calc_dir.rglob("*desc-*channel*.tsv"):
         source = plugin_source_of_name(tsv.name)
@@ -464,7 +465,7 @@ def _attach_signal_provenance(df: pd.DataFrame, megqc_root) -> pd.DataFrame:
     # The QC table does not use the same shape as the BIDS filenames:
     #   subject is "sub-02", not "02"
     #   there is no run column - it is folded into task as "facerecognition (run-01)"
-    # so normalise both sides to (subject, session, task, run) before matching.
+    # so normalize both sides to (subject, session, task, run) before matching.
     _run_in_task = re.compile(r"\s*\(run-([^)]+)\)\s*$")
 
     def _blank(v) -> str:
@@ -1613,7 +1614,7 @@ def _qc_prov_column_for(title: str) -> Optional[str]:
 def _qc_marker_with_provenance(data: pd.DataFrame, title: str, marker: dict) -> dict:
     """Mark ECG/EOG dots by which reference signal produced them.
 
-    Colour keeps encoding subject; only the symbol changes, so a reader can see
+    Color keeps encoding subject; only the symbol changes, so a reader can see
     whether a plugin's synthetic points (e.g. MEGnet's) sit apart from recorded ones. Non-ECG/EOG
     panels are returned untouched.
     """
@@ -2434,14 +2435,14 @@ def _build_subtabs_html(group_id: str, tabs: Sequence[Tuple[str, str]], *, level
         return "<p>No content available.</p>"
     btns = []
     panels = []
-    for idx, (label, html) in enumerate(tabs):
+    for idx, (label, panel_html) in enumerate(tabs):
         panel_id = f"{group_id}-panel-{idx}"
         active = " active" if idx == 0 else ""
         btns.append(
             f"<button class='subtab-btn{active}' data-tab-group='{group_id}' data-target='{panel_id}'>{label}</button>"
         )
         panels.append(
-            f"<div id='{panel_id}' class='subtab-content{active}' data-tab-group='{group_id}'>{html}</div>"
+            f"<div id='{panel_id}' class='subtab-content{active}' data-tab-group='{group_id}'>{panel_html}</div>"
         )
     lvl = max(1, int(level))
     return f"<div class='subtab-group level-{lvl}'><div class='subtab-row'>{''.join(btns)}</div>{''.join(panels)}</div>"

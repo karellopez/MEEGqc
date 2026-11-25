@@ -2,7 +2,7 @@
 # =======================================================================
 # MEEGqc installer for Linux (x86_64 and ARM64, glibc)
 # Installer version 2.0.0. History: installers/CHANGELOG.md
-# Licence: MIT, ANCP Lab, University of Oldenburg
+# License: MIT, ANCP Lab, University of Oldenburg
 # https://github.com/ANCPLabOldenburg/MEEGqc
 #
 # Run it with:  bash install_MEEGqc.sh

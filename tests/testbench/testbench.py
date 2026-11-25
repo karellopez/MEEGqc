@@ -247,7 +247,8 @@ def write_vscode(root: Path, pythons) -> None:
     vs = root / ".vscode"
     vs.mkdir(exist_ok=True)
     default_py = FULL_PYTHON if FULL_PYTHON in pythons else pythons[-1]
-    rel = lambda py: str(env_python(root, py).relative_to(root)).replace("\\", "/")
+    def rel(py):
+        return str(env_python(root, py).relative_to(root)).replace("\\", "/")
     data = "${workspaceFolder}/fixtures/meegqc_test_data"
     settings = {
         "python.defaultInterpreterPath": "${workspaceFolder}/" + rel(default_py),

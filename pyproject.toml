@@ -66,6 +66,9 @@ dependencies = [
 # megnet-neuro brings PyTorch and Keras. 0.3.6: older releases need
 # TensorFlow and do not import with MNE 1.13.
 megnet = ["megnet-neuro>=0.3.6"]
+# What the code-quality checks use (CONTRIBUTING.md, .pre-commit-config.yaml,
+# .github/workflows/quality.yml).
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.15", "codespell>=2.4.1", "pre-commit>=3"]
 
 [project.urls]
 Homepage = "https://github.com/ANCPLabOldenburg/MEEGqc"
@@ -103,6 +106,10 @@ include-package-data = true
     "assets/macos/AppIcon512.png",
     "assets/macos/AppIcon1024.png",
     "assets/windows/AppIcon.ico",
+    # Inter and JetBrains Mono NL with their licenses (typefaces.py).
+    "assets/fonts/*.ttf",
+    "assets/fonts/*-OFL.txt",
+    "assets/fonts/README.md",
 ]
 "meg_qc.plugins.megnet" = ["settings.ini", "README.md"]
 
@@ -114,3 +121,40 @@ include = ["meg_qc*"]
 # kept for inspection. Real-data tests run MEEGqc on whole datasets and write
 # their reports there, which reached about 7 GB per Python when all were kept.
 tmp_path_retention_policy = "failed"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+extend-exclude = ["notebooks", "external", "docker", "dist"]
+
+[tool.ruff.lint]
+# Errors that break or silently change a program: syntax, undefined and
+# unused names, comparison and statement mistakes. Checked in CI on every
+# push; style (line length, quotes) is not enforced.
+select = ["E4", "E7", "E9", "F"]
+# Style, not errors: imports after setting up the environment (the Qt preload,
+# the plotting backend) are deliberate, and short loop names are allowed.
+ignore = ["E402", "E741"]
+
+[tool.ruff.lint.per-file-ignores]
+# The plotting backend (universal_plots, universal_html_report) is put into
+# this module's globals at run time by _load_plotting_backend().
+"meg_qc/plotting/meg_qc_plots.py" = ["F821"]
+
+[tool.codespell]
+# US spelling everywhere ("artifact", "analyze", "color"): en-GB_to_en-US
+# flags British forms, the other two dictionaries real misspellings.
+builtin = "clear,rare,en-GB_to_en-US"
+skip = "*.drawio,*.svg,*.png,*.jpg,*.ico,*.icns,*.ttf,*.ipynb,*.html,*.js,*.css,*.zip,*.tsv,*.json,*-OFL.txt,./dist,./external,./docker,./notebooks,./meg_qc.egg-info"
+check-hidden = false
+
+[tool.coverage.run]
+source = ["meg_qc"]
+branch = true
+omit = ["meg_qc/miscellaneous/examples/*", "meg_qc/miscellaneous/optimizations/*"]
+
+[tool.coverage.report]
+precision = 1
+show_missing = false
+skip_empty = true
+

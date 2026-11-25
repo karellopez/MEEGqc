@@ -5,7 +5,6 @@ stdout/stderr from MEEGqc background worker processes.
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import Optional
 
@@ -14,14 +13,16 @@ from PyQt6.QtWidgets import (
     QPlainTextEdit, QCheckBox, QFileDialog, QMessageBox,
 )
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPalette, QColor, QFont
+from PyQt6.QtGui import QPalette, QColor
+
+from meg_qc.miscellaneous.GUI import typefaces
 
 
 class LiveTerminalDialog(QDialog):
     """Floating window that streams real-time stdout/stderr from worker processes.
 
     * Non-modal – stays open while the user interacts with the main window.
-    * Minimisable – has a standard title-bar with a minimise button.
+    * Minimisable – has a standard title-bar with a minimize button.
     * Singleton – only one instance is ever shown at a time; call
       ``LiveTerminalDialog.get_instance()`` instead of the constructor.
     * Auto-scroll – scrolls to the newest line unless the user unticks the
@@ -37,10 +38,10 @@ class LiveTerminalDialog(QDialog):
         self.resize(860, 540)
         self.setMinimumSize(480, 280)
 
-        # Non-blocking; user can minimise, resize and interact with main window.
+        # Non-blocking; user can minimize, resize and interact with main window.
         self.setModal(False)
-        # Ensure the window has a native title bar with minimise / close buttons.
-        # Qt.WindowType.Tool hides the minimise button on some platforms,
+        # Ensure the window has a native title bar with minimize / close buttons.
+        # Qt.WindowType.Tool hides the minimize button on some platforms,
         # so we use the plain Window type and add exactly the hints we need.
         self.setWindowFlags(
             Qt.WindowType.Window
@@ -57,16 +58,8 @@ class LiveTerminalDialog(QDialog):
         self.output.setReadOnly(True)
         self.output.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
 
-        # Pick the best monospace font available on each platform.
-        if sys.platform == "darwin":
-            font_family = "Menlo"
-        elif sys.platform == "win32":
-            font_family = "Consolas"
-        else:
-            font_family = "DejaVu Sans Mono"
-        mono = QFont(font_family, 10)
-        mono.setStyleHint(QFont.StyleHint.Monospace)
-        self.output.setFont(mono)
+        # The bundled monospace font, the same on every system.
+        self.output.setFont(typefaces.mono_font())
 
         # Always use a dark terminal palette regardless of the app theme –
         # this widget intentionally mimics a terminal emulator.

@@ -142,7 +142,7 @@ itself:
 
 | Key | Values | Meaning |
 |---|---|---|
-| `ecg`, `eog` | `off`, `fallback`, `independent`, `both` | `fallback`: stands in for the recorded or reconstructed reference when there is none or it fails its checks. `independent`: analysed on its own every time, whatever that reference gave. |
+| `ecg`, `eog` | `off`, `fallback`, `always` | `fallback`: computed only for the recordings whose own reference is missing or fails its checks, and stands in for it (for ECG before MNE's reconstruction from the magnetometers). `always`: computed for every recording and analyzed beside the recording's own reference, standing in when that is missing or fails. Any other value is refused with a sentence, and the plugin does not run. |
 | `ecg_lowpass_h_freq`, `eog_lowpass_h_freq` | Hz, `0` = none | Low-pass for the reference's mean heartbeat or blink and its plotted trace. |
 
 MEEGqc finds the events in your signal itself, whichever way it points:
@@ -150,8 +150,8 @@ heartbeats with MNE's QRS detector, blinks above a threshold set from
 one-second maxima. Where a recorded or reconstructed reference exists too, it
 writes how far the two sets of events agree.
 
-What MEEGqc writes for an `independent` reference, and for one that replaced
-the channel:
+What MEEGqc writes for an `always` reference, and for one that replaced the
+channel:
 
 - `desc-ECGchannel<name>` / `desc-EOGchannel<name>`: the reference, with
   `signal_source = <name>`, `signal_source_label = <label>` and your component

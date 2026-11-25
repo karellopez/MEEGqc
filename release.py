@@ -139,7 +139,7 @@ def build_dist(label: str, work_dir: Path, dry_run: bool) -> None:
     if dry_run:
         print("    (dry-run: skipped)")
         return
-    # Clean stale artefacts so we don't accidentally upload an old wheel.
+    # Clean stale artifacts so we don't accidentally upload an old wheel.
     for target in ("dist", "build"):
         path = work_dir / target
         if path.exists():

@@ -18,7 +18,7 @@ def _safe_dict(val):
     """Return ``val`` if it is a dictionary, otherwise an empty ``dict``.
 
     This helper prevents ``AttributeError`` when optional sections of the
-    metrics JSON are missing or set to ``null``. It normalises any non mapping
+    metrics JSON are missing or set to ``null``. It normalizes any non mapping
     values to an empty dictionary so subsequent ``.get()`` calls succeed.
     """
 
@@ -125,6 +125,33 @@ def _get_sensor_param(section: dict, subsection: str, param: str, preferred: str
 # ---------------------------------------------------------------------------
 
 
+def reference_source(simple_metrics_path, kind: str, data: dict) -> str:
+    """Where a recording's ``kind`` reference came from: what the metric
+    recorded (``reference_source``), else the ``signal_source`` of its
+    reference table beside the metrics (outputs written before the metrics
+    recorded it), else ``unknown``."""
+    recorded = _safe_dict(data.get(kind)).get("reference_source")
+    if recorded:
+        return str(recorded)
+    folder = os.path.dirname(str(simple_metrics_path))
+    stem = os.path.basename(str(simple_metrics_path)).split("_desc-")[0]
+    for suffix in ("meg", "eeg"):
+        table = os.path.join(folder, f"{stem}_desc-{kind}channel_{suffix}.tsv")
+        if os.path.isfile(table):
+            try:
+                value = pd.read_csv(table, sep="\t", usecols=["signal_source"], nrows=1)["signal_source"].iloc[0]
+                if pd.notna(value):
+                    return str(value)
+            except (ValueError, KeyError, IndexError, OSError):
+                pass
+    return "unknown"
+
+
+def is_synthetic(source: str) -> bool:
+    """A reference that was not recorded: reconstructed by MNE, or a plugin's."""
+    return str(source).strip().lower() not in ("recorded", "correlation_recorded", "none", "unknown", "")
+
+
 def create_summary_report(
     json_file: Union[str, os.PathLike],
     html_output: str | None = None,
@@ -197,7 +224,7 @@ def create_summary_report(
 
     # Average noise level across available sensor types. For CTF data only the
     # gradiometer branch is available, but Elekta data (mag+grad) keeps the
-    # original averaging behaviour unchanged. EEG data adds another branch.
+    # original averaging behavior unchanged. EEG data adds another branch.
     noise_values = [v for v in [noisy_power_mag, noisy_power_grad, noisy_power_eeg] if v is not None]
     if noise_values:
         M_psd = mean(noise_values)
@@ -208,14 +235,13 @@ def create_summary_report(
     std_present = bool(data.get("STD"))
     psd_present = bool(data.get("PSD"))
     ptp_present = bool(data.get("PTP_MANUAL"))
-    muscle_present = bool(data.get("MUSCLE"))
     ecg_present = bool(data.get("ECG"))
     eog_present = bool(data.get("EOG"))
 
     compute_gqi = True
     include_corr = True
     if gqi_settings is not None:
-        # Override default behaviour when configuration is provided
+        # Override default behavior when configuration is provided
         compute_gqi = gqi_settings.get("compute_gqi", True)
         include_corr = gqi_settings.get("include_ecg_eog", True)
 
@@ -238,7 +264,7 @@ def create_summary_report(
         )
 
     def build_summary_table(source):
-        """Return a table summarising noisy and flat channels."""
+        """Return a table summarizing noisy and flat channels."""
         rows = []
         sensor_map = {"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}
         for sensor_type in ["mag", "grad", "eeg"]:
@@ -255,7 +281,7 @@ def create_summary_report(
         return df
 
     def build_epoch_summary(source):
-        """Return a table summarising noisy and flat epochs."""
+        """Return a table summarizing noisy and flat epochs."""
         def _resolve_epoch_totals(data_for_sensor):
             total_noisy = data_for_sensor.get("total_num_noisy_ep")
             total_noisy_pct = data_for_sensor.get("total_perc_noisy_ep")
@@ -461,10 +487,18 @@ def create_summary_report(
     ecg_pct = mean_or_end(ecg_percents)
     eog_pct = mean_or_end(eog_percents)
 
+    # Where each reference came from (recorded, mne_reconstructed or a
+    # plugin's name), and whether the settings leave it out of the GQI.
+    exclude_synthetic = bool((gqi_settings or {}).get("exclude_synthetic_references", False))
+    ecg_source = reference_source(json_file, "ECG", data) if ecg_present else "none"
+    eog_source = reference_source(json_file, "EOG", data) if eog_present else "none"
+    ecg_left_out = exclude_synthetic and is_synthetic(ecg_source)
+    eog_left_out = exclude_synthetic and is_synthetic(eog_source)
+
     # Correlation weight is split equally between ECG and EOG
     weight_corr_each = thresholds["corr"]["weight"] / 2
-    weight_ecg = weight_corr_each if include_corr and ecg_present else 0.0
-    weight_eog = weight_corr_each if include_corr and eog_present else 0.0
+    weight_ecg = weight_corr_each if include_corr and ecg_present and not ecg_left_out else 0.0
+    weight_eog = weight_corr_each if include_corr and eog_present and not eog_left_out else 0.0
 
     # Quality score for ECG and EOG correlations
     q_corr_ecg = (
@@ -498,7 +532,7 @@ def create_summary_report(
     else:
         q_psd = 1.0
 
-    # Sum of weights used for normalising the GQI calculation
+    # Sum of weights used for normalizing the GQI calculation
     weights_sum = (
         thresholds["ch"]["weight"] + weight_ecg + weight_eog + thresholds["mus"]["weight"] + thresholds["psd"]["weight"]
     )
@@ -609,6 +643,12 @@ def create_summary_report(
         "PSD_noise_summary": psd_df.to_dict(orient="records"),
         "Muscle_events": {"# Muscle Events": muscle_events, "total_number_of_events": total_events},
         "GQI_penalties": penalties,
+        "references": {
+            "ecg_signal_source": ecg_source,
+            "eog_signal_source": eog_source,
+            "ecg_left_out_of_gqi": ecg_left_out,
+            "eog_left_out_of_gqi": eog_left_out,
+        },
         "GQI_metrics": {
             "bad_pct": bad_pct,
             "std_pct": std_pct,
@@ -777,4 +817,6 @@ def generate_gqi_summary(dataset_path: str, megqc_root: str, config_file: str) -
     with open(os.path.join(config_dir, f"desc-GlobalQualityIndexAttempt{attempt}_settings.ini"), "w") as f:
         cfg.write(f)
 
+    from meg_qc.derivative_description import write_description
+    write_description(root, dataset_path, "Global Quality Index")
     print(f"Attempt {attempt} completed. Reports saved to {attempt_dir}")

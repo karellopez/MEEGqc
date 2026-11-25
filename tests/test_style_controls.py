@@ -2,7 +2,7 @@
 
 They used to send one value per trace in the figure, so a thickness button also
 reached the invisible edges of the quantile bands in the channel x epoch
-heatmaps (lines of width 0 with no colour) and drew them in plotly's default
+heatmaps (lines of width 0 with no color) and drew them in plotly's default
 pink, orange and purple. The buttons now name the traces they change, and the
 band edges are transparent as well.
 
@@ -20,7 +20,7 @@ import plotly.graph_objects as go
 import pytest
 
 from meg_qc.plotting.style_controls import (
-    attach_distribution_style_controls, draws_line, line_restyle, marker_restyle,
+    attach_distribution_style_controls, line_restyle, marker_restyle,
 )
 
 
@@ -267,3 +267,15 @@ def test_every_shared_bar_takes_part_in_the_plot_settings():
         bind = source[source.index("function bindSummarySharedControls"):]
         bind = bind[:bind.index("function renderLazyInScope")]
         assert "__psRegisterSharedBar(panel)" in bind, module.__name__
+
+
+def test_figures_are_asked_only_for_the_channel_types_a_table_holds(tmp_path):
+    from meg_qc.plotting.universal_plots import channel_types_in
+    table = tmp_path / "sub-01_desc-EOGs_meg.tsv"
+    table.write_text("\tName\tType\tLobe\n0\tMEG0111\tmag\tLeft\n1\tMEG0112\tgrad\tLeft\n")
+    assert channel_types_in(str(table), ["mag", "grad", "eeg"]) == ["mag", "grad"]
+    # A reference channel's table has no Type column: nothing is left out.
+    reference = tmp_path / "sub-01_desc-EOGchannel_meg.tsv"
+    reference.write_text("EOG062\tevent_indexes\n0.1\t5\n")
+    assert channel_types_in(str(reference), ["mag", "grad", "eeg"]) == ["mag", "grad", "eeg"]
+    assert channel_types_in(str(tmp_path / "missing.tsv"), ["mag"]) == ["mag"]

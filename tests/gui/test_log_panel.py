@@ -83,16 +83,17 @@ def test_the_run_log_file_can_be_opened(panel, monkeypatch):
     assert panel.log_files() == [path]
     panel.open_latest()
     panel.show_folder()
-    assert opened == [str(path), str(path.parent)]
+    # Compared as paths: a URL's local file uses "/", str(Path) on Windows "\".
+    assert [Path(p) for p in opened] == [path, path.parent]
 
 
-def test_a_theme_change_recolours_the_levels(panel, qapp):
+def test_a_theme_change_recolors_the_levels(panel, qapp):
     from PyQt6.QtGui import QColor, QPalette
-    from meg_qc.miscellaneous.GUI.log_panel import level_colours
+    from meg_qc.miscellaneous.GUI.log_panel import level_colors
     dark, light = QPalette(), QPalette()
     dark.setColor(QPalette.ColorRole.Window, QColor("#202020"))
     light.setColor(QPalette.ColorRole.Window, QColor("#f4f4f4"))
-    assert level_colours(dark)[0] != level_colours(light)[0]
+    assert level_colors(dark)[0] != level_colors(light)[0]
     panel.feed(RUN)
     panel.setPalette(light)       # repaints without raising, keeps the text
     assert "MEGnet gave no EOG" in panel.visible_text()

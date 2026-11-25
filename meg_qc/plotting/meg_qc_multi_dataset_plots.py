@@ -9,7 +9,7 @@ Design rules implemented here
 1) Cohort QA overview and QA metrics across tasks use one subtab per dataset.
 2) QA metrics details merges datasets in shared distribution/fingerprint plots;
    heatmaps and topographic maps are shown in dataset-specific subtabs.
-3) Cummulative distributions combines all datasets and tasks in the same ECDF
+3) Cumulative distributions combines all datasets and tasks in the same ECDF
    plots.
 """
 
@@ -1101,7 +1101,7 @@ def _build_multi_cumulative_section(
 
     return (
         "<section>"
-        "<h2>Cummulative distributions</h2>"
+        "<h2>Cumulative distributions</h2>"
         "<p>Each curve corresponds to one '<dataset> | <task>' group plus '<dataset> | all tasks'.</p>"
         + _figure_block(std_ecdf, "Cumulative distribution of channel-level STD summaries across all datasets/tasks.")
         + _figure_block(ptp_ecdf, "Cumulative distribution of channel-level PtP summaries across all datasets/tasks.")
@@ -1708,7 +1708,7 @@ def _build_tab_content(
         ("Cohort QA overview", cohort_section),
         ("QA metrics across tasks", tasks_section),
         ("QA metrics details", details_section),
-        ("Cummulative distributions", cumulative_section),
+        ("Cumulative distributions", cumulative_section),
     ]
 
     # ECG/EOG provenance: how many recordings used a real channel, an MNE

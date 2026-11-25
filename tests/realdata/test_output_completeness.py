@@ -72,7 +72,7 @@ def test_full_output_produced(
     assert len(rows) == len(recordings), (
         f"{ds_name}: GQI has {len(rows)} rows for {len(recordings)} recordings")
 
-    # rows are labelled by the real subject, never the ses-YYY parent folder
+    # rows are labeled by the real subject, never the ses-YYY parent folder
     subjects = {str(r.get("subject", "")) for r in rows}
     assert subjects and all(s.startswith("sub-") for s in subjects), (
         f"{ds_name}: GQI subject labels are not sub-XXX: {sorted(subjects)}")

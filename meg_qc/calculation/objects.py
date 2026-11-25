@@ -62,7 +62,7 @@ class QC_channel:
         ecg_amplitude_ratio : float
             relation of the amplitude of a particular channel to all other channels for ECG contamination.
         ecg_similarity_score : float
-            similarity score of the mean ecg data of this channel to refernce ecg/eog data comprised of both correlation and amplitude like: similarity_score = corr_coef * amplitude_ratio
+            similarity score of the mean ecg data of this channel to reference ecg/eog data comprised of both correlation and amplitude like: similarity_score = corr_coef * amplitude_ratio
         eog_corr_coeff : float
             The correlation coefficient of the channel with EOG.
         eog_pval : float
@@ -70,7 +70,7 @@ class QC_channel:
         eog_amplitude_ratio : float
             relation of the amplitude of a particular channel to all other channels for EOG contamination.
         eog_similarity_score : float
-            similarity score of the mean eog data of this channel to refernce ecg/eog data comprised of both correlation and amplitude like: similarity_score = corr_coef * amplitude_ratio
+            similarity score of the mean eog data of this channel to reference ecg/eog data comprised of both correlation and amplitude like: similarity_score = corr_coef * amplitude_ratio
         ecg_time : float
             The time vector of the ECG artifact.
         eog_time : float
@@ -234,7 +234,7 @@ class QC_channel:
                 self.eog_similarity_score = artif_ch.similarity_score
 
                 #Attention: here time_vector, corr_coeff, p_val and everything get assigned to ecg or eog, 
-                # but artif_ch doesnt have this separation to ecg/eog. 
+                # but artif_ch does not have this separation to ecg/eog. 
                 # Need to just make sure that the function is called in the right place.
 
 

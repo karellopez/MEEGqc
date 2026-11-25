@@ -121,9 +121,9 @@ def _crop_ctf_ds(src_ds: str, out_ds: str, seconds: float):
     else:
         block = np.array(data[:trials_needed])                # short trials only
         cont = np.ascontiguousarray(block.transpose(1, 0, 2).reshape(nchan, -1)[:, :K])
-    with open(out_meg4, "wb") as fo:
-        fo.write(header)
-        cont.astype(">i4").tofile(fo)
+    with open(out_meg4, "wb") as fh:
+        fh.write(header)
+        cont.astype(">i4").tofile(fh)
 
     _patch_res4_int(out_res4, _CTF_RES4_NO_TRIALS_OFF, ">h", no_trials, 1)
     _patch_res4_int(out_res4, _CTF_RES4_NSAMP_OFF, ">i", nsamp, K)

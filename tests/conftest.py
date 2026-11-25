@@ -15,7 +15,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -263,19 +262,39 @@ def run_cli(args, timeout=1800):
 
 @pytest.fixture(scope="session")
 def _megnet_config_factory(tmp_path_factory):
-    """settings.ini with ECG + EOG on, rest minimal for speed. MEGnet (when its
-    plugin is installed) runs with its defaults: both references independent."""
+    """settings.ini with ECG + EOG on, rest minimal for speed, and MEGnet
+    (when its plugin is installed) asked for ``always``: it runs for every
+    recording, beside the recorded references."""
+    return _ecg_eog_config(tmp_path_factory.mktemp("cfg_megnet"), "always")
+
+
+@pytest.fixture(scope="session")
+def megnet_fallback_config(tmp_path_factory):
+    """As ``_megnet_config_factory`` with MEGnet's default, ``fallback``: it
+    runs only for a recording whose own ECG or EOG is missing or fails."""
+    return _ecg_eog_config(tmp_path_factory.mktemp("cfg_megnet_fallback"), None)
+
+
+@pytest.fixture(scope="session")
+def megnet_always_config(tmp_path_factory) -> Path:
+    """All the common metrics, with MEGnet asked for ``always``."""
+    cfg = _write_config(tmp_path_factory.mktemp("cfg_full_megnet"),
+                        {"STD", "PSD", "PTP_manual", "ECG", "EOG", "Muscle"})
+    cfg.write_text(cfg.read_text() + "\n[MEGNET]\necg = always\neog = always\n")
+    return cfg
+
+
+def _ecg_eog_config(folder: Path, megnet_use) -> Path:
     import re as _re
 
-    ini_src = _package_settings_ini()
-    text = ini_src.read_text()
-
+    text = _package_settings_ini().read_text()
     for key in ("STD", "PSD", "PTP_manual", "ECG", "EOG"):
         text = _re.sub(rf"(?m)^{key}\s*=.*$", f"{key} = True", text)
     for key in ("Head", "Muscle"):
         text = _re.sub(rf"(?m)^{key}\s*=.*$", f"{key} = False", text)
-
-    out = tmp_path_factory.mktemp("cfg_megnet") / "settings.ini"
+    if megnet_use:
+        text += f"\n[MEGNET]\necg = {megnet_use}\neog = {megnet_use}\n"
+    out = folder / "settings.ini"
     out.write_text(text)
     return out
 

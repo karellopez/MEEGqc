@@ -3,7 +3,6 @@ import os
 import ancpbids
 import json
 import csv
-import configparser
 import datetime as dt
 import html
 from prompt_toolkit.shortcuts import checkboxlist_dialog
@@ -13,13 +12,11 @@ from itertools import count
 import re
 from typing import Any, Dict, List, Sequence
 from pprint import pprint
-import gc
 from ancpbids import DatasetOptions
 from pathlib import Path
-import time
+from meg_qc.timing import Laps, StageTimer, format_duration, rows_from_results
 from typing import Tuple, Optional
 from contextlib import contextmanager
-import shutil
 
 import plotly.graph_objects as go
 from meg_qc.plotting.reference_sources import (
@@ -37,6 +34,7 @@ import mne
 from meg_qc.calculation.meg_qc_pipeline import resolve_analysis_root
 from meg_qc.output_paths import (
     derivative_scope,
+    ensure_root_description,
     normalize_output_layout,
     resolve_output_roots as _resolve_output_roots,
 )
@@ -112,41 +110,6 @@ def resolve_output_roots(
     return output_root, dataset_derivatives_root, output_derivatives_root
 
 
-def _ensure_output_root_bids_description(output_root: str, original_dataset_path: str) -> None:
-    """Ensure output_root has a root-level dataset_description.json.
-
-    ancpbids.load_dataset() uses this file to resolve the BIDS schema version.
-    When an external output path is used, the directory is newly created and may
-    not have this file yet.  We copy it from the original dataset; if that is not
-    possible we write a minimal stub so load_dataset() always succeeds.
-
-    This is idempotent — if the file already exists it is left untouched.
-    """
-    desc_path = os.path.join(output_root, "dataset_description.json")
-    if os.path.exists(desc_path):
-        return
-
-    # Prefer copying from the source dataset (preserves Name, BIDSVersion, …).
-    original_desc = os.path.join(original_dataset_path, "dataset_description.json")
-    if os.path.exists(original_desc):
-        try:
-            shutil.copy2(original_desc, desc_path)
-            return
-        except OSError:
-            pass  # Fall through to stub creation.
-
-    # Write a minimal BIDS stub so ancpbids.load_dataset() can determine the schema.
-    ds_name = os.path.basename(os.path.normpath(output_root))
-    stub = {"Name": ds_name, "BIDSVersion": "1.8.0"}
-    try:
-        with open(desc_path, 'w', encoding='utf-8') as fh:
-            json.dump(stub, fh, indent=2)
-    except OSError:
-        pass  # Non-fatal; ancpbids falls back to earliest schema when file missing.
-
-
-
-
 @contextmanager
 def temporary_dataset_base(dataset, base_dir: str):
     """Temporarily repoint the ANCPBIDS dataset to a new base directory."""
@@ -163,12 +126,14 @@ def _ensure_megqc_output_layout(
     output_derivatives_root: str,
     analysis_segments: Optional[List[str]] = None,
 ) -> Path:
-    """Create minimal output folders/metadata for MEGqc reports.
+    """The folder MEEGqc's reports go in (``derivatives/MEEGqc/reports``),
+    created when missing.
 
     We keep ANCPBIDS for input discovery/querying but write consolidated subject
-    reports as plain HTML files. This helper guarantees the target derivative
-    layout exists (``derivatives/MEEGqc/reports``) and creates a lightweight
-    ``dataset_description.json`` when missing.
+    reports as plain HTML files. The output's dataset_description.json is
+    written by the run that made the reports, once
+    (:func:`meg_qc.derivative_description.write_description`), not by each
+    subject's worker.
     """
 
     analysis_segments = analysis_segments or []
@@ -177,24 +142,6 @@ def _ensure_megqc_output_layout(
         megqc_root = megqc_root / str(seg)
     reports_root = megqc_root / "reports"
     reports_root.mkdir(parents=True, exist_ok=True)
-
-    dataset_desc_path = megqc_root / "dataset_description.json"
-    if not dataset_desc_path.exists():
-        dataset_description = {
-            "Name": "MEG QC Pipeline",
-            "BIDSVersion": "1.0.1",
-            "DatasetType": "derivative",
-            "GeneratedBy": [
-                {
-                    "Name": "MEG QC Pipeline",
-                }
-            ],
-        }
-        dataset_desc_path.write_text(
-            json.dumps(dataset_description, indent=2),
-            encoding="utf-8",
-        )
-
     return reports_root
 
 # IMPORTANT: keep this order of imports, first need to add parent dir to sys.path, then import from it.
@@ -277,7 +224,7 @@ def _detect_available_channel_types(calculation_dir: str = None) -> list:
 
     # Strategy 1: detect the sensor type from per-channel-type derivative names.
     # The BIDS-valid desc embeds it in CamelCase (e.g. ..._desc-PSDwavesMag_meg.tsv
-    # -> "mag_meg.tsv"); the second branch keeps recognising the historical
+    # -> "mag_meg.tsv"); the second branch keeps recognizing the historical
     # underscore style (..._desc-relative_ampl_mag_meg.tsv -> "_mag_").
     for tsv in calc_path.rglob("*.tsv"):
         name = tsv.name.lower()
@@ -462,7 +409,7 @@ def get_ds_entities(dataset, calculated_derivs_folder: str, output_root: str):
         entities = _safe_query_entities()
 
     if not entities:
-        raise FileNotFoundError(f'___MEGqc___: No calculated derivatives found for this ds!')
+        raise FileNotFoundError('___MEGqc___: No calculated derivatives found for this ds!')
 
     print('___MEGqc___: ', 'Entities found in the dataset: ', entities)
     # we only get entities of calculated derivatives here, not entire raw ds.
@@ -663,8 +610,8 @@ def _human_derivative_tab_label(metric_key: str, raw_name: str) -> str:
             return "Displacement and framewise displacement"
         if name_l == "head_motion_translation_rotation":
             return "Translation and rotation"
-        if name_l == "head_localisation_quality":
-            return "Localisation quality"
+        if name_l == "head_localization_quality":
+            return "Localization quality"
 
     if name_l == "sensors_positions":
         return "Channel layout (3D)"
@@ -904,7 +851,7 @@ def _infer_updatemenu_title(menu, idx: int) -> str:
     if "yaxis.type" in arg_keys:
         return "Y axis scale"
     if any(("colorscale" in k) or ("reversescale" in k) for k in arg_keys):
-        return "Colour map"
+        return "Color map"
     if "mode" in arg_keys:
         return "Channel labels"
 
@@ -971,8 +918,8 @@ def _infer_figure_kind(fig: go.Figure) -> str:
         return "Heatmap"
     if any(t in ("box", "violin", "histogram") for t in types):
         return "Distribution"
-    # 2D topography: a scatter whose markers are colour-mapped PER POINT (sensor
-    # values over positions), i.e. a colour scale/bar AND an array of colours.
+    # 2D topography: a scatter whose markers are color-mapped PER POINT (sensor
+    # values over positions), i.e. a color scale/bar AND an array of colors.
     for t in data:
         marker = getattr(t, "marker", None)
         if marker is None:
@@ -3310,7 +3257,7 @@ def extract_raw_entities_from_obj(obj):
 def sort_tsvs_by_raw(tsvs_by_metric: dict):
 
     """
-    For every metric, if we got same raw entitites, we can combine derivatives for the same raw into a list.
+    For every metric, if we got same raw entities, we can combine derivatives for the same raw into a list.
     Since we collected entities not from raw but from derivatives, we need to remove the desc part from the name.
     After that we combine files with the same 'name' in entity_val objects in 1 list:
 
@@ -3533,6 +3480,16 @@ def _write_subject_metric_log(
     folders_str = ", ".join(str(f) for f in log_folders)
     print(f"___MEGqc___: sub-{subject} metric log: {n_ok} OK, {n_warn} warnings, "
           f"{n_err} errors, {n_skip} skipped -> {folders_str}")
+
+
+def _timed_subject_report(sub: str, **kwargs) -> dict:
+    """:func:`process_subject`, timed: what one worker returns for the run's
+    timings (one ``report`` stage per subject)."""
+    timer = StageTimer()
+    with timer.stage("report"):
+        process_subject(sub=sub, **kwargs)
+    print(f"___MEGqc___: Report for sub-{sub} took {format_duration(timer.elapsed())}.")
+    return {"sub": sub, "recording": "", "timings": timer.records(), "process": os.getpid()}
 
 
 def process_subject(
@@ -3888,17 +3845,20 @@ def make_plots_meg_qc(
 
     ``output_layout='literal'`` reads and writes ``MEEGqc`` directly below
     ``derivatives_base``. The default keeps the existing BIDS-style tree.
+
+    Returns how long each subject's report took, as timing rows
+    (:mod:`meg_qc.timing`), for the run's log.
     """
 
     # Ensure plotting backend and report helpers are available
     _load_plotting_backend()
 
-    start_time = time.time()
+    run_clock = Laps()
 
 
     try:
         dataset = ancpbids.load_dataset(dataset_path, DatasetOptions(lazy_loading=True))
-        schema = dataset.get_schema()
+        dataset.get_schema()  # an unreadable dataset fails here
     except Exception:
         print('___MEGqc___: ',
               'No data found in the given directory path! \nCheck directory path in config file and presence of data.')
@@ -3953,7 +3913,7 @@ def make_plots_meg_qc(
         # BIDS-style external roots need dataset metadata. Literal roots are
         # intentionally plain output folders.
         if output_layout == "bids":
-            _ensure_output_root_bids_description(output_root, dataset_path)
+            ensure_root_description(output_root, dataset_path)
         query_base = output_root
         query_dataset = ancpbids.load_dataset(output_root, DatasetOptions(lazy_loading=True))
         print(f"___MEGqc___: External output detected. Loading ANCPBIDS from output_root: {output_root}")
@@ -3994,7 +3954,7 @@ def make_plots_meg_qc(
         if 'PSDs' not in all_metrics:
             all_metrics.append('PSDs')
 
-    # Retain only recognised metrics and normalise some aliases. This prevents
+    # Retain only recognized metrics and normalize some aliases. This prevents
     # intermediate derivatives like ``ECGchannel`` from being treated as
     # standalone metrics and generating separate HTML reports.
     valid_metrics = {
@@ -4137,8 +4097,8 @@ def make_plots_meg_qc(
                 derivs_to_plot.append(deriv)
 
         # Parallel execution per subject
-        Parallel(n_jobs=n_jobs)(
-            delayed(process_subject)(
+        results = Parallel(n_jobs=n_jobs)(
+            delayed(_timed_subject_report)(
                 sub=sub,
                 derivs_to_plot=derivs_to_plot,
                 chosen_entities=chosen_entities,
@@ -4150,17 +4110,12 @@ def make_plots_meg_qc(
             for sub in chosen_entities['subject']
         )
 
-        end_time = time.time()
-        elapsed_seconds = end_time - start_time
         print("---------------------------------------------------------------")
-        print("---------------------------------------------------------------")
-        print("---------------------------------------------------------------")
-        print("---------------------------------------------------------------")
-        print(f"PLOTTING MODULE FINISHED. Elapsed time: {elapsed_seconds:.2f} seconds.")
+        print(f"PLOTTING MODULE FINISHED in {format_duration(run_clock.elapsed())}.")
     except Exception as e:
         print(f"___MEGqc___: ERROR in plotting module: {e}")
         raise
-    return
+    return rows_from_results(results)
 
 
 # ____________________________

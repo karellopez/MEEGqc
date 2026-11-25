@@ -1,4 +1,4 @@
-"""Head motion during a MEG recording, from continuous head localisation.
+"""Head motion during a MEG recording, from continuous head localization.
 
 Where the positions come from:
 
@@ -20,7 +20,7 @@ What is measured (``HeadMotion`` table, one row per second):
   and rotation, both relative to the start of the recording;
 * framewise displacement (FD) as MRIQC computes it (Power et al. 2012): the
   summed absolute changes of the three translations and of the three
-  rotations, rotations turned into millimetres on a sphere of
+  rotations, rotations turned into millimeters on a sphere of
   ``fd_radius_mm``, between consecutive seconds;
 * the head's position in the device, which is what decides whether runs can
   be compared or combined without a head-position transformation.
@@ -36,6 +36,7 @@ import pandas as pd
 
 from meg_qc.calculation.initial_meg_qc import load_data
 from meg_qc.plotting.universal_plots import QC_derivative
+from meg_qc.timing import format_duration
 
 #: Defaults of the ``[Head_movement]`` settings (see settings.ini).
 DEFAULTS = {
@@ -110,7 +111,7 @@ def choose_coils(locs: dict, head_rrs: np.ndarray, *, gof_limit: float, dist_lim
     """The coils used for every head position of the recording.
 
     MNE picks the coils afresh at each time point, keeping those that fit the
-    digitisation best. When the coils were digitised a few millimetres off
+    digitization best. When the coils were digitized a few millimeters off
     (two CamCAN coils by 2.7 and 4.6 mm), two subsets fit about equally well
     and MNE alternates between them: the head seems to jump by 2 mm every few
     seconds while it lies still. So one subset is chosen for the whole
@@ -206,8 +207,9 @@ def _megin_positions(raw, settings: dict, log) -> Tuple[np.ndarray, str]:
     need = float(settings['min_fit_fraction'])
     t0 = time.time()
     share, median_gof = probe_chpi(raw, n_windows=int(settings['probe_windows']), gof_limit=gof_limit)
-    log(f'Head position: cHPI test fit on {int(settings["probe_windows"])} windows: three coils fit '
-        f'in {share:.0%} (median goodness of fit {median_gof:.2f}), {time.time() - t0:.1f} s.')
+    log(f'Head position: cHPI test fit on {int(settings["probe_windows"])} windows '
+        f'({format_duration(time.time() - t0)}): three coils fit in {share:.0%} '
+        f'(median goodness of fit {median_gof:.2f}).')
     if share < need:
         reason = (f'The cHPI coils could not be fitted: in {share:.0%} of '
                   f'{int(settings["probe_windows"])} test windows spread over the recording at '
@@ -266,7 +268,7 @@ def head_positions(raw, settings: dict, log=print) -> Tuple[np.ndarray, str]:
     if any(name.startswith('HLC00') for name in channel_names):
         locs = mne.chpi.extract_chpi_locs_ctf(raw, verbose='ERROR')
         head_pos = _positions(raw.info, locs, settings)
-        source = 'CTF continuous head localisation'
+        source = 'CTF continuous head localization'
     elif _hpi_frequencies(raw.info).size:
         head_pos, source = _megin_positions(raw, settings, log)
     else:
@@ -275,7 +277,7 @@ def head_positions(raw, settings: dict, log=print) -> Tuple[np.ndarray, str]:
         except Exception:
             history = maxfilter_history(raw.info)
             raise HeadPositionUnavailable(
-                'The recording has no continuous head localisation (no cHPI coils, no '
+                'The recording has no continuous head localization (no cHPI coils, no '
                 'CTF HLC channels, no continuous KIT marker coils).'
                 + (f' It was processed with {history}.' if history else ''))
         head_pos = _positions(raw.info, locs, settings)
@@ -283,7 +285,7 @@ def head_positions(raw, settings: dict, log=print) -> Tuple[np.ndarray, str]:
     head_pos = np.asarray(head_pos, dtype=float)
     if head_pos.size == 0 or head_pos.shape[0] < 2:
         raise HeadPositionUnavailable(
-            'The coil positions could be read, but no three coils fitted their digitised '
+            'The coil positions could be read, but no three coils fitted their digitized '
             f'positions within {settings["dist_limit_mm"]:g} mm with a goodness of fit of '
             f'{settings["gof_limit"]:g} at two or more time points.')
     return head_pos, source
@@ -343,7 +345,7 @@ def motion_metrics(table: pd.DataFrame, head_pos: np.ndarray, *, settings: dict,
     covered = float(head_pos[-1, 0] - head_pos[0, 0]) if len(head_pos) > 1 else 0.0
     return {
         'description': (
-            'Head motion from continuous head localisation (' + source + '). Displacement: '
+            'Head motion from continuous head localization (' + source + '). Displacement: '
             'distance of the head origin (between the ears) from its position at the '
             'start. FD: framewise displacement between consecutive seconds, as MRIQC '
             f'computes it (rotations on a sphere of {settings["fd_radius_mm"]:g} mm).'),
@@ -397,7 +399,7 @@ def HEAD_movement_meg_qc(data_path: str, head_settings: Optional[dict] = None):
         head_str = f'Head positions not estimated. {exc}'
         log(head_str)
         return [], {'description': head_str, 'skipped': True, 'reason': str(exc)}, head_str, None, None
-    log(f'Head position: {len(head_pos)} positions ({source}) in {time.time() - t0:.1f} s.')
+    log(f'Head position: {len(head_pos)} positions ({source}) in {format_duration(time.time() - t0)}.')
     # MNE times the fits on the acquisition's clock (a MEGIN recording's first
     # sample is often tens of seconds in); the report counts from its start.
     head_pos = head_pos.copy()

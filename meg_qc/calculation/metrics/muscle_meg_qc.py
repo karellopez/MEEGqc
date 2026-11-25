@@ -21,7 +21,6 @@
 # surrounding "BAD" annotation.
 
 import time
-import os
 import gc
 import mne
 import pandas as pd
@@ -122,7 +121,7 @@ def filter_noise_before_muscle_detection(raw: mne.io.Raw, noisy_freqs_global: di
 
     """
     Filter out power line noise and other noisy freqs in range of muscle artifacts before muscle artifact detection.
-    MNE advices to filter power line noise. We also filter here noisy frequencies in range of muscle artifacts.
+    MNE advice to filter power line noise. We also filter here noisy frequencies in range of muscle artifacts.
     List of noisy frequencies for filtering come from PSD artifact detection function. If any noise peaks were found there for mags or grads 
     they will all be passed here and checked if they are in range of muscle artifacts.
     
@@ -166,7 +165,7 @@ def filter_noise_before_muscle_detection(raw: mne.io.Raw, noisy_freqs_global: di
     noisy_freqs_all = powerline_found
 
     #(issue almost never happens, but might):
-    # find Nyquist frequncy for this data to check if the noisy freqs are not higher than it (otherwise filter will fail):
+    # find Nyquist frequency for this data to check if the noisy freqs are not higher than it (otherwise filter will fail):
     noisy_freqs_all = [x for x in noisy_freqs_all if x<raw.info['sfreq']/2 - 1]
 
 
@@ -362,7 +361,6 @@ def save_muscle_to_csv(file_name_prefix: str, raw: mne.io.Raw, scores_muscle: np
     """
 
     data_times = raw.times
-    m_or_g_combined = ' '.join(m_or_g)
     data = [data_times, scores_muscle, high_scores_muscle_times, high_scores_muscle, [m_or_g]]
 
     ind = ['data_times', 'scores_muscle', 'high_scores_muscle_times', 'high_scores_muscle', 'ch_type']
@@ -478,7 +476,7 @@ def MUSCLE_meg_qc(
         print('___MEGqc___: ', muscle_str)
         return [], {'description': muscle_str}, muscle_str, None
 
-    muscle_note = "This metric shows high frequency artifacts in range between {}-{} Hz. High power in this frequency band compared to the rest of the signal is strongly correlated with muscles artifacts, as suggested by MNE. However, high frequency oscillations may also occure in this range for reasons other than muscle activity (for example, in an empty room recording). ".format(int(muscle_freqs[0]), int(muscle_freqs[1]))
+    muscle_note = "This metric shows high frequency artifacts in range between {}-{} Hz. High power in this frequency band compared to the rest of the signal is strongly correlated with muscles artifacts, as suggested by MNE. However, high frequency oscillations may also occur in this range for reasons other than muscle activity (for example, in an empty room recording). ".format(int(muscle_freqs[0]), int(muscle_freqs[1]))
     muscle_str_joined=muscle_note+"<p>"+muscle_str+"</p>"
 
     attach_sec = 3 # seconds

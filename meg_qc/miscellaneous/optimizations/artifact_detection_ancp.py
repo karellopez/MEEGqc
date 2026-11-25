@@ -3,10 +3,7 @@
 # License: BSD-3-Clause
 # Copyright the MNE-Python contributors.
 import gc
-import os
-import time
 from meg_qc.calculation.initial_meg_qc import (
-    chs_dict_to_csv,
     load_data,
     remove_fif_and_splits,
     save_meg_with_suffix,

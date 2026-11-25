@@ -1,4 +1,4 @@
-"""Work is parallelised per recording, not per subject.
+"""Work is parallelized per recording, not per subject.
 
 Subject-level parallelism left workers idle whenever subjects had uneven
 numbers of runs -- which is what the old --hungry-job flag patched over by
@@ -8,15 +8,13 @@ that depend on it.
 """
 from __future__ import annotations
 
-import os
 
-import pytest
 
 from meg_qc.calculation import meg_qc_pipeline as pipe
 from meg_qc.calculation.recording_progress import RecordingProgress, recording_id
 
 
-# ── the flag is gone as a behaviour ──────────────────────────────────────
+# ── the flag is gone as a behavior ──────────────────────────────────────
 
 def test_slot_machinery_is_gone():
     """The slot registry existed only to ration idle subject slots."""
@@ -55,7 +53,7 @@ def test_worker_functions_are_module_level():
 
 
 def test_dataset_is_loaded_once_per_worker(monkeypatch, tmp_path):
-    """The dataset object is ~72 MB and ~3 s to serialise for ds004078; loading
+    """The dataset object is ~72 MB and ~3 s to serialize for ds004078; loading
     it per task would cost ~38 minutes on a 720-recording dataset."""
     calls = []
 

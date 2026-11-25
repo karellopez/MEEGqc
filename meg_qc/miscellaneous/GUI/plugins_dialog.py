@@ -13,7 +13,7 @@ import sys
 from typing import Callable, List, Optional
 
 from PyQt6.QtCore import QProcess, QProcessEnvironment, Qt
-from PyQt6.QtGui import QColor, QFontDatabase, QPalette
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from meg_qc.miscellaneous.GUI import typefaces
 from meg_qc.plugins import registry
 from meg_qc.plugins.catalog import CATALOG
 
@@ -81,9 +82,9 @@ class _WrappedLabel(QLabel):
 
 
 def _muted(label: QLabel) -> QLabel:
-    """Secondary text: the theme's text colour two thirds of the way from its
+    """Secondary text: the theme's text color two thirds of the way from its
     background, readable in light and dark themes alike (the palette's
-    placeholder colour is too faint on dark backgrounds)."""
+    placeholder color is too faint on dark backgrounds)."""
     pal = label.palette()
     fg = pal.color(QPalette.ColorRole.WindowText)
     bg = pal.color(QPalette.ColorRole.Window)
@@ -158,7 +159,7 @@ class PluginsDialog(QDialog):
 
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
-        self.output.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.output.setFont(typefaces.mono_font())
         self.output.setPlaceholderText("Installer output appears here.")
         self.output.setVisible(False)
         root.addWidget(self.output, stretch=2)

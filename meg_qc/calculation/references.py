@@ -2,17 +2,22 @@
 
 The ECG and EOG metrics need a reference: a recorded ECG/EOG channel, or for
 ECG one MNE reconstructs from the MEG sensors. A plugin can add another one
-(see :mod:`meg_qc.plugins.api`). This module asks every installed reference
-plugin whether it applies to the recording, runs the ones that do, and hands
-the metrics one :class:`SyntheticReference` per plugin, whatever happened.
+(see :mod:`meg_qc.plugins.api`). :func:`prepare_references` hands the metrics
+one :class:`SyntheticReference` per plugin its settings ask for. A reference
+is computed when a metric first needs it (:meth:`SyntheticReference.ensure`),
+once for both metrics: with ``fallback`` that is only when a recording's own
+reference is missing or fails its checks, with ``always`` for every
+recording. A plugin that does not apply to the recording (MEGnet: a short or
+an EEG recording) says why.
 """
 from __future__ import annotations
 
 import hashlib
 import os
+import time
 import traceback
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
@@ -28,21 +33,44 @@ class SyntheticReference:
 
     source: str                  # the plugin's name: desc-ECGchannel<source>
     label: str                   # shown in logs and reports
-    use: Dict[str, str]          # {"ECG": "independent", "EOG": "off"}
+    use: Dict[str, str]          # {"ECG": "always", "EOG": "fallback"}
     lowpass_h_freq: Dict[str, float]
-    status: str = "skipped"      # "ok", "skipped" or "failed"
+    status: str = "not run"      # "ok", "skipped", "failed", or "not run" (not needed yet)
     reason: str = ""
     signals: Dict[str, Optional[ReferenceSignal]] = field(default_factory=dict)
     details: dict = field(default_factory=dict)   # the provider's own account (components)
+    started: float = 0.0         # when it was computed (epoch seconds)
+    seconds: float = 0.0         # how long computing it took
+    compute: Optional[Callable[["SyntheticReference"], None]] = field(default=None, repr=False, compare=False)
 
     def requested(self, kind: str) -> bool:
         return self.use.get(kind, "off") != "off"
 
-    def wants(self, kind: str, how: str) -> bool:
-        """``how`` is "fallback" or "independent"."""
-        return self.use.get(kind, "off") in (how, "both")
+    def stands_in(self, kind: str) -> bool:
+        """It stands in when the recording's own reference is missing or fails."""
+        return self.use.get(kind, "off") in ("fallback", "always")
+
+    def beside(self, kind: str) -> bool:
+        """It is analyzed for every recording, beside the recording's own."""
+        return self.use.get(kind, "off") == "always"
+
+    @property
+    def computed(self) -> bool:
+        return self.status != "not run"
+
+    def ensure(self) -> "SyntheticReference":
+        """Compute it now if it has not been (once, for both metrics)."""
+        if not self.computed and self.compute is not None:
+            self.started = time.time()
+            clock = time.perf_counter()
+            try:
+                self.compute(self)
+            finally:
+                self.seconds = time.perf_counter() - clock
+        return self
 
     def signal(self, kind: str) -> Optional[ReferenceSignal]:
+        """The signal when it was computed and found; never computes."""
         return self.signals.get(kind) if self.status == "ok" else None
 
     def channel_name(self, kind: str) -> str:
@@ -111,19 +139,29 @@ def recording_as_recorded(data_file, default_settings: dict, work_root: str):
     return raw, path_of
 
 
-def compute_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_eog: bool,
+def prepare_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_eog: bool,
                        work_root: str, load_recording) -> List[SyntheticReference]:
-    """Run every reference plugin the settings ask for on one recording.
+    """One :class:`SyntheticReference` for every reference plugin the
+    settings ask for, not computed yet: each computes on its first
+    :meth:`~SyntheticReference.ensure`.
 
     ``plugin_settings`` is ``all_qc_params["PLUGINS"]``; ``load_recording()``
     returns ``(raw, path_of)`` (see :func:`recording_as_recorded`) and is
-    called at most once, only when a plugin is requested. Nothing that goes
-    wrong here stops the recording: the plugin's reference is then "failed",
-    with the reason, and the metrics run without it.
+    called at most once, by the first plugin computed. Nothing that goes
+    wrong stops the recording: the plugin's reference is then "failed", with
+    the reason, and the metrics run without it.
     """
     refs: List[SyntheticReference] = []
-    recording = None          # (raw, path_of) once loaded
-    load_error = ""
+    recording = {}                # "data": (raw, path_of) once loaded; "error": why not
+
+    def _recording():
+        if "data" not in recording and "error" not in recording:
+            try:
+                recording["data"] = load_recording()
+            except Exception as exc:
+                recording["error"] = f"the recording could not be read for plugins ({type(exc).__name__}: {exc})"
+        return recording.get("data"), recording.get("error", "")
+
     for plugin in registry.reference_providers():
         cfg = plugin_settings.get(plugin.name)
         if cfg is None:
@@ -135,29 +173,32 @@ def compute_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_e
             print(f"___MEGqc___: {plugin.label} not requested by its settings "
                   f"[{plugin.settings_section}] - skipping.")
             continue
-        ref = SyntheticReference(
+        refs.append(SyntheticReference(
             source=plugin.name, label=plugin.label, use=use,
-            lowpass_h_freq={k: reference_lowpass(section, k) for k in KINDS})
-        refs.append(ref)
-        if recording is None and not load_error:
-            try:
-                recording = load_recording()
-            except Exception as exc:
-                load_error = f"the recording could not be read for plugins ({type(exc).__name__}: {exc})"
+            lowpass_h_freq={k: reference_lowpass(section, k) for k in KINDS},
+            compute=_computer(plugin, params, work_root, _recording)))
+    return refs
+
+
+def _computer(plugin, params, work_root, recording):
+    """How one plugin's reference is computed, when it is needed."""
+
+    def compute(ref: SyntheticReference) -> None:
+        data, load_error = recording()
         if load_error:
             ref.status, ref.reason = "failed", load_error
             print(f"___MEGqc___: {plugin.label} failed - {load_error}")
-            continue
-        raw, path_of = recording
+            return
+        raw, path_of = data
         provider = plugin.reference_provider
         try:
             why_not = provider.applies_to(raw, params)
         except Exception as exc:
             why_not = f"could not check the recording ({type(exc).__name__}: {exc})"
         if why_not:
-            ref.reason = why_not
+            ref.status, ref.reason = "skipped", why_not
             print(f"___MEGqc___: {plugin.label} skipped - {why_not}")
-            continue
+            return
         print(f"___MEGqc___: Computing {plugin.label} reference signals...")
         try:
             work_dir = os.path.join(os.path.abspath(work_root), ".tmp", f"{plugin.name}_cache")
@@ -176,7 +217,8 @@ def compute_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_e
         detail = (f"; {' and '.join(found) or 'no'} reference found" if result.status == "ok" else "")
         print(f"___MEGqc___: {plugin.label}: {result.status}{detail}"
               + (f" - {result.reason}" if result.reason else ""))
-    return refs
+
+    return compute
 
 
 def component_tables(refs: List[SyntheticReference]):

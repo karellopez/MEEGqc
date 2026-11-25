@@ -19,8 +19,8 @@ from meg_qc.plugins.registry import FoundPlugin
 pytestmark = pytest.mark.realdata
 
 SETTINGS = """[FAKEREF]
-#ecg (str) - How the ECG metric uses the fake heartbeat. Default: independent
-ecg = independent
+#ecg (str) - How the ECG metric uses the fake heartbeat. Default: always
+ecg = always
 eog = off
 ecg_lowpass_h_freq = 40
 """
@@ -80,11 +80,11 @@ def test_a_plugin_reference_is_written_and_reported(fake_plugin, one_meg, isolat
     assert "FakeRef reference info" in html
 
 
-def test_an_independent_reference_is_analysed_when_there_is_no_ecg_at_all(
+def test_an_always_reference_is_analyzed_when_there_is_no_ecg_at_all(
         fake_plugin, named_dataset, isolated_dataset, full_config):
-    """``independent`` means every time: an EEG recording without an ECG
-    channel has no ECG metric of its own, and the plugin's reference is still
-    analysed and written (it used to stop with the main metric)."""
+    """``always`` means every time: an EEG recording without an ECG channel
+    has no ECG of its own, so the plugin's reference stands in for it (the
+    main files) and is also written under its own name."""
     from meg_qc.test import run_calculation_dispatch
 
     ds = isolated_dataset(named_dataset("ds_eeg_example_1"))
@@ -92,10 +92,12 @@ def test_an_independent_reference_is_analysed_when_there_is_no_ecg_at_all(
                              internal_config_file_path=_internal_cfg(), n_jobs=1,
                              analysis_mode="non-profile")
     root = ds / "derivatives" / "MEEGqc"
-    assert not list((root / "calculation").rglob("*_desc-ECGchannel_*.tsv")), \
-        "this EEG recording has no ECG channel: no ECG reference of its own"
+    main = list((root / "calculation").rglob("*_desc-ECGchannel_*.tsv"))
+    assert main, "the plugin did not stand in for the missing ECG"
+    header, first = main[0].read_text().splitlines()[:2]
+    assert dict(zip(header.split("\t"), first.split("\t")))["signal_source"] == "fakeref"
     ref = list((root / "calculation").rglob("*_desc-ECGchannelfakeref_*.tsv"))
-    assert ref, "the plugin's ECG reference was not analysed"
+    assert ref, "the plugin's ECG reference was not analyzed"
     header, first = ref[0].read_text().splitlines()[:2]
     row = dict(zip(header.split("\t"), first.split("\t")))
     assert int(float(row["n_events"])) > 0

@@ -200,7 +200,7 @@ class QCViewerWindow(QMainWindow):
         QMessageBox.about(
             self, "About QC Viewer",
             "<h3>MEEGqc QC Viewer</h3>"
-            "<p>A dedicated visualiser for MEG raw data, HTML reports, and MEEGqc QA/QC annotations.</p>"
+            "<p>A dedicated visualizer for MEG raw data, HTML reports, and MEEGqc QA/QC annotations.</p>"
             "<p><b>Features:</b></p>"
             "<ul>"
             "<li>File explorer with BIDS-aware filtering</li>"

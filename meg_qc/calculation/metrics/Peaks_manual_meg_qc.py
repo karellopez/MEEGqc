@@ -8,19 +8,19 @@ from meg_qc.plotting.universal_html_report import simple_metric_basic
 from meg_qc.calculation.metrics.STD_meg_qc import make_dict_global_std_ptp, make_dict_local_std_ptp, \
     get_big_small_std_ptp_all_data, get_noisy_flat_std_ptp_epochs
 from meg_qc.calculation.initial_meg_qc import chs_dict_to_csv
-from meg_qc.calculation.initial_meg_qc import chs_dict_to_csv, load_data
+from meg_qc.calculation.initial_meg_qc import load_data
 import copy
 
 
 # The manual PtP version.
 
-def neighbour_peak_amplitude(max_pair_dist_sec: float, sfreq: int, pos_peak_locs: np.ndarray, neg_peak_locs: np.ndarray,
+def neighbor_peak_amplitude(max_pair_dist_sec: float, sfreq: int, pos_peak_locs: np.ndarray, neg_peak_locs: np.ndarray,
                              pos_peak_magnitudes: np.ndarray, neg_peak_magnitudes: np.ndarray):
     """
-    Find a pair: postive + negative peak and calculates the amplitude between them. 
-    If no neighbour is found withing given distance - this peak is skipped. 
-    If several neighbours are found - several pairs are created. 
-    As the result a mean peak-to-peak distance is calculated over all detected pairs for given chunck of data
+    Find a pair: positive + negative peak and calculates the amplitude between them. 
+    If no neighbor is found within given distance - this peak is skipped. 
+    If several neighbors are found - several pairs are created. 
+    As the result a mean peak-to-peak distance is calculated over all detected pairs for given chunk of data
 
     Parameters:
     -----------
@@ -40,9 +40,9 @@ def neighbour_peak_amplitude(max_pair_dist_sec: float, sfreq: int, pos_peak_locs
     Returns:
     --------
     mean_amplitude : float
-        Mean value over all detected peak pairs for this chunck of data.
+        Mean value over all detected peak pairs for this chunk of data.
     amplitude : np.ndarray
-        Array of all detected peak pairs for this chunck of data.
+        Array of all detected peak pairs for this chunk of data.
 
     """
 
@@ -65,7 +65,7 @@ def neighbour_peak_amplitude(max_pair_dist_sec: float, sfreq: int, pos_peak_locs
             pairs_magnitudes.append(
                 [pos_peak_magnitudes[posit_peak_ind], neg_peak_magnitudes[closest_negative_peak_index]])
 
-    # if no positive+negative pairs were fould (no corresponding peaks at given distamce to each other) ->
+    # if no positive+negative pairs were found (no corresponding peaks at given distance to each other) ->
     # - give the difference between min and max value of the data + a note that no pairs were found
 
     if len(pairs_magnitudes) == 0:
@@ -125,7 +125,7 @@ def get_ptp_all_data(data: mne.io.Raw, channels: List, sfreq: int, ptp_thresh_lv
                                       prominence=thresh)  # assume there are no peaks within 0.5 seconds from each other.
         neg_peak_magnitudes = one_ch_data[neg_peak_locs]
 
-        pp_ampl, _ = neighbour_peak_amplitude(max_pair_dist_sec, sfreq, pos_peak_locs, neg_peak_locs,
+        pp_ampl, _ = neighbor_peak_amplitude(max_pair_dist_sec, sfreq, pos_peak_locs, neg_peak_locs,
                                               pos_peak_magnitudes, neg_peak_magnitudes)
         peak_ampl_channels.append(pp_ampl)
 
@@ -158,7 +158,7 @@ def get_ptp_epochs(channels: List, epochs_mg: mne.Epochs, sfreq: int, ptp_thresh
     Returns:
     --------
     pd.DataFrame
-        Dataframe containing the mean peak-to-peak aplitude for each epoch for each channel
+        Dataframe containing the mean peak-to-peak amplitude for each epoch for each channel
 
     """
     dict_ep = {}
@@ -168,7 +168,7 @@ def get_ptp_epochs(channels: List, epochs_mg: mne.Epochs, sfreq: int, ptp_thresh
         peak_ampl_epoch = []
         for ch_name in channels:
             data_ch_epoch = epochs_mg[ep].get_data(picks=ch_name)[0][0]
-            # [0][0] is because get_data creats array in array in array, it expects several epochs, several channels, but we only need  one.
+            # [0][0] is because get_data creates array in array in array, it expects several epochs, several channels, but we only need  one.
 
             thresh = (max(data_ch_epoch) - min(data_ch_epoch)) / ptp_thresh_lvl
             # can also change the whole thresh to a single number setting
@@ -181,7 +181,7 @@ def get_ptp_epochs(channels: List, epochs_mg: mne.Epochs, sfreq: int, ptp_thresh
                                           prominence=thresh)  # assume there are no peaks within 0.5 seconds from each other.
             neg_peak_magnitudes = data_ch_epoch[neg_peak_locs]
 
-            pp_ampl, _ = neighbour_peak_amplitude(max_pair_dist_sec, sfreq, pos_peak_locs, neg_peak_locs,
+            pp_ampl, _ = neighbor_peak_amplitude(max_pair_dist_sec, sfreq, pos_peak_locs, neg_peak_locs,
                                                   pos_peak_magnitudes, neg_peak_magnitudes)
             peak_ampl_epoch.append(pp_ampl)
 
@@ -223,10 +223,10 @@ def make_simple_metric_ptp_manual(ptp_manual_params: dict, big_ptp_with_value_al
     """
 
     metric_global_name = 'ptp_manual_all'
-    metric_global_description = 'Peak-to-peak deviation of the data over the entire time series (not epoched): ... The ptp_lvl is the peak-to-peak threshold level set by the user. Threshold = ... The channel where data is higher than this threshod is considered as noisy. Same: if the std of some channel is lower than -threshold, this channel is considered as flat. In details only the noisy/flat channels are listed. Channels with normal std are not listed. If needed to see all channels data - use csv files.'
+    metric_global_description = 'Peak-to-peak deviation of the data over the entire time series (not epoched): ... The ptp_lvl is the peak-to-peak threshold level set by the user. Threshold = ... The channel where data is higher than this threshold is considered as noisy. Same: if the std of some channel is lower than -threshold, this channel is considered as flat. In details only the noisy/flat channels are listed. Channels with normal std are not listed. If needed to see all channels data - use csv files.'
     metric_local_name = 'ptp_manual_epoch'
-    if metric_local == True:
-        metric_local_description = 'Peak-to-peak deviation of the data over stimulus-based epochs. The epoch is counted as noisy (or flat) if the percentage of noisy (or flat) channels in this epoch is over allow_percent_noisy_flat. this percent is set by user, default=70%. Hense, if no epochs have over 70% of noisy channels - total number of noisy epochs will be 0. Definition of a noisy channel inside of epoch: 1)Take Peak-to-Peak amplitude (PtP) of data of THIS channel in THIS epoch. 2) Take PtP of the data of THIS channel for ALL epochs and get mean of it. 3) If (1) is higher than (2)*noisy_channel_multiplier - this channel is noisy.  If (1) is lower than (2)*flat_multiplier - this channel is flat. '
+    if metric_local:
+        metric_local_description = 'Peak-to-peak deviation of the data over stimulus-based epochs. The epoch is counted as noisy (or flat) if the percentage of noisy (or flat) channels in this epoch is over allow_percent_noisy_flat. this percent is set by user, default=70%. Hence, if no epochs have over 70% of noisy channels - total number of noisy epochs will be 0. Definition of a noisy channel inside of epoch: 1)Take Peak-to-Peak amplitude (PtP) of data of THIS channel in THIS epoch. 2) Take PtP of the data of THIS channel for ALL epochs and get mean of it. 3) If (1) is higher than (2)*noisy_channel_multiplier - this channel is noisy.  If (1) is lower than (2)*flat_multiplier - this channel is flat. '
     else:
         metric_local_description = 'Not calculated. Ne epochs found'
 
@@ -315,7 +315,7 @@ def PP_manual_meg_qc(
     chs_by_lobe_ptp = copy.deepcopy(chs_by_lobe)
     # copy here, because want to keep original dict unchanged. 
     # In principal it s good to collect all data about channel metrics there BUT if the metrics are run in parallel this might produce conflicts 
-    # (without copying  dict can be chanaged both inside+outside this function even when it is not returned.)
+    # (without copying  dict can be changed both inside+outside this function even when it is not returned.)
 
     for m_or_g in m_or_g_chosen:
 
@@ -364,7 +364,7 @@ def PP_manual_meg_qc(
     derivs_ptp += derivs_list + df_deriv
 
     # each deriv saved into a separate list and only at the end put together because this way they keep the right order:
-    # first everything about mags, then everything about grads. - in this order they ll be added to repot.
+    # first everything about mags, then everything about grads. - in this order they ll be added to report.
     # TODO: Can use fig_order parameter of QC_derivative to adjust figure order in the report, if got nothing better to do XD.
 
     return derivs_ptp, simple_metric_ptp_manual, pp_manual_str

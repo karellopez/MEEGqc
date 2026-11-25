@@ -69,7 +69,7 @@ def test_positions_are_held_between_estimates_on_the_one_second_grid():
     assert table["z"].tolist() == pytest.approx([0, 0, 0, 1, 1, 2])
 
 
-def test_the_metrics_summarise_the_table():
+def test_the_metrics_summarize_the_table():
     tr = [[0, 0, 40]] * 30 + [[0, 0, 47]] * 30
     hp = _positions(tr, [[0, 0, 0]] * 60)
     table = head.motion_table(hp, fd_radius_mm=50)
@@ -84,41 +84,41 @@ def test_the_metrics_summarise_the_table():
 # ── which coils ───────────────────────────────────────────────────────────
 
 def _coil_fits(n_times=60, misplaced=(4,), offset_mm=4.5, seed=0):
-    """Coil fits of a still head whose coil(s) ``misplaced`` were digitised
+    """Coil fits of a still head whose coil(s) ``misplaced`` were digitized
     ``offset_mm`` away from where they are."""
     rng = np.random.default_rng(seed)
     head_rrs = np.array([[0.07, 0, 0], [-0.07, 0, 0], [0, 0.09, 0], [0.03, 0.06, 0.06],
                          [-0.03, 0.06, 0.06]])
     true_dev = head_rrs + np.array([0, 0, -0.045])
-    digitised = head_rrs.copy()
+    digitized = head_rrs.copy()
     for k in misplaced:
-        digitised[k] += np.array([offset_mm, 0, 0]) / 1000.0
+        digitized[k] += np.array([offset_mm, 0, 0]) / 1000.0
     rrs = np.repeat(true_dev[None], n_times, axis=0) + rng.normal(scale=2e-4, size=(n_times, 5, 3))
     locs = {"times": np.arange(n_times, dtype=float), "rrs": rrs,
             "gofs": np.full((n_times, 5), 0.999), "moments": np.zeros((n_times, 5, 3))}
-    return locs, digitised
+    return locs, digitized
 
 
 def test_a_misplaced_coil_is_left_out_for_the_whole_recording():
-    locs, digitised = _coil_fits(offset_mm=9.0)
-    assert head.choose_coils(locs, digitised, gof_limit=0.98, dist_limit=0.005) == (0, 1, 2, 3)
+    locs, digitized = _coil_fits(offset_mm=9.0)
+    assert head.choose_coils(locs, digitized, gof_limit=0.98, dist_limit=0.005) == (0, 1, 2, 3)
 
 
 def test_a_coil_a_few_millimetres_off_stays_when_all_fit_within_the_limit():
     """Spread over five coils, 4.5 mm leaves every coil within 5 mm: all are used."""
-    locs, digitised = _coil_fits(offset_mm=4.5)
-    assert head.choose_coils(locs, digitised, gof_limit=0.98, dist_limit=0.005) == (0, 1, 2, 3, 4)
+    locs, digitized = _coil_fits(offset_mm=4.5)
+    assert head.choose_coils(locs, digitized, gof_limit=0.98, dist_limit=0.005) == (0, 1, 2, 3, 4)
 
 
 def test_all_coils_are_used_when_they_all_fit():
-    locs, digitised = _coil_fits(misplaced=())
-    assert head.choose_coils(locs, digitised, gof_limit=0.98, dist_limit=0.005) == (0, 1, 2, 3, 4)
+    locs, digitized = _coil_fits(misplaced=())
+    assert head.choose_coils(locs, digitized, gof_limit=0.98, dist_limit=0.005) == (0, 1, 2, 3, 4)
 
 
 def test_badly_fitted_coils_are_not_chosen():
-    locs, digitised = _coil_fits(misplaced=())
+    locs, digitized = _coil_fits(misplaced=())
     locs["gofs"][:, 1] = 0.5
-    assert 1 not in head.choose_coils(locs, digitised, gof_limit=0.98, dist_limit=0.005)
+    assert 1 not in head.choose_coils(locs, digitized, gof_limit=0.98, dist_limit=0.005)
 
 
 # ── what the recording went through ──────────────────────────────────────
@@ -139,7 +139,7 @@ def test_a_recording_without_head_localisation_says_so(tmp_path):
     raw.save(path, verbose=False)
     derivs, metric, text, df, hp = head.HEAD_movement_meg_qc(str(path))
     assert derivs == [] and hp is None and metric["skipped"] is True
-    assert "no continuous head localisation" in text
+    assert "no continuous head localization" in text
 
 
 # ── MNE's testing recordings ─────────────────────────────────────────────

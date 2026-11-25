@@ -6,7 +6,7 @@ view, for MEG (any manufacturer) and EEG montages. Two public entry points:
 
 - ``make_flat_topomap_figure`` — an interpolated scalar field with sensor
   markers, used for the per-channel metric topomaps (STD, PtP, PSD, ECG, EOG).
-- ``make_flat_sensor_figure`` — a lobe-coloured sensor scatter (no field), used
+- ``make_flat_sensor_figure`` — a lobe-colored sensor scatter (no field), used
   for the 2D sensor-position layout.
 
 Design (mirrors mne.viz.plot_topomap)
@@ -22,12 +22,12 @@ Design (mirrors mne.viz.plot_topomap)
   coordinate frame. Falls back to ``+Y front / +Z up`` when lobes are missing.
 * **Interpolation/extrapolation** — Clough-Tocher (cubic) over the sensors plus a
   ring of extra points on the (sensor-encompassing) clip circle whose values are
-  the mean of their neighbouring sensors (``border='mean'`` in MNE). This makes
+  the mean of their neighboring sensors (``border='mean'`` in MNE). This makes
   the field fade smoothly beyond the sensors instead of filling a hard square.
 * **Extent controls** — the field is always a disc clipped to ``clip_radius``
   (which encompasses the sensors). Interactive buttons then reveal it
   *outside head* (to clip_radius), *adjusted to head* (to the head circle), or
-  *local* (to the sensor convex hull). Sensors can be shown as dots, colour
+  *local* (to the sensor convex hull). Sensors can be shown as dots, color
   coded by value, or hidden.
 """
 
@@ -46,10 +46,10 @@ except Exception:  # pragma: no cover - defensive only
 
 
 _GRID_RES = 170
-_HEAD_RADIUS = 1.0           # drawn head circle radius (normalised units)
+_HEAD_RADIUS = 1.0           # drawn head circle radius (normalized units)
 _EQUATOR_THETA = np.pi / 2.0  # polar angle mapped to the head circle
 
-# Explicit blue(low) -> white -> red(high) scale (RdBu reversed), so the colour
+# Explicit blue(low) -> white -> red(high) scale (RdBu reversed), so the color
 # convention is unambiguous (high = red, low = blue) without relying on
 # ``reversescale`` — which the report's control re-application handles unreliably.
 BLUE_RED_COLORSCALE = [
@@ -61,9 +61,9 @@ BLUE_RED_COLORSCALE = [
 
 
 def _smooth_colorscale(name: str, n: int = 32):
-    """Return a named colour scale as a smooth explicit ``[[pos, color], ...]``.
+    """Return a named color scale as a smooth explicit ``[[pos, color], ...]``.
 
-    We embed explicit lists (instead of named strings) so colour switching is
+    We embed explicit lists (instead of named strings) so color switching is
     robust regardless of which named scales the report's Plotly bundle knows, and
     we sample ``n`` stops so the scale renders smoothly in the browser (a coarse
     list makes e.g. Turbo look banded / "more rainbow" than the named version).
@@ -80,7 +80,7 @@ def _smooth_colorscale(name: str, n: int = 32):
             return None
 
 
-# Colour-map options offered on every topomap (2D and 3D). Red-Blue (high=red,
+# Color-map options offered on every topomap (2D and 3D). Red-Blue (high=red,
 # low=blue) is the default; Turbo and Jet are distinct rainbows, Plasma a
 # perceptual map. All are smooth, high-resolution explicit scales.
 COLORMAP_OPTIONS = [("Red-Blue", BLUE_RED_COLORSCALE)]
@@ -96,7 +96,7 @@ for _lab, _name in [("Turbo", "Turbo"), ("Jet", "Jet"), ("Viridis", "Viridis"),
 # ---------------------------------------------------------------------------
 
 def _fit_sphere_center(P: np.ndarray) -> np.ndarray:
-    """Algebraic least-squares sphere-centre fit for a point cloud."""
+    """Algebraic least-squares sphere-center fit for a point cloud."""
     x, y, z = P[:, 0], P[:, 1], P[:, 2]
     A = np.column_stack([2 * x, 2 * y, 2 * z, np.ones_like(x)])
     b = x ** 2 + y ** 2 + z ** 2
@@ -156,7 +156,7 @@ def azimuthal_project(
 
     Returns ``(x2d, y2d, angular)``. When ``angular`` is True the projected
     radius equals the polar angle from the vertex (so the head equator is at
-    pi/2); otherwise a centred orthographic fallback was used (no usable Z).
+    pi/2); otherwise a centered orthographic fallback was used (no usable Z).
     """
     x = np.asarray(x, dtype=float).reshape(-1)
     y = np.asarray(y, dtype=float).reshape(-1)
@@ -241,7 +241,7 @@ def _jitter_coincident(x2d: np.ndarray, y2d: np.ndarray) -> Tuple[np.ndarray, np
 # ---------------------------------------------------------------------------
 
 # Exact head/nose/ear geometry copied from mne.viz.topomap._make_head_outlines
-# (normalised to head radius 1.0) so the outline matches MNE's topomaps.
+# (normalized to head radius 1.0) so the outline matches MNE's topomaps.
 _NOSE_X = np.array([-0.2094, 0.0, 0.2094])
 _NOSE_Y = np.array([0.9778, 1.15, 0.9778])
 _EAR_X = np.array([0.497, 0.510, 0.518, 0.5299, 0.5419, 0.54, 0.547, 0.532, 0.510, 0.489]) * 2.0
@@ -321,7 +321,7 @@ def _base_topomap_layout(title: str, height: int, view_half: float) -> dict:
 # ---------------------------------------------------------------------------
 
 def _median_sensor_distance(P: np.ndarray) -> float:
-    """Median nearest-neighbour distance between sensors."""
+    """Median nearest-neighbor distance between sensors."""
     if cKDTree is not None and P.shape[0] >= 2:
         try:
             dd, _ = cKDTree(P).query(P, k=2)
@@ -365,7 +365,7 @@ def _extrapolated_field(
         field[outside] = np.nan
         return field
 
-    # Ring of extra points on the clip circle; values = mean of neighbours.
+    # Ring of extra points on the clip circle; values = mean of neighbors.
     dist = _median_sensor_distance(P)
     use_r = clip_radius * 1.1 + dist
     ang = np.arcsin(min(dist / max(clip_radius, 1e-6), 1.0))
@@ -428,8 +428,8 @@ def make_flat_topomap_figure(
     Three titled control menus:
     - View: Fitted to head (default, field compressed inside the head) /
       Flattened (round) / Flattened (field shape) / Hide field.
-    - Colour map: Red-Blue (default, high=red, low=blue) / Turbo / Viridis / Reds.
-    - Sensors: Dots (default) / Colour-coded / Hidden.
+    - Color map: Red-Blue (default, high=red, low=blue) / Turbo / Viridis / Reds.
+    - Sensors: Dots (default) / Color-coded / Hidden.
 
     Returns ``None`` when there is not enough finite data to render.
     """
@@ -488,7 +488,8 @@ def make_flat_topomap_figure(
     hull_xy = None
     if ConvexHull is not None and x2d.size >= 3:
         try:
-            P = np.column_stack([x2d, y2d]); h = ConvexHull(P)
+            P = np.column_stack([x2d, y2d])
+            h = ConvexHull(P)
             cx, cy = P[:, 0].mean(), P[:, 1].mean()
             hx = cx + (P[h.vertices, 0] - cx) * 1.06
             hy = cy + (P[h.vertices, 1] - cy) * 1.06
@@ -528,7 +529,7 @@ def make_flat_topomap_figure(
     for trace in _head_outline_traces(_HEAD_RADIUS, visible=True):
         fig.add_trace(trace)
 
-    # Two marker traces: black dots (shown with the field) and colour-coded dots.
+    # Two marker traces: black dots (shown with the field) and color-coded dots.
     fig.add_trace(go.Scatter(
         x=mx_nat, y=my_nat, mode="markers",
         marker=dict(size=3.5, color="black", line=dict(width=0)),
@@ -554,7 +555,7 @@ def make_flat_topomap_figure(
     )
 
     # --- View menu: each option is a full combination of geometry + field/dots. ---
-    # field shown  -> black dots; field hidden -> colour-coded dots.
+    # field shown  -> black dots; field hidden -> color-coded dots.
     def _combo(g, mx, my, mask_xy, view, field_on):
         return [
             {"x": [g, list(mask_xy[0]), mx, mx], "y": [g, list(mask_xy[1]), my, my],
@@ -566,12 +567,12 @@ def make_flat_topomap_figure(
         dict(label="Flattened round (field)", method="update", args=_combo(grid_nat, mx_nat, my_nat, none_mask, view_nat, True)),
         dict(label="Flattened field shape (field)", method="update", args=_combo(grid_nat, mx_nat, my_nat, hull_mask, view_nat, True)),
         dict(label="Fitted to head (field)", method="update", args=_combo(grid_fit, mx_fit, my_fit, head_mask, view_fit, True)),
-        # "Flattened round/field-shape, coloured dots" are identical when the field
+        # "Flattened round/field-shape, colored dots" are identical when the field
         # is hidden, so they are merged into one option.
-        dict(label="Flattened (coloured dots)", method="update", args=_combo(grid_nat, mx_nat, my_nat, none_mask, view_nat, False)),
-        dict(label="Fitted to head (coloured dots)", method="update", args=_combo(grid_fit, mx_fit, my_fit, head_mask, view_fit, False)),
+        dict(label="Flattened (colored dots)", method="update", args=_combo(grid_nat, mx_nat, my_nat, none_mask, view_nat, False)),
+        dict(label="Fitted to head (colored dots)", method="update", args=_combo(grid_fit, mx_fit, my_fit, head_mask, view_fit, False)),
     ]
-    colour_buttons = [
+    color_buttons = [
         dict(label=lab, method="relayout",
              args=[{"coloraxis.colorscale": cs, "coloraxis.reversescale": False}])
         for lab, cs in COLORMAP_OPTIONS
@@ -585,16 +586,16 @@ def make_flat_topomap_figure(
                     pad=dict(r=2, t=2, l=2, b=2), buttons=buttons)
 
     if has_field:
-        menus = [_dropdown(view_buttons, "View", 0.0), _dropdown(colour_buttons, "Colour map", 0.52)]
+        menus = [_dropdown(view_buttons, "View", 0.0), _dropdown(color_buttons, "Color map", 0.52)]
     else:
-        # No field to interpolate: show colour-coded sensors at fitted positions.
+        # No field to interpolate: show color-coded sensors at fitted positions.
         fig.data[idx_black].visible = False
         fig.data[idx_colored].x = mx_fit
         fig.data[idx_colored].y = my_fit
         fig.data[idx_colored].visible = True
         fig.update_layout(xaxis=dict(range=[-view_fit, view_fit], visible=False, scaleanchor="y"),
                           yaxis=dict(range=[-view_fit, view_fit], visible=False))
-        menus = [_dropdown(colour_buttons, "Colour map", 0.0)]
+        menus = [_dropdown(color_buttons, "Color map", 0.0)]
     fig.update_layout(updatemenus=menus)
     return fig
 
@@ -610,7 +611,7 @@ def make_flat_sensor_figure(
     lobes: Optional[Sequence[str]] = None,
     height: int = 720,
 ) -> Optional[go.Figure]:
-    """Build a flattened 2D sensor-position layout coloured by lobe."""
+    """Build a flattened 2D sensor-position layout colored by lobe."""
     x = np.asarray(x, dtype=float).reshape(-1)
     y = np.asarray(y, dtype=float).reshape(-1)
     z_arr = None if z is None else np.asarray(z, dtype=float).reshape(-1)

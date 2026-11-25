@@ -7,10 +7,7 @@ tests pin the record that replaces it.
 """
 from __future__ import annotations
 
-import json
-import os
 
-import pytest
 
 from meg_qc.calculation.recording_progress import (
     SUBJECT_COMPLETE,

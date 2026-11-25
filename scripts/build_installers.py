@@ -57,7 +57,7 @@ def build(source: Path = SOURCE) -> bytes:
         for name, (data, mode) in expected(source).items():
             info = zipfile.ZipInfo(name, date_time=STAMP)
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.create_system = 3  # Unix, so the permissions below are honoured
+            info.create_system = 3  # Unix, so the permissions below are honored
             info.external_attr = (0o100000 | mode) << 16
             archive.writestr(info, data, compresslevel=9)
     return buffer.getvalue()

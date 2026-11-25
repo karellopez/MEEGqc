@@ -1,8 +1,8 @@
 """Where an ECG/EOG reference came from, as the reports show it.
 
-The calculation writes the reference it analysed as ``desc-ECGchannel`` /
+The calculation writes the reference it analyzed as ``desc-ECGchannel`` /
 ``desc-EOGchannel`` (with ``desc-ECGs`` / ``desc-EOGs`` per channel). A
-plugin's reference analysed beside it (e.g. MEGnet's) is written under the
+plugin's reference analyzed beside it (e.g. MEGnet's) is written under the
 plugin's name: ``desc-ECGchannel<source>`` and ``desc-ECGs<source>``, and
 what the plugin found (MEGnet: its ICA components and their classes) as
 ``desc-ECGcomponents<source>``. Each
@@ -203,7 +203,7 @@ def plugin_references_in(descs, label_of) -> Dict[str, str]:
 def contribution_html(base, columns, *, refs_col: str = "plugin_references",
                       scope: str = "here", group_col: str = "", n_groups: int = 0) -> str:
     """One paragraph per reference plugin: for how many recordings its
-    reference was analysed (beside the recorded one, or instead of it) and
+    reference was analyzed (beside the recorded one, or instead of it) and
     in how many it replaced the recorded or reconstructed reference. Covers
     plugins installed now and plugins found in the data, so a plugin that
     produced nothing is not silent."""
@@ -232,29 +232,29 @@ def contribution_html(base, columns, *, refs_col: str = "plugin_references",
                 m = base[col].astype(str).map(source_key) == src
                 replaced = m if replaced is None else (replaced | m)
         n_replaced = int(replaced.sum()) if replaced is not None else 0
-        analysed = (refs.map(lambda pairs: src in pairs) | replaced) if (has_refs and replaced is not None) \
+        analyzed = (refs.map(lambda pairs: src in pairs) | replaced) if (has_refs and replaced is not None) \
             else (refs.map(lambda pairs: src in pairs) if has_refs else None)
-        counted = analysed if analysed is not None else replaced
+        counted = analyzed if analyzed is not None else replaced
         across = ""
         if group_col and n_groups and counted is not None and group_col in base.columns:
             n_with = int(base.loc[counted, group_col].astype(str).nunique())
             across = f", across <strong>{n_with}</strong> of {n_groups} datasets"
-        if analysed is None:
-            # Outputs without the record of independent references: only the
+        if analyzed is None:
+            # Outputs without the record of references analyzed beside: only the
             # replacements are known, so claim nothing about the rest.
             pct = 100.0 * n_replaced / n_total
             out.append(f"<p><strong>{label} contribution:</strong> its reference replaced the "
                        f"recorded or reconstructed one in <strong>{n_replaced}</strong> of "
                        f"{n_total} recordings ({pct:.0f}%){across}.</p>")
             continue
-        n_used = int(analysed.sum())
+        n_used = int(analyzed.sum())
         if n_used == 0:
             out.append(f"<p><strong>{label} contribution:</strong> {label} produced no reference "
                        f"{scope}: it was off in the settings, did not apply to these recordings "
                        "(each recording's log says why) or failed on them.</p>")
             continue
         pct = 100.0 * n_used / n_total
-        out.append(f"<p><strong>{label} contribution:</strong> its reference was analysed for "
+        out.append(f"<p><strong>{label} contribution:</strong> its reference was analyzed for "
                    f"<strong>{n_used}</strong> of {n_total} recordings ({pct:.0f}%){across}; it "
                    f"replaced the recorded or reconstructed reference in <strong>{n_replaced}"
                    "</strong> of them.</p>")

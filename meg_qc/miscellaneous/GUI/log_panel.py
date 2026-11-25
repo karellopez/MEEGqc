@@ -2,7 +2,7 @@
 
 The panel shows the GUI's own messages and, from every running task,
 MEEGqc's messages and every warning and error (the libraries' own chatter
-stays in the Live terminal window). Lines are coloured by level with tones
+stays in the Live terminal window). Lines are colored by level with tones
 taken from the active palette; a filter shows all lines, warnings and errors,
 or errors only, and beside it the panel counts them. When a run writes its
 log file (``meg_qc.logs``: "Log written to ..."), **Open log** opens it.
@@ -20,14 +20,15 @@ from typing import Deque, List, Tuple
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import (
-    QColor, QDesktopServices, QFontDatabase, QPalette, QSyntaxHighlighter, QTextCharFormat,
+    QColor, QDesktopServices, QPalette, QSyntaxHighlighter, QTextCharFormat,
 )
 from PyQt6.QtWidgets import (
-    QApplication, QComboBox, QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QPushButton,
+    QComboBox, QHBoxLayout, QLabel, QMenu, QPlainTextEdit, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from meg_qc.logs import clean, level_of
+from meg_qc.miscellaneous.GUI import typefaces
 
 #: Lines kept (older ones are dropped, like a terminal's scrollback).
 MAX_LINES = 20000
@@ -45,9 +46,9 @@ def _is_dark(palette: QPalette) -> bool:
     return palette.color(QPalette.ColorRole.Window).lightness() < 128
 
 
-def level_colours(palette: QPalette) -> Tuple[QColor, QColor, QColor]:
-    """Warning, error and time-stamp colours for a palette: an amber and a
-    red that read on its base colour, and its dimmed text."""
+def level_colors(palette: QPalette) -> Tuple[QColor, QColor, QColor]:
+    """Warning, error and time-stamp colors for a palette: an amber and a
+    red that read on its base color, and its dimmed text."""
     dark = _is_dark(palette)
     warning = QColor("#E8B04B") if dark else QColor("#9A5B00")
     error = QColor("#FF7A70") if dark else QColor("#C0261D")
@@ -56,18 +57,18 @@ def level_colours(palette: QPalette) -> Tuple[QColor, QColor, QColor]:
 
 
 class _LevelHighlighter(QSyntaxHighlighter):
-    """Colours each line by its level, and its time stamp dimmed."""
+    """Colors each line by its level, and its time stamp dimmed."""
 
     def __init__(self, document, palette: QPalette):
         super().__init__(document)
         self.set_palette(palette)
 
     def set_palette(self, palette: QPalette) -> None:
-        warning, error, stamp = level_colours(palette)
+        warning, error, stamp = level_colors(palette)
         self._formats = {}
-        for level, colour in (("WARNING", warning), ("ERROR", error)):
+        for level, color in (("WARNING", warning), ("ERROR", error)):
             fmt = QTextCharFormat()
-            fmt.setForeground(colour)
+            fmt.setForeground(color)
             self._formats[level] = fmt
         self._stamp = QTextCharFormat()
         self._stamp.setForeground(stamp)
@@ -204,15 +205,15 @@ class LogPanel(QWidget):
         return dict(self._counts)
 
     def _refresh_counts(self) -> None:
-        """The counts beside the filter, in the colours the lines have."""
+        """The counts beside the filter, in the colors the lines have."""
         warnings, errors = self._counts["WARNING"], self._counts["ERROR"]
-        warning_colour, error_colour, _ = level_colours(self.palette())
+        warning_color, error_color, _ = level_colors(self.palette())
         parts = []
         if errors:
-            parts.append(f'<span style="color:{error_colour.name()}">'
+            parts.append(f'<span style="color:{error_color.name()}">'
                          f'{errors} error{"s" if errors != 1 else ""}</span>')
         if warnings:
-            parts.append(f'<span style="color:{warning_colour.name()}">'
+            parts.append(f'<span style="color:{warning_color.name()}">'
                          f'{warnings} warning{"s" if warnings != 1 else ""}</span>')
         self.summary.setText(", ".join(parts))
 
@@ -236,14 +237,8 @@ class LogPanel(QWidget):
 
     # ── look ────────────────────────────────────────────────────────────
     def _apply_font(self) -> None:
-        """The system's fixed-width font at the application's text size."""
-        font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        app_font = QApplication.font()
-        if app_font.pointSizeF() > 0:
-            font.setPointSizeF(app_font.pointSizeF() * 0.92)
-        elif app_font.pixelSize() > 0:
-            font.setPixelSize(max(9, round(app_font.pixelSize() * 0.92)))
-        self.view.setFont(font)
+        """The bundled monospace font, sized from the application's text."""
+        self.view.setFont(typefaces.mono_font())
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)

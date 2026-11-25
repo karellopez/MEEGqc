@@ -10,8 +10,9 @@ import pandas as pd
 import random
 import copy
 import warnings
-from typing import List
-from meg_qc.calculation.objects import QC_derivative, MEG_channel, QC_channel
+from dataclasses import dataclass
+from typing import List, Optional
+from meg_qc.calculation.objects import QC_derivative, QC_channel
 from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
 
 # Canonical set of channel types the package can process.
@@ -19,7 +20,7 @@ SUPPORTED_CH_TYPES = {'mag', 'grad', 'eeg'}
 
 
 def _report_ignored_settings(config: configparser.ConfigParser) -> None:
-    """Name the settings this MEEGqc does not read, so a changed behaviour is
+    """Name the settings this MEEGqc does not read, so a changed behavior is
     never silent: a typo, a plugin that is not installed, or an option that
     moved (MEGnet's megnet_* keys in [ECG]/[EOG] are now its plugin's
     [MEGNET] section)."""
@@ -54,14 +55,24 @@ def _report_ignored_settings(config: configparser.ConfigParser) -> None:
     if any('megnet' in item.lower() and not item.startswith('[MEGNET]') for item in ignored):
         print('___MEGqc___: MEGnet is a plugin now: install it with '
               '`meegqc-plugins install megnet`; its options are its [MEGNET] section '
-              '(ecg/eog = off, fallback, independent or both).')
+              '(ecg/eog = off, fallback or always).')
+
+
+def _eeg_typed_mode(section, kind: str) -> str:
+    """``[ECG]``/``[EOG] eeg_typed_channels``: off, suggest (default) or use."""
+    from meg_qc.calculation.metrics.physio_leads import MODES
+    mode = (section.get('eeg_typed_channels', '') or 'suggest').strip().lower()
+    if mode not in MODES:
+        print(f"___MEGqc___: [{kind}] eeg_typed_channels = {mode}: it must be one of {', '.join(MODES)}.")
+        raise ValueError(f'[{kind}] eeg_typed_channels = {mode}')
+    return mode
 
 
 def get_all_config_params(config_file_path: str):
     """
     Parse all the parameters from config and put into a python dictionary
     divided by sections. Parsing approach can be changed here, which
-    will not affect working of other fucntions.
+    will not affect working of other functions.
 
 
     Parameters
@@ -133,12 +144,12 @@ def get_all_config_params(config_file_path: str):
         filtering_section = config['Filtering']
         try:
             lfreq = filtering_section.getfloat('l_freq')
-        except:
+        except Exception:
             lfreq = None
 
         try:
             hfreq = filtering_section.getfloat('h_freq')
-        except:
+        except Exception:
             hfreq = None
 
         try:
@@ -244,18 +255,18 @@ def get_all_config_params(config_file_path: str):
             'gaussian_sigma': ecg_section.getint('gaussian_sigma'),
             'thresh_lvl_peakfinder': ecg_section.getfloat('thresh_lvl_peakfinder'),
             'height_multiplier': ecg_section.getfloat('height_multiplier'),
-            'fixed_channel_names': ecg_fixed_ch})
+            'fixed_channel_names': ecg_fixed_ch,
+            'eeg_typed_channels': _eeg_typed_mode(ecg_section, 'ECG')})
 
         eog_section = config['EOG']
         eog_fixed_ch = eog_section.get('fixed_channel_names', '')
         eog_fixed_ch = [name.strip() for name in eog_fixed_ch.split(',') if name.strip()]
         all_qc_params['EOG'] = dict({
-            'n_breaks_bursts_allowed_per_10min': eog_section.getint('n_breaks_bursts_allowed_per_10min'),
-            'allowed_range_of_peaks_stds': eog_section.getfloat('allowed_range_of_peaks_stds'),
             'norm_lvl': eog_section.getfloat('norm_lvl'),
             'gaussian_sigma': eog_section.getint('gaussian_sigma'),
             'thresh_lvl_peakfinder': eog_section.getfloat('thresh_lvl_peakfinder'),
-            'fixed_channel_names': eog_fixed_ch})
+            'fixed_channel_names': eog_fixed_ch,
+            'eeg_typed_channels': _eeg_typed_mode(eog_section, 'EOG')})
 
         from meg_qc.calculation.metrics.Head_meg_qc import DEFAULTS as _HEAD_DEFAULTS
         head_section = config['Head_movement'] if 'Head_movement' in config else {}
@@ -309,6 +320,7 @@ def get_all_config_params(config_file_path: str):
         all_qc_params['GlobalQualityIndex'] = {
             'compute_gqi': compute_gqi,
             'include_ecg_eog': include_corr,
+            'exclude_synthetic_references': gqi_section.getboolean('exclude_synthetic_references', fallback=False),
             'ch':   {
                 'start': gqi_section.getfloat('bad_ch_start'),
                 'end': gqi_section.getfloat('bad_ch_end'),
@@ -331,7 +343,7 @@ def get_all_config_params(config_file_path: str):
             },
         }
 
-    except:
+    except Exception:
         print('___MEGqc___: ',
               'Invalid setting in config file! Please check instructions for each setting. \nGeneral directions: \nDon`t write any parameter as None. Don`t use quotes.\nLeaving blank is only allowed for parameters: \n- stim_channel, \n- data_crop_tmin, data_crop_tmax, \n- freq_min and freq_max in Filtering section, \n- all parameters of Filtering section if apply_filtering is set to False.')
         return None
@@ -343,8 +355,8 @@ def get_internal_config_params(config_file_name: str):
     """
     Parse all the parameters from config and put into a python dictionary
     divided by sections. Parsing approach can be changed here, which
-    will not affect working of other fucntions.
-    These are interanl parameters, NOT to be changed by the user.
+    will not affect working of other functions.
+    These are internal parameters, NOT to be changed by the user.
 
 
     Parameters
@@ -732,9 +744,12 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None):
                                     preload=True, baseline=None,
                                     event_repeated=epoching_params['event_repeated'])
         parts = []
-        if epochs_mag is not None: parts.append(f'mag: {len(epochs_mag)}')
-        if epochs_grad is not None: parts.append(f'grad: {len(epochs_grad)}')
-        if epochs_eeg is not None: parts.append(f'eeg: {len(epochs_eeg)}')
+        if epochs_mag is not None:
+            parts.append(f'mag: {len(epochs_mag)}')
+        if epochs_grad is not None:
+            parts.append(f'grad: {len(epochs_grad)}')
+        if epochs_eeg is not None:
+            parts.append(f'eeg: {len(epochs_eeg)}')
         print(f'___MEGqc___: Epochs created — {", ".join(parts)}')
 
     # ── 1. Try BIDS events TSV (most reliable) ────────────────────────────────
@@ -844,7 +859,7 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None):
 
 def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
     """
-    Check if the channels which the user gave in config file to analize actually present in the data set.
+    Check if the channels which the user gave in config file to analyze actually present in the data set.
 
     IMPORTANT: This function works on a **copy** of ``m_or_g_chosen`` so
     that the caller's original list (e.g. the config dict) is never mutated.
@@ -855,7 +870,7 @@ def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
     Parameters
     ----------
     m_or_g_chosen : list
-        List with channel types to analize: mag, grad, eeg. These are the ones the user chose.
+        List with channel types to analyze: mag, grad, eeg. These are the ones the user chose.
     channels_objs : dict
         Dictionary with channel names for each channel type: mag, grad, eeg. These are the ones present in the data set.
 
@@ -904,7 +919,7 @@ def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
 def choose_channels(raw: mne.io.Raw):
     """
     Separate channels by 'mag', 'grad', and 'eeg'.
-    Done this way, because pick() or pick_types() sometimes gets wrong results, especialy for CTF data.
+    Done this way, because pick() or pick_types() sometimes gets wrong results, especially for CTF data.
 
     Parameters
     ----------
@@ -931,7 +946,7 @@ def choose_channels(raw: mne.io.Raw):
 
 def change_ch_type_CTF(raw, channels):
     """
-    For CTF data channels types and units need to be chnaged from mag to grad.
+    For CTF data channels types and units need to be changed from mag to grad.
 
     Parameters
     ----------
@@ -961,17 +976,80 @@ def change_ch_type_CTF(raw, channels):
     return channels, raw
 
 
-def load_data(file_path, preload: bool = True):
+@dataclass(frozen=True)
+class PreparedRecording:
+    """A recording analyzed whole, read from its own file instead of a copy.
+
+    Initial processing writes a cropped copy of the recording, after its
+    header steps (:func:`prepare_header`), for the metrics that read it
+    unfiltered (ECG, EOG, head motion). When the whole recording is analyzed
+    that copy would be the recording again, so none is written: the metrics
+    read the recording itself through :func:`load_data`, which applies the
+    same header steps. Never a file to delete."""
+
+    path: str
+    eeg_settings: Optional[dict] = None
+
+
+def reference_needs_data(eeg_settings: Optional[dict]) -> bool:
+    """REST rewrites the data, so it needs them in memory; the average
+    reference is a projector and needs only the header."""
+    method = str((eeg_settings or {}).get('reference_method', 'average')).strip().upper()
+    return bool(eeg_settings) and method == 'REST'
+
+
+def prepare_header(raw, file_path: str, meg_system: str, eeg_settings: Optional[dict] = None):
+    """The header steps every reading of a recording gets, in this order:
+    channel types from channels.tsv, the CTF channel types, the EEG montage
+    and the EEG average reference (REST, which needs the data, is the
+    caller's: see :func:`reference_needs_data`).
+
+    Returns ``(raw, channels, notes)``: the recording, its channels by type
+    and the texts the report shows for an EEG recording."""
+    # This must happen before choose_channels() so that non-EEG channels
+    # (EOG, EMG, ECG, MISC) are not misclassified as EEG by MNE.
+    raw, bids_correction_str = _apply_bids_channel_types(raw, file_path)
+    channels = choose_channels(raw)
+    if meg_system == 'CTF':  # ONLY FOR CTF: axial gradiometers typed as such.
+        channels, raw = change_ch_type_CTF(raw, channels)
+    notes = []
+    if meg_system == 'EEG' and eeg_settings:
+        raw, montage_str = apply_eeg_montage(raw, eeg_settings)
+        notes.append(montage_str)
+        if not reference_needs_data(eeg_settings):
+            raw, ref_str = apply_eeg_reference(raw, eeg_settings)
+            notes.append(ref_str)
+        if bids_correction_str:
+            notes.append(bids_correction_str)
+        # Again: the montage may have renamed channels.
+        channels = choose_channels(raw)
+    return raw, channels, notes
+
+
+def _load_prepared(source: PreparedRecording, preload: bool):
+    raw, shielding_str, meg_system, modality = load_data(source.path, preload=preload)
+    raw, _channels, _notes = prepare_header(raw, source.path, meg_system, source.eeg_settings)
+    if meg_system == 'EEG' and reference_needs_data(source.eeg_settings):
+        raw.load_data()
+        raw, _ref = apply_eeg_reference(raw, source.eeg_settings)
+    return raw, shielding_str, meg_system, modality
+
+
+def load_data(file_path, preload: bool = False):
     """
     Load MEG or EEG data from a file.
 
     Parameters
     ----------
-    file_path : str
-        Path to the data file (FIF, CTF .ds, EDF, BDF, BrainVision, EEGLAB, EGI, Neuroscan).
+    file_path : str or PreparedRecording
+        Path to the data file (FIF, CTF .ds, EDF, BDF, BrainVision, EEGLAB, EGI,
+        Neuroscan), or a :class:`PreparedRecording`: the recording itself with
+        the header steps of initial processing applied again.
     preload : bool
-        Read the data into memory (the default). FIF files are always read
-        lazily; ``False`` reads only the header of the other formats too.
+        Read the data into memory now. By default only the header is read and
+        the data are read when used, whatever the format (they used to be
+        read at once for every format but FIF, which made the copies in
+        initial processing copy the data: 2.6 times a CTF recording's size).
 
     Returns
     -------
@@ -985,6 +1063,8 @@ def load_data(file_path, preload: bool = True):
         'meg' or 'eeg'.
 
     """
+    if isinstance(file_path, PreparedRecording):
+        return _load_prepared(file_path, preload)
 
     shielding_str = ''
     meg_system = None
@@ -1028,7 +1108,7 @@ def load_data(file_path, preload: bool = True):
 
         return path
 
-    # Normalise for extension checks
+    # Normalize for extension checks
     fp_lower = file_path.lower()
 
     if os.path.isdir(file_path) and file_path.endswith('.ds'):
@@ -1074,7 +1154,7 @@ def load_data(file_path, preload: bool = True):
                       'reclassifying as independent EEG recording (safeguard).')
 
         if _bids_suffix_is_eeg_ctf:
-            print(f'___MEGqc___: CTF .ds file classified as independent EEG recording (BIDS suffix _eeg).')
+            print('___MEGqc___: CTF .ds file classified as independent EEG recording (BIDS suffix _eeg).')
 
     elif file_path.endswith('.fif'):
         # It's a FIF file.  The BIDS suffix in the filename is the primary
@@ -1103,7 +1183,7 @@ def load_data(file_path, preload: bool = True):
                 print(f"___MEGqc___: Recording duration: {recording_duration_min:.2f} min")
             else:
                 print(f"___MEGqc___: Recording duration: {recording_duration_min:.2f} min")
-        except:
+        except Exception:
             resolved_path = _resolve_split_fif_path(file_path)
             if resolved_path != file_path:
                 print(f"___MEGqc___: Using split FIF part: {resolved_path}")
@@ -1135,7 +1215,7 @@ def load_data(file_path, preload: bool = True):
                       'reclassifying as independent EEG recording (safeguard).')
 
         if _bids_suffix_is_eeg:
-            print(f'___MEGqc___: FIF file classified as independent EEG recording (BIDS suffix _eeg).')
+            print('___MEGqc___: FIF file classified as independent EEG recording (BIDS suffix _eeg).')
 
     # ──── EEG FORMATS ──────────────────────────────────────────────────────
     elif fp_lower.endswith('.edf'):
@@ -1206,7 +1286,7 @@ def add_3d_ch_locations(raw, channels_objs):
 
     # Create a dictionary to store the channel locations
     ch_locs = {ch['ch_name']: ch['loc'][:3] for ch in raw.info['chs']}
-    # why [:3]?  to Get only the x, y, z coordinates (first 3 values), theer are also rotations, etc storred in loc.
+    # why [:3]?  to Get only the x, y, z coordinates (first 3 values), there are also rotations, etc storred in loc.
 
     # Iterate through the channel names and add the locations
     for key, value in channels_objs.items():
@@ -2071,6 +2151,16 @@ def remove_fif_and_splits(path: str) -> None:
     same base name.
     """
 
+    if isinstance(path, PreparedRecording):
+        return  # the recording itself: never deleted
+    # Only MEEGqc's own intermediates, which live in a ".tmp" (or legacy
+    # "temp") folder. Handed the recording's own path, the patterns below
+    # would delete the recording and its split parts.
+    parts = os.path.normpath(os.path.abspath(path)).split(os.sep)
+    if not any(part in ('.tmp', 'temp') for part in parts[:-1]):
+        print(f'___MEGqc___: Warning: not deleting {path}: it is not a MEEGqc intermediate.')
+        return
+
     base_dir = os.path.dirname(path) or "."
     root, ext = os.path.splitext(os.path.basename(path))
 
@@ -2117,7 +2207,7 @@ def delete_temp_folder(derivatives_root: str) -> str:
 def initial_processing(default_settings: dict, filtering_settings: dict, epoching_params: dict, file_path: str,
                        derivatives_root: str, eeg_settings: dict = None):
     """
-    Here all the initial actions needed to analyse MEG or EEG data are done:
+    Here all the initial actions needed to analyze MEG or EEG data are done:
 
     - read data file,
     - separate channel types (mag / grad / eeg),
@@ -2154,28 +2244,11 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
 
     print('___MEGqc___: ', 'Reading data from file:', file_path)
 
+    # Only the header is read here: the data are read once, after the crop.
     raw, shielding_str, meg_system, modality = load_data(file_path)
 
-    # ── Correct channel types from BIDS channels.tsv (if available) ─────
-    # This must happen before choose_channels() so that non-EEG channels
-    # (EOG, EMG, ECG, MISC) are not misclassified as EEG by MNE.
-    raw, bids_correction_str = _apply_bids_channel_types(raw, file_path)
-
-    # Working with channels:
-    channels = choose_channels(raw)
-
-    if meg_system == 'CTF':  # ONLY FOR CTF we do this! Return raw with changed channel types.
-        channels, raw = change_ch_type_CTF(raw, channels)
-
-    # EEG-specific: apply montage and reference
-    if meg_system == 'EEG' and eeg_settings:
-        raw, montage_str = apply_eeg_montage(raw, eeg_settings)
-        raw, ref_str = apply_eeg_reference(raw, eeg_settings)
-        shielding_str = '<p>' + montage_str + '</p><p>' + ref_str + '</p>'
-        if bids_correction_str:
-            shielding_str += '<p>' + bids_correction_str + '</p>'
-        # Re-run choose_channels in case montage renamed channels
-        channels = choose_channels(raw)
+    # Channel types (channels.tsv, CTF), EEG montage and average reference.
+    raw, channels, eeg_notes = prepare_header(raw, file_path, meg_system, eeg_settings)
 
     # Turn channel names into objects:
     channels_objs = {key: [QC_channel(name=ch_name, type=key) for ch_name in value] for key, value in channels.items()}
@@ -2194,25 +2267,42 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     chs_by_lobe = sort_channels_by_lobe(channels_objs)
     print('___MEGqc___: ', 'Channels sorted by lobe.')
 
-    info = raw.info
+    # A copy: when the whole recording is analyzed, filtering and resampling
+    # change this recording's own info, and RawInfo describes the recording.
+    info = raw.info.copy()
     info_derivs = [QC_derivative(content=info, name='RawInfo', content_type='info', fig_order=-1)]
 
-    # crop the data to calculate faster:
+    # Crop the data to calculate faster. The recording is read lazily, so
+    # the copy is of the header only; with no crop there is no copy at all.
     tmax_possible = raw.times[-1]
+    tmin = default_settings['crop_tmin'] or 0
     tmax = default_settings['crop_tmax']
     if tmax is None or tmax > tmax_possible:
         tmax = tmax_possible
-    raw_cropped = raw.copy().crop(tmin=default_settings['crop_tmin'], tmax=tmax)
-    # When resampling for plotting, cropping or anything else you don't need permanent in raw inside any functions - always do raw_new=raw.copy() not just raw_new=raw. The last command doesn't create a new object, the whole raw will be changed and this will also be passed to other functions even if you don't return the raw.
+    whole_recording = tmin <= 0 and tmax >= tmax_possible
+    raw_cropped = raw if whole_recording else raw.copy().crop(tmin=tmin, tmax=tmax)
+
+    # REST rewrites the data, so it comes once they are read (cropped).
+    if meg_system == 'EEG' and reference_needs_data(eeg_settings):
+        raw_cropped.load_data()
+        raw_cropped, ref_str = apply_eeg_reference(raw_cropped, eeg_settings)
+        eeg_notes.insert(1, ref_str)
+    if meg_system == 'EEG' and eeg_settings:
+        # EEG has no active shielding: the report shows the montage and reference.
+        shielding_str = ''.join(f'<p>{note}</p>' for note in eeg_notes)
 
     stim_deriv, stim_channel_event_counts = stim_data_to_df(raw_cropped, epoching_params)
 
     # Data filtering:
-    raw_cropped_filtered = raw_cropped.copy()
     if filtering_settings['apply_filtering'] is True:
-        raw_cropped.load_data()  # Data has to be loaded into mememory before filetering:
-        # Save raw_cropped
-        raw_cropped_path = save_meg_with_suffix(file_path, derivatives_root, raw_cropped, final_suffix="CROPPED")
+        raw_cropped.load_data()  # Data has to be loaded into memory before filtering:
+        # The unfiltered recording for ECG, EOG and head motion: a copy when
+        # cropped, the recording itself (read again with the same header
+        # steps) when it is analyzed whole.
+        if whole_recording:
+            raw_cropped_path = PreparedRecording(path=file_path, eeg_settings=eeg_settings)
+        else:
+            raw_cropped_path = save_meg_with_suffix(file_path, derivatives_root, raw_cropped, final_suffix="CROPPED")
 
         raw_cropped_filtered = raw_cropped
 
@@ -2258,6 +2348,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
 
     else:
         print('___MEGqc___: ', 'Data not filtered.')
+        raw_cropped_filtered = raw_cropped
         # Load data into memory before any saving or resampling
         raw_cropped_filtered.load_data()
         # Save the unfiltered cropped data; both CROPPED and FILTERED paths point

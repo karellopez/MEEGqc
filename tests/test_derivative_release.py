@@ -57,7 +57,7 @@ def test_release_removes_the_node(tmp_path):
 
 
 def test_without_release_the_nodes_accumulate(tmp_path):
-    """Pins the behaviour the fix exists for, so the fix cannot silently lapse."""
+    """Pins the behavior the fix exists for, so the fix cannot silently lapse."""
     ds = _minimal_bids(tmp_path)
     for _ in range(5):
         ds.create_derivative(name="MEEGqc")

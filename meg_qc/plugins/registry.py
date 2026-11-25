@@ -23,6 +23,7 @@ from meg_qc.plugins.api import (
     PLUGIN_API_VERSION,
     RESERVED_NAMES,
     Plugin,
+    reference_use,
 )
 from meg_qc.plugins.catalog import CATALOG, SUPERSEDED, CatalogEntry, entry, requirements_installed
 
@@ -214,6 +215,9 @@ def settings_for_run(config: Optional[configparser.ConfigParser]) -> Dict[str, d
         values = section_values(plugin, config) if plugin.settings_section else {}
         try:
             params = plugin_params(plugin, values)
+            if plugin.reference_provider is not None:
+                for kind in ("ecg", "eog"):
+                    reference_use(values, kind)
         except Exception as exc:
             print(f"___MEGqc___: {plugin.label}: its settings "
                   f"[{plugin.settings_section}] could not be read ({exc}); it will not run.")

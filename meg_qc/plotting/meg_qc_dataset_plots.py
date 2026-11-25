@@ -175,7 +175,7 @@ class RunMetricRow:
     # installed (labels learned inside a worker process stay there).
     ecg_signal_source_label: str = ""
     eog_signal_source_label: str = ""
-    # Plugins whose own reference was analysed for this recording (beside the
+    # Plugins whose own reference was analyzed for this recording (beside the
     # recorded one or instead of it): "megnet:MEGnet".
     plugin_references: str = ""
     # Head motion of the recording (desc-HeadMotion; one value per recording,
@@ -406,9 +406,9 @@ def _robust_normalize_array(values: np.ndarray) -> np.ndarray:
 def _normalize_profile_quantiles(profile: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
     fields = ["q05", "q25", "q50", "q75", "q95", "top5"]
     all_values = []
-    for field in fields:
-        if field in profile:
-            all_values.append(np.asarray(profile[field], dtype=float).reshape(-1))
+    for quantile in fields:
+        if quantile in profile:
+            all_values.append(np.asarray(profile[quantile], dtype=float).reshape(-1))
     if not all_values:
         return dict(profile)
 
@@ -1954,7 +1954,7 @@ def plot_topomap_3d_if_available(
                 "size": 9.5,
                 "color": vg_arr,
                 # Match the subject report's default convention (high=red, low=blue);
-                # the colour-map dropdown added below lets users switch palettes.
+                # the color-map dropdown added below lets users switch palettes.
                 "colorscale": BLUE_RED_COLORSCALE,
                 "reversescale": False,
                 "showscale": True,
@@ -1981,7 +1981,7 @@ def plot_topomap_3d_if_available(
     )
     _add_solid_cap_toggle_to_topomap_3d(fig, xg_arr, yg_arr, zg_arr)
     # The sensor markers are trace 0 (the cap mesh is added afterwards), so the
-    # colour-map dropdown restyles trace 0 — same controls as the subject report.
+    # color-map dropdown restyles trace 0 — same controls as the subject report.
     _add_colormap_menu_3d(fig, 0)
     return fig
 
@@ -2370,14 +2370,14 @@ def _build_subtabs_html(group_id: str, tabs: Sequence[Tuple[str, str]], *, level
         return "<p>No content available.</p>"
     buttons = []
     contents = []
-    for idx, (label, html) in enumerate(tabs):
+    for idx, (label, panel_html) in enumerate(tabs):
         panel_id = f"{group_id}-panel-{idx}"
         active = " active" if idx == 0 else ""
         buttons.append(
             f"<button class='subtab-btn{active}' data-tab-group='{group_id}' data-target='{panel_id}'>{label}</button>"
         )
         contents.append(
-            f"<div id='{panel_id}' class='subtab-content{active}' data-tab-group='{group_id}'>{html}</div>"
+            f"<div id='{panel_id}' class='subtab-content{active}' data-tab-group='{group_id}'>{panel_html}</div>"
         )
     level = max(1, int(level))
     return f"<div class='subtab-group level-{level}'><div class='subtab-row'>{''.join(buttons)}</div>{''.join(contents)}</div>"
@@ -2473,8 +2473,8 @@ def _summary_table_html(acc: ChTypeAccumulator) -> str:
     )
 
     condition_rows = []
-    for cond, count in sorted(acc.runs_by_condition.items(), key=lambda x: x[0]):
-        condition_rows.append(f"<tr><td>{cond}</td><td>{count}</td></tr>")
+    for cond, n_runs in sorted(acc.runs_by_condition.items(), key=lambda x: x[0]):
+        condition_rows.append(f"<tr><td>{cond}</td><td>{n_runs}</td></tr>")
     condition_table = (
         "<table>"
         "<thead><tr><th>Task</th><th>Recordings</th></tr></thead>"
@@ -2584,7 +2584,7 @@ def _plot_summary_distribution_recordings(
     # (a recorded channel, an MNE reconstruction, or a plugin's synthetic
     # component such as MEGnet's). Those are not directly comparable, so mark
     # them with distinct symbols: a reader can then see at a glance whether the
-    # synthetic points sit in a different part of the distribution. Colour still encodes
+    # synthetic points sit in a different part of the distribution. Color still encodes
     # subject, as before, so nothing is lost.
     _prov_col = None
     if value_col.startswith("ecg_"):
@@ -5465,7 +5465,7 @@ def _build_summary_distributions_section(
             "Each panel is one metric. One dot is one recording summary (subject x task x run); hover shows recording entities. "
             "Violin + box represent pooled recording distribution. "
             "Units: STD/PtP use amplitude units shown on each y-axis, PSD is mains relative power, ECG/EOG are |r| magnitudes, and Muscle is score."
-            + (" Head motion (recordings with continuous head localisation): the largest "
+            + (" Head motion (recordings with continuous head localization): the largest "
                "distance of the head origin from where it started, the mean framewise "
                "displacement between consecutive seconds (MRIQC's measure), the share of "
                "seconds above the FD threshold, the largest rotation, and how far each "
@@ -6404,7 +6404,7 @@ def _build_statistical_appendix_section(acc: ChTypeAccumulator, amplitude_unit: 
 
     return (
         "<section>"
-        "<h2>Cummulative distributions</h2>"
+        "<h2>Cumulative distributions</h2>"
         "<p>Supplementary distribution views for readers who prefer cumulative representations.</p>"
         + _figure_block(std_ecdf, "Cumulative distribution of channel-level STD summaries.")
         + _figure_block(ptp_ecdf, "Cumulative distribution of channel-level PtP summaries.")
@@ -6455,7 +6455,7 @@ def _build_tab_content(tab_name: str, acc: ChTypeAccumulator, is_combined: bool)
         ("Cohort QA overview", _build_cohort_overview_section(acc, amplitude_unit=amplitude_unit, is_combined=is_combined)),
         ("QA metrics across tasks", _build_condition_effect_section(acc, amplitude_unit=amplitude_unit, is_combined=is_combined)),
         ("QA metrics details", _build_metric_details_section(acc, amplitude_unit=amplitude_unit, is_combined=is_combined)),
-        ("Cummulative distributions", _build_statistical_appendix_section(acc, amplitude_unit=amplitude_unit, is_combined=is_combined)),
+        ("Cumulative distributions", _build_statistical_appendix_section(acc, amplitude_unit=amplitude_unit, is_combined=is_combined)),
     ]
 
     # ECG/EOG provenance for this dataset: how many recordings used a real

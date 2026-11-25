@@ -9,7 +9,6 @@ import numpy as np
 import pandas as pd
 import mne
 from typing import List
-from scipy.signal import find_peaks
 from numba import njit, prange
 
 # Imports from existing meg_qc package
@@ -54,7 +53,7 @@ def detect_peaks_numba(x: np.ndarray, thresh: float):
 
 # --- Numba-accelerated pairing logic ---
 @njit(cache=True)
-def neighbour_peak_amplitude_numba(
+def neighbor_peak_amplitude_numba(
     max_pair_dist_sec: float,
     sfreq: int,
     pos_locs: np.ndarray,
@@ -117,7 +116,7 @@ def compute_ptp_epochs_numba(
             x = data[ep, ch, :]
             thr = (x.max() - x.min()) / ptp_thresh_lvl
             pos, neg = detect_peaks_numba(x, thr)
-            mean_amp, _ = neighbour_peak_amplitude_numba(
+            mean_amp, _ = neighbor_peak_amplitude_numba(
                 max_pair_dist_sec, sfreq, pos, neg, x[pos], x[neg]
             )
             out[ch, ep] = mean_amp
@@ -159,7 +158,7 @@ def get_ptp_all_data(
         pos, neg = detect_peaks_numba(one_ch_data, thresh)
         pos_mags = one_ch_data[pos]
         neg_mags = one_ch_data[neg]
-        mean_amp, _ = neighbour_peak_amplitude_numba(
+        mean_amp, _ = neighbor_peak_amplitude_numba(
             max_pair_dist_sec, sfreq, pos, neg, pos_mags, neg_mags
         )
         peak_ampl.append(mean_amp)

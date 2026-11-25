@@ -6,7 +6,7 @@ MEEGqc's ECG and EOG metrics, as reference signals.
 [MEGnet](https://github.com/nih-megcore/MegNet) (Treacher et al., NeuroImage
 2021) is a neural network that labels the independent components (ICA) of a MEG
 recording as heartbeat (cardiac), blink, eye movement (saccade) or other. This
-gives MEEGqc an ECG and an EOG reference from the MEG data itself: analysed on
+gives MEEGqc an ECG and an EOG reference from the MEG data itself: analyzed on
 its own every time (`independent`), standing in for a missing or failing ECG/EOG
 channel (`fallback`), or both.
 
@@ -47,7 +47,7 @@ The `[MEGNET]` section of MEEGqc's settings (**Global settings...** in the GUI):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `ecg`, `eog` | `independent` | `off`; `fallback` (stands in for the recorded or reconstructed reference when there is none or it fails its checks); `independent` (analysed on its own every time, whatever the recorded or reconstructed reference gave); `both` |
+| `ecg`, `eog` | `independent` | `off`; `fallback` (stands in for the recorded or reconstructed reference when there is none or it fails its checks); `independent` (analyzed on its own every time, whatever the recorded or reconstructed reference gave); `both` |
 | `ecg_lowpass_h_freq`, `eog_lowpass_h_freq` | `40`, `20` | Low-pass for the component's average heartbeat or blink and its plotted trace, in Hz; `0` = none. Detection uses its own band |
 | `combine_components` | `False` | Combine several components of a class (each at unit variance, turned to the sign of the most probable) instead of using the most probable one |
 | `max_components_per_class` | `2` | With `combine_components`: at most this many |

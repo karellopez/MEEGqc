@@ -16,6 +16,10 @@
   <a href="https://github.com/ANCPLabOldenburg/MEEGqc/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
   <a href="https://ancplaboldenburg.github.io/megqc_documentation/"><img alt="Documentation" src="https://img.shields.io/badge/docs-online-2da3e8.svg"></a>
   <a href="https://github.com/karellopez/MEEGqc/actions/workflows/tests.yml"><img alt="tests" src="https://github.com/karellopez/MEEGqc/actions/workflows/tests.yml/badge.svg"></a>
+  <a href="https://github.com/karellopez/MEEGqc/actions/workflows/quality.yml"><img alt="quality" src="https://github.com/karellopez/MEEGqc/actions/workflows/quality.yml/badge.svg"></a>
+  <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
+  <a href="https://github.com/codespell-project/codespell"><img alt="spelling: codespell, US English" src="https://img.shields.io/badge/spelling-codespell%20(US)-2da3e8.svg"></a>
+  <a href="https://github.com/ANCPLabOldenburg/MEEGqc/blob/main/CONTRIBUTING.md"><img alt="Contributing" src="https://img.shields.io/badge/contributing-guide-66d9a8.svg"></a>
 </p>
 
 ---
@@ -30,10 +34,10 @@ MEEGqc turns raw MEG and EEG recordings into auditable quality information at th
 
 It separates two layers that are usually conflated:
 
-- **QA (quality assessment)** is the continuous, unthresholded measurement of the signal: per-channel and per-epoch distributions, power spectral density (PSD), ECG / EOG correlations, muscle-band noise, head motion (displacement, rotation and MRIQC-style framewise displacement from continuous head localisation).
+- **QA (quality assessment)** is the continuous, unthresholded measurement of the signal: per-channel and per-epoch distributions, power spectral density (PSD), ECG / EOG correlations, muscle-band noise, head motion (displacement, rotation and MRIQC-style framewise displacement from continuous head localization).
 - **QC (quality control)** is the criterion-based decisions made on top of QA, in two sub-layers: (1) per-metric flags from thresholds on QA outputs, and (2) the **Global Quality Index (GQI)**, a single 0&ndash;100 composite score per recording with a transparent penalty breakdown across four families.
 
-Both layers ship two output streams: **BIDS derivatives** (TSV + JSON sidecars) for programmatic re-use, and **interactive HTML reports** for human review.
+Both layers ship two output streams: **BIDS derivatives** (TSV + JSON sidecars) for programmatic reuse, and **interactive HTML reports** for human review.
 
 ---
 
@@ -49,7 +53,7 @@ This README is the short version. For anything beyond install + launch, start th
 
 ## Supported modalities and formats
 
-Every format below was tested with MEEGqc 1.2.0 on real recordings organised as BIDS.
+Every format below was tested with MEEGqc 1.2.0 on real recordings organized as BIDS.
 
 | Modality | Read by MEEGqc | Not read |
 |---|---|---|
@@ -58,7 +62,7 @@ Every format below was tested with MEEGqc 1.2.0 on real recordings organised as 
 
 Why each is not read, and what to do with such recordings, is on the [formats page](https://ancplaboldenburg.github.io/megqc_documentation/intro.html#formats-not-read). In short: MEEGqc looks for MEG only in FIF and CTF, the systems its MEG handling was built for, and for EEG in the formats BIDS allows (plus FIF). Neuroscan `.cnt` files do not say whether their samples are 16 or 32 bits, so they cannot be read reliably; EGI `.mff` and BTi recordings are folders that MEEGqc's dataset scan does not pick up.
 
-Inputs must be organised as a [BIDS](https://bids-specification.readthedocs.io/) dataset. MEEGqc reads `dataset_description.json` and the per-modality file hierarchy (`sub-XX/ses-YY/{meg,eeg}/`), writes derivatives under `derivatives/MEEGqc/`, and uses the BIDS schema to validate downstream output.
+Inputs must be organized as a [BIDS](https://bids-specification.readthedocs.io/) dataset. MEEGqc reads `dataset_description.json` and the per-modality file hierarchy (`sub-XX/ses-YY/{meg,eeg}/`), writes derivatives under `derivatives/MEEGqc/`, and uses the BIDS schema to validate downstream output.
 
 ## Install
 
@@ -170,7 +174,7 @@ meegqc-plugins remove megnet
 
 | Plugin | What it adds |
 |---|---|
-| `megnet` | MEGnet, a neural network that finds heartbeat and eye-movement components in MEG recordings (MEGIN and CTF; at least 105 s). The ECG and EOG metrics analyse them on their own every time, whatever the recorded or reconstructed reference gave (`independent`, the default), and, with `fallback`, in its place when it is missing or fails its checks. The report shows every component's class and how far MEGnet's heartbeats and blinks agree with the recorded ones. Its code ships with MEEGqc; installing it adds PyTorch and Keras (about 1 GB), as `pip install "meg-qc[megnet]"` does. |
+| `megnet` | MEGnet, a neural network that finds heartbeat and eye-movement components in MEG recordings (MEGIN and CTF; at least 105 s). The ECG and EOG metrics analyze them on their own every time, whatever the recorded or reconstructed reference gave (`independent`, the default), and, with `fallback`, in its place when it is missing or fails its checks. The report shows every component's class and how far MEGnet's heartbeats and blinks agree with the recorded ones. Its code ships with MEEGqc; installing it adds PyTorch and Keras (about 1 GB), as `pip install "meg-qc[megnet]"` does. |
 
 A plugin's settings are a section of `settings.ini` (MEGnet's is `[MEGNET]`). To
 write a plugin, see [`plugins/README.md`](https://github.com/ANCPLabOldenburg/MEEGqc/blob/main/plugins/README.md).
@@ -235,7 +239,7 @@ The [report families](https://ancplaboldenburg.github.io/megqc_documentation/rep
 
 ## A note on the brand
 
-The tool started as MEG-only and has grown first-class EEG support. The extra **E** in MEEGqc reflects that. A few legacy artefacts keep their old names so existing scripts and pipelines continue to work indefinitely:
+The tool started as MEG-only and has grown first-class EEG support. The extra **E** in MEEGqc reflects that. A few legacy artifacts keep their old names so existing scripts and pipelines continue to work indefinitely:
 
 - The Python import: `import meg_qc` (no `meeg_qc` package).
 - The canonical PyPI distribution: `meg-qc` (the new `meeg-qc` is a thin meta-package that pulls in `meg-qc`).

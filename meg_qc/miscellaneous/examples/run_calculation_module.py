@@ -1,5 +1,6 @@
-import sys
 import time
+
+from meg_qc.timing import format_duration
 from meg_qc.calculation.meg_qc_pipeline import make_derivative_meg_qc
 
 # Parameters:
@@ -58,6 +59,6 @@ make_derivative_meg_qc(
 
 end_time = time.time()
 elapsed_seconds = end_time - start_time
-print(f"Script finished. Elapsed time: {elapsed_seconds:.2f} seconds.")
+print(f"Script finished in {format_duration(elapsed_seconds)}.")
 # ------------------------------------------------------------------
 

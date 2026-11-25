@@ -7,3 +7,6 @@
 installers/**/*.bat -text
 installers/**/*.sh text eol=lf
 installers/**/*.command text eol=lf
+# The two text files packed into installers.zip beside them: a Windows checkout
+# would otherwise give them CRLF while the zip holds LF.
+installers/*.md text eol=lf

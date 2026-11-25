@@ -19,7 +19,7 @@ def _motion_table(path, *, displacement, fd, origin_z=-60.0):
         "origin_x": np.zeros(n), "origin_y": np.zeros(n), "origin_z": np.full(n, origin_z),
     })
     for key, value in (("displacement_threshold_mm", 5.0), ("fd_threshold_mm", 1.0),
-                       ("fd_radius_mm", 50.0), ("source", "CTF continuous head localisation")):
+                       ("fd_radius_mm", 50.0), ("source", "CTF continuous head localization")):
         df[key] = [value] + [None] * (n - 1)
     df.to_csv(path, sep="\t", index=False)
     return path
@@ -33,7 +33,7 @@ def test_the_head_tab_shows_motion_with_its_thresholds(tmp_path):
     fig = derivs[0].content
     shapes = [s for s in fig.layout.shapes]
     assert sorted(round(s.y0, 3) for s in shapes) == [1.0, 5.0]      # both threshold lines
-    assert "CTF continuous head localisation" in fig.layout.title.text
+    assert "CTF continuous head localization" in fig.layout.title.text
     assert len(derivs[1].content.data) == 6                           # x, y, z and 3 rotations
 
 

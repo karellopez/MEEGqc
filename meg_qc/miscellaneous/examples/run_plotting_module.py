@@ -1,5 +1,6 @@
-import sys
 import time
+
+from meg_qc.timing import format_duration
 from meg_qc.plotting.meg_qc_plots import make_plots_meg_qc
 
 # Plotting uses the current full report backend.
@@ -22,5 +23,5 @@ make_plots_meg_qc(data_directory, n_jobs_to_use, derivatives_output_path)
 
 end_time = time.time()
 elapsed_seconds = end_time - start_time
-print(f"Script finished. Elapsed time: {elapsed_seconds:.2f} seconds.")
+print(f"Script finished in {format_duration(elapsed_seconds)}.")
 # ------------------------------------------------------------------

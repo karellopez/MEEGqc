@@ -22,18 +22,17 @@ from typing import Optional
 
 import pandas as pd
 from PyQt6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget, QLabel,
+    QWidget, QVBoxLayout, QStackedWidget, QLabel,
     QPushButton, QTextEdit, QTableWidget, QTableWidgetItem,
-    QHeaderView, QMessageBox, QGroupBox, QFormLayout, QSplitter,
-    QProgressBar, QApplication,
+    QMessageBox, QApplication,
 )
-from PyQt6.QtCore import Qt, QUrl, pyqtSignal, QThread, QTimer
+from PyQt6.QtCore import Qt, QUrl, pyqtSignal, QTimer
 
 from .timeseries_widget import TimeSeriesWidget, _LoadWorker, _LoadingOverlay
 
 # Try to import WebEngine; fall back gracefully if not installed.
 # megqcGUI.py also imports this at module level (before QApplication) which
-# is required on macOS for Chromium to initialise correctly.
+# is required on macOS for Chromium to initialize correctly.
 try:
     from PyQt6.QtWebEngineWidgets import QWebEngineView
     from PyQt6.QtWebEngineCore import QWebEngineSettings
@@ -76,9 +75,8 @@ class _LocalHTTPServer:
                 pass
             cls._instance = None
 
-        handler = lambda *args, **kw: SimpleHTTPRequestHandler(
-            *args, directory=directory, **kw
-        )
+        def handler(*args, **kw):
+            return SimpleHTTPRequestHandler(*args, directory=directory, **kw)
         server = HTTPServer(("127.0.0.1", 0), handler)
         port = server.server_address[1]
 
@@ -101,7 +99,7 @@ class _LocalHTTPServer:
             cls._thread = None
 
 
-# MEG file extensions recognised by MNE
+# MEG file extensions recognized by MNE
 MEG_EXTENSIONS = {".fif", ".ds", ".con", ".sqd", ".4d", ".pdf", ".raw", ".bdf", ".edf", ".set", ".vhdr", ".mef"}
 
 
@@ -310,7 +308,7 @@ class ContentPanel(QWidget):
         We therefore run the I/O on the main thread, using QTimer.singleShot
         so the loading overlay has time to render first.
         """
-        self._loading_overlay.show_message(f"Loading MEG metadata…")
+        self._loading_overlay.show_message("Loading MEG metadata…")
         self.statusMessage.emit(f"Loading MEG metadata: {Path(filepath).name}…")
         QApplication.processEvents()
 
@@ -341,7 +339,7 @@ class ContentPanel(QWidget):
 
         html = "<style>"
         html += f"body {{ font-family: sans-serif; font-size: 12px; background: {tc['body_bg']}; color: {tc['text']}; }}"
-        html += f"table {{ border-collapse: collapse; width: 100%; margin: 8px 0; }}"
+        html += "table { border-collapse: collapse; width: 100%; margin: 8px 0; }"
         html += f"th, td {{ border: 1px solid {tc['border']}; padding: 6px 10px; text-align: left; }}"
         html += f"th {{ background-color: {tc['th_bg']}; color: {tc['th_text']}; font-weight: bold; }}"
         html += f"tr:nth-child(even) {{ background-color: {tc['even_row']}; }}"
@@ -471,7 +469,7 @@ class ContentPanel(QWidget):
             self._loading_overlay.hide()
             msg = str(exc)
             QMessageBox.warning(self, "Load Error",
-                                f"Failed to load data for visualisation:\n{msg}")
+                                f"Failed to load data for visualization:\n{msg}")
             self.statusMessage.emit(f"Error: {msg.split(chr(10))[0]}")
 
 

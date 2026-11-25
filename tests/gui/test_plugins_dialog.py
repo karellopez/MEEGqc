@@ -10,8 +10,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytestmark = pytest.mark.gui
 
 SETTINGS = """[FAKEREF]
-#ecg (str) - How the ECG metric uses it. Default: independent
-ecg = independent
+#ecg (str) - How the ECG metric uses it. Default: always
+ecg = always
 #eog (str) - How the EOG metric uses it. Default: off
 eog = off
 """
@@ -106,9 +106,8 @@ def test_the_settings_editor_shows_a_plugins_section(qapp, fake_plugins, monkeyp
     try:
         assert "FAKEREF" in dlg.section_boxes
         widget, kind = dlg.widgets[("FAKEREF", "ecg")]
-        assert kind == "enum" and widget.currentText() == "independent"
-        assert [widget.itemText(i) for i in range(widget.count())] == [
-            "off", "fallback", "independent", "both"]
+        assert kind == "enum" and widget.currentText() == "always"
+        assert [widget.itemText(i) for i in range(widget.count())] == ["off", "fallback", "always"]
         assert "How the ECG metric uses it" in dlg.labels[("FAKEREF", "ecg")].toolTip()
         assert dlg.to_config()["FAKEREF"]["eog"] == "off"
     finally:

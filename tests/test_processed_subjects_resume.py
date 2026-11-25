@@ -3,7 +3,7 @@
 With derivatives written per recording, a subject's calculation folder is
 non-empty as soon as its *first* recording lands. The old check called that
 "processed", so ``--processed_subjects_policy skip`` would have skipped the
-remaining runs. These tests pin the corrected behaviour, including the fallback
+remaining runs. These tests pin the corrected behavior, including the fallback
 that keeps results produced before the progress record from being recomputed.
 """
 from __future__ import annotations

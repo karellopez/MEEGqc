@@ -2,7 +2,7 @@
 # =======================================================================
 # MEEGqc installer for macOS (Apple Silicon and Intel)
 # Installer version 2.0.0. History: installers/CHANGELOG.md
-# Licence: MIT, ANCP Lab, University of Oldenburg
+# License: MIT, ANCP Lab, University of Oldenburg
 # https://github.com/ANCPLabOldenburg/MEEGqc
 #
 # Double-click this file. Without administrator rights, and entirely

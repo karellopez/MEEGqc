@@ -17,8 +17,8 @@ from meg_qc.plugins import api, cli, manage, registry
 from meg_qc.plugins.api import Plugin, ReferenceResult, ReferenceSignal
 
 FAKE_SETTINGS = """[FAKEREF]
-#ecg (str) - How the ECG metric uses it. Default: independent
-ecg = independent
+#ecg (str) - How the ECG metric uses it. Default: always
+ecg = always
 #eog (str) - How the EOG metric uses it. Default: off
 eog = off
 ecg_lowpass_h_freq = 30
@@ -126,7 +126,7 @@ def test_the_users_values_override_the_plugins_defaults(installed):
     cfg.read_string("[FAKEREF]\nthreshold = 0.8\n")
     run = registry.settings_for_run(cfg)["fakeref"]
     assert run["params"] == {"threshold": 0.8}
-    assert run["section"]["ecg"] == "independent"        # default kept
+    assert run["section"]["ecg"] == "always"             # default kept
 
 
 def test_a_plugin_whose_settings_cannot_be_read_does_not_run(installed, capsys):
@@ -137,10 +137,29 @@ def test_a_plugin_whose_settings_cannot_be_read_does_not_run(installed, capsys):
     assert "it will not run" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("value, use", [("independent", "independent"), (" Both ", "both"),
-                                        ("fallback", "fallback"), ("nonsense", "off"), ("", "off")])
+@pytest.mark.parametrize("value, use", [("always", "always"), (" Fallback ", "fallback"),
+                                        ("off", "off")])
 def test_reference_use(value, use):
     assert api.reference_use({"ecg": value}, "ECG") == use
+
+
+def test_a_missing_use_is_off():
+    assert api.reference_use({}, "ECG") == "off"
+
+
+@pytest.mark.parametrize("value", ["independent", "both", "nonsense", ""])
+def test_any_other_use_is_refused_with_the_three(value):
+    with pytest.raises(ValueError, match="it must be off, fallback or always"):
+        api.reference_use({"ecg": value}, "ECG")
+
+
+def test_a_plugin_with_an_old_use_does_not_run_and_says_why(installed, capsys):
+    installed(("fakeref", fake_plugin))
+    cfg = configparser.ConfigParser()
+    cfg.read_string("[FAKEREF]\necg = independent\n")
+    assert registry.settings_for_run(cfg) == {}
+    out = capsys.readouterr().out
+    assert "ecg = independent: it must be off, fallback or always" in out and "it will not run" in out
 
 
 def test_reference_lowpass():
@@ -151,64 +170,85 @@ def test_reference_lowpass():
 
 # ── references for one recording ──────────────────────────────────────────
 
-def _references(installed, provider, *, run_eog=True):
-    from meg_qc.calculation.references import compute_references
+def _references(installed, provider, *, run_eog=True, loads=None):
+    from meg_qc.calculation.references import prepare_references
     installed(("fakeref", lambda: fake_plugin(reference_provider=provider)))
     raw = SimpleNamespace(n_times=100, info={})
-    return compute_references(registry.settings_for_run(None),
+
+    def load():
+        if loads is not None:
+            loads.append(1)
+        return raw, lambda: "rec.fif"
+    return prepare_references(registry.settings_for_run(None),
                               run_ecg=True, run_eog=run_eog, work_root="/tmp/meegqc_refs_test",
-                              load_recording=lambda: (raw, lambda: "rec.fif"))
+                              load_recording=load)
+
+
+def test_a_reference_is_computed_only_when_needed_and_once(installed):
+    loads = []
+    (ref,) = _references(installed, FakeProvider(), loads=loads)
+    assert ref.status == "not run" and not ref.computed and ref.signal("ECG") is None
+    assert loads == []
+    ref.ensure()
+    ref.ensure()
+    assert ref.status == "ok" and loads == [1]
+    assert ref.seconds >= 0 and ref.started > 0
 
 
 def test_a_reference_is_stretched_to_the_recording(installed):
     (ref,) = _references(installed, FakeProvider())
+    ref.ensure()
     assert ref.status == "ok" and ref.method == "correlation_fakeref"
     sig = ref.signal("ECG")
     assert sig.signal.shape == (100,) and sig.component_ids == [3]
-    assert ref.wants("ECG", "independent") and not ref.requested("EOG")
+    assert ref.beside("ECG") and ref.stands_in("ECG") and not ref.requested("EOG")
     assert ref.channel_name("ECG") == "FakeRef_ECG"
 
 
 def test_a_reference_that_does_not_apply_says_why(installed, capsys):
     (ref,) = _references(installed, FakeProvider(why="needs at least 105 s"))
+    ref.ensure()
     assert ref.status == "skipped" and ref.signal("ECG") is None
     assert "FakeRef skipped - needs at least 105 s" in capsys.readouterr().out
 
 
 def test_a_failing_reference_does_not_stop_the_recording(installed):
     (ref,) = _references(installed, FakeProvider(fail=True))
+    ref.ensure()
     assert ref.status == "failed" and "boom" in ref.reason
 
 
 def test_a_recording_that_cannot_be_read_fails_only_the_plugin(installed, capsys):
-    from meg_qc.calculation.references import compute_references
+    from meg_qc.calculation.references import prepare_references
     installed(("fakeref", fake_plugin))
 
     def unreadable():
         raise OSError("disk full")
-    (ref,) = compute_references(registry.settings_for_run(None), run_ecg=True, run_eog=True,
+    (ref,) = prepare_references(registry.settings_for_run(None), run_ecg=True, run_eog=True,
                                 work_root="/tmp/meegqc_refs_test", load_recording=unreadable)
+    ref.ensure()
     assert ref.status == "failed" and "disk full" in ref.reason
     assert "FakeRef failed - the recording could not be read" in capsys.readouterr().out
 
 
 def test_the_recording_file_is_written_only_for_a_plugin_that_runs(installed):
-    from meg_qc.calculation.references import compute_references
+    from meg_qc.calculation.references import prepare_references
     installed(("fakeref", lambda: fake_plugin(reference_provider=FakeProvider(why="no MEG"))))
     asked = []
     raw = SimpleNamespace(n_times=100, info={})
-    compute_references(registry.settings_for_run(None), run_ecg=True, run_eog=True,
-                       work_root="/tmp/meegqc_refs_test",
-                       load_recording=lambda: (raw, lambda: asked.append(1) or "rec.fif"))
+    (ref,) = prepare_references(registry.settings_for_run(None), run_ecg=True, run_eog=True,
+                                work_root="/tmp/meegqc_refs_test",
+                                load_recording=lambda: (raw, lambda: asked.append(1) or "rec.fif"))
+    ref.ensure()
     assert asked == []
 
 
 def test_a_reference_nobody_asked_for_is_not_computed(installed, monkeypatch):
-    settings = FAKE_SETTINGS.replace("ecg = independent", "ecg = off")
-    from meg_qc.calculation.references import compute_references
+    settings = FAKE_SETTINGS.replace("ecg = always", "ecg = off")
+    from meg_qc.calculation.references import prepare_references
     installed(("fakeref", lambda: fake_plugin(default_settings=settings)))
     loads = []
-    refs = compute_references(registry.settings_for_run(None), run_ecg=True,
+    refs = prepare_references(registry.settings_for_run(None), run_ecg=True,
                               run_eog=True, work_root="/tmp/meegqc_refs_test",
                               load_recording=lambda: loads.append(1))
     assert refs == [] and loads == []
@@ -326,7 +366,7 @@ def test_an_older_section_of_a_plugin_is_completed_with_its_defaults(installed):
     out = registry.with_plugin_sections(text)
     cfg = configparser.ConfigParser()
     cfg.read_string(out)
-    assert dict(cfg["FAKEREF"]) == {"threshold": "0.7", "ecg": "independent", "eog": "off",
+    assert dict(cfg["FAKEREF"]) == {"threshold": "0.7", "ecg": "always", "eog": "off",
                                     "ecg_lowpass_h_freq": "30"}
     assert "# mine" in out and cfg["EEG"]["montage"] == "auto"
     assert registry.with_plugin_sections(out) == out
@@ -415,7 +455,7 @@ def test_the_old_separate_megnet_package_is_explained_not_loaded(installed, monk
 
 def test_megnet_code_imports_no_heavy_library_before_it_runs():
     """Loading the plugin (what the registry does) imports neither MEGnet,
-    Keras nor PyTorch: only analysing a recording with it does."""
+    Keras nor PyTorch: only analyzing a recording with it does."""
     import subprocess
     code = ("import sys; import meg_qc.plugins.megnet as m; m.plugin(); "
             "print(sorted(n for n in ('MEGnet', 'keras', 'torch', 'tensorflow') if n in sys.modules))")

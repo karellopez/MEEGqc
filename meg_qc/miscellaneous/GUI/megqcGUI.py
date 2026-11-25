@@ -19,7 +19,6 @@ import subprocess
 import configparser
 import hashlib
 import shutil
-import ssl
 import tempfile
 import ctypes
 
@@ -182,10 +181,10 @@ def _fetch_xcb_cursor_lib(dest_dir: str) -> None:
 #   --in-process-gpu        keep GPU ops in the main process so DMA-BUF
 #                           buffer-sharing between processes is not needed.
 #   --disable-gpu-compositing   fall back to a software compositor while
-#                               GPU rasterisation stays active.
+#                               GPU rasterization stays active.
 #
 # Together they fix the blank-page bug while still letting Chromium use
-# the GPU for rasterisation (faster Plotly / heavy-SVG reports).
+# the GPU for rasterization (faster Plotly / heavy-SVG reports).
 # ``setdefault`` ensures a user-supplied value always takes precedence.
 if sys.platform == "linux":
     os.environ.setdefault(
@@ -206,7 +205,7 @@ except Exception:
 
 # ── WebEngine import ──────────────────────────────────────────────────────
 # Importing here (before QApplication) is required on macOS for Chromium to
-# initialise correctly.  The broad except catches any crash on platforms
+# initialize correctly.  The broad except catches any crash on platforms
 # where the binary is missing or incompatible; in that case HTML files fall
 # back to the system browser.
 try:
@@ -217,8 +216,6 @@ except Exception as _webengine_exc:
     print(f"[MEEGqc] WebEngine unavailable: {_webengine_exc}", file=_sys.stderr)
     QWebEngineView = None  # type: ignore[assignment,misc]
     HAS_WEBENGINE = False
-from urllib.request import Request, urlopen
-from urllib.error import URLError, HTTPError
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union, Tuple
 
@@ -232,12 +229,11 @@ except ImportError:
 
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QPushButton, QLineEdit, QLabel,
-    QFileDialog, QPlainTextEdit, QVBoxLayout, QHBoxLayout, QFormLayout,
-    QGroupBox, QSpinBox, QTabWidget, QScrollArea, QFrame, QMessageBox,
+    QFileDialog, QVBoxLayout, QHBoxLayout, QFormLayout,
+    QGroupBox, QSpinBox, QTabWidget, QScrollArea, QMessageBox,
     QListWidget, QCheckBox, QTableWidget, QTableWidgetItem, QHeaderView,
     QDialog, QComboBox, QDoubleSpinBox, QDialogButtonBox, QGridLayout,
     QInputDialog, QTreeView, QListView, QAbstractItemView, QSizePolicy,
-    QAbstractScrollArea,
 )
 from PyQt6.QtCore import (
     QObject,
@@ -247,10 +243,11 @@ from PyQt6.QtCore import (
     QCoreApplication,
     QTimer,
     QLocale,
+    QSize,
     QStandardPaths,
     QUrl,
 )
-from PyQt6.QtGui import QPixmap, QIcon, QPalette, QColor, QDesktopServices
+from PyQt6.QtGui import QPixmap, QIcon, QPalette, QColor, QDesktopServices, QPainter, QDoubleValidator
 
 # Core MEG QC pipeline functions
 from meg_qc.test import (
@@ -269,9 +266,11 @@ from meg_qc.calculation.resource_budget import (
     usable_bytes,
 )
 from meg_qc import __version__ as MEGQC_VERSION
+from meg_qc.timing import format_duration
 # Output monitoring: live terminal streaming + CLI launcher
 from .output_monitoring import LiveTerminalDialog, open_cli_terminal
 from .log_panel import LogPanel
+from . import typefaces
 from .settings_store import settings_store
 
 def _use_c_time_locale() -> None:
@@ -298,7 +297,7 @@ _NEW_PROFILE_NEEDS_ID = (
     '"Non-profile (single run)".'
 )
 from .update_widgets import check_for_updates_interactive, run_startup_check
-# Use Qt built-in dialogs (consistent cross-platform behaviour)
+# Use Qt built-in dialogs (consistent cross-platform behavior)
 QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
 
 # Locate bundled settings and logo files within the package
@@ -662,6 +661,8 @@ class SettingsEditorDialog(QDialog):
         ("Filtering", "method"): ["iir", "fir"],
         ("Epoching", "epoching_strategy"): ["auto", "events", "fixed"],
         ("Epoching", "event_repeated"): ["merge", "drop", "error"],
+        ("ECG", "eeg_typed_channels"): ["off", "suggest", "use"],
+        ("EOG", "eeg_typed_channels"): ["off", "suggest", "use"],
         ("EEG", "reference_method"): ["average", "REST", "none"],
         ("EEG", "montage"): [
             "auto", "standard_1020", "standard_1010", "standard_1005",
@@ -738,10 +739,10 @@ class SettingsEditorDialog(QDialog):
             for key in ("ecg", "eog"):
                 self._enum_options[(plugin.settings_section, key)] = list(REFERENCE_USES)
         self.widgets: Dict[Tuple[str, str], Tuple[QWidget, str]] = {}
-        # Track each row's label and each section's group box so the grey-out
+        # Track each row's label and each section's group box so the gray-out
         # system can dim the whole row (label + field) and whole sections, and
-        # so disabled widgets visibly change colour (a plain setEnabled(False)
-        # under the app QSS was not obviously greying them).
+        # so disabled widgets visibly change color (a plain setEnabled(False)
+        # under the app QSS was not obviously graying them).
         self.labels: Dict[Tuple[str, str], QLabel] = {}
         self.section_boxes: Dict[str, QGroupBox] = {}
 
@@ -777,7 +778,7 @@ class SettingsEditorDialog(QDialog):
         root.addWidget(scroll)
         self._fit_section_boxes(container, scroll)
 
-        # Wire the grey-out system AFTER all widgets are built.
+        # Wire the gray-out system AFTER all widgets are built.
         self._wire_apply_filtering_toggle()
         self._wire_epoching_strategy_toggle()
         self._wire_metric_section_toggles()
@@ -876,7 +877,7 @@ class SettingsEditorDialog(QDialog):
 
     def _wire_megnet_combine_toggle(self):
         """MEGnet's ``max_components_per_class`` and ``probability_threshold``
-        only act with ``combine_components``: grey them out without it."""
+        only act with ``combine_components``: gray them out without it."""
         if ("MEGNET", "combine_components") not in self.widgets:
             return
         chk_widget, _ = self.widgets[("MEGNET", "combine_components")]
@@ -891,7 +892,7 @@ class SettingsEditorDialog(QDialog):
 
     def _wire_epoching_strategy_toggle(self):
         """
-        Grey-out the Epoching settings that have no effect under the chosen
+        Gray-out the Epoching settings that have no effect under the chosen
         epoching_strategy:
           - 'fixed'  : the event-based fields are irrelevant (segmentation ignores events).
           - 'events' : the fixed-length fields are irrelevant (no fixed fallback).
@@ -932,7 +933,7 @@ class SettingsEditorDialog(QDialog):
 
     def _wire_metric_section_toggles(self):
         """
-        Grey-out a whole metric section when its on/off switch is unchecked.
+        Gray-out a whole metric section when its on/off switch is unchecked.
         The [GENERAL] STD/PSD/PTP_manual/ECG/EOG/Head/Muscle booleans gate their
         matching [<metric>] section; compute_gqi gates the rest of its own
         [GlobalQualityIndex] section (its own checkbox stays live so it can be
@@ -1108,6 +1109,25 @@ class SettingsEditorDialog(QDialog):
 
         try:
             fval = float(val)
+        except ValueError:
+            fval = None
+        if fval is not None and round(fval, 3) != fval:
+            # The decimal box below shows 3 decimals: it would round 1e-12 or
+            # 0.0001 to 0, and OK saved that even when nothing was touched.
+            # Such a value is edited as written instead.
+            line = QLineEdit(val)
+            validator = QDoubleValidator(line)
+            validator.setLocale(QLocale.c())
+            validator.setNotation(QDoubleValidator.Notation.ScientificNotation)
+            line.setValidator(validator)
+            line.setProperty("saved_value", val)
+            line.setMinimumWidth(145)
+            line.setMaximumWidth(215)
+            line.setCursorPosition(0)
+            return line, "exact_float"
+
+        try:
+            fval = float(val)
             dspin = QDoubleSpinBox()
             # Keep float editing concise and readable in the settings dialog.
             dspin.setDecimals(3)
@@ -1151,6 +1171,13 @@ class SettingsEditorDialog(QDialog):
             return str(int(widget.value()))
         if widget_type == "float":
             return str(float(widget.value()))
+        if widget_type == "exact_float":
+            text = widget.text().strip()
+            try:
+                float(text)
+            except ValueError:  # left half typed ("1e-"): keep the value it had
+                return str(widget.property("saved_value"))
+            return text
         return str(widget.text())
 
     def to_config(self) -> configparser.ConfigParser:
@@ -1478,6 +1505,50 @@ class CollapsibleDetachableSection(QWidget):
         self.body.setVisible(self.btn_toggle.isChecked())
 
 
+class _ElidingLabel(QLabel):
+    """A one-line label that shortens its text with an ellipsis when it has
+    too little room, rather than asking the window for the room.
+
+    A QLabel asks for the width of its whole text, so a longer text raises
+    the window's minimum width: the window widened when a task started
+    ("Active tasks: calc 0 d 00 h 06 min 13 s") and could widen again as the
+    digits changed. This label shows its text whole when there is room and
+    elided at the start when there is not, so the task and its time stay in
+    view; the whole text is in its tooltip. As its minimum width it asks for
+    an ellipsis, whatever the text.
+    """
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None):
+        super().__init__(text, parent)
+        self.setToolTip(text)
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self.setToolTip(text)
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        metrics = self.fontMetrics()
+        # What the label adds around its text (margins, indent), kept as it is.
+        around = max(0, hint.width() - metrics.horizontalAdvance(self.text()))
+        return QSize(metrics.horizontalAdvance("\u2026") + around, hint.height())
+
+    def _text_rect(self):
+        margin = self.margin()
+        return self.contentsRect().adjusted(margin, margin, -margin, -margin)
+
+    def shown_text(self) -> str:
+        """The text as drawn: whole, or elided to the label's width."""
+        return self.fontMetrics().elidedText(
+            self.text(), Qt.TextElideMode.ElideLeft, self._text_rect().width())
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        self.style().drawItemText(painter, self._text_rect(), int(self.alignment().value),
+                                  self.palette(), self.isEnabled(), self.shown_text(),
+                                  self.foregroundRole())
+        painter.end()
+
 
 class MainWindow(QMainWindow):
     """
@@ -1519,7 +1590,7 @@ class MainWindow(QMainWindow):
         self.spinner_idx = 0
         self.spinner_label = QLabel("")
         self.spinner_label.setFixedWidth(14)
-        self.elapsed_label = QLabel("Active tasks: none")
+        self.elapsed_label = _ElidingLabel("Active tasks: none")
 
         self.workers: Dict[str, Worker] = {}
         self.task_started_at: Dict[str, float] = {}
@@ -1556,6 +1627,11 @@ class MainWindow(QMainWindow):
         if saved_theme not in self.themes:
             saved_theme = "Ocean"
         self.apply_theme(saved_theme, persist=False)
+
+        # Open with room for what the window shows: the "Active tasks" label
+        # elides rather than setting the minimum width, so the 700 px asked
+        # for above would cut even its idle text.
+        self.resize(max(self.width(), self.sizeHint().width()), self.height())
 
         # Background PyPI check ~2.5s after window paint. Silent on
         # network failures, skipped for editable installs / pytest /
@@ -1796,12 +1872,12 @@ class MainWindow(QMainWindow):
         pale.setColor(QPalette.ColorRole.PlaceholderText, QColor("#585c79"))
         themes["Palenight"] = pale
 
-        # Give every theme an explicit Disabled colour group. None of the
+        # Give every theme an explicit Disabled color group. None of the
         # palettes above define one, so Fusion derived disabled text from the
-        # (explicit white/black) enabled colour, which barely differed - greyed
-        # controls did not visibly change colour. Blend each text role 45%
+        # (explicit white/black) enabled color, which barely differed - grayed
+        # controls did not visibly change color. Blend each text role 45%
         # toward the window background so a disabled label / field / combo /
-        # checkbox renders in a clearly muted, theme-appropriate grey. Fusion
+        # checkbox renders in a clearly muted, theme-appropriate gray. Fusion
         # applies the Disabled group uniformly, so every widget type dims the
         # same amount (no per-widget QSS needed).
         for pal in themes.values():
@@ -1998,10 +2074,7 @@ class MainWindow(QMainWindow):
         parts = []
         now = time.time()
         for key in sorted(self.task_started_at.keys()):
-            elapsed = int(max(0.0, now - self.task_started_at[key]))
-            h, rem = divmod(elapsed, 3600)
-            m, s = divmod(rem, 60)
-            parts.append(f"{key} {h:02d}:{m:02d}:{s:02d}")
+            parts.append(f"{key} {format_duration(now - self.task_started_at[key])}")
         self.elapsed_label.setText("Active tasks: " + " | ".join(parts))
 
     def _set_active_run_task(self, task_key: Optional[str]) -> None:
@@ -2084,7 +2157,7 @@ class MainWindow(QMainWindow):
         dataset_input_lay = QHBoxLayout(dataset_input_row)
         dataset_input_lay.setContentsMargins(0, 0, 0, 0)
         self.dataset_input = QLineEdit()
-        self.dataset_input.setPlaceholderText("Add BIDS dataset path(s) — Browse supports multiple selection")
+        self.dataset_input.setPlaceholderText("Add BIDS dataset paths (Browse can select several)")
         btn_dataset_browse = QPushButton("Browse")
         btn_dataset_browse.clicked.connect(self._browse_dataset_input)
         btn_dataset_add = QPushButton("Add")
@@ -2126,7 +2199,7 @@ class MainWindow(QMainWindow):
         self.cmb_analysis_mode.addItem("Reuse profile", "reuse-profile")
         self.cmb_analysis_mode.addItem("Latest profile", "latest-profile")
         self.cmb_analysis_mode.setCurrentIndex(self.cmb_analysis_mode.findData("new-profile"))
-        # Grey out the profile-only controls when non-profile is selected.
+        # Gray out the profile-only controls when non-profile is selected.
         self.cmb_analysis_mode.currentIndexChanged.connect(self._update_profile_controls_enabled)
 
         self.edit_analysis_id = QLineEdit()
@@ -2780,7 +2853,7 @@ class MainWindow(QMainWindow):
             self.cmb_analysis_mode.setCurrentIndex(idx)
 
     def _update_profile_controls_enabled(self, *args) -> None:
-        """Grey out the profile-only controls when non-profile mode is selected."""
+        """Gray out the profile-only controls when non-profile mode is selected."""
         is_profile = (self.cmb_analysis_mode.currentData() or "non-profile") != "non-profile"
         for w in (self.edit_analysis_id, self.btn_load_profiles, self.btn_refresh_profiles):
             w.setEnabled(is_profile)
@@ -3379,13 +3452,13 @@ class MainWindow(QMainWindow):
 
         def on_finished():
             elapsed = self._stop_task_timer("calc")
-            self._log(f"Calculation finished in {elapsed:.2f}s.")
+            self._log(f"Calculation finished in {format_duration(elapsed)}.")
             self.workers.pop("calc", None)
             self._reset_run_controls_if_idle()
 
         def on_error(err: str):
             elapsed = self._stop_task_timer("calc")
-            self._log(f"Calculation error after {elapsed:.2f}s: {err}")
+            self._log(f"Calculation error after {format_duration(elapsed)}: {err}")
             self.workers.pop("calc", None)
             self._reset_run_controls_if_idle()
 
@@ -3407,7 +3480,7 @@ class MainWindow(QMainWindow):
         if worker:
             worker.stop()
             elapsed = self._stop_task_timer("calc")
-            self._log(f"Calculation stopped after {elapsed:.2f}s.")
+            self._log(f"Calculation stopped after {format_duration(elapsed)}.")
             self.workers.pop("calc", None)
             self._reset_run_controls_if_idle()
 
@@ -3479,13 +3552,13 @@ class MainWindow(QMainWindow):
 
         def on_finished():
             elapsed = self._stop_task_timer("plot")
-            self._log(f"Plotting finished in {elapsed:.2f}s.")
+            self._log(f"Plotting finished in {format_duration(elapsed)}.")
             self.workers.pop("plot", None)
             self._reset_run_controls_if_idle()
 
         def on_error(err: str):
             elapsed = self._stop_task_timer("plot")
-            self._log(f"Plotting error after {elapsed:.2f}s: {err}")
+            self._log(f"Plotting error after {format_duration(elapsed)}: {err}")
             self.workers.pop("plot", None)
             self._reset_run_controls_if_idle()
 
@@ -3507,7 +3580,7 @@ class MainWindow(QMainWindow):
         if worker:
             worker.stop()
             elapsed = self._stop_task_timer("plot")
-            self._log(f"Plotting stopped after {elapsed:.2f}s.")
+            self._log(f"Plotting stopped after {format_duration(elapsed)}.")
             self.workers.pop("plot", None)
             self._reset_run_controls_if_idle()
 
@@ -3539,13 +3612,13 @@ class MainWindow(QMainWindow):
 
         def on_finished():
             elapsed = self._stop_task_timer("gqi")
-            self._log(f"GQI finished in {elapsed:.2f}s.")
+            self._log(f"GQI finished in {format_duration(elapsed)}.")
             self.workers.pop("gqi", None)
             self._reset_run_controls_if_idle()
 
         def on_error(err: str):
             elapsed = self._stop_task_timer("gqi")
-            self._log(f"GQI error after {elapsed:.2f}s: {err}")
+            self._log(f"GQI error after {format_duration(elapsed)}: {err}")
             self.workers.pop("gqi", None)
             self._reset_run_controls_if_idle()
 
@@ -3567,7 +3640,7 @@ class MainWindow(QMainWindow):
         if worker:
             worker.stop()
             elapsed = self._stop_task_timer("gqi")
-            self._log(f"GQI stopped after {elapsed:.2f}s.")
+            self._log(f"GQI stopped after {format_duration(elapsed)}.")
             self.workers.pop("gqi", None)
             self._reset_run_controls_if_idle()
 
@@ -3618,13 +3691,13 @@ class MainWindow(QMainWindow):
 
         def on_finished():
             elapsed = self._stop_task_timer("all")
-            self._log(f"Run ALL finished in {elapsed:.2f}s.")
+            self._log(f"Run ALL finished in {format_duration(elapsed)}.")
             self.workers.pop("all", None)
             self._reset_run_controls_if_idle()
 
         def on_error(err: str):
             elapsed = self._stop_task_timer("all")
-            self._log(f"Run ALL error after {elapsed:.2f}s: {err}")
+            self._log(f"Run ALL error after {format_duration(elapsed)}: {err}")
             self.workers.pop("all", None)
             self._reset_run_controls_if_idle()
 
@@ -3646,7 +3719,7 @@ class MainWindow(QMainWindow):
         if worker:
             worker.stop()
             elapsed = self._stop_task_timer("all")
-            self._log(f"Run ALL stopped after {elapsed:.2f}s.")
+            self._log(f"Run ALL stopped after {format_duration(elapsed)}.")
             self.workers.pop("all", None)
             self._reset_run_controls_if_idle()
 
@@ -3790,10 +3863,12 @@ def run_megqc_gui():
     # the Live Terminal, the Settings dialogs, and any future sub-window.
     app.setWindowIcon(_build_app_icon())
     # Fusion style is mandatory: it is the only Qt built-in style that fully
-    # respects custom QPalette colours on macOS and Windows.  Without it,
+    # respects custom QPalette colors on macOS and Windows.  Without it,
     # the platform-native renderer ignores palette overrides and the themed
-    # colours / button shapes look completely wrong.
+    # colors / button shapes look completely wrong.
     app.setStyle("Fusion")
+    # The bundled typefaces, registered before the first window is built.
+    typefaces.apply_to(app)
     window = MainWindow()
     window.show()
     sys.exit(app.exec())

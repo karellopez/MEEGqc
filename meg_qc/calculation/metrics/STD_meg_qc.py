@@ -132,10 +132,10 @@ def get_noisy_flat_std_ptp_epochs(df_std: pd.DataFrame, ch_type: str, std_or_ptp
     1. Define if the channels data inside the epoch is noisy or flat:
     Compare the std of this channel for this epoch (df_std) to the mean STD of this particular channel or over all epchs.
 
-    - If std of this channel for this epoch is over the mean std of this channel for all epochs together * flat multiplyer, then  the data for this channel in this epoch is noisy.
-    - If std of this channel for this epoch is under the mean std of this channel for all epochs together * noisy multiplyer, then this the data for this channel in this epoch is flat.
+    - If std of this channel for this epoch is over the mean std of this channel for all epochs together * flat multiplier, then  the data for this channel in this epoch is noisy.
+    - If std of this channel for this epoch is under the mean std of this channel for all epochs together * noisy multiplier, then this the data for this channel in this epoch is flat.
     
-    Multiplyer is set by user in the config file.
+    Multiplier is set by user in the config file.
 
     2. Count how many channels are noisy/flat in each epoch. 
     If more than percent_noisy_flat_allowed of channels are noisy/flat, then this epoch is noisy/flat.
@@ -196,7 +196,7 @@ def get_noisy_flat_std_ptp_epochs(df_std: pd.DataFrame, ch_type: str, std_or_ptp
     df_flat_epoch = df_std_with_mean.copy().astype(bool)
     df_epoch_vs_mean = df_std_with_mean.copy()
 
-    # Now see which channles in epoch are over std_level or under -std_level:
+    # Now see which channels in epoch are over std_level or under -std_level:
     
     #append raws to df_noisy_epoch to hold the % of noisy/flat channels in each epoch:
     # NOTE: use the SAME label string here as is written in the loop and read in
@@ -383,10 +383,10 @@ def make_simple_metric_std(std_params:  dict, big_std_with_value_all_data: List[
     """
 
     metric_global_name = 'STD_all_time_series'
-    metric_global_description = 'Standard deviation of the data over the entire time series (not epoched): the number of noisy channels depends on the std of the data over all channels. The std level is set by the user. Noisy channel: The channel where std of data is higher than threshod: mean_over_all_stds_channel + (std_of_all_channels*std_lvl). Flat: where std of data is lower than threshld: mean_over_all_stds_channel - (std_of_all_channels*std_lvl). In details only the noisy/flat channels are listed. Channels with normal std are not listed. If needed to see all channels data - use csv files.'
+    metric_global_description = 'Standard deviation of the data over the entire time series (not epoched): the number of noisy channels depends on the std of the data over all channels. The std level is set by the user. Noisy channel: The channel where std of data is higher than threshold: mean_over_all_stds_channel + (std_of_all_channels*std_lvl). Flat: where std of data is lower than threshld: mean_over_all_stds_channel - (std_of_all_channels*std_lvl). In details only the noisy/flat channels are listed. Channels with normal std are not listed. If needed to see all channels data - use csv files.'
     metric_local_name = 'STD_epoch'
-    if metric_local_present==True:
-        metric_local_description = 'Standard deviation of the data over stimulus-based epochs. The epoch is counted as noisy (or flat) if the percentage of noisy (or flat) channels in this epoch is over allow_percent_noisy_flat. this percent is set by user, default=70%. Hense, if no epochs have over 70% of noisy channels - total number of noisy epochs will be 0. Definition of a noisy channel inside of epoch: 1)Take std of data of THIS channel in THIS epoch. 2) Take std of the data of THIS channel for ALL epochs and get mean of it. 3) If (1) is higher than (2)*noisy_channel_multiplier - this channel is noisy.  If (1) is lower than (2)*flat_multiplier - this channel is flat.'
+    if metric_local_present:
+        metric_local_description = 'Standard deviation of the data over stimulus-based epochs. The epoch is counted as noisy (or flat) if the percentage of noisy (or flat) channels in this epoch is over allow_percent_noisy_flat. this percent is set by user, default=70%. Hence, if no epochs have over 70% of noisy channels - total number of noisy epochs will be 0. Definition of a noisy channel inside of epoch: 1)Take std of data of THIS channel in THIS epoch. 2) Take std of the data of THIS channel for ALL epochs and get mean of it. 3) If (1) is higher than (2)*noisy_channel_multiplier - this channel is noisy.  If (1) is lower than (2)*flat_multiplier - this channel is flat.'
     else:
         metric_local_description = 'Not calculated. No epochs found'
 
@@ -456,7 +456,7 @@ def STD_meg_qc(std_params: dict, channels: dict, chs_by_lobe: dict, dict_epochs_
     chs_by_lobe_std=copy.deepcopy(chs_by_lobe)
     # copy here, because want to keep original dict unchanged. 
     # In principal it s good to collect all data about channel metrics there BUT if the metrics are run in parallel this might produce conflicts 
-    # (without copying  dict can be chanaged both inside+outside this function even when it is not returned.)
+    # (without copying  dict can be changed both inside+outside this function even when it is not returned.)
 
     for m_or_g in m_or_g_chosen:
 
@@ -495,7 +495,7 @@ def STD_meg_qc(std_params: dict, channels: dict, chs_by_lobe: dict, dict_epochs_
     derivs_std += derivs_list + df_deriv
 
     #each deriv saved into a separate list and only at the end put together because this way they keep the right order: 
-    #first everything about mags, then everything about grads. - in this ordr they ll be added to repot. 
+    #first everything about mags, then everything about grads. - in this order they ll be added to report. 
     # TODO: Can use fig_order parameter of QC_derivative to adjust figure order in the report, if got nothing better to do XD.
 
 

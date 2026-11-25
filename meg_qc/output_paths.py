@@ -10,6 +10,30 @@ from contextlib import contextmanager
 
 OUTPUT_LAYOUTS = ("bids", "literal")
 
+#: The folder of MEEGqc's output, in the derivatives folder (or, in the
+#: literal layout, in the output folder). It is the BIDS derivative dataset.
+MEEGQC_FOLDER = "MEEGqc"
+#: The folder in it that holds one folder per profile id.
+PROFILES_FOLDER = "profiles"
+
+
+def profiles_folder(meegqc_folder: str) -> str:
+    """``<MEEGqc folder>/profiles``, where the profiles' folders are."""
+    return os.path.join(meegqc_folder, PROFILES_FOLDER)
+
+
+def holding_meegqc_folder(megqc_root) -> str | None:
+    """The MEEGqc folder (the BIDS derivative dataset) that holds the
+    profile folder ``megqc_root``: ``.../MEEGqc`` for
+    ``.../MEEGqc/profiles/<id>``. None when ``megqc_root`` is not a
+    profile's folder (in non-profile mode it is the MEEGqc folder itself)."""
+    parent = os.path.dirname(os.path.normpath(os.fspath(megqc_root)))
+    holder = os.path.dirname(parent)
+    if (os.path.basename(parent) == PROFILES_FOLDER
+            and os.path.basename(holder) == MEEGQC_FOLDER):
+        return holder
+    return None
+
 
 def normalize_output_layout(output_layout: str) -> str:
     """Return a validated output layout name."""
@@ -113,7 +137,7 @@ def resolve_output_roots(
     # Literal layout is intentionally just an output folder and should not be
     # made to look like a BIDS dataset.
     if external_derivatives_root is not None and layout == "bids":
-        _ensure_dataset_description(output_root, dataset_path)
+        ensure_root_description(output_root, dataset_path)
 
     return output_root, derivatives_root
 
@@ -121,7 +145,7 @@ def resolve_output_roots(
 def derivative_scope(output_layout: str, *segments: str) -> str:
     """Return the ANCPBIDS query scope for the selected layout."""
     prefix = ["derivatives"] if normalize_output_layout(output_layout) == "bids" else []
-    return os.path.join(*prefix, "MEEGqc", *segments)
+    return os.path.join(*prefix, MEEGQC_FOLDER, *segments)
 
 
 @contextmanager
@@ -153,8 +177,15 @@ def derivative_write_context(
         dataset.name = original_name
 
 
-def _ensure_dataset_description(output_root: str, dataset_path: str) -> None:
-    """Seed an external BIDS output root with dataset metadata."""
+def ensure_root_description(output_root: str, dataset_path: str) -> None:
+    """Seed an external output root with the raw dataset's description.
+
+    With an external output folder, ``<folder>/<dataset>`` stands for the
+    dataset and holds ``derivatives/MEEGqc``; ancpbids loads it as a dataset
+    and needs its description to choose the BIDS schema. It is the raw
+    dataset's own (copied), or a minimal one when that cannot be read. The
+    description of MEEGqc's output is a different file:
+    :func:`meg_qc.derivative_description.write_description`."""
     destination = os.path.join(output_root, "dataset_description.json")
     if os.path.exists(destination):
         return

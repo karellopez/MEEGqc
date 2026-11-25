@@ -1,4 +1,4 @@
-"""How the reports recognise and name a plugin's ECG/EOG reference."""
+"""How the reports recognize and name a plugin's ECG/EOG reference."""
 from __future__ import annotations
 
 import os
@@ -39,7 +39,7 @@ def test_sources_are_described_and_marked(monkeypatch):
         "other": "triangle-up"}
 
 
-def test_the_contribution_counts_analysed_and_replacing_references(monkeypatch):
+def test_the_contribution_counts_analyzed_and_replacing_references(monkeypatch):
     """MEGnet ran beside the recorded ECG on every recording (its default):
     the report said it "produced nothing usable"."""
     monkeypatch.setattr("meg_qc.plugins.registry.reference_providers", lambda: [])
@@ -48,7 +48,7 @@ def test_the_contribution_counts_analysed_and_replacing_references(monkeypatch):
         "eog_signal_source": ["recorded", "recorded", "recorded", "n/a"],
         "plugin_references": ["megnet:MEGnet", "megnet:MEGnet", "megnet:MEGnet", ""]})
     html = rs.contribution_html(base, ("ecg_signal_source", "eog_signal_source"))
-    assert "<strong>MEGnet contribution:</strong> its reference was analysed for " \
+    assert "<strong>MEGnet contribution:</strong> its reference was analyzed for " \
            "<strong>3</strong> of 4 recordings (75%)" in html
     assert "replaced the recorded or reconstructed reference in <strong>1</strong>" in html
     nothing = base.assign(plugin_references="", ecg_signal_source="recorded")

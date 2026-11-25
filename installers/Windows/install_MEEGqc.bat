@@ -15,7 +15,7 @@ exit /b %MEEGQC_RC%
 # MEEGqc installer for Windows 10 and 11 (x64), and Windows 11 on ARM
 # through its x64 emulation
 # Installer version 2.0.0. History: installers/CHANGELOG.md
-# Licence: MIT, ANCP Lab, University of Oldenburg
+# License: MIT, ANCP Lab, University of Oldenburg
 # https://github.com/ANCPLabOldenburg/MEEGqc
 #
 # Without administrator rights, and entirely inside %USERPROFILE%\MEEGqc,

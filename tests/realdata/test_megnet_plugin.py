@@ -26,10 +26,10 @@ def test_meegqc_finds_the_plugin():
     assert any(f.plugin is not None for f in named), [f.error for f in named]
 
 
-def test_megnet_is_not_run_on_an_eeg_recording(one_eeg, isolated_dataset, full_config, cli):
+def test_megnet_is_not_run_on_an_eeg_recording(one_eeg, isolated_dataset, megnet_always_config, cli):
     """It used to start MEGnet's ICA on EEG and fail inside megnet-neuro."""
     ds = isolated_dataset(one_eeg[1])
-    r = cli(["run-meegqc", "--inputdata", str(ds), "--config", str(full_config),
+    r = cli(["run-meegqc", "--inputdata", str(ds), "--config", str(megnet_always_config),
              "--n_jobs", "1"])
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-3000:]
@@ -37,10 +37,10 @@ def test_megnet_is_not_run_on_an_eeg_recording(one_eeg, isolated_dataset, full_c
     assert "Computing MEGnet reference signals" not in out
 
 
-def test_megnet_is_not_run_on_a_short_recording(one_meg, isolated_dataset, full_config, cli):
+def test_megnet_is_not_run_on_a_short_recording(one_meg, isolated_dataset, megnet_always_config, cli):
     """The bundle's recordings are 10 s; MEGnet needs two 60 s windows."""
     ds = isolated_dataset(one_meg[1])
-    r = cli(["run-meegqc", "--inputdata", str(ds), "--config", str(full_config),
+    r = cli(["run-meegqc", "--inputdata", str(ds), "--config", str(megnet_always_config),
              "--n_jobs", "1"])
     out = r.stdout + r.stderr
     assert r.returncode == 0, out[-3000:]
@@ -50,7 +50,7 @@ def test_megnet_is_not_run_on_a_short_recording(one_meg, isolated_dataset, full_
 def test_megnet_writes_its_references_and_the_report_shows_them(
         megnet_meg_dataset, isolated_dataset, _megnet_config_factory, cli):
     """A long MEG recording: MEGnet's ECG/EOG references are written beside
-    the recorded ones (independent, its default) and named in the report."""
+    the recorded ones (``always``) and named in the report."""
     name, path = megnet_meg_dataset
     ds = isolated_dataset(path)
     r = cli(["run-meegqc", "--inputdata", str(ds), "--config", str(_megnet_config_factory),
@@ -75,3 +75,20 @@ def test_megnet_writes_its_references_and_the_report_shows_them(
     assert reports
     assert any("MEGnet reference info" in p.read_text(encoding="utf-8", errors="replace")
                for p in reports)
+
+
+
+def test_fallback_does_not_run_megnet_when_the_recorded_references_work(
+        megnet_meg_dataset, isolated_dataset, megnet_fallback_config, cli):
+    """MEGnet's default: a recording whose own ECG and EOG pass their checks
+    never starts MEGnet's ICA, and the report says why."""
+    name, path = megnet_meg_dataset
+    ds = isolated_dataset(path)
+    r = cli(["run-meegqc", "--inputdata", str(ds), "--config", str(megnet_fallback_config),
+             "--n_jobs", "1"])
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, f"{name}:\n{out[-4000:]}"
+    assert "Computing MEGnet reference signals" not in out, out[-4000:]
+    assert "MEGnet did not run: the recording's own ECG passed its checks (ecg = fallback)." in out
+    calc = ds / "derivatives" / "MEEGqc" / "calculation"
+    assert not list(calc.rglob("*_desc-ECGchannelmegnet_*.tsv"))

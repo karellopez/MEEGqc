@@ -18,7 +18,7 @@ run ends, so one file holds everything.
 What a run prints is logged as it is printed: MEEGqc's messages, MNE's,
 Python warnings and tracebacks, without changing what the terminal (or the
 GUI) shows. :func:`level_of` says which level a printed line is, and the GUI
-uses the same function to colour and filter it. New code logs through
+uses the same function to color and filter it. New code logs through
 :func:`get_logger`; its warnings and errors print as ``Warning:`` and
 ``Error:`` lines, so they read the same in the terminal, the GUI and the file.
 """
@@ -75,7 +75,7 @@ def level_of(line: str) -> str:
 
 def clean(line: str) -> str:
     """A printed line as the log file keeps it: no ``___MEGqc___:`` prefix,
-    no terminal colour codes, no trailing spaces."""
+    no terminal color codes, no trailing spaces."""
     return _PREFIX.sub("", _ANSI.sub("", line)).rstrip()
 
 
@@ -259,6 +259,26 @@ class _ToLogFile(logging.Handler):
             pass
 
 
+def utf8_console(platform_name: Optional[str] = None) -> None:
+    """Let a Windows console print every character MEEGqc writes.
+
+    A Windows console defaults to a narrow encoding (cp1252) that cannot hold
+    characters MEEGqc prints (the warning sign, arrows). ``PYTHONIOENCODING``
+    passes UTF-8 on to every process started from here, joblib workers
+    included, and this process's own streams are changed IN PLACE. A new
+    wrapper over the same buffer, which is what this did before, closes that
+    buffer when it is dropped: pytest's capture file, or the console of any
+    program that puts its own stream back."""
+    if (platform_name or sys.platform) != "win32":
+        return
+    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        except (AttributeError, ValueError, OSError):
+            pass  # a stream that cannot be changed keeps its encoding
+
+
 @contextlib.contextmanager
 def capture(log_file: LogFile) -> Iterator[LogFile]:
     """Write what is printed inside this block to ``log_file`` as well.
@@ -402,14 +422,23 @@ def append_recording_logs(run_file: LogFile, paths) -> None:
             run_file.write_raw(line)
 
 
+#: Recording file extensions, longest first, so ``.fif.gz`` is not read as ``.gz``.
+RECORDING_EXTENSIONS = (".fif.gz", ".fif", ".ds", ".edf", ".bdf", ".vhdr", ".set", ".con", ".sqd")
+
+
+def recording_label(recording_file) -> str:
+    """A recording's file name without its extension (``sub-01_task-rest_meg``):
+    how logs, timings and messages name it."""
+    name = os.path.basename(str(recording_file).rstrip("/\\"))
+    for ext in RECORDING_EXTENSIONS:
+        if name.endswith(ext):
+            return name[: -len(ext)]
+    return name
+
+
 def recording_log_path(megqc_root, run_log_path: Path, recording_file) -> Path:
     """Where a recording's own log goes: ``logs/<run>/<recording>.log``."""
-    name = os.path.basename(str(recording_file).rstrip("/\\"))
-    for ext in (".fif", ".ds", ".edf", ".bdf", ".vhdr", ".set", ".fif.gz"):
-        if name.endswith(ext):
-            name = name[: -len(ext)]
-            break
-    return Path(run_log_path).with_suffix("") / f"{name}.log"
+    return Path(run_log_path).with_suffix("") / f"{recording_label(recording_file)}.log"
 
 
 def latest_log(megqc_root, kind: Optional[str] = None) -> Optional[Path]:

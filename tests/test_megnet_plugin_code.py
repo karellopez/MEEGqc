@@ -85,7 +85,7 @@ def test_the_default_settings_parse_to_the_documented_defaults():
     cfg = configparser.ConfigParser()
     cfg.read_string(meegqc_megnet.plugin().default_settings)
     section = dict(cfg["MEGNET"])
-    assert section["ecg"] == section["eog"] == "independent"
+    assert section["ecg"] == section["eog"] == "fallback"
     assert (section["ecg_lowpass_h_freq"], section["eog_lowpass_h_freq"]) == ("40", "20")
     params = meegqc_megnet.parse_settings(section)
     assert params == {"probability_threshold": 0.9, "combine_components": False,

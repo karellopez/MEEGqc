@@ -14,10 +14,12 @@ What version 1 offers:
 * **Reference signals** for the ECG and EOG metrics: a
   :class:`ReferenceProvider` computes a heartbeat and/or an eye-movement signal
   for a recording (MEGnet does this from ICA components). MEEGqc decides, from
-  the section's standard keys, whether that signal replaces a recorded or
-  reconstructed channel that failed its checks ("fallback"), is analysed beside
-  it ("independent"), or both. Its results are written as their own
-  derivatives, named after the plugin, and the reports show them.
+  the section's standard keys, whether that signal is computed only for the
+  recordings whose own reference is missing or fails its checks, and then
+  stands in for it ("fallback"), or for every recording, analyzed beside the
+  recording's own and standing in when that fails ("always"). Its results are
+  written as their own derivatives, named after the plugin, and the reports
+  show them.
 
 See ``plugins/README.md`` in the MEEGqc repository for the guidelines and
 ``meg_qc/plugins/megnet`` for a complete plugin.
@@ -45,8 +47,11 @@ NAME_PATTERN = re.compile(r"^[a-z][a-z0-9]*$")
 #: Names a plugin cannot take: the sources of the calculation's own references.
 RESERVED_NAMES = frozenset({"recorded", "reconstructed", "channel", "s"})
 
-#: How the ECG or EOG metric uses a plugin's reference signal.
-USES = ("off", "fallback", "independent", "both")
+#: How the ECG or EOG metric uses a plugin's reference signal: never; only
+#: when the recording's own reference is missing or fails its checks (the
+#: plugin then runs only for those recordings); or for every recording,
+#: analyzed beside the recording's own and standing in when that fails.
+USES = ("off", "fallback", "always")
 
 
 @dataclass
@@ -126,9 +131,12 @@ class Plugin:
 
 def reference_use(section: Mapping[str, str], kind: str) -> str:
     """The standard ``ecg``/``eog`` key of a reference provider's section:
-    one of :data:`USES` (an unknown value counts as ``off``)."""
+    one of :data:`USES` (a missing key is ``off``). Any other value is
+    refused with a sentence naming the three."""
     value = str(section.get(kind.lower(), "off")).strip().lower()
-    return value if value in USES else "off"
+    if value not in USES:
+        raise ValueError(f"{kind.lower()} = {value}: it must be {', '.join(USES[:-1])} or {USES[-1]}")
+    return value
 
 
 def reference_lowpass(section: Mapping[str, str], kind: str) -> float:

@@ -1,6 +1,5 @@
 import os
 import gc
-import io
 import re
 import ancpbids
 from ancpbids.query import query_entities
@@ -50,33 +49,11 @@ try:
 except Exception:
     pass  # Never crash MEGqc over a defensive patch
 
-# ---------------------------------------------------------------------------
-# Windows console encoding fix
-# ---------------------------------------------------------------------------
-# Windows consoles default to a narrow encoding (cp1252, etc.) that cannot
-# represent many Unicode characters used in MEGqc messages.  Setting
-# PYTHONIOENCODING propagates the choice to every joblib worker process that
-# is spawned from this module.
-if sys.platform == "win32":
-    os.environ.setdefault("PYTHONIOENCODING", "utf-8")
-    for _stream_name in ("stdout", "stderr"):
-        _stream = getattr(sys, _stream_name, None)
-        if _stream is not None and hasattr(_stream, "buffer"):
-            try:
-                setattr(
-                    sys,
-                    _stream_name,
-                    io.TextIOWrapper(
-                        _stream.buffer,
-                        encoding="utf-8",
-                        errors="replace",
-                        line_buffering=True,
-                    ),
-                )
-            except Exception:
-                pass
+# Windows consoles: UTF-8, changed in place (see meg_qc.logs.utf8_console).
+from meg_qc.logs import utf8_console
+utf8_console()
+
 import datetime as dt
-import importlib.metadata
 
 
 # Needed to import the modules without specifying the full path, for command line and jupyter notebook
@@ -114,27 +91,28 @@ except ImportError:
 # PTP auto (MNE's annotate_amplitude) has been removed from the pipeline —
 # the manual PTP implementation is more reliable and better integrated.
 from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (ECG_meg_qc, EOG_meg_qc,)
-from meg_qc.calculation.references import component_tables, compute_references, recording_as_recorded
+from meg_qc.calculation.references import component_tables, prepare_references, recording_as_recorded
 from meg_qc import logs as meegqc_logs
+from meg_qc.derivative_description import keep_description, write_description
+from meg_qc.timing import Laps, StageTimer, end_log_with_timings, format_duration, rows_from_results
 from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
 from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
 
 import os
-import json
-import pandas as pd
-from typing import Union, Optional, Dict, Tuple
+from typing import Optional, Tuple
 
 from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
 from meg_qc.output_paths import (
+    MEEGQC_FOLDER,
     dataset_derivatives_output,
     derivative_write_context,
     normalize_output_layout,
+    profiles_folder,
     validate_literal_dataset_names,
     resolve_output_roots,
 )
 from meg_qc.calculation.resource_budget import (
-    effective_jobs, recording_size_bytes,
-    DEFAULT_EXPANSION, DEFAULT_MEM_FRACTION,
+    effective_jobs, DEFAULT_EXPANSION, DEFAULT_MEM_FRACTION,
 )
 from meg_qc.calculation.recording_progress import RecordingProgress, recording_id
 
@@ -226,14 +204,14 @@ def list_analysis_profiles(
         external_derivatives_root,
         output_layout=output_layout,
     )
-    primary_profiles_root = os.path.join(derivatives_root, "MEEGqc", "profiles")
+    primary_profiles_root = profiles_folder(os.path.join(derivatives_root, MEEGQC_FOLDER))
     candidates = _scan_profile_dir(primary_profiles_root)
 
     # Also search the original dataset when an external path is set and the two
     # locations differ (covers the case where calc ran without --derivatives_output).
     if external_derivatives_root is not None:
-        original_profiles_root = os.path.join(
-            dataset_path, "derivatives", "MEEGqc", "profiles"
+        original_profiles_root = profiles_folder(
+            os.path.join(dataset_path, "derivatives", MEEGQC_FOLDER)
         )
         if os.path.abspath(original_profiles_root) != os.path.abspath(primary_profiles_root):
             original_candidates = _scan_profile_dir(original_profiles_root)
@@ -312,13 +290,13 @@ def resolve_analysis_root(
         external_derivatives_root,
         output_layout=output_layout,
     )
-    non_profile_root = os.path.join(derivatives_root, "MEEGqc")
+    non_profile_root = os.path.join(derivatives_root, MEEGQC_FOLDER)
     if mode == "non-profile":
         if create_if_missing:
             os.makedirs(non_profile_root, exist_ok=True)
         return output_root, derivatives_root, non_profile_root, None, []
 
-    profiles_root = os.path.join(non_profile_root, "profiles")
+    profiles_root = profiles_folder(non_profile_root)
     if create_if_missing:
         os.makedirs(profiles_root, exist_ok=True)
 
@@ -400,27 +378,6 @@ def _resolve_config_by_policy(
         )
     return default_config_file_path
 
-
-def _ensure_derivative_dataset_description_filename(derivative) -> None:
-    """Guarantee a writable dataset_description filename for ANCPBIDS writes.
-
-    Some datasets contain partially written legacy ``derivatives/MEEGqc`` trees.
-    In that state ANCPBIDS can materialize ``derivative.dataset_description``
-    with ``name=None``. During ``write_derivative`` this makes the writer target
-    the folder path (``.../derivatives/MEEGqc``) as if it were a file, which
-    triggers ``No file writer registered``.
-
-    We normalize this eagerly so repeated runs remain robust regardless of
-    pre-existing derivative state.
-    """
-
-    dataset_description = getattr(derivative, "dataset_description", None)
-    if dataset_description is None:
-        return
-
-    # Only patch missing/blank names; preserve explicit names if present.
-    if not getattr(dataset_description, "name", None):
-        dataset_description.name = "dataset_description.json"
 
 def ctf_workaround(dataset, sid):
     artifacts = dataset.query(suffix="meg", return_type="object", subj=sid, scope='raw')
@@ -538,7 +495,7 @@ def get_files_list(sid: str, dataset_path: str, dataset, m_or_g_chosen: list = N
                   'Config requests MEG channels — processing MEG files only.')
             has_eeg = False
         else:
-            # Unspecified — default to MEG (legacy behaviour)
+            # Unspecified — default to MEG (legacy behavior)
             print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
                   'Defaulting to MEG files. Set ch_types = eeg in config '
                   'to process EEG instead.')
@@ -747,7 +704,7 @@ def create_config_artifact(root_folder, config_file_path: str, f_name_to_save: s
     """
     Save the config file used for this run as a derivative.
 
-    Note: it is important the config and json to it have the exact same name except the extention!
+    Note: it is important the config and json to it have the exact same name except the extension!
     The code relies on it later on in add_raw_to_config_json() function.
 
 
@@ -778,7 +735,7 @@ def create_config_artifact(root_folder, config_file_path: str, f_name_to_save: s
     config_artifact.suffix = 'settings'
     config_artifact.extension = '.ini'
 
-    # Create a seconf json file with config name as key and all taken raw files as value
+    # Create a second json file with config name as key and all taken raw files as value
     # and prepare it to be save as derivative
 
     config_json = {f_name_to_save: all_taken_raw_files}
@@ -935,11 +892,9 @@ def _write_profile_manifest(
         "existing_config_policy": existing_config_policy,
         "processed_subjects_policy": processed_subjects_policy,
     }
-    # Version is optional at runtime (editable installs may not expose metadata).
-    try:
-        manifest["meg_qc_version"] = importlib.metadata.version("meg_qc")
-    except Exception:
-        manifest["meg_qc_version"] = None
+    # The version the GUI, the reports and the descriptions show.
+    from meg_qc import __version__
+    manifest["meg_qc_version"] = __version__
     out = os.path.join(megqc_root, "profile_manifest.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
@@ -1004,7 +959,7 @@ def add_raw_to_config_json(root_folder, reuse_config_file_path: str, all_taken_r
     To get corresponding json here use the easy way:
     just exchange ini to json in reuse file path (not using ANCPbids for it).
     The 'proper' way would be to:
-    - query the desc entitiy of the reused config file
+    - query the desc entity of the reused config file
     - get the json file with the same desc entity
     This way will still assume that desc are exactly the same, so we use the easy way without ANCPbids d-tour.
 
@@ -1081,7 +1036,7 @@ def check_config_saved_ask_user(dataset):
     """
     Check if there is already config file used for this ds:
     If yes - ask the user if he wants to use it again. If not - use default one.
-    When no config found or user doesnt want to reuse - will return None.
+    When no config found or user does not want to reuse - will return None.
     otherwise will return the path to one config file used for this ds before to reuse now.
 
     Parameters
@@ -1128,7 +1083,6 @@ def check_config_saved_ask_user(dataset):
             dataset.query(suffix='meg', extension='.ini', desc=used_settings_entity, return_type='filename',
                           scope='derivatives')))
 
-    reuse_config_file_path = None
 
     # Deprecated helper kept only for API compatibility.
     if used_setting_file_list:
@@ -1196,6 +1150,21 @@ def check_sub_list(sub_list: Union[List[str], str], dataset):
     return sub_list
 
 
+def _time_references(timer, stage, references, timed: set) -> None:
+    """Plugin references computed inside a metric's stage (the metric needed
+    them) are reported as their own stage, ``Plugin references``."""
+    for ref in references:
+        if ref.computed and id(ref) not in timed:
+            timed.add(id(ref))
+            timer.carve_out(stage, 'references', ref.seconds, ref.started)
+            print(f'___MEGqc___: {ref.label} took {format_duration(ref.seconds)}.')
+
+
+def _print_finished(label: str, stage) -> None:
+    """``Finished <label> in 0 d 00 h 00 min 03 s.`` for a timed stage."""
+    print(f'___MEGqc___: Finished {label} in {format_duration(stage.seconds)}.')
+
+
 def _run_metric_safe(metric_name: str, func, *args, n_outputs: int, empty_outputs: list, **kwargs):
     """Call *func* with *args*/*kwargs* and catch any exception.
 
@@ -1226,7 +1195,7 @@ def _run_metric_safe(metric_name: str, func, *args, n_outputs: int, empty_output
     import traceback as _traceback
     try:
         result = func(*args, **kwargs)
-        # Normalise single-value returns to a tuple so the caller can always unpack
+        # Normalize single-value returns to a tuple so the caller can always unpack
         if not isinstance(result, tuple):
             result = (result,)
         return (*result, None)
@@ -1268,7 +1237,7 @@ def _run_metric_safe(metric_name: str, func, *args, n_outputs: int, empty_output
 # ---------------------------------------------------------------------------
 
 #: Per-worker caches. The ancpbids dataset object is ~72 MB for ds004078 and
-#: costs ~3 s to serialise, so passing it with every recording task would spend
+#: costs ~3 s to serialize, so passing it with every recording task would spend
 #: ~38 minutes moving 52 GB on a 720-recording dataset. These functions live at
 #: module level precisely so cloudpickle ships them *by reference*: the worker
 #: keeps its globals between tasks, so each process loads the dataset once.
@@ -1305,7 +1274,7 @@ def _worker_files(dataset_path: str, sub: str, m_or_g_chosen):
 
 
 def _compute_one_recording(file_ind, data_file, *, all_qc_params,
-                           internal_qc_params, derivatives_root):
+                           internal_qc_params, derivatives_root, timer=None):
     """Compute every metric for one recording. No shared state, no I/O to the
     derivative tree -- the caller writes the result.
 
@@ -1319,7 +1288,12 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
     it. avg_ecg/avg_eog used to accumulate across a subject via nonlocal,
     but nothing has read them since the aggregation was commented out, so they
     are plain locals here.
+
+    ``timer`` (a :class:`meg_qc.timing.StageTimer`) records how long each
+    stage took; the caller owns it, so the stages finished before a failure
+    are kept too.
     """
+    timer = timer if timer is not None else StageTimer()
     avg_ecg, avg_eog = [], []
 
     print('___MEGqc___: ', 'Processing file: ', data_file)
@@ -1330,60 +1304,58 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
     pp_manual_str, std_str, psd_str = '', '', ''
 
     print('___MEGqc___: ', 'Starting initial processing...')
-    start_time = time.time()
 
     # INITIAL PROCESSING
     # One unreadable recording must not discard the whole subject: a
     # subject can mix modalities (e.g. readable MEG .fif plus a broken
     # EEG .set) and everything already computed for the earlier files
     # would otherwise be thrown away. Record the file and move on.
-    try:
-        (meg_system,
-         dict_epochs_mg,
-         chs_by_lobe,
-         channels,
-         raw_cropped_filtered,
-         raw_cropped_filtered_resampled,
-         raw_cropped,
-         raw,
-         info_derivs,
-         stim_deriv,
-         event_summary_deriv,
-         shielding_str,
-         epoching_str,
-         sensors_derivs,
-         m_or_g_chosen,
-         m_or_g_skipped_str,
-         lobes_color_coding_str,
-         resample_str) = initial_processing(
-            default_settings=all_qc_params['default'],
-            filtering_settings=all_qc_params['Filtering'],
-            epoching_params=all_qc_params['Epoching'],
-            file_path=data_file,
-            derivatives_root=derivatives_root,
-            eeg_settings=all_qc_params.get('EEG_settings'),
-        )
-    except Exception as load_exc:
-        import traceback as _tb
-        print(f'___MEGqc___: SKIPPING file (could not be loaded): '
-              f'{os.path.basename(data_file)} -- '
-              f'{type(load_exc).__name__}: {load_exc}')
-        return {
-            'ok': False,
-            'file_ind': file_ind,
-            'skip': {
-                'metric': 'initial_processing',
-                'file': os.path.basename(data_file),
-                'error_type': type(load_exc).__name__,
-                'error_message': str(load_exc),
-                'traceback': _tb.format_exc(),
-                'timestamp': dt.datetime.now().isoformat(timespec="seconds"),
-            },
-        }
+    with timer.stage('initial_processing') as stage:
+        try:
+            (meg_system,
+             dict_epochs_mg,
+             chs_by_lobe,
+             channels,
+             raw_cropped_filtered,
+             raw_cropped_filtered_resampled,
+             raw_cropped,
+             raw,
+             info_derivs,
+             stim_deriv,
+             event_summary_deriv,
+             shielding_str,
+             epoching_str,
+             sensors_derivs,
+             m_or_g_chosen,
+             m_or_g_skipped_str,
+             lobes_color_coding_str,
+             resample_str) = initial_processing(
+                default_settings=all_qc_params['default'],
+                filtering_settings=all_qc_params['Filtering'],
+                epoching_params=all_qc_params['Epoching'],
+                file_path=data_file,
+                derivatives_root=derivatives_root,
+                eeg_settings=all_qc_params.get('EEG_settings'),
+            )
+        except Exception as load_exc:
+            import traceback as _tb
+            print(f'___MEGqc___: SKIPPING file (could not be loaded): '
+                  f'{os.path.basename(data_file)} -- '
+                  f'{type(load_exc).__name__}: {load_exc}')
+            return {
+                'ok': False,
+                'file_ind': file_ind,
+                'skip': {
+                    'metric': 'initial_processing',
+                    'file': os.path.basename(data_file),
+                    'error_type': type(load_exc).__name__,
+                    'error_message': str(load_exc),
+                    'traceback': _tb.format_exc(),
+                    'timestamp': dt.datetime.now().isoformat(timespec="seconds"),
+                },
+            }
 
-    print('___MEGqc___: ',
-          "Finished initial processing. --- Execution %s seconds ---"
-          % (time.time() - start_time))
+    _print_finished('initial processing', stage)
 
     # PREDEFINE VARIABLES FOR QC
     noisy_freqs_global = None
@@ -1403,53 +1375,48 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
     # 1) STD
     if all_qc_params['default']['run_STD'] is True:
         print('___MEGqc___: ', 'Starting STD...')
-        start_time = time.time()
-        std_derivs, simple_metrics_std, std_str, _err = _run_metric_safe(
-            'STD',
-            STD_meg_qc,
-            all_qc_params['STD'],
-            channels,
-            chs_by_lobe,
-            dict_epochs_mg,
-            raw_cropped_filtered_resampled,
-            m_or_g_chosen,
-            n_outputs=3,
-            empty_outputs=[[], [], '⚠ STD metric failed — see excluded_subjects_errors.json for details.'],
-        )
+        with timer.stage('STD') as stage:
+            std_derivs, simple_metrics_std, std_str, _err = _run_metric_safe(
+                'STD',
+                STD_meg_qc,
+                all_qc_params['STD'],
+                channels,
+                chs_by_lobe,
+                dict_epochs_mg,
+                raw_cropped_filtered_resampled,
+                m_or_g_chosen,
+                n_outputs=3,
+                empty_outputs=[[], [], '⚠ STD metric failed — see excluded_subjects_errors.json for details.'],
+            )
         if _err:
             metric_errors.append(_err)
             std_str = f"⚠ STD metric failed: {_err['error_type']}: {_err['error_message']}"
-        print('___MEGqc___: ',
-              "Finished STD. --- Execution %s seconds ---"
-              % (time.time() - start_time))
+        _print_finished('STD', stage)
 
     # 2) PSD
     if all_qc_params['default']['run_PSD'] is True:
         print('___MEGqc___: ', 'Starting PSD...')
-        start_time = time.time()
-        psd_derivs, simple_metrics_psd, psd_str, noisy_freqs_global, _err = _run_metric_safe(
-            'PSD',
-            PSD_meg_qc,
-            all_qc_params['PSD'],
-            internal_qc_params['PSD'],
-            channels,
-            chs_by_lobe,
-            raw_cropped_filtered,
-            m_or_g_chosen,
-            n_outputs=4,
-            empty_outputs=[[], [], '⚠ PSD metric failed — see excluded_subjects_errors.json for details.', None],
-            helper_plots=False,
-        )
+        with timer.stage('PSD') as stage:
+            psd_derivs, simple_metrics_psd, psd_str, noisy_freqs_global, _err = _run_metric_safe(
+                'PSD',
+                PSD_meg_qc,
+                all_qc_params['PSD'],
+                internal_qc_params['PSD'],
+                channels,
+                chs_by_lobe,
+                raw_cropped_filtered,
+                m_or_g_chosen,
+                n_outputs=4,
+                empty_outputs=[[], [], '⚠ PSD metric failed — see excluded_subjects_errors.json for details.', None],
+                helper_plots=False,
+            )
         if _err:
             metric_errors.append(_err)
             psd_str = f"⚠ PSD metric failed: {_err['error_type']}: {_err['error_message']}"
-        print('___MEGqc___: ',
-              "Finished PSD. --- Execution %s seconds ---"
-              % (time.time() - start_time))
+        _print_finished('PSD', stage)
 
     # 3) Peak-to-Peak manual
     if all_qc_params['default']['run_PTP_manual'] is True:
-        start_time = time.time()
 
         # choose the implementation ----------------------------------
         if all_qc_params['PTP_manual']['numba_version'] is True and HAS_NUMBA:
@@ -1462,35 +1429,35 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
             func = PP_manual_meg_qc  # standard version
         # -------------------------------------------------------------
 
-        pp_manual_derivs, simple_metrics_pp_manual, pp_manual_str, _err = _run_metric_safe(
-            'PTP_manual',
-            func,
-            all_qc_params['PTP_manual'],
-            channels,
-            chs_by_lobe,
-            dict_epochs_mg,
-            raw_cropped_filtered_resampled,
-            m_or_g_chosen,
-            n_outputs=3,
-            empty_outputs=[[], [], '⚠ PTP manual metric failed — see excluded_subjects_errors.json for details.'],
-        )
+        with timer.stage('PTP_manual') as stage:
+            pp_manual_derivs, simple_metrics_pp_manual, pp_manual_str, _err = _run_metric_safe(
+                'PTP_manual',
+                func,
+                all_qc_params['PTP_manual'],
+                channels,
+                chs_by_lobe,
+                dict_epochs_mg,
+                raw_cropped_filtered_resampled,
+                m_or_g_chosen,
+                n_outputs=3,
+                empty_outputs=[[], [], '⚠ PTP manual metric failed — see excluded_subjects_errors.json for details.'],
+            )
         if _err:
             metric_errors.append(_err)
             pp_manual_str = f"⚠ PTP manual metric failed: {_err['error_type']}: {_err['error_message']}"
 
-        print('___MEGqc___: ',
-              "Finished Peak-to-Peak manual. --- Execution %s seconds ---"
-              % (time.time() - start_time))
+        _print_finished('Peak-to-Peak manual', stage)
 
     # 4) ECG
-    # Reference signals from plugins (e.g. MEGnet), computed once for both
-    # metrics and only when a plugin's settings ask for them. Each plugin
-    # decides whether it applies to this recording (MEGnet: MEG systems it was
-    # trained on, long enough recordings) and says why when it does not.
+    # Reference signals from plugins (e.g. MEGnet), as their settings ask:
+    # computed once for both metrics, when a metric first needs them (with
+    # "fallback" only when the recording's own reference is missing or fails).
+    # Each plugin decides whether it applies to this recording (MEGnet: MEG
+    # systems it was trained on, long enough recordings) and says why not.
     references = []
     if all_qc_params['default']['run_ECG'] is True or all_qc_params['default']['run_EOG'] is True:
         _work_root = derivatives_root or os.getcwd()
-        references = compute_references(
+        references = prepare_references(
             all_qc_params.get('PLUGINS', {}),
             run_ecg=all_qc_params['default']['run_ECG'] is True,
             run_eog=all_qc_params['default']['run_EOG'] is True,
@@ -1498,6 +1465,57 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
             load_recording=lambda: recording_as_recorded(
                 data_file, all_qc_params['default'], _work_root),
         )
+    timed_references = set()
+
+    if all_qc_params['default']['run_ECG'] is True:
+        print('___MEGqc___: ', 'Starting ECG...')
+        with timer.stage('ECG') as stage:
+            ecg_derivs, simple_metrics_ecg, ecg_str, avg_objects_ecg, _err = _run_metric_safe(
+                'ECG',
+                ECG_meg_qc,
+                all_qc_params['ECG'],
+                internal_qc_params['ECG'],
+                raw_cropped,
+                channels,
+                chs_by_lobe,
+                m_or_g_chosen,
+                references=references,
+                n_outputs=4,
+                empty_outputs=[[], [], '⚠ ECG metric failed — see excluded_subjects_errors.json for details.', []],
+            )
+        if _err:
+            metric_errors.append(_err)
+            ecg_str = f"⚠ ECG metric failed: {_err['error_type']}: {_err['error_message']}"
+        else:
+            avg_ecg += avg_objects_ecg
+        _time_references(timer, stage, references, timed_references)
+        _print_finished('ECG', stage)
+
+
+    # 5) EOG
+    if all_qc_params['default']['run_EOG'] is True:
+        print('___MEGqc___: ', 'Starting EOG...')
+        with timer.stage('EOG') as stage:
+            eog_derivs, simple_metrics_eog, eog_str, avg_objects_eog, _err = _run_metric_safe(
+                'EOG',
+                EOG_meg_qc,
+                all_qc_params['EOG'],
+                internal_qc_params['EOG'],
+                raw_cropped,
+                channels,
+                chs_by_lobe,
+                m_or_g_chosen,
+                references=references,
+                n_outputs=4,
+                empty_outputs=[[], [], '⚠ EOG metric failed — see excluded_subjects_errors.json for details.', []],
+            )
+        if _err:
+            metric_errors.append(_err)
+            eog_str = f"⚠ EOG metric failed: {_err['error_type']}: {_err['error_message']}"
+        else:
+            avg_eog += avg_objects_eog
+        _time_references(timer, stage, references, timed_references)
+        _print_finished('EOG', stage)
 
     # What each plugin found, component by component (MEGnet's class
     # probabilities), for the report: written with the ECG results, or the
@@ -1507,77 +1525,23 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
                                       content_type='df')
                         for src, df in component_tables(references)]
 
-    if all_qc_params['default']['run_ECG'] is True:
-        print('___MEGqc___: ', 'Starting ECG...')
-        start_time = time.time()
-        ecg_derivs, simple_metrics_ecg, ecg_str, avg_objects_ecg, _err = _run_metric_safe(
-            'ECG',
-            ECG_meg_qc,
-            all_qc_params['ECG'],
-            internal_qc_params['ECG'],
-            raw_cropped,
-            channels,
-            chs_by_lobe,
-            m_or_g_chosen,
-            references=references,
-            n_outputs=4,
-            empty_outputs=[[], [], '⚠ ECG metric failed — see excluded_subjects_errors.json for details.', []],
-        )
-        if _err:
-            metric_errors.append(_err)
-            ecg_str = f"⚠ ECG metric failed: {_err['error_type']}: {_err['error_message']}"
-        else:
-            avg_ecg += avg_objects_ecg
-        print('___MEGqc___: ',
-              "Finished ECG. --- Execution %s seconds ---"
-              % (time.time() - start_time))
-
-
-    # 5) EOG
-    if all_qc_params['default']['run_EOG'] is True:
-        print('___MEGqc___: ', 'Starting EOG...')
-        start_time = time.time()
-        eog_derivs, simple_metrics_eog, eog_str, avg_objects_eog, _err = _run_metric_safe(
-            'EOG',
-            EOG_meg_qc,
-            all_qc_params['EOG'],
-            internal_qc_params['EOG'],
-            raw_cropped,
-            channels,
-            chs_by_lobe,
-            m_or_g_chosen,
-            references=references,
-            n_outputs=4,
-            empty_outputs=[[], [], '⚠ EOG metric failed — see excluded_subjects_errors.json for details.', []],
-        )
-        if _err:
-            metric_errors.append(_err)
-            eog_str = f"⚠ EOG metric failed: {_err['error_type']}: {_err['error_message']}"
-        else:
-            avg_eog += avg_objects_eog
-        print('___MEGqc___: ',
-              "Finished EOG. --- Execution %s seconds ---"
-              % (time.time() - start_time))
-
 
     # 6) Head movement artifacts
     if all_qc_params['default']['run_Head'] is True and meg_system != 'EEG':
         print('___MEGqc___: ', 'Starting Head movement calculation...')
-        start_time = time.time()
-        head_derivs, simple_metrics_head, head_str, df_head_pos, head_pos, _err = _run_metric_safe(
-            'Head',
-            HEAD_movement_meg_qc,
-            raw_cropped,
-            all_qc_params.get('Head'),
-            n_outputs=5,
-            empty_outputs=[[], [], '⚠ Head metric failed — see excluded_subjects_errors.json for details.', None, None],
-        )
+        with timer.stage('Head') as stage:
+            head_derivs, simple_metrics_head, head_str, df_head_pos, head_pos, _err = _run_metric_safe(
+                'Head',
+                HEAD_movement_meg_qc,
+                raw_cropped,
+                all_qc_params.get('Head'),
+                n_outputs=5,
+                empty_outputs=[[], [], '⚠ Head metric failed — see excluded_subjects_errors.json for details.', None, None],
+            )
         if _err:
             metric_errors.append(_err)
             head_str = f"⚠ Head metric failed: {_err['error_type']}: {_err['error_message']}"
-        print('___MEGqc___: ',
-              "Finished Head movement calculation. --- Execution %s seconds ---"
-              % (time.time() - start_time))
+        _print_finished('Head movement calculation', stage)
     elif all_qc_params['default']['run_Head'] is True and meg_system == 'EEG':
         head_str = 'Head motion metric is not available for EEG data (requires MEG cHPI coils).'
         print(f'___MEGqc___: {head_str}')
@@ -1585,23 +1549,23 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
     # 7) Muscle artifacts
     if all_qc_params['default']['run_Muscle'] is True:
         print('___MEGqc___: ', 'Starting Muscle artifacts calculation...')
-        start_time = time.time()
-        muscle_derivs, simple_metrics_muscle, muscle_str, scores_muscle_all3, _err = _run_metric_safe(
-            'Muscle',
-            MUSCLE_meg_qc,
-            all_qc_params['Muscle'],
-            all_qc_params['PSD'],
-            internal_qc_params['PSD'],
-            channels,
-            raw_cropped_filtered,
-            noisy_freqs_global,
-            m_or_g_chosen,
-            derivatives_root,
-            n_outputs=4,
-            empty_outputs=[[], [], '⚠ Muscle metric failed — see excluded_subjects_errors.json for details.', None],
-            attach_dummy=True,
-            cut_dummy=True,
-        )
+        with timer.stage('Muscle') as stage:
+            muscle_derivs, simple_metrics_muscle, muscle_str, scores_muscle_all3, _err = _run_metric_safe(
+                'Muscle',
+                MUSCLE_meg_qc,
+                all_qc_params['Muscle'],
+                all_qc_params['PSD'],
+                internal_qc_params['PSD'],
+                channels,
+                raw_cropped_filtered,
+                noisy_freqs_global,
+                m_or_g_chosen,
+                derivatives_root,
+                n_outputs=4,
+                empty_outputs=[[], [], '⚠ Muscle metric failed — see excluded_subjects_errors.json for details.', None],
+                attach_dummy=True,
+                cut_dummy=True,
+            )
         if _err:
             metric_errors.append(_err)
             muscle_str = f"⚠ Muscle metric failed: {_err['error_type']}: {_err['error_message']}"
@@ -1615,9 +1579,7 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
                 simple_metrics_muscle["total_number_of_events"] = int(
                     total_events_for_muscle
                 )
-        print('___MEGqc___: ',
-              "Finished Muscle artifacts calculation. --- Execution %s seconds ---"
-              % (time.time() - start_time))
+        _print_finished('Muscle artifacts calculation', stage)
 
     # REPORT STRINGS
     report_strings = {
@@ -1736,8 +1698,8 @@ def _register_and_write(_res, *, dataset, sub, entities_per_file,
 
     derivative = dataset.create_derivative(name="MEEGqc")
     try:
-        _ensure_derivative_dataset_description_filename(derivative)
-        derivative.dataset_description.GeneratedBy.Name = "MEG QC Pipeline"
+        # MEEGqc writes the description itself (write_description), once per run.
+        keep_description(derivative)
 
         # Keep derivative naming stable (MEEGqc) and insert profile
         # folder(s) underneath it so existing desc/suffix parsing is
@@ -1839,14 +1801,17 @@ def process_one_recording(
         output_root: str,
         analysis_segments: Optional[List[str]] = None,
         output_layout: str = "bids",
+        timer: Optional[StageTimer] = None,
 ):
     """Compute one recording and write its derivatives. One unit of work.
 
     Everything here is scoped to a single recording: its own derivative object,
     its own write, its own line in the progress record. Nothing is shared with
     other recordings, so this is safe to run in as many workers as memory
-    allows and a killed run loses at most the recordings in flight.
+    allows and a killed run loses at most the recordings in flight. ``timer``
+    times its stages (see :mod:`meg_qc.timing`).
     """
+    timer = timer if timer is not None else StageTimer()
     analysis_segments = analysis_segments or []
     m_or_g_chosen = all_qc_params.get('default', {}).get('m_or_g_chosen')
     list_of_files, entities_per_file = _worker_files(dataset_path, sub, m_or_g_chosen)
@@ -1877,7 +1842,8 @@ def process_one_recording(
         file_ind, data_file,
         all_qc_params=all_qc_params,
         internal_qc_params=internal_qc_params,
-        derivatives_root=derivatives_root)
+        derivatives_root=derivatives_root,
+        timer=timer)
 
     if not res.get('ok'):
         skip = res.get('skip') or {}
@@ -1888,11 +1854,12 @@ def process_one_recording(
 
     errors = list(res.get('metric_errors') or [])
     try:
-        n_artifacts = _register_and_write(
-            res, dataset=_worker_dataset(dataset_path), sub=sub,
-            entities_per_file=entities_per_file,
-            analysis_segments=analysis_segments, output_root=output_root,
-            output_layout=output_layout)
+        with timer.stage('write'):
+            n_artifacts = _register_and_write(
+                res, dataset=_worker_dataset(dataset_path), sub=sub,
+                entities_per_file=entities_per_file,
+                analysis_segments=analysis_segments, output_root=output_root,
+                output_layout=output_layout)
     except Exception as exc:
         import traceback as _tb
         errors.append({
@@ -1929,11 +1896,7 @@ def process_one_recording_safe(log_path: Optional[str] = None, **kwargs):
     expected = kwargs.get('expected_file')
     if not log_path:
         return _process_one_recording_caught(**kwargs)
-    label = os.path.basename(str(expected or '')).rstrip('/\\')
-    for ext in ('.fif', '.ds', '.edf', '.bdf', '.vhdr', '.set'):
-        if label.endswith(ext):
-            label = label[:-len(ext)]
-    with meegqc_logs.recording_log(log_path, label):
+    with meegqc_logs.recording_log(log_path, meegqc_logs.recording_label(expected or '')):
         result = _process_one_recording_caught(**kwargs)
     result = dict(result or {})
     result['log_path'] = str(log_path)
@@ -1942,11 +1905,24 @@ def process_one_recording_safe(log_path: Optional[str] = None, **kwargs):
 
 
 def _process_one_recording_caught(**kwargs):
+    """:func:`process_one_recording`, whatever happens, with how long each of
+    its stages took (``timings``) and the process that did the work."""
+    timer = StageTimer()
+    result = _process_one_recording_guarded(timer, **kwargs)
+    result = dict(result or {})
+    result['timings'] = timer.records()
+    result['process'] = os.getpid()
+    print(f"___MEGqc___: {meegqc_logs.recording_label(kwargs.get('expected_file') or '')} "
+          f"took {format_duration(timer.elapsed())}.")
+    return result
+
+
+def _process_one_recording_guarded(timer, **kwargs):
     import traceback as _tb
     sub = kwargs.get('sub')
     expected = kwargs.get('expected_file')
     try:
-        return process_one_recording(**kwargs)
+        return process_one_recording(timer=timer, **kwargs)
     except Exception as exc:
         info = {
             'metric': 'process_recording',
@@ -2082,6 +2058,9 @@ def flatten_summary_metrics(js: dict) -> dict:
     for key, val in js.get("parameters", {}).items():
         row[f"param_{key}"] = val
 
+    # Where the ECG and EOG references came from, and whether the GQI left them out.
+    row.update(js.get("references", {}))
+
     return row
 
 
@@ -2136,7 +2115,7 @@ def make_derivative_meg_qc(
         the RAM always left free (``None``: the default level's reserve on this
         machine) and the RAM per recording as a multiple of its file size.
     """
-    start_time = time.time()
+    run_clock = Laps()
 
     ds_paths = check_ds_paths(ds_paths)
     output_layout = normalize_output_layout(output_layout)
@@ -2171,6 +2150,7 @@ def make_derivative_meg_qc(
         )
         config_dir = _config_dir_from_megqc_root(megqc_root)
         os.makedirs(config_dir, exist_ok=True)
+        write_description(megqc_root, dataset_path, 'calculation')
 
         # The run's log, beside its results (logs/<time>_calculation.log).
         # Entered here and closed in the ``finally`` below, with the exception
@@ -2185,6 +2165,11 @@ def make_derivative_meg_qc(
             'Analysis mode': analysis_mode + (f' ({analysis_id})' if analysis_id else ''),
             'Memory guard': 'on' if memory_guard else 'off',
         }))
+
+        # The run's phases and every recording's stages are timed; the log
+        # ends with the table (see meg_qc.timing).
+        laps = Laps()
+        results, workers = [], None
 
         # Ensure temporary intermediates are cleaned deterministically. On
         # failures, keep_temp_on_error allows retaining them for debugging.
@@ -2262,6 +2247,7 @@ def make_derivative_meg_qc(
                       % (_total_recordings - len(_work), _total_recordings,
                          len(_work)))
 
+            laps.lap('Settings and the list of recordings')
             if not _work:
                 print('___MEGqc___: ', 'Nothing left to process for this dataset.')
                 results = []
@@ -2278,9 +2264,9 @@ def make_derivative_meg_qc(
                 if _guard_note:
                     print(f'___MEGqc___: {_guard_note}')
                 # joblib reads -1 as "every core"; say how many that is.
+                workers = (os.cpu_count() or 1) if _eff_jobs < 0 else _eff_jobs
                 print('___MEGqc___: %d recording(s) over %d worker(s)'
-                      % (len(_work),
-                         (os.cpu_count() or 1) if _eff_jobs < 0 else _eff_jobs))
+                      % (len(_work), workers))
 
                 # Processes, not threads: each concurrent recording keeps its
                 # memory in its own worker and gives it back on recycle.
@@ -2307,6 +2293,7 @@ def make_derivative_meg_qc(
             meegqc_logs.append_recording_logs(run_file, [
                 _r['log_path'] for _r in results
                 if _r and _r.get('log_path') and _r.get('log_pid') != os.getpid()])
+            laps.lap('Computing the recordings')
 
             # ---------------------------------------------------------------
             # Aggregate per recording results back into the per-subject shape
@@ -2363,8 +2350,7 @@ def make_derivative_meg_qc(
             # all_subs_raw_files was built above from the progress record, which
             # knows which recordings actually reached disk.
             derivative = dataset.create_derivative(name="MEEGqc")
-            _ensure_derivative_dataset_description_filename(derivative)
-            derivative.dataset_description.GeneratedBy.Name = "MEG QC Pipeline"
+            keep_description(derivative)
             root_folder = derivative
             for seg in analysis_segments:
                 root_folder = root_folder.create_folder(name=str(seg))
@@ -2444,16 +2430,20 @@ def make_derivative_meg_qc(
                         f"{len(partial_subjects_errors)} partial failure(s): {list(partial_subjects_errors.keys())}"
                     )
                 print(
-                    f"___MEGqc___: Subject errors detected — "
+                    "___MEGqc___: Subject errors detected — "
                     + " | ".join(summary_parts)
                     + f"\n  Detailed errors → {excl_json_path}"
                 )
+
+            laps.lap('Settings snapshot, description and error files')
 
             # Generate Global Quality Index reports and group table
             try:
                 generate_gqi_summary(dataset_path, megqc_root, config_file_path)
             except Exception as e:
                 print("___MEGqc___: Failed to create global quality reports", e)
+            laps.lap('Global Quality Index tables')
+            write_description(megqc_root, dataset_path, 'calculation')
 
             dataset_succeeded = True
         finally:
@@ -2464,14 +2454,17 @@ def make_derivative_meg_qc(
                     "___MEGqc___: keep_temp_on_error=True, preserving temporary "
                     f"files under {os.path.join(megqc_root, '.tmp')}"
                 )
+            print(f'___MEGqc___: Calculation of {os.path.basename(os.path.normpath(dataset_path))} '
+                  f'took {format_duration(laps.elapsed())}.')
+            try:
+                end_log_with_timings(
+                    run_file, rows_from_results(results), wall_seconds=laps.elapsed(),
+                    workers=workers, phases=laps.phases)
+            except Exception as exc:
+                print(f'___MEGqc___: Warning: the timings could not be written: {exc}')
             log_stack.__exit__(*sys.exc_info())
 
-    end_time = time.time()
-    elapsed_seconds = end_time - start_time
     print("---------------------------------------------------------------")
-    print("---------------------------------------------------------------")
-    print("---------------------------------------------------------------")
-    print("---------------------------------------------------------------")
-    print(f"CALCULATION MODULE FINISHED. Elapsed time: {elapsed_seconds:.2f} seconds.")
+    print(f"CALCULATION MODULE FINISHED in {format_duration(run_clock.elapsed())}.")
 
     return

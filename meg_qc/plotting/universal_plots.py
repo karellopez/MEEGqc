@@ -11,7 +11,6 @@ import html
 import configparser
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple, Dict, Any
-import matplotlib.pyplot as plt
 from mne.preprocessing import compute_average_dev_head_t
 from meg_qc.calculation.objects import QC_derivative, MEG_channel
 from meg_qc.plotting.reference_sources import plugin_source_of_name, source_label as reference_source_label
@@ -26,7 +25,7 @@ import matplotlib #this is in case we will need to suppress mne matplotlib plots
 
 
 #: The edges of a quantile band: the band is the fill between two lines that
-#: must never be drawn themselves. Width 0 AND a transparent colour, so no
+#: must never be drawn themselves. Width 0 AND a transparent color, so no
 #: control that changes line widths can make them appear.
 _BAND_EDGE = dict(width=0, color='rgba(0,0,0,0)')
 
@@ -109,12 +108,12 @@ def _add_solid_cap_toggle_to_3d_figure(fig: go.Figure, x_vals, y_vals, z_vals) -
 
 
 def _add_colormap_menu_3d(fig: go.Figure, trace_idx: int = 0) -> None:
-    """Add a colour-map dropdown to a 3D topomap (same options as the 2D maps).
+    """Add a color-map dropdown to a 3D topomap (same options as the 2D maps).
 
     Default convention: high values red, low values blue (RdBu reversed).
     """
     # ``marker.colorscale`` is array-valued, so for a single-trace restyle the
-    # value must be wrapped in a list — otherwise Plotly reads the colour stops
+    # value must be wrapped in a list — otherwise Plotly reads the color stops
     # as per-trace values and the option (e.g. Red-Blue) never re-applies.
     buttons = [
         dict(label=lab, method="restyle",
@@ -124,7 +123,7 @@ def _add_colormap_menu_3d(fig: go.Figure, trace_idx: int = 0) -> None:
     menus = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
     # ``name`` becomes the control title in the report's external control panel.
     menus.append(dict(
-        type="dropdown", name="Colour map", direction="down", x=0.42, y=1.03,
+        type="dropdown", name="Color map", direction="down", x=0.42, y=1.03,
         xanchor="left", yanchor="top", showactive=True, bgcolor="#F7FBFF",
         bordercolor="#2B6CB0", borderwidth=1.0, font=dict(size=11, color="#0F3D6E"),
         pad=dict(r=2, t=2, l=2, b=2), buttons=buttons,
@@ -1020,7 +1019,7 @@ def plot_stim_csv_colored_leveled(f_path: str) -> List[QC_derivative]:
                 # Plot the entire line first
                 fig.add_trace(go.Scatter(
                     x=time, y=y_data, mode='lines', name=col,
-                    line=dict(color='grey'),  # Default color for the entire line
+                    line=dict(color='gray'),  # Default color for the entire line
                     hoverinfo='text',
                     text=[f'Value-{y}, time-{t}s' for y, t in zip(y_data, time)]
                 ))
@@ -1292,9 +1291,9 @@ def plot_ch_df_as_lines_by_lobe_csv(f_path: str, metric: str, x_values, m_or_g, 
 
     fig.update_layout(legend_traceorder='grouped', legend_tracegroupgap=12, legend_groupclick='toggleitem')
     #You can make it so when you click on lobe title or any channel in lobe you activate/hide all related channels if u set legend_groupclick='togglegroup'.
-    #But then you cant see individual channels, it turn on/off the whole group. There is no option to tun group off by clicking on group title. Grup title and group items behave the same.
+    #But then you can't see individual channels, it turn on/off the whole group. There is no option to tun group off by clicking on group title. Group title and group items behave the same.
 
-    #to see the legend: there is really nothing to sort here. The legend is sorted by default by the order of the traces in the figure. The onl way is to group the traces by lobe.
+    #to see the legend: there is really nothing to sort here. The legend is sorted by default by the order of the traces in the figure. The only way is to group the traces by lobe.
     #print(fig['layout'])
 
     #https://plotly.com/python/reference/?_ga=2.140286640.2070772584.1683497503-1784993506.1683497503#layout-legend-traceorder
@@ -1476,8 +1475,8 @@ def plot_sensors_3d_csv(sensors_csv_path: str):
     """
     Plots the 3D locations of the sensors in the raw file. 
     Plot both mags and grads (if both present) in 1 figure. 
-    Can turn mags/grads visialisation on and off.
-    Separete channels into brain areas by color coding.
+    Can turn mags/grads visualization on and off.
+    Separate channels into brain areas by color coding.
 
     Plot is made on base of the tsv file with sensors locations.
 
@@ -1749,11 +1748,9 @@ def boxplot_epoched_xaxis_channels_csv(std_csv_path: str, ch_type: str, what_dat
     if what_data == 'peaks':
         metric_title = 'PtP'
         fig_name = 'PP_manual_epoch_per_channel_' + ch_tit
-        data_prefix = 'PtP epoch_'
     elif what_data == 'stds':
         metric_title = 'STD'
         fig_name = 'STD_epoch_per_channel_' + ch_tit
-        data_prefix = 'STD epoch_'
     else:
         print('what_data should be either peaks or stds')
         return []
@@ -2264,7 +2261,7 @@ def plot_3d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: 
     One dot reperesnt 1 channel. Dots are colored from blue (lowest std/ptp) to red (highest).
     Plots is intereactive 3d with hovering labels.
     If we got gradiometers - 2 channels usually have same locations - values will be combined.
-    See comemnts in the code below for this case.
+    See comments in the code below for this case.
 
     Parameters
     ----------
@@ -2322,7 +2319,7 @@ def plot_3d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: 
     # We calculate mean value for each group: the mean of 'STD all' or 'PtP all' columns for 2 channels,
     # this mean value will be used to define the color.
     # We assume that means std/ptp of physically close to each other gardiomeeters is also close in value.
-    # Here also create groupped names, later used in hover
+    # Here also create grouped names, later used in hover
     grouped = sensor_df.groupby(['Sensor_location_0', 'Sensor_location_1', 'Sensor_location_2']).agg({
         '__metric_value__': 'mean',
         'Name': lambda x: ', '.join([f"{name} - {metric}: {std:.3g} {unit}" for name, std in zip(x, sensor_df.loc[x.index, '__metric_value__'])])
@@ -2695,9 +2692,9 @@ def plot_2d_topomap_ecg_eog_csv(f_path: str, ch_type: str, ecg_or_eog: str):
 
 
 def plot_sensors_2d_csv(sensors_csv_path: str):
-    """Flattened 2D counterpart of ``plot_sensors_3d_csv`` (lobe-coloured).
+    """Flattened 2D counterpart of ``plot_sensors_3d_csv`` (lobe-colored).
 
-    Renders the sensor geometry on the flattened (nose-up) disc, colour-coded by
+    Renders the sensor geometry on the flattened (nose-up) disc, color-coded by
     brain area, with one legend entry per lobe. Returns an empty list when the
     file is unsuitable (e.g. ECG/EOG channel files or missing locations).
     """
@@ -2758,12 +2755,12 @@ def plot_sensors_2d_csv(sensors_csv_path: str):
 def add_log_buttons(fig: go.Figure):
 
     """
-    Add buttons to switch scale between log and linear. For some reason only swithcing the Y scale works so far.
+    Add buttons to switch scale between log and linear. For some reason only switching the Y scale works so far.
 
     Parameters
     ----------
     fig : go.Figure
-        The figure to be modified withot buttons
+        The figure to be modified without buttons
 
     Returns
     -------
@@ -2817,55 +2814,6 @@ def add_log_buttons(fig: go.Figure):
     return fig
 
 
-def figure_x_axis(df, metric):
-
-    """
-    Figure out the x axis for plotting based on the metric.
-
-    Parameters
-    ----------
-    df : pd.DataFrame
-        Data Frame with the data to be plotted.
-    metric : str
-        The metric of the data: 'psd', 'eog', 'ecg', 'muscle', 'head'.
-
-    Returns
-    -------
-    freqs : np.array
-        Array of frequencies for the PSD data.
-    time_vec : np.array
-        Array of time values for the EOG, ECG, muscle, or head data.
-
-    """
-
-    metric_lower = metric.lower()
-
-    if metric_lower == 'psd':
-        # Figure out frequencies:
-        freq_cols = [column for column in df if column.startswith('PSD_Hz_')]
-        freqs = np.array([float(x.replace('PSD_Hz_', '')) for x in freq_cols])
-        return freqs
-
-    prefix_map = {
-        'ecg': 'mean_ecg_sec_',
-        'smoothed_ecg': 'smoothed_mean_ecg_sec_',
-        'smoothed_eog': 'smoothed_mean_eog_sec_',
-        'eog': 'mean_eog_sec_',
-        'muscle': 'Muscle_sec_',
-        'head': 'Head_sec_'
-    }
-
-    if metric_lower in prefix_map:
-        prefix = prefix_map[metric_lower]
-        time_cols = [column for column in df if column.startswith(prefix)]
-        time_vec = np.array([float(x.replace(prefix, '')) for x in time_cols])
-        return time_vec
-
-    print('Wrong metric! Cant figure out xaxis for plotting.')
-
-    return None
-
-
 def Plot_psd_csv(m_or_g:str, f_path: str, method: str):
 
     """
@@ -2896,7 +2844,7 @@ def Plot_psd_csv(m_or_g:str, f_path: str, method: str):
     # Figure out frequencies:
     freqs = figure_x_axis(df, metric='psd')
 
-    #TODO: DF with freqs still has redundand columns with names of frequencies like column.startswith('Freq_')
+    #TODO: DF with freqs still has redundant columns with names of frequencies like column.startswith('Freq_')
     # Remove them!
 
     channels = []
@@ -3061,7 +3009,7 @@ def plot_pie_chart_freq_csv(tsv_pie_path: str, m_or_g: str, noise_or_waves: str)
         return []
 
     all_bands_names=bands_names.copy()
-    #the lists change in this function and this change is tranfered outside the fuction even when these lists are not returned explicitly.
+    #the lists change in this function and this change is transferred outside the function even when these lists are not returned explicitly.
     #To keep them in original state outside the function, they are copied here.
     ch_type_tit, _ = get_tit_and_unit(m_or_g, psd=True)
     # Scale absolute amplitudes to the shared fT/cm/µV convention (per √Hz).
@@ -3118,7 +3066,7 @@ def assign_epoched_std_ptp_to_channels(what_data, chs_by_lobe, df_std_ptp):
     chs_by_lobe : dict
         dictionary with channel objects sorted by lobe.
     df_std_ptp : pd.DataFrame
-        Data Frame containing std or ptp value for each chnnel and each epoch
+        Data Frame containing std or ptp value for each channel and each epoch
 
 
     Returns
@@ -3292,10 +3240,10 @@ def boxplot_all_time_csv(std_csv_path: str, ch_type: str, what_data: str):
     boxwidth=0.4 #the area around which the data dots are scattered depends on the width of the box.
 
     # For this plot have to separately create a box (no data points plotted) as 1 trace
-    # Then separately create for each cannel (dot) a separate trace. It s the only way to make them all different lobe colors.
-    # Additionally, the dots are scattered along the y axis, this is done for visualisation only, y position does not hold information.
+    # Then separately create for each channel (dot) a separate trace. It s the only way to make them all different lobe colors.
+    # Additionally, the dots are scattered along the y axis, this is done for visualization only, y position does not hold information.
 
-    # Put all data dots in a list of traces groupped by lobe:
+    # Put all data dots in a list of traces grouped by lobe:
     values_all=[]
     traces = []
 
@@ -3357,10 +3305,10 @@ def boxplot_all_time_csv(std_csv_path: str, ch_type: str, what_data: str):
         'x':0.5,
         'xanchor': 'center',
         'yanchor': 'top'},
-        legend_groupclick='togglegroup') #this setting allowes to select the whole group when clicking on 1 element of the group. But then you can not select only 1 element.
+        legend_groupclick='togglegroup') #this setting allows to select the whole group when clicking on 1 element of the group. But then you can not select only 1 element.
 
 
-    description_for_user = 'Positions of points on the Y axis do not hold information, made for visialisation only.'
+    description_for_user = 'Positions of points on the Y axis do not hold information, made for visualization only.'
     qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly', description_for_user = description_for_user)]
 
     return qc_derivative
@@ -3405,7 +3353,7 @@ def plot_muscle_csv(f_path: str):
     # #removed threshold, so this one is not plotted now:
     #fig.add_trace(go.Scatter(x=raw.times, y=[threshold_muscle]*len(raw.times), mode='lines', name='z score threshold: '+str(threshold_muscle)))
     fig.update_layout(xaxis_title='time, (s)', yaxis_title='zscore', title={
-    'text': "Muscle z scores (high fequency artifacts) over time based on "+tit,
+    'text': "Muscle z scores (high frequency artifacts) over time based on "+tit,
     'y':0.85,
     'x':0.5,
     'xanchor': 'center',
@@ -3420,7 +3368,7 @@ def plot_muscle_csv(f_path: str):
 def plot_muscle_annotations_mne(raw: mne.io.Raw, m_or_g: str, annot_muscle: mne.Annotations = None, interactive_matplot:bool = False):
 
     '''
-    Currently not used since cant be added into HTML report
+    Currently not used since can't be added into HTML report
 
     '''
     # View the annotations (interactive_matplot)
@@ -3434,7 +3382,7 @@ def plot_muscle_annotations_mne(raw: mne.io.Raw, m_or_g: str, annot_muscle: mne.
         #Change settings to show all channels!
 
         # No suppressing of plots should be done here. This one is matplotlib interactive plot, so it ll only work with %matplotlib qt.
-        # Makes no sense to suppress it. Also, adding to QC_derivative is just formal, cos whe extracting to html it s not interactive any more.
+        # Makes no sense to suppress it. Also, adding to QC_derivative is just formal, cos when extracting to html it s not interactive any more.
         # Should not be added to report. Kept here in case mne will allow to extract interactive later.
 
         fig_derivs += [QC_derivative(fig2, 'muscle_annotations_'+tit, 'matplotlib')]
@@ -3463,7 +3411,7 @@ def plot_head_motion_csv(f_path: str) -> List[QC_derivative]:
     disp_thr = _first_value(df, 'displacement_threshold_mm')
     fd_thr = _first_value(df, 'fd_threshold_mm')
     radius = _first_value(df, 'fd_radius_mm', 50)
-    source = _first_value(df, 'source', 'continuous head localisation')
+    source = _first_value(df, 'source', 'continuous head localization')
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
                         subplot_titles=('Distance of the head from where it started',
@@ -3540,13 +3488,13 @@ def plot_head_fit_csv(f_path: str) -> List[QC_derivative]:
     fig.update_yaxes(title_text='0 to 1', row=1, col=1)
     fig.update_yaxes(title_text='mm', rangemode='tozero', row=2, col=1)
     fig.update_xaxes(title_text='Time, s', row=2, col=1)
-    fig.update_layout(title={'text': 'Head localisation quality', 'x': 0.5, 'xanchor': 'center'},
+    fig.update_layout(title={'text': 'Head localization quality', 'x': 0.5, 'xanchor': 'center'},
                       showlegend=False, height=460, margin=dict(t=90))
     return [QC_derivative(
-        fig, 'Head_localisation_quality', 'plotly', fig_order=3,
+        fig, 'Head_localization_quality', 'plotly', fig_order=3,
         description_for_user=(
             'For each head position: the mean goodness of fit of the coils used (1 is a '
-            'perfect dipole fit) and their mean distance from where they were digitised. '
+            'perfect dipole fit) and their mean distance from where they were digitized. '
             'One set of coils is used for the whole recording.'))]
 
 
@@ -3588,7 +3536,7 @@ def make_head_pos_plot_mne(raw: mne.io.Raw, head_pos: np.ndarray):
 
     """
     Currently not used if we wanna plot solely from csv.
-    This function requires also raw as input and cant be only from csv.
+    This function requires also raw as input and can't be only from csv.
 
     TODO: but we can calculate these inputs earlier and add them to csv as well.
 
@@ -3617,39 +3565,6 @@ def make_head_pos_plot_mne(raw: mne.io.Raw, head_pos: np.ndarray):
 
     return head_derivs
 
-
-def make_head_annots_plot(raw: mne.io.Raw, head_pos: np.ndarray):
-
-    """
-    Plot raw data with annotated head movement. Currently not used.
-
-
-    Parameters
-    ----------
-    raw : mne.io.Raw
-        Raw data.
-    head_pos : np.ndarray
-        Head positions and rotations.
-
-    Returns
-    -------
-    head_derivs : List
-        List of QC derivatives with annotated figures.
-
-    """
-
-    head_derivs = []
-
-    mean_distance_limit = 0.0015  # in meters
-    annotation_movement, hpi_disp = annotate_movement(
-        raw, head_pos, mean_distance_limit=mean_distance_limit)
-    raw.set_annotations(annotation_movement)
-    fig2=raw.plot(n_channels=100, duration=20)
-    head_derivs += [QC_derivative(fig2, 'Head_position_annot', 'matplotlib')]
-
-    return head_derivs
-
-#__________ECG/EOG__________#
 
 def plot_ECG_EOG_channel_csv(f_path):
 
@@ -3725,18 +3640,6 @@ def plot_ECG_EOG_channel_csv(f_path):
     # Determine whether this is ECG or EOG from the channel name / filename
     is_ecg = 'ecg' in ch_name.lower() or 'ecgchannel' in base_name.lower()
     event_kind = 'heartbeat' if is_ecg else 'blink'
-
-    # Check whether the mean waveform shape check failed (mean_rwave all NaN
-    # but events were still detected) — this gives us context for the annotation
-    mean_rwave_ok = True
-    if 'mean_rwave' in df.columns:
-        if df['mean_rwave'].isna().all():
-            mean_rwave_ok = False
-    # Also check the shifted column for ECG
-    shifted_ok = True
-    if is_ecg and 'mean_rwave_shifted' in df.columns:
-        if df['mean_rwave_shifted'].isna().all():
-            shifted_ok = False
 
     time = np.arange(len(ch_data))/fs
     fig = go.Figure()
@@ -4136,7 +4039,7 @@ def plot_artif_per_ch_3_groups(f_path: str, m_or_g: str, ecg_or_eog: str, flip_d
     ecg_or_eog : str
         Type of the artifact: ECG or EOG
     flip_data : bool
-        Use True or False, doesnt matter here. It is only passed into the plotting function and influences the threshold presentation. But since treshold is not used in correlation method, this is not used.
+        Use True or False, does not matter here. It is only passed into the plotting function and influences the threshold presentation. But since threshold is not used in correlation method, this is not used.
 
     Returns
     -------
@@ -4201,7 +4104,7 @@ def plot_artif_per_ch_3_groups(f_path: str, m_or_g: str, ecg_or_eog: str, flip_d
     
     m_or_g_order = 0.1 if m_or_g == 'mag' else 0.2
     affected_derivs = []
-    affected_derivs += [QC_derivative(fig_most_affected, ecg_or_eog+'most_affected_channels_'+m_or_g, 'plotly', fig_order = 3.01+m_or_g_order)] #for exaple for mage we get: 3.11
+    affected_derivs += [QC_derivative(fig_most_affected, ecg_or_eog+'most_affected_channels_'+m_or_g, 'plotly', fig_order = 3.01+m_or_g_order)] #for example for mage we get: 3.11
     affected_derivs += [QC_derivative(fig_middle_affected, ecg_or_eog+'middle_affected_channels_'+m_or_g, 'plotly', fig_order = 3.02+m_or_g_order)]
     affected_derivs += [QC_derivative(fig_least_affected, ecg_or_eog+'least_affected_channels_'+m_or_g, 'plotly', fig_order = 3.03+m_or_g_order)]
 
@@ -4292,7 +4195,7 @@ def plot_mean_rwave_shifted(mean_rwave_shifted: np.ndarray, mean_rwave: np.ndarr
     Only for demonstartion while running the pipeline. Dpesnt go into final report.
 
     Plots the mean ECG wave and the mean ECG wave shifted to align with the ECG artifacts found on meg channels.
-    Probably will not be included into the report. Just for algorythm demosntration.
+    Probably will not be included into the report. Just for algorithm demosntration.
     The already shifted mean ECG wave is plotted in the report.
 
     Parameters
@@ -4311,7 +4214,7 @@ def plot_mean_rwave_shifted(mean_rwave_shifted: np.ndarray, mean_rwave: np.ndarr
     Returns
     -------
     fig_derivs : List
-        list with one QC_derivative object, which contains the plot. (in case want to input intot he report)
+        list with one QC_derivative object, which contains the plot. (in case want to input into he report)
     
     """
 
@@ -4323,7 +4226,7 @@ def plot_mean_rwave_shifted(mean_rwave_shifted: np.ndarray, mean_rwave: np.ndarr
     fig.show()
 
     #fig_derivs = [QC_derivative(fig, 'Mean_artifact_'+ecg_or_eog+'_shifted', 'plotly')] 
-    # #activate is you want to output the shift demonstration to the report, normally dont'
+    # #activate is you want to output the shift demonstration to the report, normally don't
     
     fig_derivs = []
 
@@ -4378,6 +4281,18 @@ def plot_ecg_eog_mne(channels: dict, ecg_epochs: mne.Epochs, m_or_g: str, tmin: 
     return mne_ecg_derivs
 
 
+def channel_types_in(tsv_path: str, wanted: List[str]) -> List[str]:
+    """The channel types among ``wanted`` that a per-channel table holds (its
+    ``Type`` column), in ``wanted``'s order, so no figure is asked for a type
+    the recording does not have. A table without a ``Type`` column (a
+    reference channel's) gets ``wanted``."""
+    try:
+        present = set(pd.read_csv(tsv_path, sep='\t', usecols=['Type'])['Type'].dropna().astype(str))
+    except (ValueError, KeyError, OSError):
+        return list(wanted)
+    return [t for t in wanted if t in present]
+
+
 def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_chosen: List[str], include_sensor_plots: bool = True):
     """Backend dispatcher to build QC derivatives for one metric from TSV files.
 
@@ -4423,7 +4338,7 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
             if include_sensor_plots:
                 _extend_safe(std_derivs, plot_sensors_3d_csv, tsv_path)
                 _extend_safe(std_derivs, plot_sensors_2d_csv, tsv_path)
-            for m_or_g in m_or_g_chosen:
+            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
                 _extend_safe(std_derivs, plot_3d_topomap_std_ptp_csv, tsv_path, ch_type=m_or_g, what_data='stds')
                 _extend_safe(std_derivs, plot_2d_topomap_std_ptp_csv, tsv_path, ch_type=m_or_g, what_data='stds')
                 _extend_safe(std_derivs, boxplot_all_time_csv, tsv_path, ch_type=m_or_g, what_data='stds')
@@ -4433,7 +4348,7 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
             if include_sensor_plots:
                 _extend_safe(ptp_manual_derivs, plot_sensors_3d_csv, tsv_path)
                 _extend_safe(ptp_manual_derivs, plot_sensors_2d_csv, tsv_path)
-            for m_or_g in m_or_g_chosen:
+            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
                 _extend_safe(ptp_manual_derivs, plot_3d_topomap_std_ptp_csv, tsv_path, ch_type=m_or_g, what_data='peaks')
                 _extend_safe(ptp_manual_derivs, plot_2d_topomap_std_ptp_csv, tsv_path, ch_type=m_or_g, what_data='peaks')
                 _extend_safe(ptp_manual_derivs, boxplot_all_time_csv, tsv_path, ch_type=m_or_g, what_data='peaks')
@@ -4444,7 +4359,7 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
             if include_sensor_plots:
                 _extend_safe(psd_derivs, plot_sensors_3d_csv, tsv_path)
                 _extend_safe(psd_derivs, plot_sensors_2d_csv, tsv_path)
-            for m_or_g in m_or_g_chosen:
+            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
                 _extend_safe(psd_derivs, Plot_psd_csv, m_or_g, tsv_path, method)
                 _extend_safe(psd_derivs, plot_pie_chart_freq_csv, tsv_path, m_or_g=m_or_g, noise_or_waves='noise')
                 _extend_safe(psd_derivs, plot_pie_chart_freq_csv, tsv_path, m_or_g=m_or_g, noise_or_waves='waves')
@@ -4460,7 +4375,7 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
                 _extend_safe(ecg_derivs, plot_sensors_2d_csv, tsv_path)
             _extend_safe(ecg_derivs, plot_ECG_EOG_channel_csv, tsv_path)
             _extend_safe(ecg_derivs, plot_mean_rwave_csv, tsv_path, 'ECG')
-            for m_or_g in m_or_g_chosen:
+            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
                 _extend_safe(ecg_derivs, plot_artif_per_ch_3_groups, tsv_path, m_or_g, 'ECG', flip_data=False)
                 _extend_safe(ecg_derivs, plot_3d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'ECG')
                 _extend_safe(ecg_derivs, plot_2d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'ECG')
@@ -4474,7 +4389,7 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
                 _extend_safe(eog_derivs, plot_sensors_2d_csv, tsv_path)
             _extend_safe(eog_derivs, plot_ECG_EOG_channel_csv, tsv_path)
             _extend_safe(eog_derivs, plot_mean_rwave_csv, tsv_path, 'EOG')
-            for m_or_g in m_or_g_chosen:
+            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
                 _extend_safe(eog_derivs, plot_artif_per_ch_3_groups, tsv_path, m_or_g, 'EOG', flip_data=False)
                 _extend_safe(eog_derivs, plot_3d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'EOG')
                 _extend_safe(eog_derivs, plot_2d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'EOG')

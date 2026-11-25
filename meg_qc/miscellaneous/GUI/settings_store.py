@@ -13,7 +13,7 @@ import os
 
 from PyQt6.QtCore import QSettings
 
-ORGANISATION = "ANCP"
+ORGANIZATION = "ANCP"
 SETTINGS_DIR_ENV = "MEEGQC_SETTINGS_DIR"
 
 
@@ -22,6 +22,6 @@ def settings_store(application: str) -> QSettings:
     folder = os.environ.get(SETTINGS_DIR_ENV, "").strip()
     if folder:
         os.makedirs(folder, exist_ok=True)
-        return QSettings(os.path.join(folder, f"{ORGANISATION}_{application}.ini"),
+        return QSettings(os.path.join(folder, f"{ORGANIZATION}_{application}.ini"),
                          QSettings.Format.IniFormat)
-    return QSettings(ORGANISATION, application)
+    return QSettings(ORGANIZATION, application)
