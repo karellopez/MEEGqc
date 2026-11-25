@@ -10,6 +10,7 @@ from prompt_toolkit.styles import Style
 from collections import defaultdict
 from itertools import count
 import re
+import uuid
 from typing import Any, Dict, List, Sequence
 from pprint import pprint
 from ancpbids import DatasetOptions
@@ -453,6 +454,15 @@ METRIC_LABELS = {
 }
 
 
+def in_report_order(metrics) -> List[str]:
+    """``metrics`` without duplicates, in the order the subject report shows
+    its tabs (``METRIC_ORDER``), the others after them by name. The metric
+    list came from a set before, so the metric logs and the order in which a
+    run's figures were merged followed string hashing."""
+    rank = {metric: i for i, metric in enumerate(METRIC_ORDER)}
+    return sorted(dict.fromkeys(metrics), key=lambda m: (rank.get(m, len(rank)), str(m)))
+
+
 def _metric_to_report_section(metric: str) -> Optional[str]:
     """Map a metric descriptor to its report section key.
 
@@ -581,13 +591,37 @@ def _format_metric_note_html(metric_note: str) -> str:
     return safe
 
 
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def stable_element_ids(html_text: str, owner: str) -> str:
+    """``html_text`` with every UUID replaced by one derived from ``owner``
+    and the order the UUIDs first appear in.
+
+    MNE names the sections of its Info table with random UUIDs (the page
+    toggles them by these class names), so a subject report differed from
+    run to run. The same UUID gets the same replacement throughout, so the
+    toggles still work, and ``owner`` (the RawInfo file's name) keeps the
+    ids of two recordings on one page apart.
+    """
+    ids: Dict[str, str] = {}
+
+    def _replace(match):
+        found = match.group(0)
+        if found not in ids:
+            ids[found] = str(uuid.uuid5(uuid.NAMESPACE_URL, f"meegqc:{owner}:{len(ids)}"))
+        return ids[found]
+
+    return _UUID.sub(_replace, html_text)
+
+
 def _safe_load_raw_info_html(raw_info_path: Optional[str]) -> str:
     """Return rendered MNE info HTML from a RawInfo FIF path."""
     if not raw_info_path:
         return ""
     try:
         info = mne.io.read_info(raw_info_path)
-        return str(info._repr_html_() or "")
+        return stable_element_ids(str(info._repr_html_() or ""), os.path.basename(str(raw_info_path)))
     except Exception:
         return ""
 
@@ -3940,8 +3974,8 @@ def make_plots_meg_qc(
     # Suppose 'description' is the metric list
     all_metrics = entities_found.get('description', [])
 
-    # If you want them deduplicated, do:
-    all_metrics = list(set(all_metrics))
+    # Deduplicated, in a fixed order (the report's own, below).
+    all_metrics = sorted(set(all_metrics))
 
     # Collapse individual PSD descriptions into a single entry so that the
     # general PSD report (``PSDs``) can gather all derivatives at once.  This
@@ -3974,16 +4008,18 @@ def make_plots_meg_qc(
         'SimpleMetrics': 'SimpleMetrics',
     }
     all_metrics = [valid_metrics[m] for m in all_metrics if m in valid_metrics]
-    # Preserve order while removing duplicates (e.g. ECGchannel and ECGs both
-    # map to ECGs — without dedup the metric would be processed twice).
-    all_metrics = list(dict.fromkeys(all_metrics))
+    # Remove duplicates (e.g. ECGchannel and ECGs both map to ECGs; without
+    # dedup the metric would be processed twice), in the report's order.
+    all_metrics = in_report_order(all_metrics)
 
-    # Now store it in chosen_entities as a list
+    # Now store it in chosen_entities as a list. ancpbids gives each entity's
+    # values as a set; sorted, so subjects are reported (and timed, and
+    # logged) in the same order in every run.
     chosen_entities = {
-        'subject': list(entities_found.get('subject', [])),
-        'task': list(entities_found.get('task', [])),
-        'session': list(entities_found.get('session', [])),
-        'run': list(entities_found.get('run', [])),
+        'subject': sorted(entities_found.get('subject', []), key=str),
+        'task': sorted(entities_found.get('task', []), key=str),
+        'session': sorted(entities_found.get('session', []), key=str),
+        'run': sorted(entities_found.get('run', []), key=str),
         'METRIC': all_metrics
     }
 

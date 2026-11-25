@@ -109,6 +109,9 @@ class RunRecord:
 class LoadedRunData:
     std_data: Dict[str, np.ndarray] = field(default_factory=dict)
     ptp_data: Dict[str, np.ndarray] = field(default_factory=dict)
+    # The channel of each row of std_data / ptp_data, per channel type.
+    std_names: Dict[str, List[str]] = field(default_factory=dict)
+    ptp_names: Dict[str, List[str]] = field(default_factory=dict)
     psd_data: Dict[str, Tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
     ecg_raw_data: Dict[str, np.ndarray] = field(default_factory=dict)
     eog_raw_data: Dict[str, np.ndarray] = field(default_factory=dict)
@@ -129,6 +132,10 @@ class SensorLayout:
 class TopomapPayload:
     layout: SensorLayout
     values: np.ndarray
+    # How many recordings each channel's value is the mean of (None when the
+    # payload is not an average over recordings). A channel missing from some
+    # recordings shows the mean of those that have it, and the figures say so.
+    recordings: Optional[np.ndarray] = None
 
 
 @dataclass
@@ -249,6 +256,18 @@ class ChTypeAccumulator:
     ptp_heatmap_count_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
     ptp_heatmap_runs_by_condition: Dict[str, List[np.ndarray]] = field(default_factory=lambda: defaultdict(list))
     ptp_epoch_counts_by_condition: Dict[str, List[int]] = field(default_factory=lambda: defaultdict(list))
+
+    # The channel of every row of the STD / PtP matrices above, per condition:
+    # every recording's rows are put in this order BY CHANNEL NAME before they
+    # are combined (a recording lists its channels in its own order, and need
+    # not have the same ones). A channel first seen in a later recording is
+    # appended, so a matrix stored earlier stays right once padded at its end.
+    std_channels_by_condition: Dict[str, List[str]] = field(default_factory=dict)
+    ptp_channels_by_condition: Dict[str, List[str]] = field(default_factory=dict)
+    # The recording (run key) of each matrix in *_heatmap_runs_by_condition,
+    # so MAG and GRAD matrices of the same recording are stacked together.
+    std_heatmap_run_keys_by_condition: Dict[str, List[str]] = field(default_factory=lambda: defaultdict(list))
+    ptp_heatmap_run_keys_by_condition: Dict[str, List[str]] = field(default_factory=lambda: defaultdict(list))
 
     std_topomap_by_condition: Dict[str, TopomapPayload] = field(default_factory=dict)
     ptp_topomap_by_condition: Dict[str, TopomapPayload] = field(default_factory=dict)
@@ -439,6 +458,15 @@ def _safe_channel_subset(df: pd.DataFrame, ch_type: str) -> pd.DataFrame:
     return df.loc[ch_series == ch_type].copy()
 
 
+def _channel_names(df_ch: pd.DataFrame, ch_type: str) -> List[str]:
+    """The channel name of each row of one channel type's part of a table
+    (``<type>_<row>`` when the table names no channels)."""
+    name_col = _find_column(df_ch, ["Name", "name", "Channel", "channel"])
+    if name_col is not None:
+        return df_ch[name_col].fillna("").astype(str).tolist()
+    return [f"{ch_type}_{idx}" for idx in range(len(df_ch))]
+
+
 def _load_sensor_layout(path: Path) -> Dict[str, SensorLayout]:
     df = _read_tsv(path)
     if df is None:
@@ -447,7 +475,6 @@ def _load_sensor_layout(path: Path) -> Dict[str, SensorLayout]:
     x_col = _find_column(df, ["Sensor_location_0", "sensor_location_0", "loc_x", "x"])
     y_col = _find_column(df, ["Sensor_location_1", "sensor_location_1", "loc_y", "y"])
     z_col = _find_column(df, ["Sensor_location_2", "sensor_location_2", "loc_z", "z"])
-    name_col = _find_column(df, ["Name", "name", "Channel", "channel"])
     if x_col is None or y_col is None:
         return {}
 
@@ -459,11 +486,7 @@ def _load_sensor_layout(path: Path) -> Dict[str, SensorLayout]:
         x = pd.to_numeric(df_ch[x_col], errors="coerce").to_numpy(dtype=float)
         y = pd.to_numeric(df_ch[y_col], errors="coerce").to_numpy(dtype=float)
         z = pd.to_numeric(df_ch[z_col], errors="coerce").to_numpy(dtype=float) if z_col is not None else None
-        if name_col is not None:
-            names = df_ch[name_col].fillna("").astype(str).tolist()
-        else:
-            names = [f"{ch_type}_{idx}" for idx in range(len(df_ch))]
-        out[ch_type] = SensorLayout(x=x, y=y, names=names, z=z)
+        out[ch_type] = SensorLayout(x=x, y=y, names=_channel_names(df_ch, ch_type), z=z)
     return out
 
 
@@ -490,6 +513,111 @@ def _store_topomap_payload_if_missing(
     )
 
 
+def _channel_rows(index: List[str], names: Sequence[str]) -> np.ndarray:
+    """The position in ``index`` of each channel in ``names``.
+
+    ``index`` is the channel order a condition's per-channel arrays share; a
+    name it does not hold yet is appended to it (so it only grows at its end,
+    and an array aligned to it earlier stays right once padded at the end).
+    """
+    positions = {name: i for i, name in enumerate(index)}
+    rows = np.empty(len(names), dtype=int)
+    for i, name in enumerate(names):
+        name = str(name)
+        if name not in positions:
+            positions[name] = len(index)
+            index.append(name)
+        rows[i] = positions[name]
+    return rows
+
+
+def _rows_at(matrix: np.ndarray, rows: np.ndarray, n_rows: int, fill: float = np.nan) -> np.ndarray:
+    """``matrix`` (one row per channel, in its own recording's order) with
+    row i at row ``rows[i]`` of an ``n_rows``-row matrix; the rows of
+    channels this recording does not have hold ``fill``."""
+    arr = np.atleast_2d(np.asarray(matrix, dtype=float))
+    n = min(arr.shape[0], len(rows))
+    out = np.full((n_rows, arr.shape[1]), fill, dtype=float)
+    out[np.asarray(rows[:n], dtype=int)] = arr[:n]
+    return out
+
+
+def _pad_rows(matrix: np.ndarray, n_rows: int, fill: float = np.nan) -> np.ndarray:
+    """``matrix`` with ``fill`` rows added at its end up to ``n_rows`` rows."""
+    arr = np.atleast_2d(np.asarray(matrix, dtype=float))
+    if arr.size == 0 or arr.shape[0] >= n_rows:
+        return arr
+    return np.vstack([arr, np.full((n_rows - arr.shape[0], arr.shape[1]), fill, dtype=float)])
+
+
+def _merged_topomap(
+    a: Optional[TopomapPayload],
+    a_counts: Optional[np.ndarray],
+    b: TopomapPayload,
+    b_counts: np.ndarray,
+) -> Tuple[TopomapPayload, np.ndarray]:
+    """Two running means of per-channel values, combined channel by channel
+    NAME: each mean weighted by how many recordings it holds (``*_counts``).
+
+    A channel in only one of them keeps that one's mean and count; a channel
+    new to ``a`` is appended with ``b``'s position. Positions of channels in
+    both are ``a``'s. The result's ``recordings`` is its counts.
+    """
+    b_names = [str(n) for n in b.layout.names]
+    b_vals = np.asarray(b.values, dtype=float).reshape(-1)
+    b_cnt = np.asarray(b_counts, dtype=float).reshape(-1)
+    if a is None:
+        z = np.asarray(b.layout.z, dtype=float).copy() if b.layout.z is not None else None
+        merged = TopomapPayload(
+            layout=SensorLayout(
+                x=np.asarray(b.layout.x, dtype=float).copy(),
+                y=np.asarray(b.layout.y, dtype=float).copy(),
+                names=b_names,
+                z=z,
+            ),
+            values=b_vals.copy(),
+            recordings=b_cnt.copy(),
+        )
+        return merged, b_cnt.copy()
+
+    names = [str(n) for n in a.layout.names]
+    n_old = len(names)
+    rows = _channel_rows(names, b_names)
+    n = len(names)
+    new = rows >= n_old
+
+    def _grown(values, fill: float) -> np.ndarray:
+        out = np.full(n, fill, dtype=float)
+        vals = np.asarray(values, dtype=float).reshape(-1)[:n_old]
+        out[: vals.size] = vals
+        return out
+
+    x = _grown(a.layout.x, np.nan)
+    y = _grown(a.layout.y, np.nan)
+    x[rows[new]] = np.asarray(b.layout.x, dtype=float).reshape(-1)[new]
+    y[rows[new]] = np.asarray(b.layout.y, dtype=float).reshape(-1)[new]
+    z = None
+    if a.layout.z is not None or b.layout.z is not None:
+        z = _grown(a.layout.z if a.layout.z is not None else [], np.nan)
+        if b.layout.z is not None:
+            z[rows[new]] = np.asarray(b.layout.z, dtype=float).reshape(-1)[new]
+
+    a_vals = _grown(a.values, np.nan)
+    a_cnt = _grown(a_counts if a_counts is not None else np.isfinite(a.values), 0.0)
+    num = np.where(np.isfinite(a_vals), a_vals, 0.0) * a_cnt
+    den = a_cnt.copy()
+    np.add.at(num, rows, np.where(np.isfinite(b_vals), b_vals, 0.0) * b_cnt)
+    np.add.at(den, rows, b_cnt)
+    out = np.full(n, np.nan, dtype=float)
+    np.divide(num, np.maximum(den, np.finfo(float).eps), out=out, where=den > 0)
+    merged = TopomapPayload(
+        layout=SensorLayout(x=x, y=y, names=names, z=z),
+        values=out,
+        recordings=den.copy(),
+    )
+    return merged, den
+
+
 def _update_topomap_payload_mean(
     payloads_by_condition: Dict[str, TopomapPayload],
     counts_by_condition: Dict[str, np.ndarray],
@@ -497,10 +625,17 @@ def _update_topomap_payload_mean(
     layout: Optional[SensorLayout],
     values: np.ndarray,
 ) -> None:
-    """Update condition-level topomap values as an online mean.
+    """Add one recording's per-channel values (``values[i]`` belongs to
+    ``layout.names[i]``) to the condition's running mean, channel by channel
+    NAME.
 
-    Topomap vectors can contain NaNs and runs can appear in different order.
-    We keep per-channel counts so each channel mean only uses finite inputs.
+    Recordings list their channels in their own order and need not have the
+    same channels: each channel's mean is over the recordings with a finite
+    value for it (the count is kept per channel, also on the payload as
+    ``recordings``), and a channel first seen in a later recording is added
+    at its position. Until 1.14 values were added by position and the first
+    recording's names kept, so a dataset topography could show a value at
+    another channel.
     """
     if layout is None:
         return
@@ -509,57 +644,68 @@ def _update_topomap_payload_mean(
     if n < 3:
         return
     vals = vals[:n]
-    finite = np.isfinite(vals).astype(float)
-
-    if condition_label not in payloads_by_condition:
-        init_vals = np.where(np.isfinite(vals), vals, np.nan)
-        payloads_by_condition[condition_label] = TopomapPayload(
-            layout=SensorLayout(
-                x=np.asarray(layout.x[:n], dtype=float),
-                y=np.asarray(layout.y[:n], dtype=float),
-                names=list(layout.names[:n]),
-                z=(np.asarray(layout.z[:n], dtype=float) if layout.z is not None else None),
-            ),
-            values=init_vals,
-        )
-        counts_by_condition[condition_label] = finite
-        return
-
-    payload = payloads_by_condition[condition_label]
-    old_vals = np.asarray(payload.values, dtype=float).reshape(-1)
-    old_cnt = np.asarray(counts_by_condition.get(condition_label, np.zeros_like(old_vals)), dtype=float).reshape(-1)
-    m = min(old_vals.size, vals.size, old_cnt.size)
-    if m < 3:
-        return
-
-    old_vals = old_vals[:m]
-    old_cnt = old_cnt[:m]
-    new_vals = vals[:m]
-    new_finite = np.isfinite(new_vals)
-    num = np.where(np.isfinite(old_vals), old_vals, 0.0) * old_cnt + np.where(new_finite, new_vals, 0.0)
-    den = old_cnt + new_finite.astype(float)
-    out = np.full(m, np.nan, dtype=float)
-    np.divide(num, np.maximum(den, np.finfo(float).eps), out=out, where=den > 0)
-
-    payloads_by_condition[condition_label] = TopomapPayload(
+    finite = np.isfinite(vals)
+    one = TopomapPayload(
         layout=SensorLayout(
-            x=np.asarray(payload.layout.x[:m], dtype=float),
-            y=np.asarray(payload.layout.y[:m], dtype=float),
-            names=list(payload.layout.names[:m]),
-            z=(np.asarray(payload.layout.z[:m], dtype=float) if payload.layout.z is not None else None),
+            x=np.asarray(layout.x[:n], dtype=float),
+            y=np.asarray(layout.y[:n], dtype=float),
+            names=[str(name) for name in layout.names[:n]],
+            z=(np.asarray(layout.z[:n], dtype=float) if layout.z is not None else None),
         ),
-        values=out,
+        values=np.where(finite, vals, np.nan),
     )
-    counts_by_condition[condition_label] = den
+    merged, counts = _merged_topomap(
+        payloads_by_condition.get(condition_label),
+        counts_by_condition.get(condition_label),
+        one,
+        finite.astype(float),
+    )
+    payloads_by_condition[condition_label] = merged
+    counts_by_condition[condition_label] = counts
 
 
-def _load_std_or_ptp_matrix(path: Path, epoch_prefix: str, overall_column: str) -> Dict[str, np.ndarray]:
+def _coverage_sentence(payload: Optional[TopomapPayload]) -> str:
+    """A sentence for under a topography whose channels were not all in
+    every recording, else an empty string."""
+    if payload is None:
+        return ""
+    n = len(payload.layout.names)
+    partial = sum(1 for note in _coverage_notes(payload, n) if note)
+    if not partial:
+        return ""
+    return (f" {partial} channel(s) are missing from some recordings: each shows the mean "
+            "of the recordings that have it (the hover says how many).")
+
+
+def _coverage_notes(payload: TopomapPayload, n: int) -> List[str]:
+    """For each of the payload's first ``n`` channels, `` (mean of k of K
+    recordings)`` when it was in fewer recordings than the best covered
+    channel, else an empty string."""
+    rec = payload.recordings
+    if rec is None:
+        return [""] * n
+    rec = np.asarray(rec, dtype=float).reshape(-1)
+    if rec.size < n or not np.any(rec[:n] > 0):
+        return [""] * n
+    most = float(np.nanmax(rec[:n]))
+    return [
+        f" (mean of {int(k)} of {int(most)} recordings)" if 0 < k < most else ""
+        for k in rec[:n]
+    ]
+
+
+def _load_std_or_ptp_matrix(
+    path: Path, epoch_prefix: str, overall_column: str,
+) -> Tuple[Dict[str, np.ndarray], Dict[str, List[str]]]:
+    """Per channel type, the channels x epochs matrix and the channel of each
+    of its rows."""
     df = _read_tsv(path)
     if df is None:
-        return {}
+        return {}, {}
 
     epoch_cols = sorted([c for c in df.columns if c.startswith(epoch_prefix)], key=_col_sort_key)
     out: Dict[str, np.ndarray] = {}
+    names: Dict[str, List[str]] = {}
 
     for ch_type in CH_TYPES:
         df_ch = _safe_channel_subset(df, ch_type)
@@ -577,8 +723,9 @@ def _load_std_or_ptp_matrix(path: Path, epoch_prefix: str, overall_column: str) 
 
         if matrix.size > 0:
             out[ch_type] = matrix
+            names[ch_type] = _channel_names(df_ch, ch_type)
 
-    return out
+    return out, names
 
 
 def _load_psd_matrix(path: Path) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
@@ -1766,7 +1913,8 @@ def plot_topomap_if_available(
     if z is not None:
         z = z[:n]
 
-    hover = [f"{nm}<br>value={v:.3g}" for nm, v in zip(names, values)]
+    hover = [f"{nm}{note}<br>value={v:.3g}"
+             for nm, note, v in zip(names, _coverage_notes(payload, n), values)]
     return make_flat_topomap_figure(
         x, y, z, values, names,
         color_title=color_title,
@@ -1882,6 +2030,7 @@ def plot_topomap_3d_if_available(
     y = y[:n]
     values = values[:n]
     names = np.asarray(payload.layout.names[:n], dtype=object)
+    notes = np.asarray(_coverage_notes(payload, n), dtype=object)
     if z_raw is not None:
         z_raw = z_raw[:n]
         mask = np.isfinite(x) & np.isfinite(y) & np.isfinite(z_raw) & np.isfinite(values)
@@ -1894,6 +2043,7 @@ def plot_topomap_3d_if_available(
     y = y[mask]
     values = values[mask]
     names = names[mask]
+    notes = notes[mask]
 
     if z_raw is not None:
         z = z_raw[mask]
@@ -1926,7 +2076,7 @@ def plot_topomap_3d_if_available(
         yg.append(float(np.nanmean(y[idx])))
         zg.append(float(np.nanmean(z[idx])))
         vg.append(float(np.nanmean(values[idx])))
-        hover_lines = [f"{names[i]}: {values[i]:.3g}" for i in idx]
+        hover_lines = [f"{names[i]}{notes[i]}: {values[i]:.3g}" for i in idx]
         hover.append("<br>".join(hover_lines))
 
     if len(xg) < 3:
@@ -2393,6 +2543,7 @@ def _topomap_blocks(
 ) -> str:
     chunks: List[str] = []
     for idx, (cond, payload) in enumerate(sorted(payloads_by_condition.items())):
+        cond_interpretation = interpretation + _coverage_sentence(payload)
         fig_2d = plot_topomap_if_available(
             payload,
             title=f"{title_prefix} ({cond})",
@@ -2410,7 +2561,7 @@ def _topomap_blocks(
                     "2D",
                     _figure_block(
                         fig_2d,
-                        interpretation,
+                        cond_interpretation,
                         normalized_variant=normalized_variant,
                         norm_mode="color",
                     ),
@@ -2422,7 +2573,7 @@ def _topomap_blocks(
                     "3D",
                     _figure_block(
                         fig_3d,
-                        interpretation,
+                        cond_interpretation,
                         normalized_variant=normalized_variant,
                         norm_mode="color",
                     ),
@@ -2727,6 +2878,8 @@ def _pooled_topomap_payload(
     return TopomapPayload(
         layout=SensorLayout(x=x_out, y=y_out, names=list(keep), z=z_out),
         values=vals_out,
+        recordings=(np.asarray([weight_sum[name] for name in keep], dtype=float)
+                    if counts_by_condition is not None else None),
     )
 
 
@@ -4520,6 +4673,8 @@ def _concat_topomap_payload(
                 z=(np.asarray(incoming.layout.z, dtype=float) if incoming.layout.z is not None else None),
             ),
             values=np.asarray(incoming.values, dtype=float),
+            recordings=(np.asarray(incoming.recordings, dtype=float)
+                        if incoming.recordings is not None else None),
         )
     z_left = np.asarray(existing.layout.z, dtype=float) if existing.layout.z is not None else np.full(existing.layout.x.shape, np.nan, dtype=float)
     z_right = np.asarray(incoming.layout.z, dtype=float) if incoming.layout.z is not None else np.full(np.asarray(incoming.layout.x, dtype=float).shape, np.nan, dtype=float)
@@ -4531,6 +4686,11 @@ def _concat_topomap_payload(
             z=np.concatenate([z_left, z_right]),
         ),
         values=np.concatenate([np.asarray(existing.values, dtype=float), np.asarray(incoming.values, dtype=float)]),
+        recordings=(
+            np.concatenate([np.asarray(existing.recordings, dtype=float),
+                            np.asarray(incoming.recordings, dtype=float)])
+            if existing.recordings is not None and incoming.recordings is not None else None
+        ),
     )
 
 
@@ -4572,6 +4732,21 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
     ptp_runs_by_cond_by_type: Dict[str, Dict[str, List[np.ndarray]]] = {
         ch: defaultdict(list) for ch in MEG_ONLY_TYPES
     }
+    # Each type's matrices are first padded to that type's full channel list
+    # (a recording may lack channels a later one has), so the GRAD rows start
+    # at the same row in every matrix and the combined channel list
+    # (mag_<name>..., then grad_<name>...) names every row.
+    for prefix in ("std", "ptp"):
+        lists = getattr(combined, f"{prefix}_channels_by_condition")
+        for ch_type in MEG_ONLY_TYPES:
+            if ch_type not in acc_by_type:
+                continue
+            for cond, names in getattr(acc_by_type[ch_type], f"{prefix}_channels_by_condition").items():
+                lists.setdefault(cond, []).extend(f"{ch_type}_{name}" for name in names)
+
+    def _n_rows(acc: ChTypeAccumulator, prefix: str, cond: str) -> int:
+        return len(getattr(acc, f"{prefix}_channels_by_condition").get(cond, []))
+
     for ch_type in MEG_ONLY_TYPES:
         if ch_type not in acc_by_type:
             continue
@@ -4588,8 +4763,11 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
         for cond, vals in acc.std_dist_upper_by_condition.items():
             combined.std_dist_upper_by_condition[cond].extend(_finite_array(vals).tolist())
         for cond, mats in acc.std_heatmap_runs_by_condition.items():
-            for mat in mats:
-                std_runs_by_cond_by_type[ch_type][cond].append(np.asarray(mat, dtype=float))
+            keys = acc.std_heatmap_run_keys_by_condition.get(cond, [])
+            for idx, mat in enumerate(mats):
+                key = keys[idx] if idx < len(keys) else f"#{idx}"
+                std_runs_by_cond_by_type[ch_type][cond].append(
+                    (key, _pad_rows(mat, _n_rows(acc, "std", cond))))
         for cond, vals in acc.ptp_dist_by_condition.items():
             combined.ptp_dist_by_condition[cond].extend(_finite_array(vals).tolist())
         for cond, vals in acc.ptp_dist_mean_by_condition.items():
@@ -4597,8 +4775,11 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
         for cond, vals in acc.ptp_dist_upper_by_condition.items():
             combined.ptp_dist_upper_by_condition[cond].extend(_finite_array(vals).tolist())
         for cond, mats in acc.ptp_heatmap_runs_by_condition.items():
-            for mat in mats:
-                ptp_runs_by_cond_by_type[ch_type][cond].append(np.asarray(mat, dtype=float))
+            keys = acc.ptp_heatmap_run_keys_by_condition.get(cond, [])
+            for idx, mat in enumerate(mats):
+                key = keys[idx] if idx < len(keys) else f"#{idx}"
+                ptp_runs_by_cond_by_type[ch_type][cond].append(
+                    (key, _pad_rows(mat, _n_rows(acc, "ptp", cond))))
 
         for profile in acc.std_window_profiles:
             combined.std_window_profiles.append(profile)
@@ -4612,6 +4793,7 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
                 combined.ptp_window_profiles_by_condition[cond].append(profile)
 
         for cond, matrix in acc.std_heatmap_by_condition.items():
+            matrix = _pad_rows(matrix, _n_rows(acc, "std", cond))
             # Representative matrices are merged by concatenating channel rows.
             # Epoch axis may differ across runs/ch-types, so we pad columns.
             if cond in combined.std_heatmap_by_condition:
@@ -4622,6 +4804,7 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
             else:
                 combined.std_heatmap_by_condition[cond] = np.asarray(matrix, dtype=float)
         for cond, matrix in acc.std_heatmap_upper_by_condition.items():
+            matrix = _pad_rows(matrix, _n_rows(acc, "std", cond))
             if cond in combined.std_heatmap_upper_by_condition:
                 combined.std_heatmap_upper_by_condition[cond] = _vstack_nan_padded(
                     combined.std_heatmap_upper_by_condition[cond],
@@ -4630,6 +4813,11 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
             else:
                 combined.std_heatmap_upper_by_condition[cond] = np.asarray(matrix, dtype=float)
         for cond, sum_matrix in acc.std_heatmap_sum_by_condition.items():
+            n_rows = _n_rows(acc, "std", cond)
+            count_matrix = _pad_rows(
+                acc.std_heatmap_count_by_condition.get(cond, np.zeros_like(sum_matrix, dtype=float)),
+                n_rows, fill=0.0)
+            sum_matrix = _pad_rows(sum_matrix, n_rows, fill=0.0)
             if cond in combined.std_heatmap_sum_by_condition:
                 combined.std_heatmap_sum_by_condition[cond] = _vstack_nan_padded(
                     combined.std_heatmap_sum_by_condition[cond],
@@ -4637,15 +4825,13 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
                 )
                 combined.std_heatmap_count_by_condition[cond] = _vstack_nan_padded(
                     combined.std_heatmap_count_by_condition[cond],
-                    acc.std_heatmap_count_by_condition.get(cond, np.zeros_like(sum_matrix, dtype=float)),
+                    count_matrix,
                 )
             else:
                 combined.std_heatmap_sum_by_condition[cond] = np.asarray(sum_matrix, dtype=float)
-                combined.std_heatmap_count_by_condition[cond] = np.asarray(
-                    acc.std_heatmap_count_by_condition.get(cond, np.zeros_like(sum_matrix, dtype=float)),
-                    dtype=float,
-                )
+                combined.std_heatmap_count_by_condition[cond] = np.asarray(count_matrix, dtype=float)
         for cond, matrix in acc.ptp_heatmap_by_condition.items():
+            matrix = _pad_rows(matrix, _n_rows(acc, "ptp", cond))
             if cond in combined.ptp_heatmap_by_condition:
                 combined.ptp_heatmap_by_condition[cond] = _vstack_nan_padded(
                     combined.ptp_heatmap_by_condition[cond],
@@ -4654,6 +4840,7 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
             else:
                 combined.ptp_heatmap_by_condition[cond] = np.asarray(matrix, dtype=float)
         for cond, matrix in acc.ptp_heatmap_upper_by_condition.items():
+            matrix = _pad_rows(matrix, _n_rows(acc, "ptp", cond))
             if cond in combined.ptp_heatmap_upper_by_condition:
                 combined.ptp_heatmap_upper_by_condition[cond] = _vstack_nan_padded(
                     combined.ptp_heatmap_upper_by_condition[cond],
@@ -4662,6 +4849,11 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
             else:
                 combined.ptp_heatmap_upper_by_condition[cond] = np.asarray(matrix, dtype=float)
         for cond, sum_matrix in acc.ptp_heatmap_sum_by_condition.items():
+            n_rows = _n_rows(acc, "ptp", cond)
+            count_matrix = _pad_rows(
+                acc.ptp_heatmap_count_by_condition.get(cond, np.zeros_like(sum_matrix, dtype=float)),
+                n_rows, fill=0.0)
+            sum_matrix = _pad_rows(sum_matrix, n_rows, fill=0.0)
             if cond in combined.ptp_heatmap_sum_by_condition:
                 combined.ptp_heatmap_sum_by_condition[cond] = _vstack_nan_padded(
                     combined.ptp_heatmap_sum_by_condition[cond],
@@ -4669,14 +4861,11 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
                 )
                 combined.ptp_heatmap_count_by_condition[cond] = _vstack_nan_padded(
                     combined.ptp_heatmap_count_by_condition[cond],
-                    acc.ptp_heatmap_count_by_condition.get(cond, np.zeros_like(sum_matrix, dtype=float)),
+                    count_matrix,
                 )
             else:
                 combined.ptp_heatmap_sum_by_condition[cond] = np.asarray(sum_matrix, dtype=float)
-                combined.ptp_heatmap_count_by_condition[cond] = np.asarray(
-                    acc.ptp_heatmap_count_by_condition.get(cond, np.zeros_like(sum_matrix, dtype=float)),
-                    dtype=float,
-                )
+                combined.ptp_heatmap_count_by_condition[cond] = np.asarray(count_matrix, dtype=float)
 
         for cond, vals in acc.psd_ratio_by_condition.items():
             combined.psd_ratio_by_condition[cond].extend(vals)
@@ -4716,29 +4905,38 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
                 dst[cond] = _concat_topomap_payload(dst.get(cond), payload, name_prefix=f"{ch_type}_")
 
     def _merge_type_run_matrices(
-        by_type: Dict[str, Dict[str, List[np.ndarray]]],
-    ) -> Dict[str, List[np.ndarray]]:
+        by_type: Dict[str, Dict[str, List[Tuple[str, np.ndarray]]]],
+        prefix: str,
+    ) -> Tuple[Dict[str, List[np.ndarray]], Dict[str, List[str]]]:
+        """One matrix per recording: its MAG rows, then its GRAD rows, the
+        two types of the SAME recording (by run key). A recording without
+        MAG gets empty MAG rows, so its GRAD rows are where every other
+        recording's are."""
         out: Dict[str, List[np.ndarray]] = defaultdict(list)
+        out_keys: Dict[str, List[str]] = defaultdict(list)
         conditions = set(by_type.get("mag", {}).keys()) | set(by_type.get("grad", {}).keys())
         for cond in sorted(conditions):
-            mag_runs = list(by_type.get("mag", {}).get(cond, []))
-            grad_runs = list(by_type.get("grad", {}).get(cond, []))
-            if mag_runs and grad_runs:
-                pair_n = min(len(mag_runs), len(grad_runs))
-                for idx in range(pair_n):
-                    out[cond].append(_vstack_nan_padded(mag_runs[idx], grad_runs[idx]))
-                for idx in range(pair_n, len(mag_runs)):
-                    out[cond].append(np.asarray(mag_runs[idx], dtype=float))
-                for idx in range(pair_n, len(grad_runs)):
-                    out[cond].append(np.asarray(grad_runs[idx], dtype=float))
-            elif mag_runs:
-                out[cond].extend(np.asarray(m, dtype=float) for m in mag_runs)
-            elif grad_runs:
-                out[cond].extend(np.asarray(m, dtype=float) for m in grad_runs)
-        return out
+            mag_runs = dict(by_type.get("mag", {}).get(cond, []))
+            grad_runs = dict(by_type.get("grad", {}).get(cond, []))
+            n_mag = _n_rows(acc_by_type["mag"], prefix, cond) if "mag" in acc_by_type else 0
+            for key in dict.fromkeys(list(mag_runs) + list(grad_runs)):
+                mag, grad = mag_runs.get(key), grad_runs.get(key)
+                if mag is not None and grad is not None:
+                    out[cond].append(_vstack_nan_padded(mag, grad))
+                elif mag is not None:
+                    out[cond].append(np.asarray(mag, dtype=float))
+                else:
+                    grad = np.atleast_2d(np.asarray(grad, dtype=float))
+                    out[cond].append(np.vstack([np.full((n_mag, grad.shape[1]), np.nan), grad]))
+                out_keys[cond].append(key)
+        return out, out_keys
 
-    combined.std_heatmap_runs_by_condition = defaultdict(list, _merge_type_run_matrices(std_runs_by_cond_by_type))
-    combined.ptp_heatmap_runs_by_condition = defaultdict(list, _merge_type_run_matrices(ptp_runs_by_cond_by_type))
+    std_runs, std_keys = _merge_type_run_matrices(std_runs_by_cond_by_type, "std")
+    ptp_runs, ptp_keys = _merge_type_run_matrices(ptp_runs_by_cond_by_type, "ptp")
+    combined.std_heatmap_runs_by_condition = defaultdict(list, std_runs)
+    combined.ptp_heatmap_runs_by_condition = defaultdict(list, ptp_runs)
+    combined.std_heatmap_run_keys_by_condition = defaultdict(list, std_keys)
+    combined.ptp_heatmap_run_keys_by_condition = defaultdict(list, ptp_keys)
     for cond, mats in combined.std_heatmap_runs_by_condition.items():
         combined.std_epoch_counts_by_condition[cond].extend([int(np.asarray(m).shape[1]) for m in mats if np.asarray(m).ndim == 2])
     for cond, mats in combined.ptp_heatmap_runs_by_condition.items():
@@ -4789,11 +4987,7 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
             title=f"STD channel-by-epoch footprint ({cond}){suffix}",
             color_title=f"STD ({amplitude_unit})",
             summary_mode="median",
-            channel_names=(
-                acc.std_topomap_by_condition[cond].layout.names
-                if cond in acc.std_topomap_by_condition
-                else None
-            ),
+            channel_names=acc.std_channels_by_condition.get(cond),
         )
         for cond, variants in sorted(std_heatmap_variants.items())
     }
@@ -4834,11 +5028,7 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
             title=f"PtP channel-by-epoch footprint ({cond}){suffix}",
             color_title=f"PtP ({amplitude_unit})",
             summary_mode="upper_tail",
-            channel_names=(
-                acc.ptp_topomap_by_condition[cond].layout.names
-                if cond in acc.ptp_topomap_by_condition
-                else None
-            ),
+            channel_names=acc.ptp_channels_by_condition.get(cond),
         )
         for cond, variants in sorted(ptp_heatmap_variants.items())
     }
@@ -5874,6 +6064,7 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
         heatmap_epoch_notes: Optional[Dict[str, str]] = None,
         topomap_payloads: Optional[Dict[str, TopomapPayload]] = None,
         fingerprint_spec: Optional[Tuple[str, str, str, str]] = None,
+        heatmap_channels: Optional[Dict[str, List[str]]] = None,
     ) -> str:
         rec_default = rec_variants[0][1] if rec_variants else {}
         ch_default = ch_variants[0][1] if ch_variants else {}
@@ -5927,11 +6118,7 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
                     title=f"{metric_name} channel-epoch map ({cond}){suffix}",
                     color_title=unit_label,
                     summary_mode=("upper_tail" if metric_name.lower().startswith("ptp") else "median"),
-                    channel_names=(
-                        topomap_payloads[cond].layout.names
-                        if (topomap_payloads is not None and cond in topomap_payloads)
-                        else None
-                    ),
+                    channel_names=(heatmap_channels or {}).get(cond),
                 )
                 for cond, variants in sorted(heatmap_matrices_by_condition.items())
             }
@@ -6030,6 +6217,7 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
         heatmap_matrices_by_condition=std_heatmap_by_condition,
         heatmap_epoch_notes=std_heatmap_epoch_notes,
         topomap_payloads=acc.std_topomap_by_condition,
+        heatmap_channels=acc.std_channels_by_condition,
         fingerprint_spec=(
             "std_median",
             "std_upper_tail",
@@ -6082,6 +6270,7 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
         heatmap_matrices_by_condition=ptp_heatmap_by_condition,
         heatmap_epoch_notes=ptp_heatmap_epoch_notes,
         topomap_payloads=acc.ptp_topomap_by_condition,
+        heatmap_channels=acc.ptp_channels_by_condition,
         fingerprint_spec=(
             "ptp_median",
             "ptp_upper_tail",
@@ -7597,6 +7786,12 @@ def _update_accumulator_for_loaded_run(
 
         if ch_type in std_data:
             matrix = np.asarray(std_data[ch_type], dtype=float) * _amp_scale
+            # The same rows in the condition's channel order (by name): what
+            # is combined across recordings channel by channel.
+            std_index = acc.std_channels_by_condition.setdefault(condition_label, [])
+            std_rows = _channel_rows(std_index, loaded.std_names.get(
+                ch_type, [f"{ch_type}_{idx}" for idx in range(matrix.shape[0])]))
+            aligned = _rows_at(matrix, std_rows, len(std_index))
             # Channel scalar summaries are used for distribution views.
             ch_summary_default_all = np.nanmedian(matrix, axis=1)
             ch_summary_mean_all = np.nanmean(matrix, axis=1)
@@ -7614,14 +7809,14 @@ def _update_accumulator_for_loaded_run(
                     acc.std_heatmap_score_by_condition,
                     acc.std_heatmap_score_history,
                     condition_label,
-                    matrix,
+                    aligned,
                     std_central_score,
                 )
                 _update_upper_tail_matrix(
                     acc.std_heatmap_upper_by_condition,
                     acc.std_heatmap_upper_score_by_condition,
                     condition_label,
-                    matrix,
+                    aligned,
                     std_upper_score,
                 )
                 row.std_median = _as_float(std_central_score)
@@ -7643,9 +7838,10 @@ def _update_accumulator_for_loaded_run(
                 acc.std_heatmap_sum_by_condition,
                 acc.std_heatmap_count_by_condition,
                 condition_label,
-                matrix,
+                aligned,
             )
-            acc.std_heatmap_runs_by_condition[condition_label].append(np.asarray(matrix, dtype=float))
+            acc.std_heatmap_runs_by_condition[condition_label].append(aligned)
+            acc.std_heatmap_run_keys_by_condition[condition_label].append(record.meta.run_key)
             acc.std_epoch_counts_by_condition[condition_label].append(int(matrix.shape[1]))
             if record.meta.subject != "n/a":
                 acc.std_subject_profiles[record.meta.subject].append(std_profile)
@@ -7661,6 +7857,10 @@ def _update_accumulator_for_loaded_run(
 
         if ch_type in ptp_data:
             matrix = np.asarray(ptp_data[ch_type], dtype=float) * _amp_scale
+            ptp_index = acc.ptp_channels_by_condition.setdefault(condition_label, [])
+            ptp_rows = _channel_rows(ptp_index, loaded.ptp_names.get(
+                ch_type, [f"{ch_type}_{idx}" for idx in range(matrix.shape[0])]))
+            aligned = _rows_at(matrix, ptp_rows, len(ptp_index))
             ch_summary_default_all = np.nanquantile(matrix, 0.95, axis=1)
             ch_summary_mean_all = np.nanmean(matrix, axis=1)
             ch_summary_upper_all = np.nanquantile(matrix, 0.99, axis=1)
@@ -7677,14 +7877,14 @@ def _update_accumulator_for_loaded_run(
                     acc.ptp_heatmap_score_by_condition,
                     acc.ptp_heatmap_score_history,
                     condition_label,
-                    matrix,
+                    aligned,
                     ptp_central_score,
                 )
                 _update_upper_tail_matrix(
                     acc.ptp_heatmap_upper_by_condition,
                     acc.ptp_heatmap_upper_score_by_condition,
                     condition_label,
-                    matrix,
+                    aligned,
                     ptp_upper_score,
                 )
                 row.ptp_median = _as_float(ptp_central_score)
@@ -7705,9 +7905,10 @@ def _update_accumulator_for_loaded_run(
                 acc.ptp_heatmap_sum_by_condition,
                 acc.ptp_heatmap_count_by_condition,
                 condition_label,
-                matrix,
+                aligned,
             )
-            acc.ptp_heatmap_runs_by_condition[condition_label].append(np.asarray(matrix, dtype=float))
+            acc.ptp_heatmap_runs_by_condition[condition_label].append(aligned)
+            acc.ptp_heatmap_run_keys_by_condition[condition_label].append(record.meta.run_key)
             acc.ptp_epoch_counts_by_condition[condition_label].append(int(matrix.shape[1]))
             if record.meta.subject != "n/a":
                 acc.ptp_subject_profiles[record.meta.subject].append(ptp_profile)
@@ -7820,14 +8021,16 @@ def _load_run_data(record: RunRecord) -> LoadedRunData:
     muscle_data: Dict[str, np.ndarray] = {}
     ptp_desc: Optional[str] = None
 
+    std_names: Dict[str, List[str]] = {}
+    ptp_names: Dict[str, List[str]] = {}
     if "STDs" in files:
-        std_data = _load_std_or_ptp_matrix(files["STDs"], "STD epoch_", "STD all")
+        std_data, std_names = _load_std_or_ptp_matrix(files["STDs"], "STD epoch_", "STD all")
     if "PtPsManual" in files:
         ptp_desc = "PtPsManual"
-        ptp_data = _load_std_or_ptp_matrix(files["PtPsManual"], "PtP epoch_", "PtP all")
+        ptp_data, ptp_names = _load_std_or_ptp_matrix(files["PtPsManual"], "PtP epoch_", "PtP all")
     elif "PtPsAuto" in files:
         ptp_desc = "PtPsAuto"
-        ptp_data = _load_std_or_ptp_matrix(files["PtPsAuto"], "PtP epoch_", "PtP all")
+        ptp_data, ptp_names = _load_std_or_ptp_matrix(files["PtPsAuto"], "PtP epoch_", "PtP all")
     if "PSDs" in files:
         psd_data = _load_psd_matrix(files["PSDs"])
     if "ECGs" in files:
@@ -7847,6 +8050,8 @@ def _load_run_data(record: RunRecord) -> LoadedRunData:
     return LoadedRunData(
         std_data=std_data,
         ptp_data=ptp_data,
+        std_names=std_names,
+        ptp_names=ptp_names,
         psd_data=psd_data,
         ecg_raw_data=ecg_raw_data,
         eog_raw_data=eog_raw_data,
@@ -7922,72 +8127,47 @@ def _merge_topomap_mean_dict(
     src_payloads: Dict[str, TopomapPayload],
     src_counts: Dict[str, np.ndarray],
 ) -> None:
+    """Merge a worker's per-condition running means into ``dst``, channel by
+    channel name (see ``_merged_topomap``)."""
     for cond, src_payload in src_payloads.items():
         src_vals = np.asarray(src_payload.values, dtype=float).reshape(-1)
-        src_cnt = np.asarray(
-            src_counts.get(cond, np.isfinite(src_vals).astype(float)),
-            dtype=float,
-        ).reshape(-1)
         if src_vals.size == 0:
             continue
+        src_cnt = src_counts.get(cond)
+        if src_cnt is None:
+            src_cnt = np.isfinite(src_vals).astype(float)
+        merged, counts = _merged_topomap(dst_payloads.get(cond), dst_counts.get(cond), src_payload, src_cnt)
+        dst_payloads[cond] = merged
+        dst_counts[cond] = counts
 
-        if cond not in dst_payloads:
-            dst_payloads[cond] = TopomapPayload(
-                layout=SensorLayout(
-                    x=np.asarray(src_payload.layout.x, dtype=float).copy(),
-                    y=np.asarray(src_payload.layout.y, dtype=float).copy(),
-                    names=list(src_payload.layout.names),
-                    z=(np.asarray(src_payload.layout.z, dtype=float).copy() if src_payload.layout.z is not None else None),
-                ),
-                values=src_vals.copy(),
-            )
-            dst_counts[cond] = src_cnt.copy()
-            continue
 
-        dst_payload = dst_payloads[cond]
-        dst_vals = np.asarray(dst_payload.values, dtype=float).reshape(-1)
-        dst_cnt = np.asarray(
-            dst_counts.get(cond, np.isfinite(dst_vals).astype(float)),
-            dtype=float,
-        ).reshape(-1)
+def _realign_matrices(dst: "ChTypeAccumulator", src: "ChTypeAccumulator") -> None:
+    """Put the rows of every STD / PtP matrix ``src`` holds (a worker's
+    accumulator, in ITS channel order) in ``dst``'s channel order, extending
+    ``dst``'s order with the channels it has not seen; afterwards the
+    matrices of both are combined row by row as before."""
+    for prefix in ("std", "ptp"):
+        dst_index_by_cond = getattr(dst, f"{prefix}_channels_by_condition")
+        for cond, src_index in getattr(src, f"{prefix}_channels_by_condition").items():
+            dst_index = dst_index_by_cond.setdefault(cond, [])
+            rows = _channel_rows(dst_index, src_index)
+            n = len(dst_index)
 
-        m = min(
-            dst_vals.size,
-            src_vals.size,
-            dst_cnt.size,
-            src_cnt.size,
-            len(dst_payload.layout.names),
-            dst_payload.layout.x.size,
-            dst_payload.layout.y.size,
-            (dst_payload.layout.z.size if dst_payload.layout.z is not None else dst_payload.layout.x.size),
-            (src_payload.layout.z.size if src_payload.layout.z is not None else src_payload.layout.x.size),
-        )
-        if m < 1:
-            continue
+            def moved(matrix, fill=np.nan):
+                arr = np.atleast_2d(np.asarray(matrix, dtype=float))
+                return _rows_at(arr, rows[: arr.shape[0]], n, fill=fill)
 
-        a_vals = dst_vals[:m]
-        b_vals = src_vals[:m]
-        a_cnt = dst_cnt[:m]
-        b_cnt = src_cnt[:m]
-        num = np.where(np.isfinite(a_vals), a_vals, 0.0) * a_cnt + np.where(np.isfinite(b_vals), b_vals, 0.0) * b_cnt
-        den = a_cnt + b_cnt
-        out = np.full(m, np.nan, dtype=float)
-        np.divide(num, np.maximum(den, np.finfo(float).eps), out=out, where=den > 0)
-
-        dst_payloads[cond] = TopomapPayload(
-            layout=SensorLayout(
-                x=np.asarray(dst_payload.layout.x[:m], dtype=float),
-                y=np.asarray(dst_payload.layout.y[:m], dtype=float),
-                names=list(dst_payload.layout.names[:m]),
-                z=(
-                    np.asarray(dst_payload.layout.z[:m], dtype=float)
-                    if dst_payload.layout.z is not None
-                    else None
-                ),
-            ),
-            values=out,
-        )
-        dst_counts[cond] = den
+            runs = getattr(src, f"{prefix}_heatmap_runs_by_condition")
+            if cond in runs:
+                runs[cond] = [moved(m) for m in runs[cond]]
+            for name, fill in (("heatmap_by_condition", np.nan),
+                               ("heatmap_upper_by_condition", np.nan),
+                               ("heatmap_sum_by_condition", 0.0),
+                               ("heatmap_count_by_condition", 0.0)):
+                matrices = getattr(src, f"{prefix}_{name}")
+                if cond in matrices:
+                    matrices[cond] = moved(matrices[cond], fill)
+            src_index[:] = list(dst_index)
 
 
 def _merge_representative_state(
@@ -8040,6 +8220,7 @@ def _merge_upper_tail_state(
 
 
 def _merge_single_ch_accumulator(dst: ChTypeAccumulator, src: ChTypeAccumulator) -> None:
+    _realign_matrices(dst, src)
     dst.subjects.update(src.subjects)
     dst.run_count += int(src.run_count)
     dst.runs_by_condition.update(src.runs_by_condition)
@@ -8050,6 +8231,7 @@ def _merge_single_ch_accumulator(dst: ChTypeAccumulator, src: ChTypeAccumulator)
     _merge_list_map(dst.std_dist_mean_by_condition, src.std_dist_mean_by_condition)
     _merge_list_map(dst.std_dist_upper_by_condition, src.std_dist_upper_by_condition)
     _merge_list_map(dst.std_heatmap_runs_by_condition, src.std_heatmap_runs_by_condition)
+    _merge_list_map(dst.std_heatmap_run_keys_by_condition, src.std_heatmap_run_keys_by_condition)
     _merge_list_map(dst.std_epoch_counts_by_condition, src.std_epoch_counts_by_condition)
     dst.std_window_profiles.extend(src.std_window_profiles)
     for cond, profiles in src.std_window_profiles_by_condition.items():
@@ -8059,6 +8241,7 @@ def _merge_single_ch_accumulator(dst: ChTypeAccumulator, src: ChTypeAccumulator)
     _merge_list_map(dst.ptp_dist_mean_by_condition, src.ptp_dist_mean_by_condition)
     _merge_list_map(dst.ptp_dist_upper_by_condition, src.ptp_dist_upper_by_condition)
     _merge_list_map(dst.ptp_heatmap_runs_by_condition, src.ptp_heatmap_runs_by_condition)
+    _merge_list_map(dst.ptp_heatmap_run_keys_by_condition, src.ptp_heatmap_run_keys_by_condition)
     _merge_list_map(dst.ptp_epoch_counts_by_condition, src.ptp_epoch_counts_by_condition)
     dst.ptp_window_profiles.extend(src.ptp_window_profiles)
     for cond, profiles in src.ptp_window_profiles_by_condition.items():

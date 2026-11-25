@@ -617,6 +617,7 @@ def _build_metric_panel(
     fingerprint_spec: Optional[Tuple[str, str, str, str]] = None,
     heatmap_variants_getter: Optional[Callable[[ChTypeAccumulator], Dict[str, Dict[str, np.ndarray]]]] = None,
     heatmap_epoch_notes_getter: Optional[Callable[[ChTypeAccumulator], Dict[str, str]]] = None,
+    heatmap_channels_getter: Optional[Callable[[ChTypeAccumulator], Dict[str, List[str]]]] = None,
     topomap_attr: Optional[str] = None,
     tab_token: str = "tab",
 ) -> str:
@@ -738,11 +739,8 @@ def _build_metric_panel(
                     title=f"{metric_name} channel-epoch map ({cond})",
                     color_title=value_label,
                     summary_mode=("upper_tail" if metric_name.lower().startswith("ptp") else "median"),
-                    channel_names=(
-                        getattr(acc, topomap_attr, {}).get(cond).layout.names
-                        if (topomap_attr is not None and getattr(acc, topomap_attr, {}).get(cond) is not None)
-                        else None
-                    ),
+                    channel_names=(heatmap_channels_getter(acc).get(cond)
+                                   if heatmap_channels_getter is not None else None),
                 )
                 for cond, variants in sorted(matrices_by_condition.items())
             }
@@ -903,6 +901,7 @@ def _build_multi_metric_details_section(
             acc.std_heatmap_upper_by_condition,
         ),
         heatmap_epoch_notes_getter=lambda acc: _epoch_consistency_notes(acc.std_heatmap_runs_by_condition),
+        heatmap_channels_getter=lambda acc: acc.std_channels_by_condition,
         topomap_attr="std_topomap_by_condition",
         tab_token=tab_token,
     )
@@ -942,6 +941,7 @@ def _build_multi_metric_details_section(
             acc.ptp_heatmap_upper_by_condition,
         ),
         heatmap_epoch_notes_getter=lambda acc: _epoch_consistency_notes(acc.ptp_heatmap_runs_by_condition),
+        heatmap_channels_getter=lambda acc: acc.ptp_channels_by_condition,
         topomap_attr="ptp_topomap_by_condition",
         tab_token=tab_token,
     )

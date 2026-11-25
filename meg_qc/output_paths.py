@@ -7,6 +7,7 @@ import os
 import shutil
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 
 OUTPUT_LAYOUTS = ("bids", "literal")
 
@@ -33,6 +34,35 @@ def holding_meegqc_folder(megqc_root) -> str | None:
             and os.path.basename(holder) == MEEGQC_FOLDER):
         return holder
     return None
+
+
+def stored_path(path, root) -> str:
+    """``path`` as MEEGqc writes it into an output: relative to ``root`` and
+    spelled POSIX ("/") when it lies inside ``root``, else only its base name.
+
+    A native absolute path means nothing once the folder moves or is read on
+    another machine, and on Windows it carries backslashes, so none is ever
+    written (CROSS_PLATFORM_RULES 1.1 and 1.6). ``root`` is the raw dataset
+    for a file in it (a recording's events table), the folder holding the
+    output for a file in the output (the settings snapshot); ``None`` when it
+    is not known gives the base name. The root and the file's folder are
+    resolved here, at the boundary, so a root given through a symbolic link
+    (macOS's ``/tmp``) still contains its files; the file itself is NOT
+    resolved, because in a DataLad or git-annex dataset every file is a link
+    into ``.git/annex/objects``.
+
+    Outputs written by 1.2.0 and earlier hold the absolute path in the same
+    fields; a reader that needs the file joins a relative value to ``root``
+    and takes an absolute one as it is.
+    """
+    name = Path(path)
+    if root is None:
+        return name.name
+    try:
+        where = name.parent.resolve() / name.name
+        return where.relative_to(Path(root).resolve()).as_posix()
+    except (ValueError, OSError):
+        return name.name
 
 
 def normalize_output_layout(output_layout: str) -> str:

@@ -7,6 +7,7 @@ import random
 import copy
 import os
 import re
+import zlib
 import html
 import configparser
 from pathlib import Path
@@ -22,6 +23,16 @@ import matplotlib #this is in case we will need to suppress mne matplotlib plots
 # matplotlib.use('Agg') 
 #this command will suppress showing matplotlib figures produced by mne. They will still be saved for use in report but not shown when running the pipeline
 
+
+
+def seeded_random(*parts) -> random.Random:
+    """A random generator of its own, seeded from ``parts`` (what a figure
+    shows: its kind and the names of its channels), so the same figure is
+    drawn the same way in every run. The module's global generator is seeded
+    by the clock, so each report shuffled its traces and jittered its dots
+    anew."""
+    key = "\x1f".join(str(part) for part in parts).encode("utf-8")
+    return random.Random(zlib.crc32(key))
 
 
 #: The edges of a quantile band: the band is the fill between two lines that
@@ -1281,7 +1292,10 @@ def plot_ch_df_as_lines_by_lobe_csv(f_path: str, metric: str, x_values, m_or_g, 
     # sort traces in random order: WHY?
     # When you plot traves right away in the order of the lobes, all the traces of one color lay on top of each other and yu can't see them all.
     # This is why they are not plotted in the loop. So we sort them in random order, so that traces of different colors are mixed.
-    traces = traces_lobes + sorted(traces_chs, key=lambda x: random.random())
+    # The order is drawn from a generator seeded by the figure's channels, so
+    # it is the same in every run.
+    rng = seeded_random(metric, m_or_g, *(trace.name for trace in traces_chs))
+    traces = traces_lobes + sorted(traces_chs, key=lambda x: rng.random())
 
     if not traces:
         return None
@@ -3252,6 +3266,9 @@ def boxplot_all_time_csv(std_csv_path: str, ch_type: str, what_data: str):
         return []
 
     default_color = '#2B6CB0'
+    # The jitter is drawn from a generator seeded by the figure's channels, so
+    # a dot sits at the same place in every run.
+    rng = seeded_random(fig_name, *df.get('Name', pd.Series(dtype=str)).astype(str))
     for idx, row in df.iterrows():
         data = float(scalars.get(idx, np.nan)) * scale
         if not np.isfinite(data):
@@ -3259,7 +3276,7 @@ def boxplot_all_time_csv(std_csv_path: str, ch_type: str, what_data: str):
 
         values_all += [data]
 
-        y = random.uniform(-0.2 * boxwidth, 0.2 * boxwidth)
+        y = rng.uniform(-0.2 * boxwidth, 0.2 * boxwidth)
         # Here random Y is visualization-only to spread points around the box.
         lobe = str(row.get('Lobe', 'channels'))
         lobe_color = row.get('Lobe Color', default_color)

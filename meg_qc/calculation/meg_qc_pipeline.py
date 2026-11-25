@@ -108,6 +108,7 @@ from meg_qc.output_paths import (
     derivative_write_context,
     normalize_output_layout,
     profiles_folder,
+    stored_path,
     validate_literal_dataset_names,
     resolve_output_roots,
 )
@@ -719,6 +720,11 @@ def create_config_artifact(root_folder, config_file_path: str, f_name_to_save: s
     all_taken_raw_files : list
         List of all the raw files processed in this run, for this ds.
 
+    Returns
+    -------
+    str
+        The snapshot's ``desc`` label (``UsedSettingsDate<date>Time<time>``):
+        it is written as ``config/desc-<label>_settings.ini``.
     """
 
     # get current time stamp for config file
@@ -746,7 +752,7 @@ def create_config_artifact(root_folder, config_file_path: str, f_name_to_save: s
     config_json_artifact.suffix = 'settings'
     config_json_artifact.extension = '.json'
 
-    return
+    return f_name_to_save
 
 
 def _release_derivative(dataset, derivative) -> None:
@@ -870,11 +876,25 @@ def _write_profile_manifest(
     config_file_path: str,
     existing_config_policy: str,
     processed_subjects_policy: str,
+    settings_snapshot: Optional[str] = None,
 ) -> None:
     """Persist lightweight metadata for one profile run.
 
     This manifest supports future GUI profile introspection and reproducibility
     without scanning every artifact.
+
+    ``config_file_path`` in the manifest is the settings snapshot this run
+    wrote (``settings_snapshot``, its ``desc`` label), relative to
+    ``megqc_root`` and POSIX: ``config/desc-UsedSettings..._settings.ini``.
+    That copy holds exactly the settings the run used and travels with the
+    output, which the user's own file, anywhere on their machine, does not.
+    ``config_file_name`` is the base name of the file the run was given (the
+    user's settings, or the package default ``settings.ini``), so the user
+    can tell which of their files it was. Without a snapshot on disk the
+    given file is stored by ``stored_path`` (relative when it lies in the
+    output, as a reused snapshot does; else its base name). ``config_sha1``
+    stays the hash of the given file. Manifests written by 1.2.0 and earlier
+    hold the given file's native absolute path in ``config_file_path``.
     """
     os.makedirs(megqc_root, exist_ok=True)
     cfg_hash = None
@@ -883,11 +903,17 @@ def _write_profile_manifest(
             cfg_hash = hashlib.sha1(f.read()).hexdigest()
     except Exception:
         cfg_hash = None
+    stored_config = config_file_path
+    if settings_snapshot:
+        snapshot = os.path.join(megqc_root, "config", f"desc-{settings_snapshot}_settings.ini")
+        if os.path.isfile(snapshot):
+            stored_config = snapshot
     manifest = {
         "analysis_mode": analysis_mode,
         "analysis_id": analysis_id,
         "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
-        "config_file_path": config_file_path,
+        "config_file_path": stored_path(stored_config, megqc_root),
+        "config_file_name": os.path.basename(config_file_path),
         "config_sha1": cfg_hash,
         "existing_config_policy": existing_config_policy,
         "processed_subjects_policy": processed_subjects_policy,
@@ -1274,7 +1300,8 @@ def _worker_files(dataset_path: str, sub: str, m_or_g_chosen):
 
 
 def _compute_one_recording(file_ind, data_file, *, all_qc_params,
-                           internal_qc_params, derivatives_root, timer=None):
+                           internal_qc_params, derivatives_root, timer=None,
+                           dataset_path=None):
     """Compute every metric for one recording. No shared state, no I/O to the
     derivative tree -- the caller writes the result.
 
@@ -1291,7 +1318,8 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
 
     ``timer`` (a :class:`meg_qc.timing.StageTimer`) records how long each
     stage took; the caller owns it, so the stages finished before a failure
-    are kept too.
+    are kept too. ``dataset_path`` (the raw dataset) is what paths to files
+    in it are written relative to.
     """
     timer = timer if timer is not None else StageTimer()
     avg_ecg, avg_eog = [], []
@@ -1336,6 +1364,7 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
                 file_path=data_file,
                 derivatives_root=derivatives_root,
                 eeg_settings=all_qc_params.get('EEG_settings'),
+                dataset_path=dataset_path,
             )
         except Exception as load_exc:
             import traceback as _tb
@@ -1843,7 +1872,8 @@ def process_one_recording(
         all_qc_params=all_qc_params,
         internal_qc_params=internal_qc_params,
         derivatives_root=derivatives_root,
-        timer=timer)
+        timer=timer,
+        dataset_path=dataset_path)
 
     if not res.get('ok'):
         skip = res.get('skip') or {}
@@ -2357,7 +2387,8 @@ def make_derivative_meg_qc(
 
             # Always persist a timestamped config snapshot to make sensitivity
             # analyses and profile provenance explicit and auditable.
-            create_config_artifact(root_folder, config_file_path, 'UsedSettings', all_subs_raw_files)
+            settings_snapshot = create_config_artifact(
+                root_folder, config_file_path, 'UsedSettings', all_subs_raw_files)
 
             # Write the pipeline-level derivative to disk
             try:
@@ -2375,6 +2406,7 @@ def make_derivative_meg_qc(
                 config_file_path=config_file_path,
                 existing_config_policy=existing_config_policy,
                 processed_subjects_policy=processed_subjects_policy,
+                settings_snapshot=settings_snapshot,
             )
 
             # Save list of excluded subjects

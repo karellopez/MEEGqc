@@ -7,12 +7,13 @@ import mne
 import configparser
 import numpy as np
 import pandas as pd
-import random
 import copy
+import zlib
 import warnings
 from dataclasses import dataclass
 from typing import List, Optional
 from meg_qc.calculation.objects import QC_derivative, QC_channel
+from meg_qc.output_paths import stored_path
 from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
 
 # Canonical set of channel types the package can process.
@@ -2002,8 +2003,11 @@ def assign_channels_properties(channels_short: dict, meg_system: str):
         for key, value in channels_full.items():
             for ch in value:
                 ch.lobe = 'All channels'
-                # take random color from lobe_colors:
-                ch.lobe_color = random.choice(lobe_colors)
+                # A color from lobe_colors that varies between channels, picked
+                # by the channel's name, so a channel has the same color in
+                # every run (an unseeded random choice wrote another color
+                # into the tables each time).
+                ch.lobe_color = lobe_colors[zlib.crc32(ch.name.encode('utf-8')) % len(lobe_colors)]
                 ch.system = 'OTHER'
 
     # sort channels by name:
@@ -2030,15 +2034,21 @@ def sort_channels_by_lobe(channels_objs: dict):
     chs_by_lobe = {}
     for m_or_g in channels_objs:
 
-        # put all channels into separate lists based on their lobes:
-        lobes_names = list(set([ch.lobe for ch in channels_objs[m_or_g]]))
+        # put all channels into separate lists based on their lobes, in the
+        # order each lobe first appears in the channel list (sorted by name
+        # in assign_channels_properties). This order sets the rows of every
+        # per-channel table; it came from a set before, so it followed string
+        # hashing and changed from run to run.
+        lobes_names = list(dict.fromkeys(ch.lobe for ch in channels_objs[m_or_g]))
 
         lobes_dict = {key: [] for key in lobes_names}
         # fill the dict with channels:
         for ch in channels_objs[m_or_g]:
             lobes_dict[ch.lobe].append(ch)
 
-            # Sort the dictionary by lobes names (by the second word in the key, if it exists)
+        # Sort the dictionary by lobes names (by the second word in the key, if
+        # it exists). The sort is stable: lobes with the same second word
+        # ("Left Frontal", "Right Frontal") keep their first-appearance order.
         chs_by_lobe[m_or_g] = dict(
             sorted(lobes_dict.items(), key=lambda x: x[0].split()[1] if len(x[0].split()) > 1 else ''))
 
@@ -2204,8 +2214,42 @@ def delete_temp_folder(derivatives_root: str) -> str:
     return
 
 
+def bids_events_info(file_path: str, raw, dataset_path: str = None) -> dict:
+    """What the EventSummary stores about the recording's BIDS ``events.tsv``
+    (empty when there is none or it cannot be read): its path, the events'
+    count per id, trial types, and the onsets and ids of the first 2000.
+
+    ``tsv_path`` is relative to the raw dataset ``dataset_path`` and POSIX
+    (``sub-01/meg/sub-01_task-x_events.tsv``), its file name when the dataset
+    is not given: never a native absolute path (CROSS_PLATFORM_RULES 1.1,
+    1.6). EventSummaries written by 1.2.0 and earlier hold the absolute path.
+    """
+    try:
+        bids_events, bids_tsv_path, bids_id_to_tt = _read_bids_events_tsv(file_path, raw)
+        if bids_events is None or bids_tsv_path is None:
+            return {}
+        from collections import Counter
+        bids_id_counts = dict(Counter(int(x) for x in bids_events[:, 2]))
+        return {
+            'tsv_path': stored_path(bids_tsv_path, dataset_path),
+            'total_events': int(len(bids_events)),
+            'id_counts': {int(k): int(v) for k, v in bids_id_counts.items()},
+            'id_to_trial_type': {int(k): str(v) for k, v in bids_id_to_tt.items()},
+            # Store per-event onsets (seconds) and trial_type for timeline plot
+            # Limit to 2000 events to keep JSON manageable
+            'event_onsets_s': [
+                float((s - raw.first_samp) / raw.info['sfreq'])
+                for s in bids_events[:2000, 0]
+            ],
+            'event_ids': [int(x) for x in bids_events[:2000, 2]],
+        }
+    except Exception as exc:
+        print(f'___MEGqc___: Could not build BIDS events comparison: {exc}')
+        return {}
+
+
 def initial_processing(default_settings: dict, filtering_settings: dict, epoching_params: dict, file_path: str,
-                       derivatives_root: str, eeg_settings: dict = None):
+                       derivatives_root: str, eeg_settings: dict = None, dataset_path: str = None):
     """
     Here all the initial actions needed to analyze MEG or EEG data are done:
 
@@ -2230,6 +2274,10 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
         Path to the derivatives directory.
     eeg_settings : dict, optional
         EEG-specific settings (montage, reference_method). Only used when modality is EEG.
+    dataset_path : str, optional
+        The raw BIDS dataset the recording belongs to. The EventSummary names
+        the recording's events table relative to it (POSIX); without it, by
+        its file name only.
 
     Returns
     -------
@@ -2392,30 +2440,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # ── Build BIDS events.tsv comparison data ──────────────────────────────
     # Always attempt to read the BIDS events.tsv (even if Epoch_meg already
     # used it) so we can store per-trial-type info for the plotting module.
-    bids_events_info = {}
-    try:
-        bids_events, bids_tsv_path, bids_id_to_tt = _read_bids_events_tsv(
-            file_path, raw_cropped_filtered
-        )
-        if bids_events is not None and bids_tsv_path is not None:
-            # Per-trial-type counts
-            from collections import Counter
-            bids_id_counts = dict(Counter(int(x) for x in bids_events[:, 2]))
-            bids_events_info = {
-                'tsv_path': bids_tsv_path,
-                'total_events': int(len(bids_events)),
-                'id_counts': {int(k): int(v) for k, v in bids_id_counts.items()},
-                'id_to_trial_type': {int(k): str(v) for k, v in bids_id_to_tt.items()},
-                # Store per-event onsets (seconds) and trial_type for timeline plot
-                # Limit to 2000 events to keep JSON manageable
-                'event_onsets_s': [
-                    float((s - raw_cropped_filtered.first_samp) / raw_cropped_filtered.info['sfreq'])
-                    for s in bids_events[:2000, 0]
-                ],
-                'event_ids': [int(x) for x in bids_events[:2000, 2]],
-            }
-    except Exception as exc:
-        print(f'___MEGqc___: Could not build BIDS events comparison: {exc}')
+    events_info = bids_events_info(file_path, raw_cropped_filtered, dataset_path)
 
     # ── Assemble EventSummary JSON derivative ──────────────────────────────
     event_summary_payload = {
@@ -2423,7 +2448,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
         'epoch_onset_times_s': epoch_onset_times_s,
         'sfreq': float(raw_cropped_filtered.info['sfreq']),
         'stim_channel_event_counts': stim_channel_event_counts,
-        'bids_events_info': bids_events_info,
+        'bids_events_info': events_info,
     }
     event_summary_deriv = [
         QC_derivative(event_summary_payload, 'EventSummary', 'json')

@@ -732,30 +732,37 @@ def generate_gqi_summary(dataset_path: str, megqc_root: str, config_file: str) -
         os.path.join(calc_dir, "sub-*", "**", "*SimpleMetrics_eeg.json"),
     ]
     _seen_json = set()
-    summary_paths = []
+    found_json = []
     for pattern in _json_patterns:
         for json_path in glob.glob(pattern, recursive=True):
             real = os.path.realpath(json_path)
             if real in _seen_json:
                 continue
             _seen_json.add(real)
-            # Derive the subject from the filename, not the parent folder: under
-            # the ses-YYY nesting the parent folder is ``ses-YYY`` rather than
-            # ``sub-XXX``. The output stays grouped per subject; distinct
-            # sessions never collide because the source filename carries ses-YYY.
-            _sub_match = re.search(r"sub-[A-Za-z0-9]+", os.path.basename(json_path))
-            subject_label = _sub_match.group(0) if _sub_match else os.path.basename(os.path.dirname(json_path))
-            out_sub = os.path.join(attempt_dir, subject_label)
-            os.makedirs(out_sub, exist_ok=True)
-            # BIDS entity labels must be alphanumeric, so the attempt is folded
-            # into the desc as CamelCase (GlobalSummaryReportAttempt<N>).
-            base = os.path.basename(json_path).replace("SimpleMetrics", f"GlobalSummaryReportAttempt{attempt}")
-            out_json = os.path.join(out_sub, base)
-            # Generate per-subject summary JSON (no HTML)
-            create_summary_report(json_path, None, out_json, gqi_params)
-            task_label = _extract_task_label(json_path)
-            session_label = _extract_session_label(json_path)
-            summary_paths.append((out_json, task_label, subject_label, session_label))
+            found_json.append(json_path)
+    # Recordings in sorted order (by file name: subject, session, task, run),
+    # so the group tables' rows do not follow the order the file system
+    # happens to list them in.
+    found_json.sort(key=lambda p: (os.path.basename(p), p))
+    summary_paths = []
+    for json_path in found_json:
+        # Derive the subject from the filename, not the parent folder: under
+        # the ses-YYY nesting the parent folder is ``ses-YYY`` rather than
+        # ``sub-XXX``. The output stays grouped per subject; distinct
+        # sessions never collide because the source filename carries ses-YYY.
+        _sub_match = re.search(r"sub-[A-Za-z0-9]+", os.path.basename(json_path))
+        subject_label = _sub_match.group(0) if _sub_match else os.path.basename(os.path.dirname(json_path))
+        out_sub = os.path.join(attempt_dir, subject_label)
+        os.makedirs(out_sub, exist_ok=True)
+        # BIDS entity labels must be alphanumeric, so the attempt is folded
+        # into the desc as CamelCase (GlobalSummaryReportAttempt<N>).
+        base = os.path.basename(json_path).replace("SimpleMetrics", f"GlobalSummaryReportAttempt{attempt}")
+        out_json = os.path.join(out_sub, base)
+        # Generate per-subject summary JSON (no HTML)
+        create_summary_report(json_path, None, out_json, gqi_params)
+        task_label = _extract_task_label(json_path)
+        session_label = _extract_session_label(json_path)
+        summary_paths.append((out_json, task_label, subject_label, session_label))
 
     # Collate per-subject summaries into a group table
     group_dir = os.path.join(reports_root, "group_metrics")

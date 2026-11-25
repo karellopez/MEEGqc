@@ -8,6 +8,22 @@ Updates page.
 
 ### Fixed
 
+- The dataset report's topographies and channel-by-epoch maps now show each channel's own
+  value. Recordings were averaged row by row, and every recording lists its channels in its
+  own order, so a channel showed the mean of other channels' values (and a different one from
+  run to run). Values are now averaged by channel name; a channel missing from some
+  recordings shows the mean of the recordings that have it, and the figure says so.
+- Two runs on the same data now write the same outputs. The rows of the per-channel tables,
+  the order of the metrics in the metric logs and subject reports, the order of the subjects,
+  the mixing of the traces and the spread of the dots in the subject reports, and the colors of
+  channels from systems other than MEGIN and CTF changed from run to run.
+- The EventSummary stores the recording's `events.tsv` relative to the dataset
+  (`sub-01/meg/sub-01_task-x_events.tsv`), and `profile_manifest.json` stores the settings
+  copy the run saved (`config/desc-UsedSettings..._settings.ini`) with the given file's name
+  in the new `config_file_name`. Both held an absolute path of the computer that ran
+  MEEGqc. Outputs written by earlier versions still open.
+- The Global Quality Index tables list the recordings in sorted order, not in the order the
+  file system happened to return them.
 - The Settings editor no longer rounds small numbers. Values such as `ptp_top_limit = 1e-12`
   or `muscle_end = 0.0001` were shown in a box with three decimals, and pressing OK without
   editing anything saved them as 0. They are now edited exactly as written.
