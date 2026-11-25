@@ -7,7 +7,12 @@ import pytest
 
 from meg_qc import logs
 from meg_qc import timing
+from meg_qc.outputs import Analysis
 from meg_qc.timing import format_duration
+
+
+def _analysis(root):
+    return Analysis(root=root, source=root, dataset=root.parent)
 
 
 @pytest.mark.parametrize("seconds, text", [
@@ -119,8 +124,11 @@ def test_the_timings_file_is_tab_separated_with_its_columns(tmp_path):
 
 
 def test_the_timings_file_sits_beside_the_log(tmp_path):
-    log = tmp_path / "logs" / "2026-11-25_101500_calculation.log"
-    assert timing.timings_path(log) == tmp_path / "logs" / "2026-11-25_101500_calculation_timings.tsv"
+    log_file = logs.LogFile(tmp_path / "logs" / "2026-11-25_101500_calculation.log")
+    path = timing.end_log_with_timings(_analysis(tmp_path), log_file, timing.rows_from_results(_results()),
+                                       wall_seconds=1.0)
+    log_file.close()
+    assert path == tmp_path / "logs" / "2026-11-25_101500_calculation_timings.tsv"
 
 
 def test_the_table_says_where_the_time_went():
@@ -170,8 +178,8 @@ def test_other_is_the_last_stage():
 
 
 def test_a_log_ends_with_the_table_and_its_file(tmp_path, capsys):
-    with logs.run_log(tmp_path, "calculation") as log_file:
-        path = timing.end_log_with_timings(log_file, timing.rows_from_results(_results()),
+    with logs.run_log(_analysis(tmp_path), "calculation") as log_file:
+        path = timing.end_log_with_timings(_analysis(tmp_path), log_file, timing.rows_from_results(_results()),
                                            wall_seconds=100.0, workers=2)
     text = log_file.path.read_text(encoding="utf-8")
     assert path is not None and path.is_file()
@@ -183,9 +191,9 @@ def test_a_log_ends_with_the_table_and_its_file(tmp_path, capsys):
 
 def test_nothing_timed_writes_no_file(tmp_path):
     log_file = logs.LogFile(tmp_path / "logs" / "x.log")
-    assert timing.end_log_with_timings(log_file, [], wall_seconds=1.0) is None
+    assert timing.end_log_with_timings(_analysis(tmp_path), log_file, [], wall_seconds=1.0) is None
     log_file.close()
-    assert not timing.timings_path(log_file.path).exists()
+    assert not (tmp_path / "logs" / "x_timings.tsv").exists()
 
 
 def test_a_recording_returns_its_timings_even_when_it_crashes(monkeypatch, tmp_path):
@@ -198,9 +206,8 @@ def test_a_recording_returns_its_timings_even_when_it_crashes(monkeypatch, tmp_p
 
     monkeypatch.setattr(pipe, "process_one_recording", crash)
     out = pipe.process_one_recording_safe(
-        sub="01", file_ind=0, expected_file="/d/sub-01_task-rest_meg.fif",
-        dataset_path="/d", all_qc_params={}, internal_qc_params={},
-        derivatives_root=str(tmp_path), output_root=str(tmp_path))
+        sub="01", data_file="/d/sub-01_task-rest_meg.fif", analysis=_analysis(tmp_path),
+        all_qc_params={}, internal_qc_params={})
     assert out["status"] == "failed"
     assert [t["stage"] for t in out["timings"]][0] == "initial_processing"
     assert out["process"] > 0

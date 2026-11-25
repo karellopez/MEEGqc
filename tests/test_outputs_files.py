@@ -52,12 +52,51 @@ def _tables():
 # --------------------------------------------------------------------------- #
 # The same bytes as today's writers
 # --------------------------------------------------------------------------- #
-def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
-    """The calculation's writer today (meg_qc_pipeline._register_and_write,
-    through ancpbids) against ``write``: the same names (risk R1, an entity
-    order and labels kept verbatim) and the same bytes."""
+def _written_through_ancpbids(dataset, raw, derivs):
+    """How MEEGqc 1.2.0 wrote a recording's results (meg_qc_pipeline.
+    _register_and_write, through ancpbids, removed in roadmap 2.2 step 3):
+    one derivative, a folder per level, an artifact per result with the raw
+    file's labels put back, then write_derivative. Kept here as the oracle
+    the calculation's names and bytes are held to (risk R1)."""
     import ancpbids
-    from meg_qc.calculation.meg_qc_pipeline import _register_and_write
+    import re
+
+    labels = dict(re.findall(r"([a-zA-Z]+)-([a-zA-Z0-9]+)", raw["name"].split(".")[0]))
+    derivative = dataset.create_derivative(name="MEEGqc")
+    derivative.dataset_description.content = lambda path: None
+    folder = derivative.create_folder(name="calculation").create_folder(name="meg")
+    folder = folder.create_folder(type_=dataset.get_schema().Subject, name="sub-" + labels["sub"])
+    if "ses" in labels:
+        folder = folder.create_folder(name="ses-" + labels["ses"])
+    for deriv in derivs:
+        artifact = folder.create_artifact(raw=raw)
+        for key, value in labels.items():
+            artifact.add_entity(key, value)
+        artifact.add_entity("desc", deriv.name)
+        artifact.suffix = "meg"
+        if deriv.content_type == "df":
+            artifact.extension = ".tsv"
+            artifact.content = lambda path, c=deriv.content: c.to_csv(
+                path, sep="\t", index=not isinstance(c.index, pd.RangeIndex))
+        elif deriv.content_type == "json":
+            artifact.extension = ".json"
+
+            def dump(path, c=deriv.content):
+                with open(path, "w") as fh:
+                    json.dump(c, fh, indent=4)
+            artifact.content = dump
+        else:
+            artifact.extension = ".fif"
+            artifact.content = lambda path, c=deriv.content: mne.io.write_info(path, c, overwrite=True)
+    ancpbids.write_derivative(dataset, derivative)
+
+
+def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
+    """The calculation's writer (meg_qc_pipeline._write_recording, through
+    ``write``) against what 1.2.0 wrote through ancpbids: the same names
+    (risk R1, an entity order and labels kept verbatim) and the same bytes."""
+    import ancpbids
+    from meg_qc.calculation.meg_qc_pipeline import _write_recording
     from meg_qc.calculation.objects import QC_derivative
 
     source = tmp_path / "dataset"
@@ -65,26 +104,22 @@ def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
     (source / "dataset_description.json").write_text('{"Name": "s", "BIDSVersion": "1.8.0"}', encoding="utf-8")
     (source / "sub-01" / "ses-02" / "meg" / RAW).touch()
     dataset = ancpbids.load_dataset(str(source))
-    entities = dataset.query(suffix="meg", extension=".fif", scope="raw")
+    (raw,) = dataset.query(suffix="meg", extension=".fif", scope="raw")
     by_channel, plain = _tables()
     summary = {"STD": {"value": 0.5, "nan": float("nan"), "text": "µV ü"}, "n": [1, 2]}
     derivs = [QC_derivative(by_channel, "NoisyEpochsOnSTDBaseMag", "df"),
               QC_derivative(plain, "STDs", "df"),
               QC_derivative(summary, "SimpleMetrics", "json"),
               QC_derivative(_info(), "RawInfo", "info")]
-    _register_and_write({"file_ind": 0, "meg_system": "MEG", "QC_derivs": {"all": derivs}},
-                        dataset=dataset, sub="01", entities_per_file=entities, analysis_segments=[],
-                        output_root=str(source))
+    _written_through_ancpbids(dataset, raw, derivs)
     theirs = source / "derivatives" / "MEEGqc"
     mine = tmp_path / "mine" / "MEEGqc"
-    analysis = _analysis(mine)
-    rec = recording_from_raw(RAW, "meg")
-    written = [write(analysis, "std_noisy_epochs", by_channel, recording=rec, ch="Mag"),
-               write(analysis, "std_per_channel", plain, recording=rec),
-               write(analysis, "simple_metrics", summary, recording=rec),
-               write(analysis, "recording_info", _info(), recording=rec)]
+    count = _write_recording({"meg_system": "MEG", "QC_derivs": {"all": derivs}}, _analysis(mine),
+                             recording_from_raw(RAW))
+    written = sorted(p for p in mine.rglob("*") if p.is_file())
     theirs_files = sorted(p.relative_to(theirs).as_posix() for p in theirs.rglob("*") if p.is_file())
-    assert sorted(p.relative_to(mine).as_posix() for p in written) == theirs_files
+    assert count == 4
+    assert [p.relative_to(mine).as_posix() for p in written] == theirs_files
     for path in written:
         other = theirs / path.relative_to(mine)
         if path.suffix == ".fif":  # MNE writes a file id with the time: compare the Info
@@ -95,23 +130,26 @@ def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
             assert path.read_bytes() == other.read_bytes(), path.name
 
 
-def test_the_settings_snapshot_is_written_by_today_s_writer(tmp_path):
-    from meg_qc.calculation.meg_qc_pipeline import _write_used_settings
+def test_the_settings_snapshot_is_the_given_file_with_the_plugins_sections(tmp_path):
+    from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot
+    from meg_qc.plugins.registry import with_plugin_sections
 
+    text = "[GENERAL]\nrun_STD = True\n; commentaire é\n"
     settings = tmp_path / "given.ini"
-    settings.write_bytes("[GENERAL]\nrun_STD = True\n; commentaire é\n".encode("utf-8"))
-    expected = tmp_path / "expected.ini"
-    _write_used_settings(str(settings), str(expected))
-    path = write(_analysis(tmp_path / "M"), "used_settings", settings, stamp="Date20261125Time193347")
-    assert path.as_posix().endswith("config/desc-UsedSettingsDate20261125Time193347_settings.ini")
-    assert path.read_bytes() == expected.read_bytes()
+    settings.write_bytes(text.encode("utf-8"))
+    analysis = _analysis(tmp_path / "M")
+    stamp = _write_settings_snapshot(analysis, str(settings), ["sub-01_task-rest_meg.fif"])
+    path = analysis.root / "config" / f"desc-UsedSettings{stamp}_settings.ini"
+    assert path.read_bytes() == with_plugin_sections(text).encode("utf-8")
 
-    listing = {"UsedSettingsDate20261125Time193347": ["sub-01_task-rest_meg.fif"]}
+    # 1.2.0 wrote the list with json.dump(cont, open(path, "w"), indent=4).
+    listing = {f"UsedSettings{stamp}": ["sub-01_task-rest_meg.fif"]}
     expected_json = tmp_path / "expected.json"
-    with open(expected_json, "w") as fh:  # create_config_artifact, meg_qc_pipeline.py
+    with open(expected_json, "w") as fh:
         json.dump(listing, fh, indent=4)
-    path = write(_analysis(tmp_path / "M"), "used_settings_recordings", listing, stamp="Date20261125Time193347")
-    assert path.read_bytes() == expected_json.read_bytes()
+    assert path.with_suffix(".json").read_bytes() == expected_json.read_bytes()
+    assert sorted(p.name for p in (analysis.root / "config").iterdir()) == [
+        f"desc-UsedSettings{stamp}_settings.ini", f"desc-UsedSettings{stamp}_settings.json"]
 
 
 def test_the_manifest_and_the_descriptions_are_today_s_bytes(tmp_path):
@@ -121,9 +159,12 @@ def test_the_manifest_and_the_descriptions_are_today_s_bytes(tmp_path):
     theirs = tmp_path / "theirs"
     settings = tmp_path / "s.ini"
     settings.write_text("[GENERAL]\n", encoding="utf-8")
-    _write_profile_manifest(str(theirs), analysis_mode="non-profile", analysis_id=None,
+    _write_profile_manifest(_analysis(theirs), analysis_mode="non-profile",
                             config_file_path=str(settings), existing_config_policy="provided",
                             processed_subjects_policy="skip")
+    # 1.2.0's writer: json.dump(manifest, f, indent=2) into a UTF-8 file.
+    manifest = json.loads((theirs / "profile_manifest.json").read_text(encoding="utf-8"))
+    assert (theirs / "profile_manifest.json").read_text(encoding="utf-8") == json.dumps(manifest, indent=2)
     dataset = tmp_path / "dataset"
     dataset.mkdir()
     (dataset / "dataset_description.json").write_text('{"Name": "Ünïcode", "BIDSVersion": "1.8.0"}',
@@ -198,7 +239,7 @@ def test_the_timings_and_the_progress_are_written_as_their_modules_write_them(tm
     assert got.as_posix().endswith("logs/2026-11-25_193347_calculation_timings.tsv")
     assert got.read_bytes() == expected.read_bytes()
 
-    progress = RecordingProgress(str(tmp_path / "theirs"), "009")
+    progress = RecordingProgress(_analysis(tmp_path / "theirs"), "009")
     progress.record("sub-009_task-x_meg.fif", "ok")
     progress.record("sub-009_task-y_meg.fif", "failed", [{"metric": "ECG"}])
     entries = [json.loads(line) for line in progress.path.read_text(encoding="utf-8").splitlines()]
@@ -471,6 +512,20 @@ def test_analysis_for_follows_resolve_analysis_root(tmp_path, mode, profile, out
         assert analysis_for(ds, out, layout, mode, profile).source == analysis.root
     else:
         assert analysis.source == analysis.root
+
+
+@pytest.mark.parametrize("layout", ["bids", "literal"])
+def test_a_calculation_reads_only_its_own_folder(tmp_path, layout):
+    """The reports read the dataset's own calculation when an output folder
+    holds none (D4); a calculation writing into that output folder must not:
+    what it computed before and its settings snapshots are its own."""
+    ds = _dataset(tmp_path / "ds")
+    (ds / "derivatives" / "MEEGqc" / "calculation").mkdir(parents=True)
+    out = tmp_path / "out"
+    reports = analysis_for(ds, out, layout, create=True)
+    calculation = analysis_for(ds, out, layout, create=True, calculation=True)
+    assert reports.source == ds / "derivatives" / "MEEGqc"
+    assert calculation.source == calculation.root == reports.root
 
 
 def test_an_analysis_travels_to_a_worker():

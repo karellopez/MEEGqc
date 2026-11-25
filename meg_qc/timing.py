@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Dict, Iterable, Iterator, List, Optional, Sequence
 
 from meg_qc.logs import recording_label
+from meg_qc.outputs import write
 
 #: Columns of a timings file, in order.
 TIMINGS_COLUMNS = ("subject", "recording", "stage", "started", "seconds", "process")
@@ -164,12 +165,6 @@ def rows_from_results(results: Iterable[Optional[Dict]]) -> List[Dict]:
     return rows
 
 
-def timings_path(log_path) -> Path:
-    """Where a run's timings go: beside its log, ``<log name>_timings.tsv``."""
-    log_path = Path(log_path)
-    return log_path.with_name(f"{log_path.stem}_timings.tsv")
-
-
 def _iso(epoch: Optional[float]) -> str:
     if epoch is None:
         return "n/a"
@@ -293,15 +288,17 @@ def timing_table(rows: Sequence[Dict], *, wall_seconds: float, workers: Optional
     return lines
 
 
-def end_log_with_timings(log_file, rows: Sequence[Dict], *, wall_seconds: float,
+def end_log_with_timings(analysis, log_file, rows: Sequence[Dict], *, wall_seconds: float,
                          workers: Optional[int] = None, phases: Sequence[tuple] = (),
                          unit: str = "recording") -> Optional[Path]:
-    """Write ``rows`` to the timings file beside ``log_file`` (a
-    :class:`meg_qc.logs.LogFile`) and end the log with :func:`timing_table`.
-    Returns the timings file, or ``None`` when nothing was timed."""
+    """Write ``rows`` as the timings of the run whose log is ``log_file`` (a
+    :class:`meg_qc.logs.LogFile` of ``analysis``, an
+    :class:`meg_qc.outputs.Analysis`): beside the log, ``<log name>_timings.tsv``.
+    Then end the log with :func:`timing_table`. Returns the timings file, or
+    ``None`` when nothing was timed."""
     if not rows:
         return None
-    path = write_timings(timings_path(log_file.path), rows)
+    path = write(analysis, "timings", rows, run_log=Path(log_file.path).stem)
     print(f"___MEGqc___: Timings by {unit} and stage written to {path}")
     log_file.write_raw("")
     for line in timing_table(rows, wall_seconds=wall_seconds, workers=workers, phases=phases,

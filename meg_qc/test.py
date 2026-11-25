@@ -39,6 +39,8 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
 
 from meg_qc.timing import Laps, end_log_with_timings, format_duration
 from meg_qc.derivative_description import write_description
+from meg_qc.logs import utf8_console
+from meg_qc.outputs import Analysis, analysis_for
 from meg_qc.outputs.location import (
     dataset_derivatives_output,
     normalize_output_layout,
@@ -470,7 +472,6 @@ def run_plotting_dispatch(
         make_dataset_qc_plots_multi_meg_qc,
     )
     from meg_qc.outputs.location import (
-        resolve_analysis_root,
         has_only_legacy_derivatives,
         LEGACY_DERIVATIVES_HINT,
     )
@@ -559,26 +560,23 @@ def run_plotting_dispatch(
     from meg_qc import logs as meegqc_logs
 
     calculated = []
-    roots = {}
+    roots: Dict[str, Analysis] = {}
     for ds in ds_list:
-        _, derivatives_root, megqc_root, resolved_analysis_id, _segments = resolve_analysis_root(
-            dataset_path=ds,
-            external_derivatives_root=dataset_outputs[ds],
-            output_layout=output_layout,
-            analysis_mode=effective_mode,
-            analysis_id=effective_id,
-            create_if_missing=True,
-        )
+        analysis = analysis_for(ds, dataset_outputs[ds], output_layout, effective_mode, effective_id,
+                                create=True)
+        # The folder that holds the MEEGqc folder (derivatives/, or the
+        # literal output folder).
+        derivatives_root = (analysis.holder or analysis.root).parent
         logger(
             "Using derivatives from: "
-            f"{derivatives_root} (analysis_root={megqc_root}, "
-            f"analysis_id={resolved_analysis_id or 'legacy'})"
+            f"{derivatives_root} (analysis_root={analysis.root}, "
+            f"analysis_id={analysis.profile or 'legacy'})"
         )
-        roots[ds] = megqc_root
-        if _has_calculation_results(megqc_root):
+        roots[ds] = analysis
+        if _has_calculation_results(analysis.root):
             calculated.append(ds)
         else:
-            logger(f"No reports for {ds}: {_why_nothing_was_calculated(megqc_root)}")
+            logger(f"No reports for {ds}: {_why_nothing_was_calculated(analysis.root)}")
 
     # A dataset whose every recording failed (or that was never calculated)
     # has nothing to plot. Reports used to stop the whole run there with a
@@ -605,7 +603,7 @@ def run_plotting_dispatch(
                   f"{format_duration(clock.elapsed())}.")
             if not kind.endswith("multi"):
                 label = _REPORT_KINDS.get(kind, kind)
-                write_description(roots[ds], ds, label[:1].lower() + label[1:])
+                write_description(roots[ds].root, ds, label[:1].lower() + label[1:])
 
     if modes["qa_subject"]:
         for ds in ds_list:
@@ -619,7 +617,7 @@ def run_plotting_dispatch(
                     analysis_id=effective_id,
                     output_layout=output_layout,
                 )
-                end_log_with_timings(log_file, rows or [], wall_seconds=clock.elapsed(),
+                end_log_with_timings(roots[ds], log_file, rows or [], wall_seconds=clock.elapsed(),
                                      workers=njobs if njobs > 0 else os.cpu_count(), unit="report")
 
     if modes["qa_dataset"]:
@@ -708,6 +706,7 @@ def run_megqc():
     Reachable as either ``run-megqc`` or ``run-meegqc``; both dispatch
     here. ``--help`` adapts its prose to the invocation name.
     """
+    utf8_console()
     cmd = _invocation_name("run-megqc")
     plot_cmd = _plotting_invocation(cmd)
     dataset_path_parser = argparse.ArgumentParser(
@@ -1054,6 +1053,7 @@ def get_config():
     Reachable as either ``get-megqc-config`` or ``get-meegqc-config``;
     both dispatch here.
     """
+    utf8_console()
     target_directory_parser = argparse.ArgumentParser(
         description="parser for MEEGqc get_config: "
                     "--target_directory (mandatory) path/to/directory to store the config"
@@ -1100,6 +1100,7 @@ def get_plots():
     It can run subject-level, dataset-level, and multi-dataset reports depending
     on provided flags and number of datasets.
     """
+    utf8_console()
     cmd = _invocation_name("run-megqc-plotting")
     dataset_path_parser = argparse.ArgumentParser(
         description=(
@@ -1280,9 +1281,7 @@ def run_gqi_dispatch(
 ) -> None:
     """Shared dispatcher for GQI regeneration over one or multiple datasets."""
     from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
-    import meg_qc.calculation.meg_qc_pipeline  # noqa: F401  (what its import does, see the plotting modules)
     from meg_qc.outputs.location import (
-        resolve_analysis_root,
         has_only_legacy_derivatives,
         LEGACY_DERIVATIVES_HINT,
     )
@@ -1337,22 +1336,16 @@ def run_gqi_dispatch(
             global_config_file_path=global_config_file_path,
             config_per_dataset=config_per_dataset,
         )
-        _, _derivatives_root, megqc_root, resolved_analysis_id, _segments = resolve_analysis_root(
-            dataset_path=dataset_path,
-            external_derivatives_root=dataset_outputs[dataset_path],
-            output_layout=output_layout,
-            analysis_mode=effective_mode,
-            analysis_id=effective_id,
-            create_if_missing=True,
-        )
+        analysis = analysis_for(dataset_path, dataset_outputs[dataset_path], output_layout,
+                                effective_mode, effective_id, create=True)
         logger(
             f"[GQI] Dataset {idx}/{len(ds_list)} started: {dataset_path} "
-            f"(config={cfg_path}, analysis_id={resolved_analysis_id or 'legacy'})"
+            f"(config={cfg_path}, analysis_id={analysis.profile or 'legacy'})"
         )
         ds_start = time.time()
         from meg_qc import logs as meegqc_logs
-        with meegqc_logs.run_log(megqc_root, "gqi", {"Dataset": dataset_path, "Settings": cfg_path}):
-            generate_gqi_summary(dataset_path, megqc_root, cfg_path)
+        with meegqc_logs.run_log(analysis, "gqi", {"Dataset": dataset_path, "Settings": cfg_path}):
+            generate_gqi_summary(dataset_path, str(analysis.root), cfg_path)
         logger(
             f"[GQI] Dataset {idx}/{len(ds_list)} finished in "
             f"{format_duration(time.time() - ds_start)}: {dataset_path}"
@@ -1451,6 +1444,7 @@ def run_all_dispatch(
 
 def run_gqi():
     """Recalculate Global Quality Index reports using existing metrics."""
+    utf8_console()
     parser = argparse.ArgumentParser(
         description="Recompute Global Quality Index using previously calculated metrics"
     )

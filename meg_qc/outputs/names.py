@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from .kinds import MODALITIES
+
 #: The order of the BIDS entities in a name: the union of the three schema
 #: models ancpbids writes with (1.8.0, 1.9.0, 1.10.0), each of which orders
 #: its own entities the same way (a test checks). 1.8.0 has ``atlas`` where
@@ -25,8 +27,9 @@ ENTITY_ORDER: Tuple[str, ...] = (
 )
 _RANK = {key: i for i, key in enumerate(ENTITY_ORDER)}
 
-#: A ``key-label`` pair in a raw file name: the rule the calculation has used
-#: since 1.1.1 to re-apply the raw labels (``_raw_entities``).
+#: A ``key-label`` pair in a raw file name: the rule by which 1.1.1 to 1.2.0
+#: put the raw labels back onto what ancpbids named (``_raw_entities``), and by
+#: which the calculation names its outputs now.
 _RAW_ENTITY = re.compile(r"([a-zA-Z]+)-([a-zA-Z0-9]+)")
 _ENTITY = re.compile(r"([a-zA-Z]+)-([a-zA-Z0-9]+)")
 _SUFFIX = re.compile(r"[a-zA-Z0-9]+")
@@ -92,14 +95,24 @@ def ordered(entities, modality: str) -> Recording:
     return Recording(tuple(sorted(pairs.items(), key=lambda kv: _RANK[kv[0]])), modality)
 
 
-def recording_from_raw(raw_path, modality: str) -> Recording:
+def recording_from_raw(raw_path, modality: Optional[str] = None) -> Recording:
     """The recording of the raw file ``raw_path`` (a FIF, a CTF ``.ds``
     folder, an EEG file): its entities from its name, labels verbatim; a
     ``desc`` in a raw name is not kept (the output's desc replaces it, as
     ancpbids did). :class:`UnknownEntity` (a ``KeyError``, as ancpbids
-    raised) for a key no schema has."""
+    raised) for a key no schema has.
+
+    ``modality`` is "meg" or "eeg"; None takes the raw name's BIDS suffix
+    (``_meg``, ``_eeg``), which is what the calculation knows before it has
+    read the recording (a ``ValueError`` when the name has neither)."""
     name = os.path.basename(os.fspath(raw_path).rstrip("/\\"))
-    return ordered(_RAW_ENTITY.findall(name.split(".")[0]), modality)
+    stem = name.split(".")[0]
+    if modality is None:
+        modality = stem.rpartition("_")[2]
+        if modality not in MODALITIES:
+            raise ValueError(f"the raw file name {name!r} ends in neither _meg nor _eeg, "
+                             "so it says no modality")
+    return ordered(_RAW_ENTITY.findall(stem), modality)
 
 
 @dataclass(frozen=True)

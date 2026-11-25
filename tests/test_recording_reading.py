@@ -2,11 +2,13 @@
 never deleting anything but MEEGqc's own intermediates."""
 import glob
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from meg_qc.calculation import initial_meg_qc as imq
+from meg_qc.outputs import Analysis, recording_from_raw
 
 mne = pytest.importorskip("mne")
 
@@ -67,11 +69,16 @@ def settings():
     return params
 
 
+def _analysis(out):
+    out = Path(out)
+    return Analysis(root=out, source=out, dataset=out.parent)
+
+
 def _process(path, out, params):
     return imq.initial_processing(
         default_settings=params["default"], filtering_settings=dict(params["Filtering"]),
-        epoching_params=params["Epoching"], file_path=path, derivatives_root=out,
-        eeg_settings=params.get("EEG_settings"))
+        epoching_params=params["Epoching"], file_path=path, analysis=_analysis(out),
+        recording=recording_from_raw(path), eeg_settings=params.get("EEG_settings"))
 
 
 def test_a_recording_analyzed_whole_is_not_copied(tmp_path, settings):
@@ -101,3 +108,30 @@ def test_raw_info_describes_the_recording_not_the_filtered_copy(tmp_path, settin
     info = result[8][0].content
     assert info["sfreq"] == 500.0
     assert info["highpass"] == 0.0
+
+
+def test_a_temporary_copy_is_filed_under_the_recording_s_subject(tmp_path, settings):
+    """The subject folder of a temporary copy comes from the recording's
+    name, not from the first folder of its path that starts with sub-
+    (plan finding F7): here the dataset sits in a folder named sub-x."""
+    settings["default"]["crop_tmax"] = 10.0
+    path = _fif(str(tmp_path / "sub-x" / "ds"))
+    out = tmp_path / "out" / "MEEGqc"
+    cropped = _process(path, out, settings)[6]
+    assert os.path.dirname(cropped) == str(out / ".tmp" / "sub-01")
+    assert os.path.basename(cropped) == "sub-01_task-rest_meg_CROPPED.fif"
+    assert not (out / ".tmp" / "sub-x").exists()
+
+
+def test_a_copy_of_a_copy_keeps_the_steps_that_made_it(tmp_path):
+    """The muscle metric filters the filtered copy again: its copy is named
+    after both steps, in the same subject folder."""
+    path = _fif(str(tmp_path / "ds"))
+    out = tmp_path / "out" / "MEEGqc"
+    raw, _, _, _ = imq.load_data(path)
+    rec = recording_from_raw(path)
+    first = imq.save_meg_with_suffix(path, _analysis(out), rec, raw, "FILTERED")
+    second = imq.save_meg_with_suffix(first, _analysis(out), rec, raw, "MUSCLE_FILTERED")
+    assert os.path.basename(first) == "sub-01_task-rest_meg_FILTERED.fif"
+    assert os.path.basename(second) == "sub-01_task-rest_meg_FILTERED_MUSCLE_FILTERED.fif"
+    assert os.path.dirname(first) == os.path.dirname(second) == str(out / ".tmp" / "sub-01")

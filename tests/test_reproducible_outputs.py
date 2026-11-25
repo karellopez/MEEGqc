@@ -19,6 +19,7 @@ from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.calculation import meg_qc_pipeline as pipeline
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc.calculation.objects import QC_channel
+from meg_qc.outputs import Analysis
 from meg_qc.outputs.location import stored_path
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import universal_plots as up
@@ -393,17 +394,18 @@ def test_the_manifest_names_the_settings_snapshot_and_the_given_file(tmp_path):
     users = tmp_path / "home" / "my settings.ini"
     users.parent.mkdir()
     users.write_text("[DEFAULT]\n")
-    label = "UsedSettingsDate20261125Time101010"
-    (root / "config" / f"desc-{label}_settings.ini").write_text("[DEFAULT]\n")
-    common = dict(analysis_mode="non-profile", analysis_id=None, existing_config_policy="provided",
+    stamp = "Date20261125Time101010"
+    (root / "config" / f"desc-UsedSettings{stamp}_settings.ini").write_text("[DEFAULT]\n")
+    common = dict(analysis_mode="non-profile", existing_config_policy="provided",
                   processed_subjects_policy="skip")
-    pipeline._write_profile_manifest(str(root), config_file_path=str(users), settings_snapshot=label, **common)
+    analysis = Analysis(root=root, source=root, dataset=tmp_path)
+    pipeline._write_profile_manifest(analysis, config_file_path=str(users), settings_stamp=stamp, **common)
     manifest = json.loads((root / "profile_manifest.json").read_text())
-    assert manifest["config_file_path"] == f"config/desc-{label}_settings.ini"
+    assert manifest["config_file_path"] == f"config/desc-UsedSettings{stamp}_settings.ini"
     assert manifest["config_file_name"] == "my settings.ini"
     assert manifest["config_sha1"]
     # No snapshot on disk: the given file by name only, never its absolute path.
-    pipeline._write_profile_manifest(str(root), config_file_path=str(users), settings_snapshot=None, **common)
+    pipeline._write_profile_manifest(analysis, config_file_path=str(users), settings_stamp=None, **common)
     manifest = json.loads((root / "profile_manifest.json").read_text())
     assert manifest["config_file_path"] == "my settings.ini"
 

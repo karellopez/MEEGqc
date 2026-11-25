@@ -21,6 +21,7 @@ from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
+from meg_qc.outputs import Analysis, path_for
 from meg_qc.plugins import registry
 from meg_qc.plugins.api import ReferenceResult, ReferenceSignal, reference_lowpass, reference_use
 
@@ -99,7 +100,7 @@ def _fit(sig: Optional[ReferenceSignal], n_times: int) -> Optional[ReferenceSign
                            description=getattr(sig, "description", ""))
 
 
-def recording_as_recorded(data_file, default_settings: dict, work_root: str):
+def recording_as_recorded(data_file, default_settings: dict, analysis: Analysis):
     """The recording for plugins: ``(raw, path_of)``, where ``path_of()``
     returns a file holding exactly ``raw``.
 
@@ -109,7 +110,8 @@ def recording_as_recorded(data_file, default_settings: dict, work_root: str):
     channels) then finds none. So plugins get the file as recorded, with only
     the channels.tsv corrections, read lazily, and cropped exactly like the
     metrics' copy so both share one time axis. Without cropping the path is the
-    original file; with it, a FIF in the run's .tmp folder (removed with it),
+    original file; with it, a FIF in the run's temporary folder of
+    ``analysis`` (the kind ``temp_plugin_recording``, removed with it),
     written only when a plugin asks for the path, i.e. after it has accepted
     the recording.
     """
@@ -128,10 +130,9 @@ def recording_as_recorded(data_file, default_settings: dict, work_root: str):
 
     def path_of() -> str:
         if not written:
-            folder = os.path.join(os.path.abspath(work_root), ".tmp", "plugins")
-            os.makedirs(folder, exist_ok=True)
             tag = hashlib.sha1(str(data_file).encode("utf-8")).hexdigest()[:12]
-            path = os.path.join(folder, f"recording_{tag}_raw.fif")
+            path = os.path.abspath(path_for(analysis, "temp_plugin_recording", hash=tag))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
             raw.save(path, overwrite=True, verbose="ERROR")
             written.append(path)
         return written[0]
@@ -140,7 +141,7 @@ def recording_as_recorded(data_file, default_settings: dict, work_root: str):
 
 
 def prepare_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_eog: bool,
-                       work_root: str, load_recording) -> List[SyntheticReference]:
+                       analysis: Analysis, load_recording) -> List[SyntheticReference]:
     """One :class:`SyntheticReference` for every reference plugin the
     settings ask for, not computed yet: each computes on its first
     :meth:`~SyntheticReference.ensure`.
@@ -149,7 +150,9 @@ def prepare_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_e
     returns ``(raw, path_of)`` (see :func:`recording_as_recorded`) and is
     called at most once, by the first plugin computed. Nothing that goes
     wrong stops the recording: the plugin's reference is then "failed", with
-    the reason, and the metrics run without it.
+    the reason, and the metrics run without it. A plugin's working folder is
+    in the run's temporary folder of ``analysis`` (the kind
+    ``temp_plugin_cache``).
     """
     refs: List[SyntheticReference] = []
     recording = {}                # "data": (raw, path_of) once loaded; "error": why not
@@ -176,11 +179,11 @@ def prepare_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_e
         refs.append(SyntheticReference(
             source=plugin.name, label=plugin.label, use=use,
             lowpass_h_freq={k: reference_lowpass(section, k) for k in KINDS},
-            compute=_computer(plugin, params, work_root, _recording)))
+            compute=_computer(plugin, params, analysis, _recording)))
     return refs
 
 
-def _computer(plugin, params, work_root, recording):
+def _computer(plugin, params, analysis, recording):
     """How one plugin's reference is computed, when it is needed."""
 
     def compute(ref: SyntheticReference) -> None:
@@ -201,7 +204,7 @@ def _computer(plugin, params, work_root, recording):
             return
         print(f"___MEGqc___: Computing {plugin.label} reference signals...")
         try:
-            work_dir = os.path.join(os.path.abspath(work_root), ".tmp", f"{plugin.name}_cache")
+            work_dir = os.path.abspath(path_for(analysis, "temp_plugin_cache", plugin=plugin.name))
             os.makedirs(work_dir, exist_ok=True)
             result = provider.compute(raw, params, data_path=str(path_of()), work_dir=work_dir)
         except Exception as exc:

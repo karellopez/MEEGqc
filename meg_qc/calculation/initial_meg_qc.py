@@ -13,6 +13,8 @@ import warnings
 from dataclasses import dataclass
 from typing import List, Optional
 from meg_qc.calculation.objects import QC_derivative, QC_channel
+from meg_qc.outputs import Analysis, Recording, path_for
+from meg_qc.outputs.kinds import OLD_TEMPORARY, TEMPORARY
 from meg_qc.outputs.location import stored_path
 from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
 
@@ -2059,56 +2061,33 @@ def sort_channels_by_lobe(channels_objs: dict):
 
 def save_meg_with_suffix(
     file_path: str,
-    derivatives_root: str,
+    analysis: Analysis,
+    recording: Recording,
     raw,
     final_suffix: str = "FILTERED",
 ) -> str:
     """
-    Save an MNE raw object alongside the derivatives with a custom suffix.
+    Save an MNE raw object as a temporary copy of ``recording`` in the run's
+    temporary folder (the kind ``temp_recording`` of :mod:`meg_qc.outputs`:
+    ``.tmp/sub-<subject>/<recording>_<steps>.fif``), removed at the end of the
+    run. The subject is the recording's (its name), not a folder of the path.
 
-    The output directory is constructed as ``<derivatives_root>/.tmp/<subject>``
-    where ``subject`` is inferred from the first path component starting with
-    ``sub-`` in ``file_path``. Using ``derivatives_root`` allows callers to place
-    temporary files outside the read-only BIDS directory if needed.
+    ``file_path`` is what ``raw`` was made from: the recording itself, or a
+    temporary copy of it (the muscle metric filters the filtered copy again),
+    whose steps are kept in front of ``final_suffix``
+    (``..._FILTERED_MUSCLE_FILTERED.fif``). The BIDS ``split`` entity is left
+    out: MNE reads a split recording's parts as one.
     """
-
-    norm_path = os.path.normpath(file_path)
-    components = norm_path.split(os.sep)
-
-    subject = next((part for part in components if part.startswith('sub-')), None)
-    if subject is None:
-        raise ValueError("Unable to determine subject from file path for temporary output")
-
-    # Profile-scoped temporary intermediates are stored in ".tmp" to make
-    # their transient nature explicit for users inspecting derivatives.
-    output_dir = os.path.join(derivatives_root, '.tmp', subject)
-    output_dir = os.path.abspath(output_dir)
+    name = re.sub(r"_split-\d+", "", os.path.splitext(os.path.basename(os.fspath(file_path)))[0])
+    made = f"{recording.unsplit}_{recording.modality}_"
+    steps = f"{name[len(made):]}_{final_suffix}" if name.startswith(made) else final_suffix
+    new_file_path = os.path.abspath(path_for(analysis, "temp_recording", recording, step=steps))
+    output_dir = os.path.dirname(new_file_path)
     print("Output directory:", output_dir)
 
     # Create the target folder if it does not exist already
     os.makedirs(output_dir, exist_ok=True)
     print("Directory created (or already exists):", output_dir)
-
-    filename = os.path.basename(file_path)
-    name, ext = os.path.splitext(filename)
-
-    if ext.lower() == '.ds':
-        ext = '.fif'
-
-    # EEG formats cannot be saved back in their original format via MNE;
-    # convert to FIF for intermediate storage.
-    _eeg_extensions = {'.edf', '.bdf', '.vhdr', '.set', '.cnt', '.mff'}
-    if ext.lower() in _eeg_extensions:
-        ext = '.fif'
-
-    # Drop BIDS split tags so derivatives use the base recording name. When
-    # MNE saves large files it may split them internally, but the resulting
-    # derivatives should reference the unified recording rather than the
-    # individual split chunk that happened to be loaded first.
-    name = re.sub(r"_split-\d+", "", name)
-
-    new_filename = f"{name}_{final_suffix}{ext}"
-    new_file_path = os.path.join(output_dir, new_filename)
     print("New file path:", new_file_path)
 
     def _resolve_saved_split_path(path: str) -> str:
@@ -2167,7 +2146,7 @@ def remove_fif_and_splits(path: str) -> None:
     # "temp") folder. Handed the recording's own path, the patterns below
     # would delete the recording and its split parts.
     parts = os.path.normpath(os.path.abspath(path)).split(os.sep)
-    if not any(part in ('.tmp', 'temp') for part in parts[:-1]):
+    if not any(part in (TEMPORARY, OLD_TEMPORARY) for part in parts[:-1]):
         print(f'___MEGqc___: Warning: not deleting {path}: it is not a MEEGqc intermediate.')
         return
 
@@ -2193,25 +2172,16 @@ def remove_fif_and_splits(path: str) -> None:
                 continue
 
 
-def delete_temp_folder(derivatives_root: str) -> str:
+def delete_temp_folder(analysis: Analysis) -> None:
     """
-    Remove the temporary working directory used during preprocessing.
-
-    Parameters
-    ----------
-    derivatives_root : str
-         Absolute path to the dataset's derivatives directory (either inside
-         the BIDS dataset or in an external location).
+    Remove the run's temporary folder (``.tmp``) from the analysis folder,
+    and the ``temp`` folder versions before 0.7.0 used.
     """
-    # Prefer modern ".tmp" folder and also clean legacy "temp" if present.
-    for folder_name in ('.tmp', 'temp'):
-        temp_dir = os.path.join(derivatives_root, folder_name)
-        temp_dir = os.path.abspath(temp_dir)
+    for folder_name in (TEMPORARY, OLD_TEMPORARY):
+        temp_dir = os.path.abspath(os.path.join(analysis.root, folder_name))
         if os.path.isdir(temp_dir):
             shutil.rmtree(temp_dir)
             print("Removing directory:", temp_dir)
-
-    return
 
 
 def bids_events_info(file_path: str, raw, dataset_path: str = None) -> dict:
@@ -2249,7 +2219,7 @@ def bids_events_info(file_path: str, raw, dataset_path: str = None) -> dict:
 
 
 def initial_processing(default_settings: dict, filtering_settings: dict, epoching_params: dict, file_path: str,
-                       derivatives_root: str, eeg_settings: dict = None, dataset_path: str = None):
+                       analysis: Analysis, recording: Recording, eeg_settings: dict = None):
     """
     Here all the initial actions needed to analyze MEG or EEG data are done:
 
@@ -2270,14 +2240,14 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
         Dictionary with parameters for epoching.
     file_path : str
         Path to the data file.
-    derivatives_root : str
-        Path to the derivatives directory.
+    analysis : meg_qc.outputs.Analysis
+        The analysis: its folder holds the temporary copies, and the
+        EventSummary names the recording's events table relative to its raw
+        dataset (POSIX).
+    recording : meg_qc.outputs.Recording
+        The recording, as its outputs and temporary copies are named.
     eeg_settings : dict, optional
         EEG-specific settings (montage, reference_method). Only used when modality is EEG.
-    dataset_path : str, optional
-        The raw BIDS dataset the recording belongs to. The EventSummary names
-        the recording's events table relative to it (POSIX); without it, by
-        its file name only.
 
     Returns
     -------
@@ -2350,7 +2320,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
         if whole_recording:
             raw_cropped_path = PreparedRecording(path=file_path, eeg_settings=eeg_settings)
         else:
-            raw_cropped_path = save_meg_with_suffix(file_path, derivatives_root, raw_cropped, final_suffix="CROPPED")
+            raw_cropped_path = save_meg_with_suffix(file_path, analysis, recording, raw_cropped, final_suffix="CROPPED")
 
         raw_cropped_filtered = raw_cropped
 
@@ -2368,7 +2338,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
               'Hz.')
 
         # Save filtered signal
-        raw_cropped_filtered_path = save_meg_with_suffix(file_path, derivatives_root, raw_cropped_filtered,
+        raw_cropped_filtered_path = save_meg_with_suffix(file_path, analysis, recording, raw_cropped_filtered,
                                                          final_suffix="FILTERED")
 
         if filtering_settings['downsample_to_hz'] is False:
@@ -2378,14 +2348,14 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
             print('___MEGqc___: ', resample_str)
         elif filtering_settings['downsample_to_hz'] >= filtering_settings['h_freq'] * 5:
             raw_cropped_filtered_resampled = raw_cropped_filtered.resample(sfreq=filtering_settings['downsample_to_hz'])
-            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, derivatives_root,
+            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, analysis, recording,
                                                                        raw_cropped_filtered_resampled,
                                                                        final_suffix="FILTERED_RESAMPLED")
             resample_str = 'Data resampled to ' + str(filtering_settings['downsample_to_hz']) + ' Hz. '
             print('___MEGqc___: ', resample_str)
         else:
             raw_cropped_filtered_resampled = raw_cropped_filtered.resample(sfreq=filtering_settings['h_freq'] * 5)
-            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, derivatives_root,
+            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, analysis, recording,
                                                                        raw_cropped_filtered_resampled,
                                                                        final_suffix="FILTERED_RESAMPLED")
             # frequency to resample is 5 times higher than the maximum chosen frequency of the function
@@ -2401,14 +2371,14 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
         raw_cropped_filtered.load_data()
         # Save the unfiltered cropped data; both CROPPED and FILTERED paths point
         # to the same file because no filtering was applied.
-        raw_cropped_path = save_meg_with_suffix(file_path, derivatives_root,
+        raw_cropped_path = save_meg_with_suffix(file_path, analysis, recording,
                                                 raw_cropped_filtered, final_suffix="CROPPED")
         raw_cropped_filtered_path = raw_cropped_path  # identical data — no filtering done
 
         # And downsample:
         if filtering_settings['downsample_to_hz'] is not False:
             raw_cropped_filtered_resampled = raw_cropped_filtered.resample(sfreq=filtering_settings['downsample_to_hz'])
-            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, derivatives_root,
+            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, analysis, recording,
                                                                        raw_cropped_filtered_resampled,
                                                                        final_suffix="FILTERED_RESAMPLED")
             if filtering_settings['downsample_to_hz'] < 500:
@@ -2440,7 +2410,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # ── Build BIDS events.tsv comparison data ──────────────────────────────
     # Always attempt to read the BIDS events.tsv (even if Epoch_meg already
     # used it) so we can store per-trial-type info for the plotting module.
-    events_info = bids_events_info(file_path, raw_cropped_filtered, dataset_path)
+    events_info = bids_events_info(file_path, raw_cropped_filtered, analysis.dataset)
 
     # ── Assemble EventSummary JSON derivative ──────────────────────────────
     event_summary_payload = {

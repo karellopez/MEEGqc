@@ -183,9 +183,9 @@ def resolve_output_roots(
         dataset_path, external_derivatives_root, layout)
     os.makedirs(derivatives_root, exist_ok=True)
 
-    # External BIDS layout is loaded as a dataset during report generation.
-    # Literal layout is intentionally just an output folder and should not be
-    # made to look like a BIDS dataset.
+    # External BIDS layout: <folder>/<dataset> stands for the dataset (see
+    # ensure_root_description). Literal layout is intentionally just an
+    # output folder and should not be made to look like a BIDS dataset.
     if external_derivatives_root is not None and layout == "bids":
         ensure_root_description(output_root, dataset_path)
 
@@ -202,8 +202,11 @@ def ensure_root_description(output_root: str, dataset_path: str) -> None:
     """Seed an external output root with the raw dataset's description.
 
     With an external output folder, ``<folder>/<dataset>`` stands for the
-    dataset and holds ``derivatives/MEEGqc``; ancpbids loads it as a dataset
-    and needs its description to choose the BIDS schema. It is the raw
+    dataset and holds ``derivatives/MEEGqc``. The calculation no longer needs
+    the file (it writes without ancpbids); the subject report still loads
+    that folder through ancpbids, which needs a description to choose the
+    BIDS schema, until roadmap 2.2 step 5, and the MEEGqc layout keeps it
+    after that because earlier versions wrote it (decision D5). It is the raw
     dataset's own (copied), or a minimal one when that cannot be read. The
     description of MEEGqc's output is a different file:
     :func:`meg_qc.derivative_description.write_description`."""
@@ -439,14 +442,16 @@ class Analysis:
 
 def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bids",
                  analysis_mode: str = "non-profile", analysis_id: Optional[str] = None,
-                 *, create: bool = False) -> Analysis:
+                 *, create: bool = False, calculation: bool = False) -> Analysis:
     """The analysis of one dataset, by the rule of :func:`resolve_analysis_root`
     (``create`` is its ``create_if_missing``, and the folders and the external
     root's description it writes are written here too).
 
     ``source`` follows the reports' rule: with an output folder given
     (``derivatives_output``) and no ``calculation`` there, the calculation is
-    read from the dataset's own MEEGqc folder of the same profile.
+    read from the dataset's own MEEGqc folder of the same profile. A
+    calculation run (``calculation=True``) reads only its own folder: what it
+    computed before and its settings snapshots are where it writes.
     """
     output_root, _derivatives, megqc_root, resolved_id, segments = resolve_analysis_root(
         os.fspath(dataset_path),
@@ -458,7 +463,7 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
     )
     root = Path(megqc_root)
     source = root
-    if derivatives_output is not None and not (root / CALCULATION).is_dir():
+    if not calculation and derivatives_output is not None and not (root / CALCULATION).is_dir():
         source = Path(dataset_path, DERIVATIVES_FOLDER, MEEGQC_FOLDER, *segments)
     holder = holding_meegqc_folder(megqc_root)
     external = None

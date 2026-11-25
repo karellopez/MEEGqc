@@ -4,7 +4,6 @@ No test data needed.
 """
 from __future__ import annotations
 
-import os
 import re
 import sys
 import warnings
@@ -13,6 +12,11 @@ from pathlib import Path
 import pytest
 
 from meg_qc import logs
+from meg_qc.outputs import Analysis, path_for, recording_from_raw
+
+
+def _analysis(root):
+    return Analysis(root=root, source=root, dataset=root.parent)
 
 
 # ── levels ────────────────────────────────────────────────────────────────
@@ -61,7 +65,7 @@ def _lines(path: Path):
 
 
 def test_a_run_log_keeps_what_was_printed_with_time_and_level(tmp_path, capsys):
-    with logs.run_log(tmp_path, "calculation", {"Dataset": "/data/ds", "Jobs": 2}) as log_file:
+    with logs.run_log(_analysis(tmp_path), "calculation", {"Dataset": "/data/ds", "Jobs": 2}) as log_file:
         print("___MEGqc___: Starting STD...")
         print("___MEGqc___: Metric 'ECG' FAILED - subject will continue")
         sys.stderr.write("RuntimeWarning: something odd\n")
@@ -88,7 +92,7 @@ def test_a_run_log_keeps_what_was_printed_with_time_and_level(tmp_path, capsys):
 
 def test_a_run_that_stops_says_why_in_its_log(tmp_path):
     with pytest.raises(RuntimeError):
-        with logs.run_log(tmp_path, "calculation") as log_file:
+        with logs.run_log(_analysis(tmp_path), "calculation") as log_file:
             raise RuntimeError("disk full")
     text = log_file.path.read_text(encoding="utf-8")
     assert "The run stopped: RuntimeError: disk full" in text
@@ -96,16 +100,17 @@ def test_a_run_that_stops_says_why_in_its_log(tmp_path):
 
 
 def test_a_progress_bar_is_logged_once_as_it_ends(tmp_path):
-    with logs.run_log(tmp_path, "plotting-subject") as log_file:
+    with logs.run_log(_analysis(tmp_path), "plotting-subject") as log_file:
         sys.stdout.write("10%\r50%\r100% done\n")
     text = log_file.path.read_text(encoding="utf-8")
     assert "100% done" in text and "50%" not in text
 
 
 def test_recordings_logs_carry_their_name_and_join_the_run_log(tmp_path):
-    with logs.run_log(tmp_path, "calculation") as run_file:
+    with logs.run_log(_analysis(tmp_path), "calculation") as run_file:
         # As a worker process would write it (another process: appended later).
-        rec_path = logs.recording_log_path(tmp_path, run_file.path, "/d/sub-01_task-rest_meg.fif")
+        rec_path = path_for(_analysis(tmp_path), "recording_log", recording_from_raw("/d/sub-01_task-rest_meg.fif"),
+                            run_log=run_file.path.stem)
         assert rec_path == run_file.path.with_suffix("") / "sub-01_task-rest_meg.log"
         with logs.recording_log(rec_path, "sub-01_task-rest_meg"):
             print("___MEGqc___: Starting ECG...")
@@ -120,29 +125,17 @@ def test_recordings_logs_carry_their_name_and_join_the_run_log(tmp_path):
     assert "warning line(s)" in _lines(run_file.path)[-1]
 
 
-def test_the_newest_log_is_found(tmp_path):
-    folder = tmp_path / "logs"
-    folder.mkdir()
-    old = folder / "2026-01-01_000000_calculation.log"
-    new = folder / "2026-01-02_000000_calculation.log"
-    old.write_text("a")
-    new.write_text("b")
-    os.utime(old, (1, 1))
-    assert logs.latest_log(tmp_path, "calculation") == new
-    assert logs.latest_log(tmp_path / "nothing") is None
-
-
 def test_two_runs_in_one_second_get_two_files(tmp_path):
-    with logs.run_log(tmp_path, "gqi") as a:
+    with logs.run_log(_analysis(tmp_path), "gqi") as a:
         pass
-    with logs.run_log(tmp_path, "gqi") as b:
+    with logs.run_log(_analysis(tmp_path), "gqi") as b:
         pass
     assert a.path != b.path and a.path.exists() and b.path.exists()
 
 
 def test_mne_messages_reach_the_log(tmp_path):
     import mne
-    with logs.run_log(tmp_path, "calculation") as log_file:
+    with logs.run_log(_analysis(tmp_path), "calculation") as log_file:
         mne.utils.logger.warning("an MNE warning")
     assert "an MNE warning" in log_file.path.read_text(encoding="utf-8")
 

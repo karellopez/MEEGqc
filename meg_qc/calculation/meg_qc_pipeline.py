@@ -1,57 +1,14 @@
 import os
 import gc
 import re
-import ancpbids
-from ancpbids.query import query_entities
-from ancpbids import DatasetOptions
 import time
 import contextlib
-import json
+import dataclasses
 import sys
-import mne
-import shutil
 import glob
 import hashlib
 from typing import List, Union
 from joblib import Parallel, delayed
-
-# ---------------------------------------------------------------------------
-# ancpbids bugfix: guard against empty / null JSON sidecar files
-# ---------------------------------------------------------------------------
-# Some BIDS datasets ship empty JSON files (0 bytes) or files containing
-# a bare JSON ``null``.  ``json.load()`` returns ``None`` for both cases.
-# ancpbids' ``_map_object`` then crashes on ``None.keys()``.
-# This only manifests on Windows (case-insensitive FS matches files that
-# Linux/macOS would skip due to case mismatch).  We monkey-patch the two
-# affected methods so the fix lives inside MEGqc — no ancpbids edit needed.
-try:
-    from ancpbids.plugins.plugin_dsloader import DatasetPopulationPlugin as _DSP
-
-    _orig_contents_loader = _DSP._contents_loader
-    _orig_map_object = _DSP._map_object
-
-    def _safe_contents_loader(self, json_file, original_file, model_type):
-        json_object = original_file.load_contents()
-        if json_object is None:
-            return json_object
-        self._map_object(model_type, json_object, json_file)
-        return json_object
-
-    def _safe_map_object(self, model_type, json_object, target=None):
-        if target is None:
-            target = model_type()
-        if json_object is None:
-            return target
-        return _orig_map_object(self, model_type, json_object, target)
-
-    _DSP._contents_loader = _safe_contents_loader
-    _DSP._map_object = _safe_map_object
-except Exception:
-    pass  # Never crash MEGqc over a defensive patch
-
-# Windows consoles: UTF-8, changed in place (see meg_qc.logs.utf8_console).
-from meg_qc.logs import utf8_console
-utf8_console()
 
 import datetime as dt
 
@@ -93,7 +50,7 @@ except ImportError:
 from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (ECG_meg_qc, EOG_meg_qc,)
 from meg_qc.calculation.references import component_tables, prepare_references, recording_as_recorded
 from meg_qc import logs as meegqc_logs
-from meg_qc.derivative_description import keep_description, write_description
+from meg_qc.derivative_description import write_description
 from meg_qc.timing import Laps, StageTimer, end_log_with_timings, format_duration, rows_from_results
 from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
 from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
@@ -102,13 +59,28 @@ import os
 from typing import Optional
 
 from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
+from meg_qc.outputs import (
+    Analysis,
+    Recording,
+    UnknownEntity,
+    analysis_for,
+    find,
+    kind,
+    kind_for_desc,
+    path_for,
+    recording_from_raw,
+    scan,
+    select,
+    write,
+)
+from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, STAMP_FORMAT, TEMPORARY, fill
 from meg_qc.outputs.location import (
     dataset_derivatives_output,
     normalize_output_layout,
-    resolve_analysis_root,
     stored_path,
     validate_literal_dataset_names,
 )
+from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc.calculation.resource_budget import (
     effective_jobs, DEFAULT_EXPANSION, DEFAULT_MEM_FRACTION,
 )
@@ -121,55 +93,30 @@ _CONFIG_POLICIES = {"provided", "latest_saved", "stop"}
 _PROCESSED_SUBJECT_POLICIES = {"skip", "rerun", "stop"}
 
 
-_BIDS_ENTITY_RE = re.compile(r"([a-zA-Z]+)-([a-zA-Z0-9]+)")
-
-
-
 def _utc_timestamp() -> str:
     """Now in UTC as ``YYYY-MM-DDTHH:MM:SSZ`` (the format the progress and
     error records have always used; utcnow() is deprecated from Python 3.12)."""
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _raw_entities(raw_name) -> dict:
-    """BIDS key -> label pairs parsed from a raw filename, e.g.
-    ``sub-01_ses-02_run-01_meg.fif`` -> ``{'sub': '01', 'ses': '02', 'run': '01'}``.
-
-    Used for two things in the calculation output: picking the ``ses`` label to
-    nest derivatives under sub-XXX/ses-YYY (issue #132), and re-applying every
-    label verbatim onto the derivative artifact so ancpbids' integer typing of
-    index entities does not turn a raw ``run-01`` into ``run-1``.
-    """
-    if not raw_name:
-        return {}
-    return dict(_BIDS_ENTITY_RE.findall(str(raw_name).split(".")[0]))
-
-
-def _config_dir_from_megqc_root(megqc_root: str) -> str:
-    return os.path.join(megqc_root, "config")
-
-
-def _list_used_settings_files(config_dir: str) -> List[str]:
-    """Return saved config snapshots sorted by latest first."""
-    if not os.path.isdir(config_dir):
-        return []
-    # Support both _meg.ini (default) and _eeg.ini suffixed config snapshots
-    files = []
-    for suffix in ("meg", "eeg"):
-        pattern = os.path.join(config_dir, f"*_desc-UsedSettings*_{suffix}.ini")
-        files.extend(glob.glob(pattern))
-    # Deduplicate (in case of overlapping globs) and sort newest first
-    files = sorted(set(files), key=lambda p: os.path.getmtime(p), reverse=True)
-    return files
+def _list_used_settings_files(analysis: Analysis) -> List[str]:
+    """The settings snapshots this analysis holds, newest first: by the stamp
+    in their names (decision D10), not by modification time, which a copy of
+    the folder changes."""
+    found = sorted(find(analysis, "used_settings"), key=lambda f: f.param("stamp") or "", reverse=True)
+    return [str(f.path) for f in found]
 
 
 def _resolve_config_by_policy(
     default_config_file_path: str,
-    config_dir: str,
+    analysis: Analysis,
     existing_config_policy: str = "provided",
     interactive_prompts: bool = False,
 ) -> Optional[str]:
-    """Resolve the config file for one run according to explicit policy."""
+    """Resolve the config file for one run according to explicit policy:
+    ``provided`` the file given, ``latest_saved`` the analysis's newest
+    settings snapshot (the file given when there is none), ``stop`` stops
+    when the analysis holds a snapshot."""
     policy = str(existing_config_policy or "provided").strip().lower()
     if policy not in _CONFIG_POLICIES:
         raise ValueError(
@@ -177,7 +124,7 @@ def _resolve_config_by_policy(
             f"{', '.join(sorted(_CONFIG_POLICIES))}."
         )
 
-    existing = _list_used_settings_files(config_dir)
+    existing = _list_used_settings_files(analysis)
     if policy == "provided":
         return default_config_file_path
     if policy == "latest_saved":
@@ -410,8 +357,8 @@ def get_files_list(sid: str, dataset_path: str, dataset, m_or_g_chosen: list = N
     # ``_split-02``). MNE stitches them automatically when reading the first
     # part, so we must ignore the later chunks to avoid treating them as
     # separate recordings. We keep only the first path encountered for each
-    # base recording and drop the ``split`` entity from the ANCPBIDS artifact
-    # to prevent split tags from leaking into derivative filenames.
+    # base recording; its outputs keep the ``split-01`` of its name (the
+    # MEEGqc layout's names since 1.1.1, MEEGQC_NEXT_ROUND_PLAN finding F11).
     filtered_files = []
     filtered_entities = []
     seen_recordings = set()
@@ -426,20 +373,6 @@ def get_files_list(sid: str, dataset_path: str, dataset, m_or_g_chosen: list = N
 
         seen_recordings.add(normalized_root)
         filtered_files.append(file_path)
-
-        # Remove split entity when present so downstream derivatives do not
-        # include split tags. We guard access to support different artifact
-        # representations (dict-like or with an ``entities`` attribute).
-        try:
-            if hasattr(entity, 'entities') and isinstance(entity.entities, dict):
-                entity.entities.pop('split', None)
-            if isinstance(entity, dict):
-                entity.pop('split', None)
-        except Exception:
-            # We want to avoid breaking other entity handling; silently ignore
-            # any unexpected structure and keep the artifact as-is.
-            pass
-
         filtered_entities.append(entity)
 
     list_of_files = filtered_files
@@ -484,178 +417,53 @@ def get_files_list(sid: str, dataset_path: str, dataset, m_or_g_chosen: list = N
     return list_of_files, entities_per_file
 
 
-def _write_used_settings(config_file_path: str, file_path: str) -> None:
-    """The run's settings file, completed with the section (or keys) of every
-    installed plugin it lacks: the plugin then ran with those defaults, and
-    the copy should say so. Byte for byte when nothing is missing; otherwise in
-    the file's own encoding (configparser reads with the locale's, so a
-    Windows file saved as ANSI is not UTF-8)."""
-    import locale
-    from meg_qc.plugins.registry import with_plugin_sections
-    with open(config_file_path, "rb") as src:
-        data = src.read()
-    # latin-1 decodes any bytes and writes them back unchanged: the last resort.
-    for encoding in ("utf-8", locale.getpreferredencoding(False), "latin-1"):
-        try:
-            text = data.decode(encoding)
-            break
-        except (UnicodeDecodeError, LookupError):
-            continue
-    else:
-        shutil.copy(config_file_path, file_path)
-        return
-    completed = with_plugin_sections(text)
-    if completed == text:
-        shutil.copy(config_file_path, file_path)
-        return
-    with open(file_path, "w", encoding=encoding, newline="") as dst:
-        dst.write(completed)
+def _write_settings_snapshot(analysis: Analysis, config_file_path: str, raw_files: List[str]) -> str:
+    """Save the settings this run used into the analysis, with one stamp: the
+    settings file (completed with the installed plugins' sections, see
+    :mod:`meg_qc.outputs.files`) as ``used_settings``, and the base names of
+    the recordings it computed as ``used_settings_recordings``, a JSON object
+    with the snapshot's desc label (``UsedSettings<stamp>``) as its one key.
+    Returns the stamp (``Date<date>Time<time>``)."""
+    stamp = time.strftime(STAMP_FORMAT)
+    write(analysis, "used_settings", config_file_path, stamp=stamp)
+    label = fill(kind("used_settings").desc, {"stamp": stamp})
+    write(analysis, "used_settings_recordings", {label: raw_files}, stamp=stamp)
+    return stamp
 
 
-def create_config_artifact(root_folder, config_file_path: str, f_name_to_save: str, all_taken_raw_files: List[str]):
+def _already_processed_subjects(analysis: Analysis) -> set:
+    """Subject labels that already have calculation outputs in this analysis.
+
+    Detected from what the analysis folder holds (one scan): the progress
+    records and the calculation's files, so it is robust to config-snapshot
+    naming and works identically in non-profile and profile modes. This is
+    what ``processed_subjects_policy`` checks against; the previous approach
+    compared against the user-provided config file, which has no companion
+    record of processed subjects, so ``skip`` never actually skipped.
     """
-    Save the config file used for this run as a derivative.
-
-    Note: it is important the config and json to it have the exact same name except the extension!
-    The code relies on it later on in add_raw_to_config_json() function.
-
-
-    Parameters
-    ----------
-    root_folder : ancpbids folder-like object
-        Folder-like node where the ``config`` folder should be created.
-    config_file_path : str
-        Path to the config file used for this ds conversion
-    f_name_to_save : str
-        Name of the config file to save.
-    all_taken_raw_files : list
-        List of all the raw files processed in this run, for this ds.
-
-    Returns
-    -------
-    str
-        The snapshot's ``desc`` label (``UsedSettingsDate<date>Time<time>``):
-        it is written as ``config/desc-<label>_settings.ini``.
-    """
-
-    # get current time stamp for config file
-
-    timestamp = time.strftime("Date%Y%m%dTime%H%M%S")
-
-    f_name_to_save = f_name_to_save + str(timestamp)
-
-    config_folder = root_folder.create_folder(name='config')
-    config_artifact = config_folder.create_artifact()
-
-    config_artifact.content = lambda file_path, cont=config_file_path: _write_used_settings(cont, file_path)
-    config_artifact.add_entity('desc', f_name_to_save)  # file name
-    config_artifact.suffix = 'settings'
-    config_artifact.extension = '.ini'
-
-    # Create a second json file with config name as key and all taken raw files as value
-    # and prepare it to be save as derivative
-
-    config_json = {f_name_to_save: all_taken_raw_files}
-
-    config_json_artifact = config_folder.create_artifact()
-    config_json_artifact.content = lambda file_path, cont=config_json: json.dump(cont, open(file_path, 'w'), indent=4)
-    config_json_artifact.add_entity('desc', f_name_to_save)  # file name
-    config_json_artifact.suffix = 'settings'
-    config_json_artifact.extension = '.json'
-
-    return f_name_to_save
-
-
-@contextlib.contextmanager
-def derivative_write_context(dataset, derivative, output_root: str, output_layout: str):
-    """Temporarily point an ANCPBIDS derivative at its selected output root."""
-    layout = normalize_output_layout(output_layout)
-    original_base = getattr(dataset, "base_dir_", None)
-    original_name = getattr(dataset, "name", None)
-    original_parent = getattr(derivative, "parent_object_", None)
-
-    dataset.base_dir_ = output_root
-    if layout == "literal":
-        # ANCPBIDS normally places derivatives below a fixed ``derivatives``
-        # parent. Reparenting only for the write makes ``MEEGqc`` land directly
-        # below output_root while leaving the in-memory dataset graph unchanged.
-        derivative.parent_object_ = dataset
-        dataset.name = os.path.basename(os.path.normpath(output_root))
-
-    try:
-        yield
-    finally:
-        derivative.parent_object_ = original_parent
-        dataset.base_dir_ = original_base
-        dataset.name = original_name
-
-
-def _release_derivative(dataset, derivative) -> None:
-    """Detach a written derivative from the dataset graph.
-
-    ``create_derivative`` ends with ``target_folder.folders.append(derivative)``
-    and never checks for an existing node, so every call leaves another
-    ``MEEGqc`` folder behind. ``del derivative`` only drops the local name - the
-    graph still references the node, and each node holds that subject's whole
-    artifact tree, including the pandas objects captured by the ``content``
-    writer closures. Under ``n_jobs=1`` joblib runs subjects in-process on one
-    shared dataset, so those trees accumulate for the entire run (measured at
-    ~64 MB per subject, linear).
-
-    The node must stay attached while ``write_derivative`` runs, because
-    artifact paths resolve by walking ``parent_object_``; it is removed only
-    afterwards.
-    """
-    try:
-        dataset.derivatives.folders.remove(derivative)
-    except (AttributeError, ValueError):
-        pass
-
-
-def _already_processed_subjects(megqc_root: str) -> set:
-    """Subject labels that already have calculation outputs in this approach root.
-
-    Detected directly from the filesystem (``calculation/<modality>/sub-<label>/``)
-    so it is robust to config-snapshot naming and works identically in legacy and
-    profile modes. A subject counts as processed when its folder holds at least one
-    derivative file. This is what ``processed_subjects_policy`` checks against; the
-    previous approach compared against the user-provided config file, which has no
-    companion record of processed subjects, so ``skip`` never actually skipped.
-    """
+    inventory = scan(analysis)
     done = set()
 
     # Preferred source: the per-recording progress record, which knows the
     # difference between "this subject has some output" and "this subject is
     # finished". Since derivatives are written per recording, a run killed
-    # part-way leaves output for a subject that is not done, and the old
-    # "folder holds >= 1 file" test would skip the rest of its recordings.
+    # part-way leaves output for a subject that is not done, and a "folder
+    # holds >= 1 file" test would skip the rest of its recordings.
     have_progress = set()
-    progress_dir = os.path.join(megqc_root, ".progress")
-    if os.path.isdir(progress_dir):
-        for entry in os.listdir(progress_dir):
-            if not (entry.startswith("sub-") and entry.endswith(".jsonl")):
-                continue
-            label = entry[len("sub-"):-len(".jsonl")]
-            have_progress.add(label)
-            if RecordingProgress(megqc_root, label).subject_complete():
-                done.add(label)
+    for found in select(inventory, "progress"):
+        label = found.param("subject")
+        have_progress.add(label)
+        if RecordingProgress(analysis, label).subject_complete():
+            done.add(label)
 
     # Fallback for results produced before the progress record existed: those
-    # subjects have no manifest, so the old filesystem test still decides for
-    # them and previously completed work is not recomputed.
-    calc_root = os.path.join(megqc_root, "calculation")
-    if not os.path.isdir(calc_root):
-        return done
-    for modality in os.listdir(calc_root):
-        mod_dir = os.path.join(calc_root, modality)
-        if not os.path.isdir(mod_dir):
-            continue
-        for entry in os.listdir(mod_dir):
-            sub_dir = os.path.join(mod_dir, entry)
-            if entry.startswith("sub-") and os.path.isdir(sub_dir) and os.listdir(sub_dir):
-                label = entry.split("sub-")[1].split("_")[0]
-                if label not in have_progress:
-                    done.add(label)
+    # subjects have no record, so a subject with any calculation output counts
+    # as done and previously completed work is not recomputed.
+    for found in inventory.found:
+        if found.kind in IN_RECORDING_FOLDER and found.recording is not None:
+            label = found.recording.subject
+            if label not in have_progress:
+                done.add(label)
     return done
 
 
@@ -704,14 +512,13 @@ def _apply_processed_subjects_policy(
 
 
 def _write_profile_manifest(
-    megqc_root: str,
+    analysis: Analysis,
     *,
     analysis_mode: str,
-    analysis_id: Optional[str],
     config_file_path: str,
     existing_config_policy: str,
     processed_subjects_policy: str,
-    settings_snapshot: Optional[str] = None,
+    settings_stamp: Optional[str] = None,
 ) -> None:
     """Persist lightweight metadata for one profile run.
 
@@ -719,8 +526,8 @@ def _write_profile_manifest(
     without scanning every artifact.
 
     ``config_file_path`` in the manifest is the settings snapshot this run
-    wrote (``settings_snapshot``, its ``desc`` label), relative to
-    ``megqc_root`` and POSIX: ``config/desc-UsedSettings..._settings.ini``.
+    wrote (``settings_stamp``, the stamp in its name), relative to the
+    analysis folder and POSIX: ``config/desc-UsedSettings..._settings.ini``.
     That copy holds exactly the settings the run used and travels with the
     output, which the user's own file, anywhere on their machine, does not.
     ``config_file_name`` is the base name of the file the run was given (the
@@ -731,7 +538,6 @@ def _write_profile_manifest(
     stays the hash of the given file. Manifests written by 1.2.0 and earlier
     hold the given file's native absolute path in ``config_file_path``.
     """
-    os.makedirs(megqc_root, exist_ok=True)
     cfg_hash = None
     try:
         with open(config_file_path, "rb") as f:
@@ -739,15 +545,15 @@ def _write_profile_manifest(
     except Exception:
         cfg_hash = None
     stored_config = config_file_path
-    if settings_snapshot:
-        snapshot = os.path.join(megqc_root, "config", f"desc-{settings_snapshot}_settings.ini")
-        if os.path.isfile(snapshot):
+    if settings_stamp:
+        snapshot = path_for(analysis, "used_settings", stamp=settings_stamp)
+        if snapshot.is_file():
             stored_config = snapshot
     manifest = {
         "analysis_mode": analysis_mode,
-        "analysis_id": analysis_id,
+        "analysis_id": analysis.profile,
         "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
-        "config_file_path": stored_path(stored_config, megqc_root),
+        "config_file_path": stored_path(stored_config, analysis.root),
         "config_file_name": os.path.basename(config_file_path),
         "config_sha1": cfg_hash,
         "existing_config_policy": existing_config_policy,
@@ -756,114 +562,7 @@ def _write_profile_manifest(
     # The version the GUI, the reports and the descriptions show.
     from meg_qc import __version__
     manifest["meg_qc_version"] = __version__
-    out = os.path.join(megqc_root, "profile_manifest.json")
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=2)
-
-
-def get_list_of_raws_for_config(reuse_config_file_path: str):
-    """
-    Get the list of all raw files processed with the config file used before.
-
-    Parameters
-    ----------
-    reuse_config_file_path : str
-        Path to the config file used for this ds conversion before.
-
-    Returns
-    -------
-    list_of_files : list
-        List of all the raw files processed in this run, for this ds.
-    config_desc : str
-        Description entity of the config file used before.
-    """
-
-    # exchange ini to json:
-    json_for_reused_config = reuse_config_file_path.replace('.ini', '.json')
-
-    # check if the json file exists:
-    if not os.path.isfile(json_for_reused_config):
-        print('___MEGqc___: ',
-              'No json file found for the config file used before. Can not add the new raw files to it.')
-        return [], None
-
-    print('___MEGqc___: ', 'json_for_reused_config', json_for_reused_config)
-
-    try:
-        with open(json_for_reused_config, 'r') as file:
-            config_json = json.load(file)
-    except json.JSONDecodeError as e:
-        with open(json_for_reused_config, 'r') as file:
-            content = file.read()
-        print(f"Error decoding JSON: {e}")
-        print(f"File content:\n{content}")
-        # Handle the error appropriately by returning no previously processed files
-        return [], None
-
-    # from file name get desc entity to use it as a key in the json file:
-    # after desc- and before the underscores:
-    file_name = os.path.basename(reuse_config_file_path).split('.')[0]
-    config_desc = file_name.split('desc-')[1].split('_')[0]
-
-    # get what files already were in the config file
-    list_of_files = config_json.get(config_desc, [])
-
-    return list_of_files, config_desc
-
-
-def add_raw_to_config_json(root_folder, reuse_config_file_path: str, all_taken_raw_files: List[str]):
-    """
-    Add the list of all taken raw files to the existing list of used settings in the config file.
-
-    Expects that the config file .ini and the .json file (with the same name) are already saved as derivatives.
-
-    To get corresponding json here use the easy way:
-    just exchange ini to json in reuse file path (not using ANCPbids for it).
-    The 'proper' way would be to:
-    - query the desc entity of the reused config file
-    - get the json file with the same desc entity
-    This way will still assume that desc are exactly the same, so we use the easy way without ANCPbids d-tour.
-
-    The function will also output the updated list of all taken raw files for this ds based on the users choice:
-    rewrite or not the subjects that have already been processed with this config file.
-
-    Parameters
-    ----------
-    root_folder : ancpbids folder-like object
-        Folder-like node where the ``config`` folder should be created.
-    reuse_config_file_path : str
-        Path to the config file used for this ds conversion before.
-    all_taken_raw_files : list
-        List of all the raw files processed in this run, for this ds.
-
-    Returns
-    -------
-    all_taken_raw_files : list
-        Updated list of all the raw files processed in this run, for this ds.
-
-    """
-
-    list_of_files, config_desc = get_list_of_raws_for_config(reuse_config_file_path)
-
-    # Continue to update the list with new files:
-    list_of_files += all_taken_raw_files
-
-    # sort and remove duplicates:
-    list_of_files = sorted(list(set(list_of_files)))
-
-    # overwrite the old json (premake ancp bids artifact):
-    config_json = {config_desc: list_of_files}
-
-    config_folder = root_folder.create_folder(name='config')
-    # TODO: we dont need to create config folder again, already got it, how to get it?
-
-    config_json_artifact = config_folder.create_artifact()
-    config_json_artifact.content = lambda file_path, cont=config_json: json.dump(cont, open(file_path, 'w'), indent=4)
-    config_json_artifact.add_entity('desc', config_desc)  # file name
-    config_json_artifact.suffix = 'settings'
-    config_json_artifact.extension = '.json'
-
-    return all_taken_raw_files
+    write(analysis, "profile_manifest", manifest)
 
 
 def check_ds_paths(ds_paths: Union[List[str], str]):
@@ -891,67 +590,6 @@ def check_ds_paths(ds_paths: Union[List[str], str]):
             raise ValueError(f'Given path to the dataset does not exist. Path: {ds_path}')
 
     return ds_paths
-
-
-def check_config_saved_ask_user(dataset):
-    """
-    Check if there is already config file used for this ds:
-    If yes - ask the user if he wants to use it again. If not - use default one.
-    When no config found or user does not want to reuse - will return None.
-    otherwise will return the path to one config file used for this ds before to reuse now.
-
-    Parameters
-    ----------
-    dataset : ancpbids.Dataset
-        Dataset object to work with.
-
-    Returns
-    -------
-    config_file_path : str
-        Path to the config file used for this ds conversion.
-    """
-
-    # if os.path.isfile(os.path.join(derivatives_path, 'config', 'UsedSettings.ini')):
-    #     print('___MEGqc___: ', 'There is already a config file used for this data set. Do you want to use it again?')
-    #     #ask user if he wants to use the same config file again
-
-    try:
-        entities = query_entities(dataset, scope='derivatives')
-    except TypeError:
-        # ``ancpbids.query.query_entities`` relies on ``query`` returning an iterable.
-        # On Windows, ``query`` can return ``None`` when the derivatives folder does not
-        # exist yet, raising a ``TypeError`` when ``query_entities`` tries to iterate over
-        # the result.  In that situation there are no previous config files to reuse, so
-        # we can safely treat the entity mapping as empty.
-        entities = {}
-    else:
-        entities = entities or {}
-
-    # print('___MEGqc___: ', 'entities', entities)
-
-    # search if there is already a derivative with 'UsedSettings' in the name
-    # if yes - ask the user if he wants to use it again. If not - use default one.
-    used_settings_entity_list = []
-    for key, entity_set in entities.items():
-        if key == 'description':
-            for ent in entity_set:
-                if 'usedsettings' in ent.lower():
-                    used_settings_entity_list.append(ent)
-
-    used_setting_file_list = []
-    for used_settings_entity in used_settings_entity_list:
-        used_setting_file_list += sorted(list(
-            dataset.query(suffix='meg', extension='.ini', desc=used_settings_entity, return_type='filename',
-                          scope='derivatives')))
-
-
-    # Deprecated helper kept only for API compatibility.
-    if used_setting_file_list:
-        print(
-            "___MEGqc___: Prompt-based config reuse is deprecated. "
-            "Use existing_config_policy instead."
-        )
-    return None
 
 
 def check_sub_list(sub_list: Union[List[str], str], dataset):
@@ -1095,48 +733,16 @@ def _run_metric_safe(metric_name: str, func, *args, n_outputs: int, empty_output
 # Workers are processes (joblib's loky backend), not threads. Threads would put
 # every concurrent recording's preloaded data in one heap; processes keep each
 # recording's memory separate and hand it back when the worker is recycled.
+#
+# A task carries its recording's file, its subject, the settings and the
+# Analysis (a few folder paths): a worker loads no dataset. It used to load
+# the ancpbids dataset once per process (with every output already in
+# derivatives/), because writing went through ancpbids objects; the outputs
+# are written through meg_qc.outputs now (roadmap M2.2, decision D1).
 # ---------------------------------------------------------------------------
 
-#: Per-worker caches. The ancpbids dataset object is ~72 MB for ds004078 and
-#: costs ~3 s to serialize, so passing it with every recording task would spend
-#: ~38 minutes moving 52 GB on a 720-recording dataset. These functions live at
-#: module level precisely so cloudpickle ships them *by reference*: the worker
-#: keeps its globals between tasks, so each process loads the dataset once.
-_WORKER_DATASET_CACHE: dict = {}
-_WORKER_FILES_CACHE: dict = {}
-
-
-def _worker_dataset(dataset_path: str):
-    """The ancpbids dataset for this path, loaded once per worker process."""
-    ds = _WORKER_DATASET_CACHE.get(dataset_path)
-    if ds is None:
-        # Same options as the parent: lazy loading keeps the initial index
-        # cheap, which matters when every worker pays for one.
-        ds = ancpbids.load_dataset(dataset_path, DatasetOptions(lazy_loading=True))
-        _WORKER_DATASET_CACHE[dataset_path] = ds
-    return ds
-
-
-def _worker_files(dataset_path: str, sub: str, m_or_g_chosen):
-    """``(list_of_files, entities_per_file)`` for a subject, cached per worker.
-
-    Recomputed in the worker rather than shipped with the task because
-    ``entities_per_file`` holds ancpbids objects that ``create_artifact``
-    needs; the file index is what travels, and the parent verifies it still
-    refers to the same recording.
-    """
-    key = (dataset_path, sub)
-    cached = _WORKER_FILES_CACHE.get(key)
-    if cached is None:
-        cached = get_files_list(sub, dataset_path, _worker_dataset(dataset_path),
-                                m_or_g_chosen=m_or_g_chosen)
-        _WORKER_FILES_CACHE[key] = cached
-    return cached
-
-
-def _compute_one_recording(file_ind, data_file, *, all_qc_params,
-                           internal_qc_params, derivatives_root, timer=None,
-                           dataset_path=None):
+def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysis,
+                           all_qc_params, internal_qc_params, timer=None):
     """Compute every metric for one recording. No shared state, no I/O to the
     derivative tree -- the caller writes the result.
 
@@ -1153,8 +759,9 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
 
     ``timer`` (a :class:`meg_qc.timing.StageTimer`) records how long each
     stage took; the caller owns it, so the stages finished before a failure
-    are kept too. ``dataset_path`` (the raw dataset) is what paths to files
-    in it are written relative to.
+    are kept too. ``recording`` names the temporary copies, which go into
+    the folder of ``analysis``; paths to files of its raw dataset are written
+    relative to that dataset.
     """
     timer = timer if timer is not None else StageTimer()
     avg_ecg, avg_eog = [], []
@@ -1197,9 +804,9 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
                 filtering_settings=all_qc_params['Filtering'],
                 epoching_params=all_qc_params['Epoching'],
                 file_path=data_file,
-                derivatives_root=derivatives_root,
+                analysis=analysis,
+                recording=recording,
                 eeg_settings=all_qc_params.get('EEG_settings'),
-                dataset_path=dataset_path,
             )
         except Exception as load_exc:
             import traceback as _tb
@@ -1208,7 +815,6 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
                   f'{type(load_exc).__name__}: {load_exc}')
             return {
                 'ok': False,
-                'file_ind': file_ind,
                 'skip': {
                     'metric': 'initial_processing',
                     'file': os.path.basename(data_file),
@@ -1320,14 +926,13 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
     # systems it was trained on, long enough recordings) and says why not.
     references = []
     if all_qc_params['default']['run_ECG'] is True or all_qc_params['default']['run_EOG'] is True:
-        _work_root = derivatives_root or os.getcwd()
         references = prepare_references(
             all_qc_params.get('PLUGINS', {}),
             run_ecg=all_qc_params['default']['run_ECG'] is True,
             run_eog=all_qc_params['default']['run_EOG'] is True,
-            work_root=_work_root,
+            analysis=analysis,
             load_recording=lambda: recording_as_recorded(
-                data_file, all_qc_params['default'], _work_root),
+                data_file, all_qc_params['default'], analysis),
         )
     timed_references = set()
 
@@ -1424,7 +1029,8 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
                 raw_cropped_filtered,
                 noisy_freqs_global,
                 m_or_g_chosen,
-                derivatives_root,
+                analysis,
+                recording,
                 n_outputs=4,
                 empty_outputs=[[], [], '⚠ Muscle metric failed — see excluded_subjects_errors.json for details.', None],
                 attach_dummy=True,
@@ -1521,7 +1127,6 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
 
     return {
         'ok': True,
-        'file_ind': file_ind,
         'metric_errors': metric_errors,
         'QC_derivs': QC_derivs,
         'raw': raw,
@@ -1529,186 +1134,69 @@ def _compute_one_recording(file_ind, data_file, *, all_qc_params,
     }
 
 
-def _register_and_write(_res, *, dataset, sub, entities_per_file,
-                        analysis_segments, output_root, output_layout="bids"):
-    """Register one recording's artifacts and write them immediately.
+#: What each content type of a ``QC_derivative`` is held as: the ``form`` of
+#: its kind in meg_qc.outputs (figures and reports are not written).
+_FORM_OF_CONTENT = {'df': 'table', 'json': 'json', 'info': 'info'}
+_NOT_WRITTEN = ('matplotlib', 'plotly', 'report')
 
-    Each recording gets its own derivative object rather than sharing the
-    subject's. ``ancpbids.write_derivative`` emits everything reachable from
-    the folder it is handed, so a shared object would re-emit every earlier
-    recording on every write -- and, if registration ever ran concurrently,
-    could emit a half-registered recording as though it were complete.
-    A private object per recording makes that impossible by construction.
 
-    The object is attached to the dataset graph (artifact paths resolve by
-    walking ``parent_object_``) and detached immediately after the write, so
-    the nodes do not accumulate.
+def _write_recording(result, analysis: Analysis, recording: Recording) -> int:
+    """Write one recording's results into ``analysis``, each file named by its
+    kind and written atomically (:func:`meg_qc.outputs.write`). Returns how
+    many files were written.
 
-    Module level so it can run in a worker process: each recording is now its
-    own task, and the worker resolves dataset from its own cache rather
-    than receiving a 72 MB object with every task.
+    Every result is matched to its kind before anything is written: a name
+    the registry does not know, or a content its kind does not hold, stops
+    the write with nothing written (the registry is complete for what the
+    calculation computes, tests/test_outputs_registry.py). The outputs'
+    modality is the data's: ``eeg`` for an EEG recording, else ``meg``.
+
+    Module level so it runs in a worker process: each recording is its own
+    task.
     """
-    counter = 0
-    file_ind = _res['file_ind']
-    QC_derivs = _res['QC_derivs']
-    meg_system = _res['meg_system']
-
-    # Determine the BIDS suffix based on the modality of the current file
-    _bids_suffix = 'eeg' if meg_system == 'EEG' else 'meg'
-
-    _raw_entity = entities_per_file[file_ind]
-    _raw_ents = _raw_entities(_raw_entity.get('name') if hasattr(_raw_entity, 'get') else None)
-    ses_label = _raw_ents.get('ses')
-
-    derivative = dataset.create_derivative(name="MEEGqc")
-    try:
-        # MEEGqc writes the description itself (write_description), once per run.
-        keep_description(derivative)
-
-        # Keep derivative naming stable (MEEGqc) and insert profile
-        # folder(s) underneath it so existing desc/suffix parsing is
-        # unchanged.
-        root_folder = derivative
-        for seg in analysis_segments:
-            root_folder = root_folder.create_folder(name=str(seg))
-        calculation_folder = root_folder.create_folder(name='calculation')
-
-        # calculation/<modality>/sub-XXX keeps MEG and EEG derivatives
-        # apart. Rebuilt per recording rather than cached: the folders are
-        # directory nodes, makedirs is idempotent, and a cache shared
-        # across threads would be a check-then-create race.
-        modality_folder = calculation_folder.create_folder(name=_bids_suffix)
-        subject_folder = modality_folder.create_folder(
-            type_=dataset.get_schema().Subject,
-            name='sub-' + sub,
-        )
-
-        # Nest under ses-<label> when the recording carries a BIDS session
-        # entity, so the derivative tree mirrors sub-XXX/ses-YYY
-        # (issue #132). Non-session recordings keep the flat layout.
-        if ses_label:
-            target_folder = subject_folder.create_folder(name='ses-' + ses_label)
-        else:
-            target_folder = subject_folder
-
-        for section in (sec for sec in QC_derivs.values() if sec):
-            for deriv in (
-                    d for d in section
-                    if d.content_type not in ['matplotlib', 'plotly', 'report']
-            ):
-                meg_artifact = target_folder.create_artifact(raw=entities_per_file[file_ind])
-                # Re-apply the raw filename labels so ancpbids keeps run-01
-                # as run-01 (it types index entities as int, collapsing to
-                # run-1).
-                for _k, _v in _raw_ents.items():
-                    meg_artifact.add_entity(_k, _v)
-                counter += 1
-
-                # The metric name is already a BIDS-valid (alphanumeric)
-                # desc label by construction, so it is used directly as the
-                # file name.
-                meg_artifact.add_entity('desc', deriv.name)  # file name
-                meg_artifact.suffix = _bids_suffix
-                meg_artifact.extension = '.html'
-
-                if deriv.content_type == 'df':
-                    meg_artifact.extension = '.tsv'
-                    # Write the index only when it carries meaningful data
-                    # (e.g. channel names in epoch matrices).  A plain
-                    # RangeIndex is just row numbers and creates an
-                    # unwanted ``Unnamed: 0`` column on re-read.
-                    def _df_writer(file_path, cont=deriv.content):
-                        import pandas as _pd
-                        write_idx = not isinstance(cont.index, _pd.RangeIndex)
-                        cont.to_csv(file_path, sep='\t', index=write_idx)
-                    meg_artifact.content = _df_writer
-
-                elif deriv.content_type == 'json':
-                    meg_artifact.extension = '.json'
-
-                    def json_writer(file_path, cont=deriv.content):
-                        with open(file_path, "w") as file_wrapper:
-                            json.dump(cont, file_wrapper, indent=4)
-
-                    meg_artifact.content = json_writer
-
-                elif deriv.content_type == 'info':
-                    meg_artifact.extension = '.fif'
-                    # overwrite=True so an intentional recompute
-                    # (processed_subjects_policy='rerun') overwrites the
-                    # previous RawInfo sidecar instead of crashing with
-                    # FileExistsError. The TSV/JSON writers already
-                    # overwrite in place.
-                    meg_artifact.content = lambda file_path, cont=deriv.content: mne.io.write_info(
-                        file_path, cont, overwrite=True
-                    )
-                else:
-                    print('___MEGqc___: ', meg_artifact.name)
-                    meg_artifact.content = 'dummy text'
-                    meg_artifact.extension = '.txt'
-
-        with derivative_write_context(dataset, derivative, output_root, output_layout):
-            ancpbids.write_derivative(dataset, derivative)
-    finally:
-        _release_derivative(dataset, derivative)
-    return counter
+    rec = dataclasses.replace(recording, modality='eeg' if result['meg_system'] == 'EEG' else 'meg')
+    planned = []
+    for section in (sec for sec in result['QC_derivs'].values() if sec):
+        for deriv in (d for d in section if d.content_type not in _NOT_WRITTEN):
+            found = kind_for_desc(deriv.name)
+            if found is None or found[0].form != _FORM_OF_CONTENT.get(deriv.content_type):
+                raise ValueError(
+                    f"the calculation produced {deriv.name!r} ({deriv.content_type}), which is "
+                    "no output kind of meg_qc.outputs: add it to the registry (outputs/kinds.py)")
+            planned.append((found[0], found[1], deriv.content))
+    for out_kind, params, content in planned:
+        write(analysis, out_kind, content, recording=rec, **params)
+    return len(planned)
 
 
 def process_one_recording(
         sub: str,
-        file_ind: int,
-        expected_file: str,
-        dataset_path: str,
+        data_file: str,
+        analysis: Analysis,
         all_qc_params: dict,
         internal_qc_params: dict,
-        derivatives_root: str,
-        output_root: str,
-        analysis_segments: Optional[List[str]] = None,
-        output_layout: str = "bids",
         timer: Optional[StageTimer] = None,
 ):
     """Compute one recording and write its derivatives. One unit of work.
 
-    Everything here is scoped to a single recording: its own derivative object,
-    its own write, its own line in the progress record. Nothing is shared with
-    other recordings, so this is safe to run in as many workers as memory
-    allows and a killed run loses at most the recordings in flight. ``timer``
-    times its stages (see :mod:`meg_qc.timing`).
+    Everything here is scoped to a single recording: its own files, its own
+    line in the progress record. Nothing is shared with other recordings, so
+    this is safe to run in as many workers as memory allows and a killed run
+    loses at most the recordings in flight. ``timer`` times its stages (see
+    :mod:`meg_qc.timing`). A raw file whose name no output can be named after
+    (an entity no BIDS schema knows) fails here, before it is computed.
     """
     timer = timer if timer is not None else StageTimer()
-    analysis_segments = analysis_segments or []
-    m_or_g_chosen = all_qc_params.get('default', {}).get('m_or_g_chosen')
-    list_of_files, entities_per_file = _worker_files(dataset_path, sub, m_or_g_chosen)
-
-    # The index is what travelled; make sure the worker's file list agrees with
-    # the parent's before using it to address a recording.
-    if file_ind >= len(list_of_files) or list_of_files[file_ind] != expected_file:
-        try:
-            file_ind = list_of_files.index(expected_file)
-        except ValueError:
-            return {
-                'sub': sub, 'recording': recording_id(expected_file),
-                'file': os.path.basename(str(expected_file)), 'status': 'failed',
-                'errors': [{
-                    'metric': 'file_lookup',
-                    'error_type': 'LookupError',
-                    'error_message': (
-                        f'{expected_file} is no longer listed for sub-{sub}'),
-                    'traceback': '',
-                    'timestamp': _utc_timestamp(),
-                }],
-            }
-
-    data_file = list_of_files[file_ind]
-    progress = RecordingProgress(derivatives_root, sub)
+    recording = recording_from_raw(data_file)
+    progress = RecordingProgress(analysis, sub)
 
     res = _compute_one_recording(
-        file_ind, data_file,
+        data_file,
+        recording=recording,
+        analysis=analysis,
         all_qc_params=all_qc_params,
         internal_qc_params=internal_qc_params,
-        derivatives_root=derivatives_root,
-        timer=timer,
-        dataset_path=dataset_path)
+        timer=timer)
 
     if not res.get('ok'):
         skip = res.get('skip') or {}
@@ -1720,11 +1208,7 @@ def process_one_recording(
     errors = list(res.get('metric_errors') or [])
     try:
         with timer.stage('write'):
-            n_artifacts = _register_and_write(
-                res, dataset=_worker_dataset(dataset_path), sub=sub,
-                entities_per_file=entities_per_file,
-                analysis_segments=analysis_segments, output_root=output_root,
-                output_layout=output_layout)
+            n_artifacts = _write_recording(res, analysis, recording)
     except Exception as exc:
         import traceback as _tb
         errors.append({
@@ -1752,16 +1236,31 @@ def process_one_recording(
             'status': 'partial' if errors else 'ok', 'errors': errors}
 
 
-def process_one_recording_safe(log_path: Optional[str] = None, **kwargs):
+def _recording_log_path(analysis: Optional[Analysis], run_log: Optional[str], data_file):
+    """Where a recording's own log goes (the kind ``recording_log``:
+    ``logs/<run log>/<recording>.log``), None without a run log, or when the
+    raw name names no output (the recording then fails, which the run's log
+    says)."""
+    if not run_log or analysis is None:
+        return None
+    try:
+        recording = recording_from_raw(data_file)
+    except (UnknownEntity, ValueError):
+        return None
+    return path_for(analysis, "recording_log", recording, run_log=run_log)
+
+
+def process_one_recording_safe(run_log: Optional[str] = None, **kwargs):
     """:func:`process_one_recording` with a catch-all, so one bad recording
-    cannot take down the pool, and with its own log at ``log_path``
-    (``logs/<run>/<recording>.log``) written by the process that computes
-    it. The result says where the log is and which process wrote it, so the
-    run's log can take in the logs other processes wrote."""
-    expected = kwargs.get('expected_file')
-    if not log_path:
+    cannot take down the pool, and with its own log written by the process
+    that computes it (``run_log``: the name of the run's log without
+    ``.log``). The result says where the log is and which process wrote it,
+    so the run's log can take in the logs other processes wrote."""
+    data_file = kwargs.get('data_file')
+    log_path = _recording_log_path(kwargs.get('analysis'), run_log, data_file)
+    if log_path is None:
         return _process_one_recording_caught(**kwargs)
-    with meegqc_logs.recording_log(log_path, meegqc_logs.recording_label(expected or '')):
+    with meegqc_logs.recording_log(log_path, meegqc_logs.recording_label(data_file or '')):
         result = _process_one_recording_caught(**kwargs)
     result = dict(result or {})
     result['log_path'] = str(log_path)
@@ -1777,7 +1276,7 @@ def _process_one_recording_caught(**kwargs):
     result = dict(result or {})
     result['timings'] = timer.records()
     result['process'] = os.getpid()
-    print(f"___MEGqc___: {meegqc_logs.recording_label(kwargs.get('expected_file') or '')} "
+    print(f"___MEGqc___: {meegqc_logs.recording_label(kwargs.get('data_file') or '')} "
           f"took {format_duration(timer.elapsed())}.")
     return result
 
@@ -1785,7 +1284,7 @@ def _process_one_recording_caught(**kwargs):
 def _process_one_recording_guarded(timer, **kwargs):
     import traceback as _tb
     sub = kwargs.get('sub')
-    expected = kwargs.get('expected_file')
+    data_file = kwargs.get('data_file')
     try:
         return process_one_recording(timer=timer, **kwargs)
     except Exception as exc:
@@ -1797,7 +1296,7 @@ def _process_one_recording_guarded(timer, **kwargs):
             'timestamp': _utc_timestamp(),
         }
         try:
-            msg = (f'___MEGqc___: Error processing {os.path.basename(str(expected))} '
+            msg = (f'___MEGqc___: Error processing {os.path.basename(str(data_file))} '
                    f'(sub-{sub}):\n  {type(exc).__name__}: {exc}\n{info["traceback"]}')
             # Guard against narrow terminal encodings (e.g. cp1252 on Windows).
             enc = getattr(sys.stdout, 'encoding', 'utf-8') or 'utf-8'
@@ -1806,12 +1305,12 @@ def _process_one_recording_guarded(timer, **kwargs):
             print(f'___MEGqc___: Error processing a recording of sub-{sub}: '
                   f'{type(exc).__name__}')
         try:
-            RecordingProgress(kwargs.get('derivatives_root'), sub).record(
-                expected, 'failed', [info])
+            RecordingProgress(kwargs.get('analysis'), sub).record(
+                data_file, 'failed', [info])
         except Exception:
             pass
-        return {'sub': sub, 'recording': recording_id(expected or ''),
-                'file': os.path.basename(str(expected or '')),
+        return {'sub': sub, 'recording': recording_id(data_file or ''),
+                'file': os.path.basename(str(data_file or '')),
                 'status': 'failed', 'errors': [info]}
 
 
@@ -1998,32 +1497,20 @@ def make_derivative_meg_qc(
             multiple_datasets=multiple_datasets,
         )
         print('___MEGqc___: ', 'DS path:', dataset_path)
-        dataset = ancpbids.load_dataset(dataset_path, DatasetOptions(lazy_loading=True))
-        (
-            output_root,
-            derivatives_root,
-            megqc_root,
-            resolved_analysis_id,
-            analysis_segments,
-        ) = resolve_analysis_root(
-            dataset_path=dataset_path,
-            external_derivatives_root=dataset_derivatives_base,
-            output_layout=output_layout,
-            analysis_mode=analysis_mode,
-            analysis_id=analysis_id,
-            create_if_missing=True,
-        )
-        config_dir = _config_dir_from_megqc_root(megqc_root)
-        os.makedirs(config_dir, exist_ok=True)
-        write_description(megqc_root, dataset_path, 'calculation')
+        dataset = load_raw_dataset(dataset_path)
+        # Where this run writes (and reads what it wrote before): one value,
+        # handed to every worker with its recording.
+        analysis = analysis_for(dataset_path, dataset_derivatives_base, output_layout,
+                                analysis_mode, analysis_id, create=True, calculation=True)
+        write_description(analysis.root, dataset_path, 'calculation')
 
         # The run's log, beside its results (logs/<time>_calculation.log).
         # Entered here and closed in the ``finally`` below, with the exception
         # that ended the run if there was one.
         log_stack = contextlib.ExitStack()
-        run_file = log_stack.enter_context(meegqc_logs.run_log(megqc_root, 'calculation', {
+        run_file = log_stack.enter_context(meegqc_logs.run_log(analysis, 'calculation', {
             'Dataset': dataset_path,
-            'Output': megqc_root,
+            'Output': analysis.root,
             'Settings': default_config_file_path,
             'Subjects': requested_sub_list,
             'Jobs': n_jobs,
@@ -2042,7 +1529,7 @@ def make_derivative_meg_qc(
         try:
             config_file_path = _resolve_config_by_policy(
                 default_config_file_path=default_config_file_path,
-                config_dir=config_dir,
+                analysis=analysis,
                 existing_config_policy=existing_config_policy,
                 interactive_prompts=interactive_prompts,
             )
@@ -2057,10 +1544,8 @@ def make_derivative_meg_qc(
             if dataset_sub_list is None:
                 print('___MEGqc___: ', 'No valid subjects to process for this dataset.')
                 continue
-            overlap = [
-                s for s in dataset_sub_list
-                if s in _already_processed_subjects(megqc_root)
-            ]
+            processed = _already_processed_subjects(analysis)
+            overlap = [s for s in dataset_sub_list if s in processed]
             dataset_sub_list = _apply_processed_subjects_policy(
                 requested_subs=dataset_sub_list,
                 overlap_subs=overlap,
@@ -2095,15 +1580,15 @@ def make_derivative_meg_qc(
                 if not _files:
                     continue
                 _subject_files[_s] = _files
-                _prog = RecordingProgress(megqc_root, _s)
+                _prog = RecordingProgress(analysis, _s)
                 if str(processed_subjects_policy or 'skip').strip().lower() == 'rerun':
                     # An explicit recompute must not inherit the previous run's
                     # record, or every recording would be skipped as done.
                     _prog.reset()
                 _done = _prog.completed()
-                for _i, _f in enumerate(_files):
+                for _f in _files:
                     if recording_id(_f) not in _done:
-                        _work.append((_s, _i, _f))
+                        _work.append((_s, _f))
 
             _total_recordings = sum(len(v) for v in _subject_files.values())
             if _total_recordings and len(_work) != _total_recordings:
@@ -2122,7 +1607,7 @@ def make_derivative_meg_qc(
                 # answered once, against the recordings actually queued rather
                 # than a per-subject stand-in. Only ever reduces, and says so.
                 _eff_jobs, _guard_note = effective_jobs(
-                    n_jobs, [_f for _, _, _f in _work],
+                    n_jobs, [_f for _, _f in _work],
                     enabled=memory_guard,
                     mem_fraction=mem_fraction, mem_reserve_gb=mem_reserve_gb,
                     expansion=assume_expansion)
@@ -2137,19 +1622,14 @@ def make_derivative_meg_qc(
                 # memory in its own worker and gives it back on recycle.
                 results = Parallel(n_jobs=_eff_jobs)(
                     delayed(process_one_recording_safe)(
-                        log_path=str(meegqc_logs.recording_log_path(megqc_root, run_file.path, _f)),
+                        run_log=run_file.path.stem,
                         sub=_s,
-                        file_ind=_i,
-                        expected_file=_f,
-                        dataset_path=dataset_path,
+                        data_file=_f,
+                        analysis=analysis,
                         all_qc_params=all_qc_params,
                         internal_qc_params=internal_qc_params,
-                        derivatives_root=megqc_root,
-                        output_root=output_root,
-                        analysis_segments=analysis_segments,
-                        output_layout=output_layout,
                     )
-                    for _s, _i, _f in _work
+                    for _s, _f in _work
                 )
 
             # Recordings computed by other processes wrote their own logs;
@@ -2176,7 +1656,7 @@ def make_derivative_meg_qc(
             all_subs_raw_files = []
 
             for _s, _files in _subject_files.items():
-                _prog = RecordingProgress(megqc_root, _s)
+                _prog = RecordingProgress(analysis, _s)
                 _written = _prog.completed()
                 _errors = list(_prog.errors())
 
@@ -2211,54 +1691,31 @@ def make_derivative_meg_qc(
                 print('___MEGqc___: sub-%s: %d recording(s) written, %d failed/skipped'
                       % (_s, _n_ok, _n_bad))
 
-            # Save config file used for this run as a derivative.
+            # Always persist a timestamped settings snapshot to make sensitivity
+            # analyses and profile provenance explicit and auditable.
             # all_subs_raw_files was built above from the progress record, which
             # knows which recordings actually reached disk.
-            derivative = dataset.create_derivative(name="MEEGqc")
-            keep_description(derivative)
-            root_folder = derivative
-            for seg in analysis_segments:
-                root_folder = root_folder.create_folder(name=str(seg))
-
-            # Always persist a timestamped config snapshot to make sensitivity
-            # analyses and profile provenance explicit and auditable.
-            settings_snapshot = create_config_artifact(
-                root_folder, config_file_path, 'UsedSettings', all_subs_raw_files)
-
-            # Write the pipeline-level derivative to disk
-            try:
-                with derivative_write_context(
-                    dataset, derivative, output_root, output_layout
-                ):
-                    ancpbids.write_derivative(dataset, derivative)
-            finally:
-                _release_derivative(dataset, derivative)
+            settings_stamp = _write_settings_snapshot(analysis, config_file_path, all_subs_raw_files)
 
             _write_profile_manifest(
-                megqc_root=megqc_root,
+                analysis,
                 analysis_mode=analysis_mode,
-                analysis_id=resolved_analysis_id,
                 config_file_path=config_file_path,
                 existing_config_policy=existing_config_policy,
                 processed_subjects_policy=processed_subjects_policy,
-                settings_snapshot=settings_snapshot,
+                settings_stamp=settings_stamp,
             )
 
             # Save list of excluded subjects
             if excluded_subjects:
-                excl_path = os.path.join(megqc_root, 'excluded_subjects')
-                os.makedirs(os.path.dirname(excl_path), exist_ok=True)
                 # Plain text list – kept for backward compatibility
-                with open(excl_path, 'w', encoding='utf-8') as f:
-                    for sub in excluded_subjects:
-                        f.write(str(sub) + '\n')
+                write(analysis, "excluded_subjects", "".join(f"{sub}\n" for sub in excluded_subjects))
 
             # Write structured JSON error log for ALL failure types:
             #   • Total failures  → subject completely excluded
             #   • Partial failures → subject processed but ≥1 metric skipped
             has_any_errors = excluded_subjects or partial_subjects_errors
             if has_any_errors:
-                excl_json_path = os.path.join(megqc_root, 'excluded_subjects_errors.json')
                 error_log = []
 
                 # --- Total failures ---
@@ -2286,8 +1743,7 @@ def make_derivative_meg_qc(
                     }
                     error_log.append(entry)
 
-                with open(excl_json_path, 'w', encoding='utf-8') as f:
-                    json.dump(error_log, f, indent=4)
+                excl_json_path = write(analysis, "subject_errors", error_log)
 
                 summary_parts = []
                 if excluded_subjects:
@@ -2306,26 +1762,26 @@ def make_derivative_meg_qc(
 
             # Generate Global Quality Index reports and group table
             try:
-                generate_gqi_summary(dataset_path, megqc_root, config_file_path)
+                generate_gqi_summary(dataset_path, str(analysis.root), config_file_path)
             except Exception as e:
                 print("___MEGqc___: Failed to create global quality reports", e)
             laps.lap('Global Quality Index tables')
-            write_description(megqc_root, dataset_path, 'calculation')
+            write_description(analysis.root, dataset_path, 'calculation')
 
             dataset_succeeded = True
         finally:
             if dataset_succeeded or not keep_temp_on_error:
-                delete_temp_folder(megqc_root)
+                delete_temp_folder(analysis)
             else:
                 print(
                     "___MEGqc___: keep_temp_on_error=True, preserving temporary "
-                    f"files under {os.path.join(megqc_root, '.tmp')}"
+                    f"files under {os.path.join(analysis.root, TEMPORARY)}"
                 )
             print(f'___MEGqc___: Calculation of {os.path.basename(os.path.normpath(dataset_path))} '
                   f'took {format_duration(laps.elapsed())}.')
             try:
                 end_log_with_timings(
-                    run_file, rows_from_results(results), wall_seconds=laps.elapsed(),
+                    analysis, run_file, rows_from_results(results), wall_seconds=laps.elapsed(),
                     workers=workers, phases=laps.phases)
             except Exception as exc:
                 print(f'___MEGqc___: Warning: the timings could not be written: {exc}')

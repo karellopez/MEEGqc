@@ -13,6 +13,7 @@ import argparse
 import sys
 from typing import List, Optional
 
+from meg_qc.logs import utf8_console
 from meg_qc.plugins import manage, registry
 from meg_qc.plugins.api import PLUGIN_API_VERSION
 from meg_qc.plugins.catalog import CATALOG, entry
@@ -100,8 +101,10 @@ def _remove(name: str) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    # A character the console cannot show (a Windows code page) is replaced,
-    # never a UnicodeEncodeError in the middle of an installation.
+    utf8_console()
+    # A character the console cannot show (a console with a narrow encoding
+    # anywhere) is replaced, never a UnicodeEncodeError in the middle of an
+    # installation.
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(errors="replace")

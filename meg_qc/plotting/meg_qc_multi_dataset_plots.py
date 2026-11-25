@@ -28,9 +28,6 @@ import pandas as pd
 import plotly.graph_objects as go
 
 import meg_qc
-# The pipeline module, imported for what its import does: the ancpbids patch
-# for empty JSON sidecars and the UTF-8 Windows console (meg_qc_pipeline.py).
-import meg_qc.calculation.meg_qc_pipeline  # noqa: F401
 from meg_qc.outputs.location import resolve_analysis_root
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.meg_qc_dataset_plots import (

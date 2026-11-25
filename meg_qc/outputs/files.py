@@ -372,6 +372,37 @@ _REPLACE_TRIES = 10
 _REPLACE_WAIT = 0.2
 
 
+def _settings_copy(given: str, path: str) -> None:
+    """The settings snapshot: the run's settings file ``given``, completed
+    with the section (or keys) of every installed plugin it lacks (the
+    plugin then ran with those defaults, and the copy should say so). Byte
+    for byte when nothing is missing; otherwise in the file's own encoding
+    (configparser reads with the locale's, so a Windows file saved as ANSI is
+    not UTF-8)."""
+    import locale
+    import shutil
+    from meg_qc.plugins.registry import with_plugin_sections
+
+    with open(given, "rb") as src:
+        data = src.read()
+    # latin-1 decodes any bytes and writes them back unchanged: the last resort.
+    for encoding in ("utf-8", locale.getpreferredencoding(False), "latin-1"):
+        try:
+            text = data.decode(encoding)
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    else:
+        shutil.copy(given, path)
+        return
+    completed = with_plugin_sections(text)
+    if completed == text:
+        shutil.copy(given, path)
+        return
+    with open(path, "w", encoding=encoding, newline="") as dst:
+        dst.write(completed)
+
+
 def _write_content(kind: K.Kind, content, path: Path) -> None:
     """Serialize ``content`` into ``path`` as today's writer of ``kind`` does."""
     form = kind.form
@@ -396,11 +427,7 @@ def _write_content(kind: K.Kind, content, path: Path) -> None:
         import mne
         mne.io.write_info(path, content, overwrite=True)
     elif form == "ini" and kind.name == "used_settings":
-        # The settings file the run was given, completed with the sections of
-        # the installed plugins (moves here with the calculation's writes,
-        # roadmap 2.2 step 3).
-        from meg_qc.calculation.meg_qc_pipeline import _write_used_settings
-        _write_used_settings(os.fspath(content), os.fspath(path))
+        _settings_copy(os.fspath(content), os.fspath(path))
     elif form == "ini" and not isinstance(content, str):
         with open(path, "w") as fh:  # the locale's encoding, as configparser reads it
             content.write(fh)

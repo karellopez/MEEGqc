@@ -25,18 +25,15 @@ ANYWHERE = ("global_quality_index_", "_desc-")
 #: (file, name) -> how many strings of that file name it. Shrinks as each
 #: step of roadmap 2.2 moves a caller onto meg_qc.outputs.
 ALLOWED = {
-    ("meg_qc/calculation/initial_meg_qc.py", ".tmp"): 3,
-    ("meg_qc/calculation/meg_qc_pipeline.py", ".progress"): 1,
-    ("meg_qc/calculation/meg_qc_pipeline.py", ".tmp"): 1,
-    ("meg_qc/calculation/meg_qc_pipeline.py", "_desc-"): 1,
-    ("meg_qc/calculation/meg_qc_pipeline.py", "calculation"): 10,
+    # Not output folders: the run log's kind and the description's step
+    # ("calculation"), and sys.path entries naming the package's own
+    # meg_qc/calculation folder (for the documentation build).
+    ("meg_qc/calculation/meg_qc_pipeline.py", "calculation"): 8,
     ("meg_qc/calculation/metrics/summary_report_GQI.py", "_desc-"): 2,
     ("meg_qc/calculation/metrics/summary_report_GQI.py", "calculation"): 1,
     ("meg_qc/calculation/metrics/summary_report_GQI.py", "global_quality_index_"): 2,
     ("meg_qc/calculation/metrics/summary_report_GQI.py", "group_metrics"): 1,
     ("meg_qc/calculation/metrics/summary_report_GQI.py", "summary_reports"): 1,
-    ("meg_qc/calculation/recording_progress.py", ".progress"): 1,
-    ("meg_qc/calculation/references.py", ".tmp"): 2,
     ("meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py", "_desc-"): 2,
     ("meg_qc/miscellaneous/GUI/qc_viewer/content_panel.py", "calculation"): 1,
     ("meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py", "calculation"): 13,

@@ -102,11 +102,19 @@ def generation_of(release: str) -> str:
 # --------------------------------------------------------------------------- #
 # Templates
 # --------------------------------------------------------------------------- #
+#: The clock in a settings snapshot's and a multi-dataset report's name
+#: (``stamp``), for ``time.strftime``: ``Date20261125Time193347``.
+STAMP_FORMAT = "Date%Y%m%dTime%H%M%S"
+#: The clock in a run log's name (``started``): ``2026-11-25_193347``.
+STARTED_FORMAT = "%Y-%m-%d_%H%M%S"
+
 #: What each value in a template may be. ``source`` and ``plugin`` follow
 #: meg_qc.plugins.api.NAME_PATTERN (a test keeps the two equal); ``stamp`` is
-#: ``time.strftime("Date%Y%m%dTime%H%M%S")``, ``started`` a run log's
-#: ``%Y-%m-%d_%H%M%S``; ``any`` is free text of released versions' names
-#: (a dataset name), matched and not kept.
+#: :data:`STAMP_FORMAT`, ``started`` :data:`STARTED_FORMAT`; ``step`` the
+#: steps that made a temporary copy, in order (``FILTERED``, and
+#: ``FILTERED_MUSCLE_FILTERED`` for the muscle metric's copy of that copy);
+#: ``any`` is free text of released versions' names (a dataset name), matched
+#: and not kept.
 PATTERNS: Dict[str, str] = {
     "ch": r"Mag|Grad|Eeg",
     "ch_low": r"mag|grad|eeg",
@@ -126,7 +134,7 @@ PATTERNS: Dict[str, str] = {
     "ses": r"[a-zA-Z0-9]+",
     "stem": r"[a-zA-Z]+-[a-zA-Z0-9]+(?:_[a-zA-Z]+-[a-zA-Z0-9]+)*",
     "unsplit": r"[a-zA-Z]+-[a-zA-Z0-9]+(?:_[a-zA-Z]+-[a-zA-Z0-9]+)*",
-    "step": r"CROPPED|FILTERED|FILTERED_RESAMPLED",
+    "step": r"[A-Z]+(?:_[A-Z]+)*",
     "hash": r"[0-9a-f]{12}",
     "any": r".+?",
 }

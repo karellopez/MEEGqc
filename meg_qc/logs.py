@@ -13,7 +13,9 @@ The file starts with what produced it (MEEGqc, Python, MNE, the system, the
 command, the settings) and ends with how many warnings and errors there were.
 Recordings processed in parallel write their own logs
 (``logs/<run>/<recording>.log``), which are added to the run's log when the
-run ends, so one file holds everything.
+run ends, so one file holds everything. Where each file goes is said by
+:mod:`meg_qc.outputs` (kinds ``run_log``, ``recording_log``, ``timings``);
+this module writes their lines.
 
 What a run prints is logged as it is printed: MEEGqc's messages, MNE's,
 Python warnings and tracebacks, without changing what the terminal (or the
@@ -36,11 +38,11 @@ import threading
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional
 
+from meg_qc.outputs import path_for
+from meg_qc.outputs.kinds import STARTED_FORMAT
+
 #: Levels, in the order the GUI offers them.
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
-
-#: Where logs go inside a MEEGqc output folder.
-LOGS_DIRNAME = "logs"
 
 _PREFIX = re.compile(r"^\s*_{2,3}MEG_?[Qq][Cc]_{2,3}:\s*")
 _ERROR = re.compile(
@@ -335,14 +337,16 @@ def _versions() -> List[str]:
     return lines
 
 
-def new_log_path(megqc_root, kind: str) -> Path:
-    stamp = dt.datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    folder = Path(megqc_root) / LOGS_DIRNAME
-    path = folder / f"{stamp}_{kind}.log"
+def new_log_path(analysis, kind: str) -> Path:
+    """A new run log of ``kind`` for ``analysis`` (an
+    :class:`meg_qc.outputs.Analysis`): named by the time it starts, with
+    ``-2``, ``-3``... when a log of that second exists already."""
+    started = dt.datetime.now().strftime(STARTED_FORMAT)
+    path = path_for(analysis, "run_log", started=started, run=kind)
     n = 1
     while path.exists():
         n += 1
-        path = folder / f"{stamp}_{kind}-{n}.log"
+        path = path_for(analysis, "run_log", started=started, run=kind, n=n)
     return path
 
 
@@ -353,11 +357,12 @@ def _summary(log_file: LogFile) -> str:
 
 
 @contextlib.contextmanager
-def run_log(megqc_root, kind: str, details: Optional[dict] = None) -> Iterator[LogFile]:
-    """The log of one run (``kind``: calculation, plotting, gqi) under
-    ``<megqc_root>/logs``. Everything printed inside the block is in it; the
-    run's details (datasets, settings, jobs) head it."""
-    path = new_log_path(megqc_root, kind)
+def run_log(analysis, kind: str, details: Optional[dict] = None) -> Iterator[LogFile]:
+    """The log of one run (``kind``: calculation, plotting, gqi) of
+    ``analysis`` (an :class:`meg_qc.outputs.Analysis`), in its logs folder.
+    Everything printed inside the block is in it; the run's details
+    (datasets, settings, jobs) head it."""
+    path = new_log_path(analysis, kind)
     log_file = LogFile(path)
     log_file.write_raw(f"MEEGqc {kind} log, started {dt.datetime.now().isoformat(timespec='seconds')}")
     for line in _versions():
@@ -436,17 +441,3 @@ def recording_label(recording_file) -> str:
     return name
 
 
-def recording_log_path(megqc_root, run_log_path: Path, recording_file) -> Path:
-    """Where a recording's own log goes: ``logs/<run>/<recording>.log``."""
-    return Path(run_log_path).with_suffix("") / f"{recording_label(recording_file)}.log"
-
-
-def latest_log(megqc_root, kind: Optional[str] = None) -> Optional[Path]:
-    """The newest log of ``kind`` (any kind when ``None``) under a MEEGqc
-    output folder."""
-    folder = Path(megqc_root) / LOGS_DIRNAME
-    if not folder.is_dir():
-        return None
-    pattern = f"*_{kind}*.log" if kind else "*.log"
-    logs = sorted(folder.glob(pattern), key=lambda p: p.stat().st_mtime)
-    return logs[-1] if logs else None

@@ -38,8 +38,9 @@ import datetime as _dt
 import json
 import os
 import threading
-from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Set
+
+from meg_qc.outputs import Analysis, path_for
 
 #: Statuses that mean "derivatives for this recording are on disk".
 WRITTEN_STATUSES = frozenset({"ok", "partial"})
@@ -61,19 +62,18 @@ def recording_id(path: str) -> str:
 class RecordingProgress:
     """Append-only record of which recordings of one subject are done.
 
-    Stored as JSON Lines at ``<megqc_root>/.progress/sub-<label>.jsonl`` -- one
-    line per recording, appended the moment that recording's derivatives reach
-    disk.  Line-per-entry (rather than one rewritten JSON document) means an
-    interrupted run leaves every completed entry intact.
-
-    The directory sits beside ``calculation/`` rather than inside it because
-    ``_already_processed_subjects`` treats every child of ``calculation/`` as a
-    modality folder.
+    Stored as JSON Lines in the analysis folder (the kind ``progress`` of
+    :mod:`meg_qc.outputs`: ``.progress/sub-<label>.jsonl``) -- one line per
+    recording, appended the moment that recording's derivatives reach disk.
+    Line-per-entry (rather than one rewritten JSON document) means an
+    interrupted run leaves every completed entry intact; it is appended, not
+    written through ``outputs.write``, because several processes append to
+    it at once.
     """
 
-    def __init__(self, megqc_root: str, sub: str):
+    def __init__(self, analysis: Analysis, sub: str):
         self.sub = str(sub)
-        self.path = Path(megqc_root) / ".progress" / f"sub-{self.sub}.jsonl"
+        self.path = path_for(analysis, "progress", subject=self.sub)
         self._lock = threading.Lock()
         self._entries: Optional[List[Dict]] = None
 

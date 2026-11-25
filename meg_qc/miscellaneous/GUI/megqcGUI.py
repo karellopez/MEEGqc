@@ -257,9 +257,7 @@ from meg_qc.test import (
     run_gqi_dispatch,
     validate_plot_request,
 )
-# The pipeline module, imported for what its import does: the ancpbids patch
-# for empty JSON sidecars and the UTF-8 Windows console (meg_qc_pipeline.py).
-import meg_qc.calculation.meg_qc_pipeline  # noqa: F401
+from meg_qc.logs import utf8_console
 from meg_qc.outputs.location import dataset_derivatives_output, list_analysis_profiles
 from meg_qc.plugins.api import USES as REFERENCE_USES
 from meg_qc.plugins.registry import plugins as registry_plugins, reference_providers
@@ -3295,9 +3293,8 @@ class MainWindow(QMainWindow):
             self.calc_jobs_table.setCellWidget(row, 3, scan_btn)
 
     def _scan_dataset_subjects(self, dataset_path: str) -> List[str]:
-        import ancpbids
-        from ancpbids import DatasetOptions
-        dataset = ancpbids.load_dataset(dataset_path, DatasetOptions(lazy_loading=True))
+        from meg_qc.raw_dataset import load_raw_dataset
+        dataset = load_raw_dataset(dataset_path)
         entities = dataset.query_entities(scope="raw")
         subjects = sorted(list(entities.get("subject", [])))
         return [str(s) for s in subjects if str(s).strip()]
@@ -3855,6 +3852,7 @@ def _quiet_stale_accessibility_messages() -> None:
 
 def run_megqc_gui():
     """Entry point called by the ``megqc`` / ``meegqc`` console scripts."""
+    utf8_console()
     _ensure_xcb_cursor()  # no-op on non-Linux; auto-fixes missing libxcb-cursor0
     _quiet_stale_accessibility_messages()
     from PyQt6.QtWidgets import QApplication

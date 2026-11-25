@@ -52,9 +52,6 @@ from meg_qc.plotting.meg_qc_plots import (
 )
 
 import meg_qc
-# The pipeline module, imported for what its import does: the ancpbids patch
-# for empty JSON sidecars and the UTF-8 Windows console (meg_qc_pipeline.py).
-import meg_qc.calculation.meg_qc_pipeline  # noqa: F401
 from meg_qc.outputs.location import (
     dataset_derivatives_output,
     resolve_analysis_root,

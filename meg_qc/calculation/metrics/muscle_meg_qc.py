@@ -238,7 +238,8 @@ def calculate_muscle_NO_threshold(
     attach_sec,
     min_distance_between_different_muscle_events,
     muscle_str_joined,
-    derivatives_root,
+    analysis,
+    recording,
 ):
 
     """
@@ -267,8 +268,10 @@ def calculate_muscle_NO_threshold(
         The minimum distance between different muscle events in seconds.
     muscle_str_joined : str
         Notes about muscle detection to use as description.
-    derivatives_root : str
-        Base derivatives directory where temporary files should be stored.
+    analysis : meg_qc.outputs.Analysis
+        The analysis, whose folder holds the temporary copies.
+    recording : meg_qc.outputs.Recording
+        The recording, as its temporary copies are named.
     
     Returns
     -------
@@ -289,7 +292,8 @@ def calculate_muscle_NO_threshold(
 
         annot_muscle, scores_muscle = annotate_muscle_zscore(
             raw_muscle_path,
-            derivatives_root,
+            analysis,
+            recording,
             ch_type=m_or_g,
             threshold=threshold_muscle,
             min_length_good=muscle_params['min_length_good'],
@@ -381,7 +385,8 @@ def MUSCLE_meg_qc(
     data_path: str,
     noisy_freqs_global: dict,
     m_or_g_chosen: list,
-    derivatives_root: str,
+    analysis,
+    recording,
     attach_dummy: bool = True,
     cut_dummy: bool = True,
 ):
@@ -413,9 +418,10 @@ def MUSCLE_meg_qc(
         The powerline frequencies found in the data by previously running PSD_meg_qc.
     m_or_g_chosen : List
         The channel types chosen for the analysis: 'mag' or 'grad'.
-    derivatives_root : str
-        Absolute path to the dataset-specific derivatives directory where
-        temporary and output files should be written.
+    analysis : meg_qc.outputs.Analysis
+        The analysis, whose folder holds the temporary copies.
+    recording : meg_qc.outputs.Recording
+        The recording, as its temporary copies are named.
     attach_dummy : bool
         Whether to attach dummy data to the start and end of the recording to avoid filtering artifacts. Default is True.
     cut_dummy : bool
@@ -492,7 +498,8 @@ def MUSCLE_meg_qc(
     # Save filtered
     raw_muscle_path = save_meg_with_suffix(
         data_path,
-        derivatives_root,
+        analysis,
+        recording,
         raw,
         final_suffix="MUSCLE_FILTERED",
     )
@@ -516,7 +523,8 @@ def MUSCLE_meg_qc(
         attach_sec,
         min_distance_between_different_muscle_events,
         muscle_str_joined,
-        derivatives_root,
+        analysis,
+        recording,
     )
 
     remove_fif_and_splits(raw_muscle_path)

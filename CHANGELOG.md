@@ -37,6 +37,11 @@ Updates page.
 - No empty figure is drawn for a channel type a recording does not have.
 - In profile mode, the `derivatives/MEEGqc/` folder gets MEEGqc's own
   `dataset_description.json` instead of a copy of the raw dataset's.
+- The `existing_config_policy` options never found a saved settings file: they looked for a
+  name MEEGqc has never written, so `latest_saved` always ran with the settings given and
+  `stop` never stopped. `latest_saved` now runs with the newest settings copy the analysis
+  holds (the one whose name carries the latest date and time) and `stop` stops when there is
+  one.
 
 ### Changed
 
@@ -51,6 +56,9 @@ Updates page.
   reference came from (`reference_source`, also in the GQI tables).
 - Recordings are read lazily and a whole recording is no longer copied before processing,
   which lowers memory use.
+- The calculation no longer reads its own earlier results when it reads a dataset, and its
+  worker processes no longer read the dataset at all, so a run starts faster on a dataset that
+  holds many results.
 - MEEGqc writes its own `dataset_description.json`, with one `GeneratedBy` entry per version
   that wrote to the folder.
 - The GUI uses bundled typefaces on every system: Inter for the interface and JetBrains Mono

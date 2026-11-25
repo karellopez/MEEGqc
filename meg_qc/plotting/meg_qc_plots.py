@@ -32,9 +32,7 @@ from meg_qc.plotting.style_controls import (
 from plotly.utils import PlotlyJSONEncoder
 from plotly.offline import get_plotlyjs
 import mne
-# The pipeline module, imported for what its import does: the ancpbids patch
-# for empty JSON sidecars and the UTF-8 Windows console (meg_qc_pipeline.py).
-import meg_qc.calculation.meg_qc_pipeline  # noqa: F401
+from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc.outputs.location import (
     derivative_scope,
     ensure_root_description,
@@ -3894,7 +3892,7 @@ def make_plots_meg_qc(
 
 
     try:
-        dataset = ancpbids.load_dataset(dataset_path, DatasetOptions(lazy_loading=True))
+        dataset = load_raw_dataset(dataset_path)
         dataset.get_schema()  # an unreadable dataset fails here
     except Exception:
         print('___MEGqc___: ',
@@ -3930,7 +3928,7 @@ def make_plots_meg_qc(
 
     print(f"___MEGqc___: Reading derivatives from: {source_derivatives_root}")
 
-    query_dataset = dataset
+    query_dataset = None
     query_base = dataset_path
 
     # When derivatives are at an external location, load ANCPBIDS directly from
@@ -3954,6 +3952,11 @@ def make_plots_meg_qc(
         query_base = output_root
         query_dataset = ancpbids.load_dataset(output_root, DatasetOptions(lazy_loading=True))
         print(f"___MEGqc___: External output detected. Loading ANCPBIDS from output_root: {output_root}")
+    else:
+        # The outputs inside the dataset, found through ancpbids until roadmap
+        # 2.2 step 5: the dataset WITH its derivatives (the raw load above
+        # leaves them out).
+        query_dataset = ancpbids.load_dataset(dataset_path, DatasetOptions(lazy_loading=True))
 
     source_layout = output_layout if using_external_derivatives else "bids"
     calculated_derivs_folder = derivative_scope(

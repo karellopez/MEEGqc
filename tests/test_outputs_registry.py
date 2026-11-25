@@ -220,16 +220,28 @@ def test_a_recording_is_named_after_its_raw_file(raw, stem):
     assert rec.subject == stem.split("_")[0][4:]
 
 
-def test_a_recording_agrees_with_the_calculation_s_own_parse():
-    """The labels are the ones the calculation re-applies today
-    (meg_qc_pipeline._raw_entities), in ENTITY_ORDER."""
-    from meg_qc.calculation.meg_qc_pipeline import _raw_entities
-
-    for raw in ("sub-01_ses-02_task-rest_acq-x_run-01_proc-sss_split-01_meg.fif",
-                "sub-CC320904_task-smt_meg.fif"):
+def test_a_recording_keeps_the_raw_labels_verbatim_in_entity_order():
+    """The labels are the raw name's, character for character (``run-01``
+    stays ``run-01``, where ancpbids typed it as the number 1 and the
+    calculation used to put the label back), in ENTITY_ORDER."""
+    for raw, labels in (
+            ("sub-01_ses-02_task-rest_acq-x_run-01_proc-sss_split-01_meg.fif",
+             {"sub": "01", "ses": "02", "task": "rest", "acq": "x", "run": "01", "proc": "sss", "split": "01"}),
+            ("sub-CC320904_task-smt_meg.fif", {"sub": "CC320904", "task": "smt"}),
+            ("sub-01_run-007_task-x_meg.fif", {"sub": "01", "task": "x", "run": "007"})):
         rec = recording_from_raw(raw, "meg")
-        assert dict(rec.entities) == _raw_entities(raw)
-        assert [k for k, _ in rec.entities] == [k for k in ENTITY_ORDER if k in _raw_entities(raw)]
+        assert dict(rec.entities) == labels
+        assert [k for k, _ in rec.entities] == [k for k in ENTITY_ORDER if k in labels]
+
+
+def test_without_a_modality_a_recording_takes_its_raw_suffix():
+    """What the calculation knows before it has read the recording."""
+    assert recording_from_raw("/d/sub-01/meg/sub-01_task-rest_meg.fif").modality == "meg"
+    assert recording_from_raw("sub-01_task-rest_eeg.vhdr").modality == "eeg"
+    assert recording_from_raw("/d/sub-01_task-rest_meg.ds/").modality == "meg"
+    assert recording_from_raw("sub-01_task-rest_meg.fif", "eeg").modality == "eeg"
+    with pytest.raises(ValueError, match="neither _meg nor _eeg"):
+        recording_from_raw("sub-01_task-rest_bold.nii.gz")
 
 
 def test_an_entity_no_schema_knows_is_refused_with_a_sentence():

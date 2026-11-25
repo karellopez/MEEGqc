@@ -8,11 +8,13 @@ from __future__ import annotations
 import configparser
 import re
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from meg_qc.outputs import Analysis
 from meg_qc.plugins import api, cli, manage, registry
 from meg_qc.plugins.api import Plugin, ReferenceResult, ReferenceSignal
 
@@ -170,6 +172,11 @@ def test_reference_lowpass():
 
 # ── references for one recording ──────────────────────────────────────────
 
+#: Where a plugin's working folder goes in these tests (.tmp/<plugin>_cache).
+_REFS = Analysis(root=Path("/tmp/meegqc_refs_test"), source=Path("/tmp/meegqc_refs_test"),
+                 dataset=Path("/tmp"))
+
+
 def _references(installed, provider, *, run_eog=True, loads=None):
     from meg_qc.calculation.references import prepare_references
     installed(("fakeref", lambda: fake_plugin(reference_provider=provider)))
@@ -180,7 +187,7 @@ def _references(installed, provider, *, run_eog=True, loads=None):
             loads.append(1)
         return raw, lambda: "rec.fif"
     return prepare_references(registry.settings_for_run(None),
-                              run_ecg=True, run_eog=run_eog, work_root="/tmp/meegqc_refs_test",
+                              run_ecg=True, run_eog=run_eog, analysis=_REFS,
                               load_recording=load)
 
 
@@ -225,7 +232,7 @@ def test_a_recording_that_cannot_be_read_fails_only_the_plugin(installed, capsys
     def unreadable():
         raise OSError("disk full")
     (ref,) = prepare_references(registry.settings_for_run(None), run_ecg=True, run_eog=True,
-                                work_root="/tmp/meegqc_refs_test", load_recording=unreadable)
+                                analysis=_REFS, load_recording=unreadable)
     ref.ensure()
     assert ref.status == "failed" and "disk full" in ref.reason
     assert "FakeRef failed - the recording could not be read" in capsys.readouterr().out
@@ -237,7 +244,7 @@ def test_the_recording_file_is_written_only_for_a_plugin_that_runs(installed):
     asked = []
     raw = SimpleNamespace(n_times=100, info={})
     (ref,) = prepare_references(registry.settings_for_run(None), run_ecg=True, run_eog=True,
-                                work_root="/tmp/meegqc_refs_test",
+                                analysis=_REFS,
                                 load_recording=lambda: (raw, lambda: asked.append(1) or "rec.fif"))
     ref.ensure()
     assert asked == []
@@ -249,7 +256,7 @@ def test_a_reference_nobody_asked_for_is_not_computed(installed, monkeypatch):
     installed(("fakeref", lambda: fake_plugin(default_settings=settings)))
     loads = []
     refs = prepare_references(registry.settings_for_run(None), run_ecg=True,
-                              run_eog=True, work_root="/tmp/meegqc_refs_test",
+                              run_eog=True, analysis=_REFS,
                               load_recording=lambda: loads.append(1))
     assert refs == [] and loads == []
 
@@ -389,12 +396,13 @@ def test_settings_this_meegqc_does_not_read_are_named(installed, tmp_path, capsy
 
 def test_the_runs_settings_copy_keeps_a_non_utf8_file_and_adds_the_plugin(installed, tmp_path):
     """A settings.ini saved as ANSI on Windows used to stop the run's save."""
-    from meg_qc.calculation.meg_qc_pipeline import _write_used_settings
+    from meg_qc.outputs import Analysis, write
     installed(("fakeref", fake_plugin))
-    src, dst = tmp_path / "settings.ini", tmp_path / "copy.ini"
+    src = tmp_path / "settings.ini"
     original = "[GENERAL]\n# J\xfcrgen\nSTD = True\n".encode("cp1252")
     src.write_bytes(original)
-    _write_used_settings(str(src), str(dst))
+    dst = write(Analysis(root=tmp_path / "M", source=tmp_path / "M", dataset=tmp_path),
+                "used_settings", src, stamp="Date20261125Time193347")
     out = dst.read_bytes()
     assert out.startswith(original) and b"[FAKEREF]" in out
 

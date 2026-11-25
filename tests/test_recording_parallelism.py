@@ -10,8 +10,16 @@ from __future__ import annotations
 
 
 
+from pathlib import Path
+
 from meg_qc.calculation import meg_qc_pipeline as pipe
 from meg_qc.calculation.recording_progress import RecordingProgress, recording_id
+from meg_qc.outputs import Analysis
+
+
+def _analysis(root):
+    root = Path(root)
+    return Analysis(root=root, source=root, dataset=root.parent)
 
 
 # ── the flag is gone as a behavior ──────────────────────────────────────
@@ -39,55 +47,39 @@ def test_hungry_job_flag_is_gone():
     assert "hungry_job" not in inspect.signature(run_calculation_dispatch).parameters
 
 
-# ── worker-side caching ──────────────────────────────────────────────────
+# ── what a worker gets ───────────────────────────────────────────────────
 
 def test_worker_functions_are_module_level():
-    """cloudpickle ships module-level functions by reference, so a worker keeps
-    its globals between tasks. Nested functions would be sent by value and the
-    dataset cache would reset on every task."""
+    """cloudpickle ships module-level functions by reference, so a task does
+    not carry the function's code and enclosing scope with it."""
     for fn in (pipe.process_one_recording, pipe.process_one_recording_safe,
-               pipe._compute_one_recording, pipe._register_and_write,
-               pipe._worker_dataset, pipe._worker_files):
+               pipe._compute_one_recording, pipe._write_recording):
         assert fn.__qualname__ == fn.__name__, (
             f"{fn.__name__} is nested ({fn.__qualname__}); it must be module level")
 
 
-def test_dataset_is_loaded_once_per_worker(monkeypatch, tmp_path):
-    """The dataset object is ~72 MB and ~3 s to serialize for ds004078; loading
-    it per task would cost ~38 minutes on a 720-recording dataset."""
-    calls = []
+def test_a_worker_loads_no_dataset(monkeypatch, tmp_path):
+    """A task carries its recording's file and the Analysis; writing goes
+    through meg_qc.outputs, so a worker needs no ancpbids dataset (it loaded
+    one per process, with every output in derivatives/, before 2.2 step 3)."""
+    import ancpbids
 
-    def fake_load(path, *a, **k):
-        calls.append(path)
-        return f"dataset::{path}"
+    def no_load(*a, **k):
+        raise AssertionError("a worker loaded a dataset")
 
-    monkeypatch.setattr(pipe.ancpbids, "load_dataset", fake_load)
-    pipe._WORKER_DATASET_CACHE.clear()
-    try:
-        for _ in range(25):
-            assert pipe._worker_dataset("/data/ds") == "dataset::/data/ds"
-        assert len(calls) == 1, f"loaded {len(calls)} times, expected 1"
-    finally:
-        pipe._WORKER_DATASET_CACHE.clear()
+    monkeypatch.setattr(ancpbids, "load_dataset", no_load)
+    seen = {}
 
+    def fake_compute(data_file, **kw):
+        seen.update(kw, file=data_file)
+        return {"ok": False, "skip": {"metric": "initial_processing", "file": data_file}}
 
-def test_file_list_is_cached_per_subject(monkeypatch):
-    calls = []
-
-    def fake_files(sub, path, ds, m_or_g_chosen=None):
-        calls.append(sub)
-        return ([f"/d/sub-{sub}_run-0{i}_meg.fif" for i in range(3)], [{}, {}, {}])
-
-    monkeypatch.setattr(pipe, "get_files_list", fake_files)
-    monkeypatch.setattr(pipe, "_worker_dataset", lambda p: "ds")
-    pipe._WORKER_FILES_CACHE.clear()
-    try:
-        for _ in range(10):
-            pipe._worker_files("/d", "01", None)
-            pipe._worker_files("/d", "02", None)
-        assert calls == ["01", "02"], calls
-    finally:
-        pipe._WORKER_FILES_CACHE.clear()
+    monkeypatch.setattr(pipe, "_compute_one_recording", fake_compute)
+    out = pipe.process_one_recording(
+        sub="01", data_file="/d/sub-01_task-rest_meg.fif", analysis=_analysis(tmp_path),
+        all_qc_params={}, internal_qc_params={})
+    assert out["status"] == "skipped" and seen["file"] == "/d/sub-01_task-rest_meg.fif"
+    assert seen["recording"].stem == "sub-01_task-rest" and seen["analysis"] == _analysis(tmp_path)
 
 
 # ── the work list ────────────────────────────────────────────────────────
@@ -96,13 +88,13 @@ def _build_work(subject_files, progress_root, policy="skip"):
     """Mirror of the dispatch loop's work-list construction."""
     work = []
     for sub, files in subject_files.items():
-        prog = RecordingProgress(progress_root, sub)
+        prog = RecordingProgress(_analysis(progress_root), sub)
         if policy == "rerun":
             prog.reset()
         done = prog.completed()
-        for i, f in enumerate(files):
+        for f in files:
             if recording_id(f) not in done:
-                work.append((sub, i, f))
+                work.append((sub, f))
     return work
 
 
@@ -120,28 +112,28 @@ def test_work_list_is_flat_across_subjects(tmp_path):
 
 def test_work_list_skips_already_written_recordings(tmp_path):
     files = [f"/d/sub-01_run-{i:02d}_meg.fif" for i in range(5)]
-    p = RecordingProgress(str(tmp_path), "01")
+    p = RecordingProgress(_analysis(tmp_path), "01")
     p.record(files[0], "ok")
     p.record(files[3], "partial", [{"metric": "PSD"}])
 
     work = _build_work({"01": files}, str(tmp_path))
-    assert [w[2] for w in work] == [files[1], files[2], files[4]]
+    assert [w[1] for w in work] == [files[1], files[2], files[4]]
 
 
 def test_failed_recordings_are_retried(tmp_path):
     files = [f"/d/sub-01_run-{i:02d}_meg.fif" for i in range(3)]
-    p = RecordingProgress(str(tmp_path), "01")
+    p = RecordingProgress(_analysis(tmp_path), "01")
     p.record(files[0], "ok")
     p.record(files[1], "failed", [{"metric": "write_derivative"}])
     p.record(files[2], "skipped")
 
     work = _build_work({"01": files}, str(tmp_path))
-    assert [w[2] for w in work] == [files[1], files[2]]
+    assert [w[1] for w in work] == [files[1], files[2]]
 
 
 def test_rerun_policy_reprocesses_everything(tmp_path):
     files = [f"/d/sub-01_run-{i:02d}_meg.fif" for i in range(4)]
-    p = RecordingProgress(str(tmp_path), "01")
+    p = RecordingProgress(_analysis(tmp_path), "01")
     for f in files:
         p.record(f, "ok")
 
@@ -149,41 +141,32 @@ def test_rerun_policy_reprocesses_everything(tmp_path):
     assert len(work) == 4
 
 
-def test_index_mismatch_is_recovered_not_silently_wrong(monkeypatch, tmp_path):
-    """The file index travels with the task; if the worker's listing differs,
-    addressing by index would process the wrong recording."""
-    files = ["/d/a_meg.fif", "/d/b_meg.fif", "/d/c_meg.fif"]
-    monkeypatch.setattr(pipe, "_worker_files",
-                        lambda p, s, m: (files, [{}, {}, {}]))
-    monkeypatch.setattr(pipe, "_worker_dataset", lambda p: "ds")
-    seen = {}
-
-    def fake_compute(file_ind, data_file, **kw):
-        seen["file"] = data_file
-        return {"ok": False, "file_ind": file_ind,
-                "skip": {"metric": "initial_processing", "file": data_file}}
-
-    monkeypatch.setattr(pipe, "_compute_one_recording", fake_compute)
-
-    # Index 0 in the parent, but the worker's list has it at 2.
-    out = pipe.process_one_recording(
-        sub="01", file_ind=0, expected_file="/d/c_meg.fif",
-        dataset_path="/d", all_qc_params={}, internal_qc_params={},
-        derivatives_root=str(tmp_path), output_root=str(tmp_path))
-    assert seen["file"] == "/d/c_meg.fif", "addressed the wrong recording"
-    assert out["status"] == "skipped"
+def test_a_recording_no_output_can_be_named_after_fails_before_it_is_computed(monkeypatch, tmp_path):
+    """ancpbids raised at the write, after every metric was computed; the
+    name is checked first now, and the recording is recorded as failed (a
+    later run retries it), with the reason."""
+    computed = []
+    monkeypatch.setattr(pipe, "_compute_one_recording", lambda *a, **k: computed.append(1))
+    out = pipe.process_one_recording_safe(
+        run_log="2026-11-25_193347_calculation", sub="01",
+        data_file="/d/sub-01_foo-1_task-rest_meg.fif", analysis=_analysis(tmp_path),
+        all_qc_params={}, internal_qc_params={})
+    assert out["status"] == "failed" and not computed
+    assert "'foo' is not a BIDS entity" in out["errors"][0]["error_message"]
+    assert "log_path" not in out, "no recording log can be named for it either"
+    assert RecordingProgress(_analysis(tmp_path), "01").completed() == set()
+    assert len(RecordingProgress(_analysis(tmp_path), "01").errors()) == 1
 
 
-def test_unknown_file_fails_loudly(monkeypatch, tmp_path):
-    monkeypatch.setattr(pipe, "_worker_files",
-                        lambda p, s, m: (["/d/a_meg.fif"], [{}]))
-    monkeypatch.setattr(pipe, "_worker_dataset", lambda p: "ds")
-    out = pipe.process_one_recording(
-        sub="01", file_ind=0, expected_file="/d/gone_meg.fif",
-        dataset_path="/d", all_qc_params={}, internal_qc_params={},
-        derivatives_root=str(tmp_path), output_root=str(tmp_path))
-    assert out["status"] == "failed"
-    assert out["errors"][0]["metric"] == "file_lookup"
+def test_a_recording_s_log_is_named_by_its_kind(monkeypatch, tmp_path):
+    monkeypatch.setattr(pipe, "process_one_recording",
+                        lambda **kw: {"sub": "01", "status": "ok", "errors": []})
+    out = pipe.process_one_recording_safe(
+        run_log="2026-11-25_193347_calculation", sub="01",
+        data_file="/d/sub-01_ses-2_task-rest_run-01_meg.fif", analysis=_analysis(tmp_path),
+        all_qc_params={}, internal_qc_params={})
+    assert out["log_path"] == str(tmp_path / "logs" / "2026-11-25_193347_calculation"
+                                  / "sub-01_ses-2_task-rest_run-01_meg.log")
 
 
 def test_safe_wrapper_contains_a_crash(monkeypatch, tmp_path):
@@ -193,10 +176,9 @@ def test_safe_wrapper_contains_a_crash(monkeypatch, tmp_path):
 
     monkeypatch.setattr(pipe, "process_one_recording", boom)
     out = pipe.process_one_recording_safe(
-        sub="01", file_ind=0, expected_file="/d/a_meg.fif",
-        dataset_path="/d", all_qc_params={}, internal_qc_params={},
-        derivatives_root=str(tmp_path), output_root=str(tmp_path))
+        sub="01", data_file="/d/sub-01_task-a_meg.fif", analysis=_analysis(tmp_path),
+        all_qc_params={}, internal_qc_params={})
     assert out["status"] == "failed"
     assert "worker exploded" in out["errors"][0]["error_message"]
     # ...and it is recorded, so a rerun retries that recording.
-    assert RecordingProgress(str(tmp_path), "01").completed() == set()
+    assert RecordingProgress(_analysis(tmp_path), "01").completed() == set()

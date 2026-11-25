@@ -17,16 +17,16 @@ a later one says so. A new version adds an entry; it never replaces one.
 MEEGqc 1.2 and earlier let ancpbids write this file, which copied the raw
 dataset's own description into it (its Name, Authors, DOI) under a single
 ``GeneratedBy`` without a version. Those fields are not the derivative's and
-are not kept; the raw dataset's DOI becomes ``SourceDatasets``.
+are not kept; the raw dataset's DOI becomes ``SourceDatasets``. No output is
+written through ancpbids any more (roadmap M2.2, decision D1).
 """
 from __future__ import annotations
 
-import datetime as dt
 import json
-import os
 from pathlib import Path
 from typing import List, Optional
 
+from meg_qc.outputs import Analysis, path_for, write
 from meg_qc.outputs.location import holding_meegqc_folder, profiles_folder
 
 #: The program in GeneratedBy.
@@ -136,43 +136,33 @@ def describe(folder, dataset_path: Optional[str] = None, step: str = "") -> dict
     return out
 
 
+def _analysis_at(megqc_root, dataset_path: Optional[str] = None) -> Analysis:
+    """The analysis whose folder is ``megqc_root``, as its descriptions need
+    it: the folder and, for a profile, the MEEGqc folder that holds it. (No
+    path of the raw dataset is needed; the folder stands in when none is
+    given.)"""
+    root = Path(megqc_root)
+    holder = holding_meegqc_folder(root)
+    return Analysis(root=root, source=root, dataset=Path(dataset_path) if dataset_path else root,
+                    holder=Path(holder) if holder else None)
+
+
+def _description_kinds(analysis: Analysis) -> List[str]:
+    return ["description"] + (["holder_description"] if analysis.holder is not None else [])
+
+
 def described_folders(megqc_root) -> List[Path]:
     """The folders whose description an analysis in ``megqc_root`` keeps:
     ``megqc_root`` and, for a profile, the MEEGqc folder that holds it."""
-    holder = holding_meegqc_folder(megqc_root)
-    return [Path(megqc_root)] + ([Path(holder)] if holder else [])
-
-
-def _write_one(folder: Path, dataset_path: Optional[str], step: str) -> Path:
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "dataset_description.json"
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{dt.datetime.now().strftime('%H%M%S%f')}.tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(describe(folder, dataset_path, step), fh, indent=2)
-        fh.write("\n")
-    os.replace(tmp, path)
-    return path
+    analysis = _analysis_at(megqc_root)
+    return [path_for(analysis, kind).parent for kind in _description_kinds(analysis)]
 
 
 def write_description(megqc_root, dataset_path: Optional[str] = None, step: str = "") -> Path:
     """Write the description of every folder in :func:`described_folders`
-    after ``step`` (see :func:`describe`), each atomically. Returns
-    ``<megqc_root>/dataset_description.json``."""
-    written = [_write_one(folder, dataset_path, step) for folder in described_folders(megqc_root)]
+    after ``step`` (see :func:`describe`), each atomically (through
+    :func:`meg_qc.outputs.write`). Returns ``<megqc_root>/dataset_description.json``."""
+    analysis = _analysis_at(megqc_root, dataset_path)
+    written = [write(analysis, kind, describe(path_for(analysis, kind).parent, dataset_path, step))
+               for kind in _description_kinds(analysis)]
     return written[0]
-
-
-def _leave_as_is(path) -> None:
-    """ancpbids' writer for the description: write nothing (MEEGqc writes it)."""
-
-
-def keep_description(derivative) -> None:
-    """Stop ancpbids from writing ``derivative``'s description (it would copy
-    the raw dataset's into it): :func:`write_description` writes it. The
-    file keeps its name: a partly written older output can leave it blank,
-    and ancpbids would then take the folder's path for the file's."""
-    description = getattr(derivative, "dataset_description", None)
-    if description is not None:
-        if not getattr(description, "name", None):
-            description.name = "dataset_description.json"
-        description.content = _leave_as_is

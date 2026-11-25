@@ -6,15 +6,19 @@ import json
 from pathlib import Path
 
 import ancpbids
+import pandas as pd
 import pytest
 
-from meg_qc.calculation.meg_qc_pipeline import derivative_write_context
+from meg_qc.outputs import analysis_for, recording_from_raw, write
 from meg_qc.outputs.location import (
     dataset_derivatives_output,
     derivative_scope,
     resolve_output_roots,
     validate_literal_dataset_names,
 )
+
+RAW = "sub-01_task-rest_meg.fif"
+WRITTEN = "calculation/meg/sub-01/sub-01_task-rest_desc-STDs_meg.tsv"
 
 
 def _make_dataset(path: Path, name: str = "source") -> Path:
@@ -26,29 +30,14 @@ def _make_dataset(path: Path, name: str = "source") -> Path:
     return path
 
 
-def _write_test_derivative(dataset_path: Path, output_root: Path, layout: str) -> None:
-    dataset = ancpbids.load_dataset(str(dataset_path))
-    derivative = dataset.create_derivative(name="MEEGqc")
-    derivative.dataset_description.GeneratedBy.Name = "MEEGqc"
-
-    folder = derivative.create_folder(name="calculation")
-    artifact = folder.create_artifact()
-    artifact.add_entity("desc", "layout")
-    artifact.suffix = "test"
-    artifact.extension = ".txt"
-    artifact.content = lambda file_path: Path(file_path).write_text(
-        "ok", encoding="utf-8"
-    )
-
-    original_base = dataset.base_dir_
-    original_name = dataset.name
-    original_parent = derivative.parent_object_
-    with derivative_write_context(dataset, derivative, str(output_root), layout):
-        ancpbids.write_derivative(dataset, derivative)
-
-    assert dataset.base_dir_ == original_base
-    assert dataset.name == original_name
-    assert derivative.parent_object_ is original_parent
+def _write_test_derivative(dataset_path: Path, output, layout: str) -> None:
+    """One recording's table, written as the calculation writes it, into the
+    analysis folder the layout chooses; nothing is written into the dataset
+    unless the output is the dataset's own."""
+    analysis = analysis_for(dataset_path, None if output is None else str(output), layout, create=True,
+                            calculation=True)
+    write(analysis, "std_per_channel", pd.DataFrame({"STD": [1.0]}),
+          recording=recording_from_raw(RAW))
 
 
 def test_default_output_stays_inside_dataset(tmp_path):
@@ -61,9 +50,8 @@ def test_default_output_stays_inside_dataset(tmp_path):
     assert Path(output_root) == dataset_path
     assert Path(derivatives_root) == dataset_path / "derivatives"
 
-    _write_test_derivative(dataset_path, Path(output_root), "bids")
-    expected = dataset_path / "derivatives" / "MEEGqc" / "calculation"
-    assert list(expected.glob("*_test.txt"))
+    _write_test_derivative(dataset_path, None, "bids")
+    assert (dataset_path / "derivatives" / "MEEGqc" / WRITTEN).is_file()
 
 
 def test_external_bids_layout_keeps_existing_tree(tmp_path):
@@ -81,9 +69,9 @@ def test_external_bids_layout_keeps_existing_tree(tmp_path):
     )
     assert copied["Name"] == "original"
 
-    _write_test_derivative(dataset_path, Path(output_root), "bids")
-    expected = Path(derivatives_root) / "MEEGqc" / "calculation"
-    assert list(expected.glob("*_test.txt"))
+    _write_test_derivative(dataset_path, external_root, "bids")
+    assert (Path(derivatives_root) / "MEEGqc" / WRITTEN).is_file()
+    assert not (dataset_path / "derivatives").exists()
 
 
 def test_literal_layout_uses_requested_folder(tmp_path):
@@ -99,17 +87,17 @@ def test_literal_layout_uses_requested_folder(tmp_path):
     assert not (literal_root / "dataset_description.json").exists()
 
     _write_test_derivative(dataset_path, literal_root, "literal")
-    expected = literal_root / "MEEGqc" / "calculation"
-    assert list(expected.glob("*_test.txt"))
+    assert (literal_root / "MEEGqc" / WRITTEN).is_file()
     assert not (literal_root / "derivatives").exists()
 
+    # The subject report still finds what the calculation wrote through
+    # ancpbids (until roadmap 2.2 step 5), with the literal layout's scope.
     loaded = ancpbids.load_dataset(str(literal_root))
     files = loaded.query(
         scope=derivative_scope("literal", "calculation"),
         return_type="filename",
     )
-    assert len(files) == 1
-    assert Path(files[0]).name == "desc-layout_test.txt"
+    assert [Path(f).name for f in files] == [Path(WRITTEN).name]
 
 
 def test_literal_multi_dataset_outputs_are_separate(tmp_path):
@@ -132,13 +120,8 @@ def test_literal_multi_dataset_outputs_are_separate(tmp_path):
         (first, first_output),
         (second, second_output),
     ):
-        _, derivatives_root = resolve_output_roots(
-            str(dataset_path), dataset_output, output_layout="literal"
-        )
-        _write_test_derivative(dataset_path, Path(derivatives_root), "literal")
-        assert list(
-            (Path(dataset_output) / "MEEGqc" / "calculation").glob("*_test.txt")
-        )
+        _write_test_derivative(dataset_path, dataset_output, "literal")
+        assert (Path(dataset_output) / "MEEGqc" / WRITTEN).is_file()
 
 
 def test_literal_layout_requires_external_output(tmp_path):

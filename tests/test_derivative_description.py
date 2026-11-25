@@ -1,7 +1,6 @@
 """The description of MEEGqc's output: one writer, a history across versions."""
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -185,16 +184,6 @@ def test_without_a_raw_description_the_folder_names_the_source(tmp_path):
     dd.write_description(tmp_path / "MEEGqc", raw, "calculation")
     out = _written(tmp_path / "MEEGqc")
     assert out["Name"].endswith("of ds_camcan") and "SourceDatasets" not in out
-
-
-def test_ancpbids_leaves_the_description_to_meegqc(tmp_path):
-    description = SimpleNamespace(name=None, content=None)
-    dd.keep_description(SimpleNamespace(dataset_description=description))
-    assert description.name == "dataset_description.json"
-    target = tmp_path / "dataset_description.json"
-    description.content(str(target))
-    assert not target.exists()
-    dd.keep_description(SimpleNamespace(dataset_description=None))      # nothing to do
 
 
 def test_a_source_checkout_without_metadata_reads_its_pyproject(monkeypatch):
