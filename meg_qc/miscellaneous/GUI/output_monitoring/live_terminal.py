@@ -34,7 +34,7 @@ class LiveTerminalDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("MEEGqc — Live Terminal Output")
+        self.setWindowTitle("MEEGqc Live Terminal Output")
         self.resize(860, 540)
         self.setMinimumSize(480, 280)
 

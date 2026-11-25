@@ -66,7 +66,7 @@ User-visible "MEGqc" was replaced with "MEEGqc" across the GUI subtree:
 - Bottom-row version label (`MEEGqc v1.0.x`).
 - Tooltips on "Check updates" and "Open CLI".
 - QC Viewer window title, About-dialog HTML, menu actions ("Load MEEGqc Annotations..."), GroupBox labels ("MEEGqc Annotation Overlays").
-- Live Terminal window title ("MEEGqc - Live Terminal Output").
+- Live Terminal window title ("MEEGqc Live Terminal Output").
 - "Open CLI" terminal banner: lists both `meg-*` and `meeg-*` command families side by side, explaining they dispatch to the same code.
 - All early-startup `[MEGqc]` log prefixes -> `[MEEGqc]`.
 - HTTP `User-Agent` in the PyPI update check.
