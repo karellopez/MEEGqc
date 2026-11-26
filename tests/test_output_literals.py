@@ -46,12 +46,8 @@ ALLOWED = {
     ("meg_qc/plotting/meg_qc_dataset_qc_plots.py", "summary_reports"): 3,
     ("meg_qc/plotting/meg_qc_multi_dataset_plots.py", "calculation"): 2,
     ("meg_qc/plotting/meg_qc_multi_dataset_plots.py", "reports"): 1,
-    ("meg_qc/plotting/meg_qc_plots.py", "_desc-"): 7,
-    ("meg_qc/plotting/meg_qc_plots.py", "calculation"): 6,
-    ("meg_qc/plotting/meg_qc_plots.py", "group_metrics"): 2,
-    ("meg_qc/plotting/meg_qc_plots.py", "reports"): 1,
-    ("meg_qc/plotting/meg_qc_plots.py", "summary_reports"): 1,
-    ("meg_qc/plotting/reference_sources.py", "_desc-"): 3,
+    # Not a path: the subject report's text saying where its GQI rows come from.
+    ("meg_qc/plotting/meg_qc_plots.py", "group_metrics"): 1,
     ("meg_qc/run_megqc.py", "calculation"): 1,
     ("meg_qc/test.py", "calculation"): 1,
 }

@@ -192,24 +192,16 @@ def resolve_output_roots(
     return output_root, derivatives_root
 
 
-def derivative_scope(output_layout: str, *segments: str) -> str:
-    """Return the ANCPBIDS query scope for the selected layout."""
-    prefix = [DERIVATIVES_FOLDER] if normalize_output_layout(output_layout) == "bids" else []
-    return os.path.join(*prefix, MEEGQC_FOLDER, *segments)
-
-
 def ensure_root_description(output_root: str, dataset_path: str) -> None:
     """Seed an external output root with the raw dataset's description.
 
     With an external output folder, ``<folder>/<dataset>`` stands for the
-    dataset and holds ``derivatives/MEEGqc``. The calculation no longer needs
-    the file (it writes without ancpbids); the subject report still loads
-    that folder through ancpbids, which needs a description to choose the
-    BIDS schema, until roadmap 2.2 step 5, and the MEEGqc layout keeps it
-    after that because earlier versions wrote it (decision D5). It is the raw
-    dataset's own (copied), or a minimal one when that cannot be read. The
-    description of MEEGqc's output is a different file:
-    :func:`meg_qc.derivative_description.write_description`."""
+    dataset and holds ``derivatives/MEEGqc``. Nothing MEEGqc does needs the
+    file any more (ancpbids loaded that folder for the subject report until
+    roadmap 2.2 step 5); the MEEGqc layout keeps it because earlier versions
+    wrote it (decision D5). It is the raw dataset's own (copied), or a
+    minimal one when that cannot be read. The description of MEEGqc's output
+    is a different file: :func:`meg_qc.derivative_description.write_description`."""
     destination = os.path.join(output_root, DESCRIPTION_FILE)
     if os.path.exists(destination):
         return

@@ -5,14 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import ancpbids
 import pandas as pd
 import pytest
 
-from meg_qc.outputs import analysis_for, recording_from_raw, write
+from meg_qc.outputs import analysis_for, find, recording_from_raw, write
 from meg_qc.outputs.location import (
     dataset_derivatives_output,
-    derivative_scope,
     resolve_output_roots,
     validate_literal_dataset_names,
 )
@@ -90,14 +88,9 @@ def test_literal_layout_uses_requested_folder(tmp_path):
     assert (literal_root / "MEEGqc" / WRITTEN).is_file()
     assert not (literal_root / "derivatives").exists()
 
-    # The subject report still finds what the calculation wrote through
-    # ancpbids (until roadmap 2.2 step 5), with the literal layout's scope.
-    loaded = ancpbids.load_dataset(str(literal_root))
-    files = loaded.query(
-        scope=derivative_scope("literal", "calculation"),
-        return_type="filename",
-    )
-    assert [Path(f).name for f in files] == [Path(WRITTEN).name]
+    # The reports find what the calculation wrote in the literal folder.
+    found = find(analysis_for(dataset_path, str(literal_root), "literal"), "std_per_channel")
+    assert [f.relpath for f in found] == [WRITTEN]
 
 
 def test_literal_multi_dataset_outputs_are_separate(tmp_path):

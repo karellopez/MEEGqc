@@ -24,6 +24,8 @@ Updates page.
   MEEGqc. Outputs written by earlier versions still open.
 - The Global Quality Index tables list the recordings in sorted order, not in the order the
   file system happened to return them.
+- Subject reports name the files they were drawn from relative to MEEGqc's output folder
+  (`calculation/meg/sub-01/...`), not by an absolute path of the computer that made them.
 - The Settings editor no longer rounds small numbers. Values such as `ptp_top_limit = 1e-12`
   or `muscle_end = 0.0001` were shown in a box with three decimals, and pressing OK without
   editing anything saved them as 0. They are now edited exactly as written.
@@ -59,6 +61,14 @@ Updates page.
 - The calculation no longer reads its own earlier results when it reads a dataset, and its
   worker processes no longer read the dataset at all, so a run starts faster on a dataset that
   holds many results.
+- Subject reports start at once on datasets with many recordings. Before drawing anything they
+  searched all the outputs by name thirty times, and each search took longer the more
+  recordings there were: the first report started 5 min 46 s after the command on 200
+  recordings and about 4 hours after it on 720 (one search took 8 min 19 s there); now after
+  1.5 s and 2.3 s.
+- The calculation lists a dataset's recordings once for all its subjects instead of searching
+  the whole dataset again for each one: on 720 recordings the first recording was computed
+  2 min 44 s after the command, now after 1.6 s.
 - MEEGqc writes its own `dataset_description.json`, with one `GeneratedBy` entry per version
   that wrote to the folder.
 - The GUI uses bundled typefaces on every system: Inter for the interface and JetBrains Mono

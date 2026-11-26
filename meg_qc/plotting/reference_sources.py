@@ -17,8 +17,9 @@ import csv
 import os
 import re
 from functools import lru_cache
-from pathlib import Path
-from typing import Dict, Iterable, Optional, Set
+from typing import Dict, Optional
+
+from meg_qc.outputs import beside
 
 #: Sources the calculation itself provides.
 CORE_SOURCES = ("recorded", "mne_reconstructed")
@@ -71,14 +72,11 @@ def _label_in_file(path: str) -> str:
 def _label_beside(path: str, source: str) -> str:
     """The name recorded by the plugin's reference table next to ``path``
     (a per-channel table, desc-ECGs<source>, has no name column)."""
-    folder = os.path.dirname(path)
-    stem = os.path.basename(path).split("_desc-")[0]
-    for kind in ("ECG", "EOG"):
-        for name in (f"{stem}_desc-{kind}channel{source}_meg.tsv",
-                     f"{stem}_desc-{kind}channel{source}_eeg.tsv"):
-            label = _label_in_file(os.path.join(folder, name))
-            if label:
-                return label
+    for kind in ("ecg_reference", "eog_reference"):
+        reference = beside(path, kind, source=source)
+        label = _label_in_file(str(reference)) if reference is not None else ""
+        if label:
+            return label
     return ""
 
 
@@ -100,20 +98,6 @@ def source_label(source: str, sample_file=None) -> str:
     except Exception:
         pass
     return source
-
-
-def plugin_sources_in(folder, kinds: Iterable[str] = ("ECG", "EOG")) -> Set[str]:
-    """Every plugin source with reference files under ``folder``."""
-    root = Path(folder)
-    if not root.is_dir():
-        return set()
-    wanted = {k.upper() for k in kinds}
-    found = set()
-    for path in root.rglob("*desc-*"):
-        match = _DESC.search(path.name)
-        if match and match.group(3) and match.group(1).upper() in wanted:
-            found.add(match.group(3).lower())
-    return found
 
 
 # ── what the dataset-level reports show ──────────────────────────────────

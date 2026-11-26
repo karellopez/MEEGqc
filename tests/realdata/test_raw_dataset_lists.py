@@ -1,10 +1,15 @@
-"""Every fixture dataset lists the same subjects and recordings (names and
-entities) whether its ``derivatives`` folder is indexed or left out (the raw
-load of meg_qc.raw_dataset, decision D13), as it is and with MEEGqc's outputs
-(and another pipeline's) inside ``derivatives``. The fixture bundle is only
-read: the second case works on a copy (an APFS clone on macOS)."""
+"""Every fixture dataset lists the same subjects and recordings whether its
+``derivatives`` folder is indexed or left out (the raw load of
+meg_qc.raw_dataset, decision D13), as it is and with MEEGqc's outputs (and
+another pipeline's) inside ``derivatives``; and the recordings listed once for
+all subjects (roadmap 2.2 step 5) are those each subject listed before
+(tests/fixtures/files_list_before_step5.py). The fixture bundle is only read:
+the second case works on a copy (an APFS clone on macOS)."""
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import shutil
 import subprocess
 import sys
@@ -16,28 +21,44 @@ pytestmark = pytest.mark.realdata
 
 ancpbids = pytest.importorskip("ancpbids")
 
-from meg_qc.calculation.meg_qc_pipeline import check_sub_list, get_files_list  # noqa: E402
+from meg_qc.calculation.meg_qc_pipeline import check_sub_list, get_files_list, list_raw_recordings  # noqa: E402
 from meg_qc.outputs import recording_from_raw  # noqa: E402
 from meg_qc.raw_dataset import load_raw_dataset  # noqa: E402
 
-CHOICES = (["mag", "grad"], ["eeg"], ["mag", "grad", "eeg"])
+REPO = Path(__file__).resolve().parents[2]
+CHOICES = (None, ["mag", "grad"], ["eeg"], ["mag", "grad", "eeg"])
 DESCS = (("RawInfo", ".fif"), ("STDs", ".tsv"), ("SimpleMetrics", ".json"), ("Sensors", ".tsv"))
 
 
-def _listing(dataset, path: Path):
-    subjects = check_sub_list("all", dataset) or []
+def _before():
+    """The listing before 2.2 step 5 (the oracle)."""
+    path = REPO / "tests" / "fixtures" / "files_list_before_step5.py"
+    spec = importlib.util.spec_from_file_location("files_list_before_step5", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _listing(dataset, path: Path, before=None):
+    """Every subject's files (relative to the dataset) for each channel
+    choice, or the error's text: today's listing, or the one before."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        subjects = check_sub_list("all", dataset) or []
+        recordings = list_raw_recordings(str(path), dataset)
     out = {"subjects": subjects}
     for sub in subjects:
         for choice in CHOICES:
-            try:
-                files, entities = get_files_list(sub, str(path), dataset, m_or_g_chosen=choice)
-            except ValueError as exc:  # no recording of that kind: the same either way
-                out[(sub, tuple(choice))] = str(exc)
-                continue
-            out[(sub, tuple(choice))] = (
-                [Path(f).relative_to(path).as_posix() for f in files],
-                [(e["name"], sorted((x["key"], str(x["value"])) for x in e.get("entities", [])))
-                 for e in entities])
+            with contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    if before is None:
+                        files = get_files_list(sub, recordings, m_or_g_chosen=choice)
+                    else:
+                        files = before.get_files_list(sub, str(path), dataset, m_or_g_chosen=choice)[0]
+                except ValueError as exc:  # no recording of that kind
+                    out[(sub, None if choice is None else tuple(choice))] = str(exc)
+                    continue
+            out[(sub, None if choice is None else tuple(choice))] = [
+                Path(f).relative_to(path).as_posix() for f in files]
     return out
 
 
@@ -63,7 +84,7 @@ def _with_outputs(path: Path, listing) -> int:
     for key, value in listing.items():
         if key == "subjects" or isinstance(value, str):
             continue
-        for rel in value[0]:
+        for rel in value:
             rec = recording_from_raw(rel)
             folder = out / "calculation" / rec.modality / f"sub-{rec.subject}"
             if rec.session:
@@ -88,6 +109,8 @@ def test_the_raw_lists_do_not_depend_on_the_derivatives(any_dataset, tmp_path):
     raw, full = _both(path)
     assert raw == full, f"{name}: the raw lists differ when derivatives/ is left out"
     assert raw["subjects"], f"{name}: no subject listed"
+    assert raw == _listing(load_raw_dataset(path), path, before=_before()), \
+        f"{name}: listed once for all subjects, the recordings differ from each subject's own listing"
 
     copy = _copy(path, tmp_path / name)
     assert _with_outputs(copy, raw) > 0

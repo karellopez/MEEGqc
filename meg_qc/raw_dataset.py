@@ -16,13 +16,12 @@ ship an empty (0-byte) or ``null`` JSON sidecar: ``json.load`` gives None
 for both, and ancpbids' loader then fails on ``None.keys()``. It shows on
 Windows, whose case-insensitive file system matches files that Linux and
 macOS skip. The fix replaces two methods of ancpbids' loader and edits no
-ancpbids file; a dataset loaded through ancpbids anywhere else in the
-process after this (the subject report still finds its outputs through
-ancpbids until roadmap 2.2 step 5, and loads them after the raw dataset)
-gets it too.
+ancpbids file.
 
-Qt-free; ancpbids is imported when a dataset is loaded, so importing this
-module costs nothing (the GUI imports it).
+This is the only module that imports ancpbids (since roadmap 2.2 step 5 the
+subject reports find their inputs through meg_qc.outputs too). Qt-free;
+ancpbids is imported when a dataset is loaded, so importing this module
+costs nothing (the GUI imports it).
 """
 from __future__ import annotations
 

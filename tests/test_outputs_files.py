@@ -533,3 +533,34 @@ def test_an_analysis_travels_to_a_worker():
 
     analysis = Analysis(root=Path("/a/M"), source=Path("/a/M"), dataset=Path("/a"), profile="p")
     assert pickle.loads(pickle.dumps(analysis)) == analysis
+
+
+def test_beside_names_another_kind_of_the_same_recording(tmp_path):
+    """A per-channel table's reference table, in the same folder, whichever
+    layout and form the folder has; nothing for a name that is no output."""
+    from meg_qc.outputs import beside
+    folder = tmp_path / "calculation" / "meg" / "sub-01" / "ses-02"
+    table = folder / "sub-01_ses-02_task-rest_run-01_desc-ECGsmegnet_meg.tsv"
+    assert beside(table, "ecg_reference", source="megnet") == \
+        folder / "sub-01_ses-02_task-rest_run-01_desc-ECGchannelmegnet_meg.tsv"
+    assert beside(table, "eog_reference", source="") == \
+        folder / "sub-01_ses-02_task-rest_run-01_desc-EOGchannel_meg.tsv"
+    eeg = tmp_path / "x" / "sub-01_task-a_desc-STDs_eeg.tsv"
+    assert beside(eeg, "recording_info") == eeg.with_name("sub-01_task-a_desc-RawInfo_eeg.fif")
+    assert beside(tmp_path / "notes.txt", "ecg_reference", source="megnet") is None
+    assert beside(tmp_path / "sub-01_task-a_meg.fif", "ecg_reference", source="") is None   # a raw file
+    with pytest.raises(ValueError):
+        beside(table, "gqi_table", attempt=1, modality="meg")
+
+
+def test_newest_first_by_the_stamp_not_the_clock(tmp_path):
+    from meg_qc.outputs import newest_first
+    config = tmp_path / "config"
+    config.mkdir()
+    stamps = ("Date20261124Time180000", "Date20261101Time090000", "Date20261124Time175959")
+    for i, stamp in enumerate(stamps):
+        path = config / f"desc-UsedSettings{stamp}_settings.ini"
+        path.write_text("")
+        os.utime(path, (10 - i, 10 - i))   # the newest name modified first
+    found = newest_first(find(_analysis(tmp_path), "used_settings"))
+    assert [f.param("stamp") for f in found] == sorted(stamps, reverse=True)

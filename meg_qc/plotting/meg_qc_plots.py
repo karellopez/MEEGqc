@@ -1,6 +1,5 @@
 import sys
 import os
-import ancpbids
 import json
 import csv
 import datetime as dt
@@ -12,18 +11,14 @@ from itertools import count
 import re
 import uuid
 from typing import Any, Dict, List, Sequence
-from pprint import pprint
-from ancpbids import DatasetOptions
-from pathlib import Path
+from dataclasses import dataclass
 from meg_qc.timing import Laps, StageTimer, format_duration, rows_from_results
 from typing import Tuple, Optional
-from contextlib import contextmanager
 
 import plotly.graph_objects as go
 from meg_qc.plotting.reference_sources import (
     plugin_source_of_name,
     plugin_source_of_value,
-    plugin_sources_in,
     source_label,
 )
 from meg_qc.plotting.style_controls import (
@@ -33,13 +28,10 @@ from plotly.utils import PlotlyJSONEncoder
 from plotly.offline import get_plotlyjs
 import mne
 from meg_qc.raw_dataset import load_raw_dataset
-from meg_qc.outputs.location import (
-    derivative_scope,
-    ensure_root_description,
-    normalize_output_layout,
-    resolve_analysis_root,
-    resolve_output_roots as _resolve_output_roots,
+from meg_qc.outputs import (
+    Analysis, Found, Inventory, Recording, analysis_for, newest_first, path_for, scan, select, write,
 )
+from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
 
 # Get the absolute path of the parent directory of the current script
 parent_dir = os.path.dirname(os.getcwd())
@@ -90,69 +82,13 @@ def _load_plotting_backend():
 _load_plotting_backend()
 
 
-def resolve_output_roots(
-    dataset_path: str,
-    external_derivatives_root: Optional[str],
-    output_layout: str = "bids",
-) -> Tuple[str, str, str]:
-    """Return output root plus read/write derivatives roots.
-
-    ``dataset_derivatives_root`` always points to the derivatives under the
-    input dataset. ``output_derivatives_root`` points to where new reports will
-    be written (dataset root by default, external root when provided).
-    """
-
-    output_root, output_derivatives_root = _resolve_output_roots(
-        dataset_path,
-        external_derivatives_root,
-        output_layout=output_layout,
-    )
-    dataset_derivatives_root = os.path.join(dataset_path, 'derivatives')
-
-    return output_root, dataset_derivatives_root, output_derivatives_root
-
-
-@contextmanager
-def temporary_dataset_base(dataset, base_dir: str):
-    """Temporarily repoint the ANCPBIDS dataset to a new base directory."""
-
-    original_base = getattr(dataset, 'base_dir_', None)
-    dataset.base_dir_ = base_dir
-    try:
-        yield
-    finally:
-        dataset.base_dir_ = original_base
-
-
-def _ensure_megqc_output_layout(
-    output_derivatives_root: str,
-    analysis_segments: Optional[List[str]] = None,
-) -> Path:
-    """The folder MEEGqc's reports go in (``derivatives/MEEGqc/reports``),
-    created when missing.
-
-    We keep ANCPBIDS for input discovery/querying but write consolidated subject
-    reports as plain HTML files. The output's dataset_description.json is
-    written by the run that made the reports, once
-    (:func:`meg_qc.derivative_description.write_description`), not by each
-    subject's worker.
-    """
-
-    analysis_segments = analysis_segments or []
-    megqc_root = Path(output_derivatives_root) / "MEEGqc"
-    for seg in analysis_segments:
-        megqc_root = megqc_root / str(seg)
-    reports_root = megqc_root / "reports"
-    reports_root.mkdir(parents=True, exist_ok=True)
-    return reports_root
-
 # IMPORTANT: keep this order of imports, first need to add parent dir to sys.path, then import from it.
 
 # ____________________________
 
 # How plotting in MEGqc works:
 # During calculation save in the right folders the csvs with data for plotting
-# During plotting step - read the csvs (find using ancpbids), plot them, save them as htmls in the right folders.
+# During plotting step - read the csvs (found through meg_qc.outputs), plot them, save them as htmls in the right folders.
 
 
 def create_categories_for_selector(entities: dict, calculation_dir: str = None):
@@ -373,52 +309,6 @@ def select_subcategory(subcategories: List, category_title: str, window_title: s
     return results, quit_selector
 
 
-def get_ds_entities(dataset, calculated_derivs_folder: str, output_root: str):
-
-    """
-    Get the entities of the dataset using ancpbids, only get derivative entities, not all raw data.
-
-    Parameters
-    ----------
-    dataset : ancpbids object
-        The dataset object.
-    calculated_derivs_folder : str
-        The path to the calculated derivatives folder.
-    output_root : str
-        Base directory where derivatives are stored (may differ from the
-        original BIDS dataset when users provide an external location).
-
-    Returns
-    -------
-    entities : dict
-        A dictionary of entities and their subcategories.
-
-    """
-
-    def _safe_query_entities():
-        """Query entities while tolerating empty results/Windows ``None`` returns."""
-
-        try:
-            return dataset.query_entities(scope=calculated_derivs_folder) or {}
-        except TypeError:
-            # ``query_entities`` can raise ``TypeError`` when ``query`` returns
-            # ``None`` (e.g., when a derivatives folder does not exist yet on
-            # some platforms). Treat that situation as an empty mapping so we
-            # can try fallbacks before failing.
-            return {}
-
-    with temporary_dataset_base(dataset, output_root):
-        entities = _safe_query_entities()
-
-    if not entities:
-        raise FileNotFoundError('___MEGqc___: No calculated derivatives found for this ds!')
-
-    print('___MEGqc___: ', 'Entities found in the dataset: ', entities)
-    # we only get entities of calculated derivatives here, not entire raw ds.
-
-    return entities
-
-
 #
 # -------------------------- Subject HTML report helpers --------------------------
 #
@@ -515,14 +405,9 @@ def _human_run_label(raw_entity_name: str) -> str:
     return str(raw_entity_name)
 
 
-def _extract_bids_entity(raw_entity_name: str, entity: str) -> Optional[str]:
-    """Extract one BIDS entity value from a run identifier string."""
-    match = re.search(rf"(?:^|_){re.escape(entity)}-([^_]+)", str(raw_entity_name))
-    return match.group(1) if match else None
-
-
-def _build_run_tab_labels(raw_entity_names: Sequence[str]) -> Dict[str, str]:
-    """Create concise, task-first labels for run tabs.
+def _build_run_tab_labels(recordings: Sequence[Recording]) -> Dict[str, str]:
+    """Create concise, task-first labels for run tabs, by the recording's
+    name (:attr:`Recording.stem`).
 
     Preference:
     1. Task name with run suffix when run is available.
@@ -533,21 +418,21 @@ def _build_run_tab_labels(raw_entity_names: Sequence[str]) -> Dict[str, str]:
     """
     task_counts: Dict[str, int] = defaultdict(int)
     parsed: Dict[str, Dict[str, Optional[str]]] = {}
-    for raw in raw_entity_names:
-        task = _extract_bids_entity(raw, "task")
-        parsed[str(raw)] = {
+    for recording in recordings:
+        task = recording.entity("task")
+        parsed[recording.stem] = {
             "task": task,
-            "run": _extract_bids_entity(raw, "run"),
-            "ses": _extract_bids_entity(raw, "ses"),
-            "acq": _extract_bids_entity(raw, "acq"),
-            "rec": _extract_bids_entity(raw, "rec"),
+            "run": recording.entity("run"),
+            "ses": recording.entity("ses"),
+            "acq": recording.entity("acq"),
+            "rec": recording.entity("rec"),
         }
         if task:
             task_counts[task] += 1
 
     out: Dict[str, str] = {}
-    for raw in raw_entity_names:
-        key = str(raw)
+    for recording in recordings:
+        key = recording.stem
         task = parsed[key]["task"]
         if not task:
             out[key] = _human_run_label(key)
@@ -720,28 +605,28 @@ def _safe_load_json(path: Optional[str]) -> Optional[Any]:
         return None
 
 
-def _collect_run_sensor_derivatives(derivs_for_this_raw: Sequence["Deriv_to_plot"]) -> Tuple[List[QC_derivative], List[str]]:
-    """Create one sensor-position figure set for a run.
+def _collect_run_sensor_derivatives(derivs_for_this_raw: Sequence["Deriv_to_plot"]) -> Tuple[List[QC_derivative], List[Found]]:
+    """Create one sensor-position figure set for a run, with the file it was
+    drawn from.
 
     We intentionally generate these figures only once per run and place them in
     the Overview tab to avoid repeating the same geometry under every metric.
     """
     priority_metrics = ("STDs", "PtPsManual", "PtPsAuto", "PSDs", "ECGs", "EOGs")
     for metric in priority_metrics:
-        paths = [d.path for d in derivs_for_this_raw if d.metric == metric]
-        for path in paths:
+        for deriv in (d for d in derivs_for_this_raw if d.metric == metric):
             try:
-                figs = plot_sensors_3d_csv(path)
+                figs = plot_sensors_3d_csv(deriv.path)
             except Exception:
                 figs = []
             if figs:
                 # Pair the 3D geometry with its flattened (2D) counterpart so
                 # both appear as adjacent tabs in the Overview sensor panel.
                 try:
-                    figs_2d = plot_sensors_2d_csv(path)
+                    figs_2d = plot_sensors_2d_csv(deriv.path)
                 except Exception:
                     figs_2d = []
-                return figs + figs_2d, [path]
+                return figs + figs_2d, [deriv.found]
     return [], []
 
 
@@ -1120,19 +1005,18 @@ def _plain_number(value, unit: str = "") -> str:
     return text + unit
 
 
-def _build_reference_info_html(metric_key: str, source_paths: Sequence[str], source: str) -> str:
-    """Render a plugin reference's channel metadata from its reference table."""
-    want = f"{str(metric_key).lower()[:-1]}channel{source}"
-    candidate_paths = [
-        str(p) for p in source_paths
-        if plugin_source_of_name(p) == source and f"desc-{want}" in os.path.basename(str(p)).lower()
-    ]
-    if not candidate_paths:
+def _build_reference_info_html(metric_key: str, sources: Sequence[Found], source: str) -> str:
+    """Render a plugin reference's channel metadata from its reference table
+    (``sources``: the files the panel was drawn from)."""
+    reference_kind = f"{str(metric_key).lower()[:-1]}_reference"   # ECGs -> ecg_reference
+    candidates = [f for f in sources if f.kind == reference_kind and f.param("source") == source]
+    if not candidates:
         return ""
 
     rows: List[str] = []
     seen_paths = set()
-    for path in candidate_paths:
+    for found in candidates:
+        path = str(found.path)
         if path in seen_paths:
             continue
         seen_paths.add(path)
@@ -1185,19 +1069,19 @@ def _build_reference_info_html(metric_key: str, source_paths: Sequence[str], sou
             "<thead><tr><th>Field</th><th>Value</th></tr></thead>"
             f"<tbody>{body}</tbody>"
             "</table>"
-            f"<details><summary>Source TSV</summary><ul><li><code>{html.escape(path)}</code></li></ul></details>"
+            f"<details><summary>Source TSV</summary><ul><li><code>{html.escape(found.relpath)}</code></li></ul></details>"
             "</div>"
         )
 
     return "".join(rows)
 
 
-def _reference_info_for_group(metric_key: str, source_paths: Sequence[str], group_label: str) -> str:
+def _reference_info_for_group(metric_key: str, sources: Sequence[Found], group_label: str) -> str:
     """The reference-info card of the plugin shown under ``group_label``."""
-    for p in source_paths:
-        source = plugin_source_of_name(p)
-        if source and source_label(source, p if os.path.isfile(str(p)) else None) == group_label:
-            return _build_reference_info_html(metric_key, source_paths, source)
+    for found in sources:
+        source = found.param("source")
+        if source and source_label(source, str(found.path) if found.path.is_file() else None) == group_label:
+            return _build_reference_info_html(metric_key, sources, source)
     return ""
 
 
@@ -1240,71 +1124,6 @@ def _build_channel_tabs_from_derivatives(
         tabs=ch_tabs,
         level=3,
     )
-
-
-def _augment_with_plugin_metric_files(
-    *,
-    metric: str,
-    tsv_paths: List[str],
-    entities_obj: List[dict],
-    calculated_derivs_folder: str,
-    query_base: Optional[str] = None,
-) -> Tuple[List[str], List[dict]]:
-    """Augment ECG/EOG discovery with direct filesystem matches for plugin files.
-
-    ANCPBIDS indexing is strict about entity formatting and may miss files whose
-    desc token uses a compound name (e.g. ``ECGsmegnet``, a plugin's reference).
-    We therefore add those files directly from disk for plotting/report assembly.
-    """
-    metric_l = str(metric).lower()
-    if metric_l not in {"ecgs", "eogs"}:
-        return tsv_paths, entities_obj
-
-    metric_tokens = {
-        "ecgs": ("ecg",),
-        "eogs": ("eog",),
-    }[metric_l]
-
-    calc_root = Path(calculated_derivs_folder)
-    if not calc_root.is_absolute() and query_base:
-        calc_root = Path(query_base) / calc_root
-    calc_root = calc_root.resolve()
-    if not calc_root.exists():
-        return tsv_paths, entities_obj
-    # Real paths: on macOS /tmp is /private/tmp, so the same file found by the
-    # query and on disk was added twice and the report stopped with
-    # "Different number of tsvs and entities".
-    existing_paths = {os.path.realpath(str(p)) for p in tsv_paths}
-    extra_pairs: List[Tuple[str, dict]] = []
-
-    for path_obj in calc_root.rglob("*.tsv"):
-        name_l = path_obj.name.lower()
-        if plugin_source_of_name(path_obj.name) is None:
-            continue
-        if not any(tok in name_l for tok in metric_tokens):
-            continue
-        path_str = str(path_obj)
-        if os.path.realpath(path_str) in existing_paths:
-            continue
-        existing_paths.add(os.path.realpath(path_str))
-        extra_pairs.append(
-            (
-                path_str,
-                {
-                    "name": path_obj.name,
-                    "extension": path_obj.suffix,
-                },
-            )
-        )
-
-    if not extra_pairs:
-        return tsv_paths, entities_obj
-
-    merged_pairs = list(zip(tsv_paths, entities_obj)) + extra_pairs
-    merged_pairs.sort(key=lambda pair: os.path.basename(str(pair[0])))
-    merged_paths = [pair[0] for pair in merged_pairs]
-    merged_entities = [pair[1] for pair in merged_pairs]
-    return merged_paths, merged_entities
 
 
 def _infer_derivative_channel_type(deriv: QC_derivative) -> str:
@@ -1381,9 +1200,10 @@ def _build_metric_run_panel(
     run_label: str,
     derivatives: Sequence[QC_derivative],
     metric_note: str,
-    source_paths: Sequence[str],
+    sources: Sequence[Found],
 ) -> str:
-    """Build one run-specific panel inside a metric tab."""
+    """Build one run-specific panel inside a metric tab (``sources``: the
+    files it was drawn from, named relative to the analysis folder)."""
     blocks = []
     if metric_note:
         note_html = _format_metric_note_html(metric_note)
@@ -1407,10 +1227,10 @@ def _build_metric_run_panel(
             )
         else:
             blocks.append(f"<p><strong>Metric notes:</strong> {note_html}</p>")
-    if source_paths:
+    if sources:
         src_items = "".join(
-            f"<li><code>{html.escape(str(p))}</code></li>"
-            for p in sorted(set(str(p) for p in source_paths))
+            f"<li><code>{html.escape(name)}</code></li>"
+            for name in sorted(set(f.relpath for f in sources))
         )
         blocks.append(f"<details><summary>Machine-readable inputs</summary><ul>{src_items}</ul></details>")
 
@@ -1475,7 +1295,7 @@ def _build_metric_run_panel(
                 )
                 if group_label != "MEGqc":
                     reference_info_blocks.append(
-                        _reference_info_for_group(metric_key, source_paths, group_label)
+                        _reference_info_for_group(metric_key, sources, group_label)
                     )
             if source_tabs:
                 blocks.append(
@@ -1499,7 +1319,7 @@ def _build_metric_run_panel(
                 )
             )
             if single_source_label != "MEGqc":
-                reference_info = _reference_info_for_group(metric_key, source_paths, single_source_label)
+                reference_info = _reference_info_for_group(metric_key, sources, single_source_label)
                 if reference_info:
                     blocks.append(reference_info)
     else:
@@ -1599,12 +1419,12 @@ def _build_subject_overview_section(
         if not derivs:
             continue
         run_label = str(item.get("run_label", "run"))
-        source_paths = item.get("source_paths", []) or []
+        sources = item.get("sources", []) or []
         src_html = ""
-        if source_paths:
+        if sources:
             src_items = "".join(
-                f"<li><code>{html.escape(str(p))}</code></li>"
-                for p in sorted(set(str(p) for p in source_paths))
+                f"<li><code>{html.escape(name)}</code></li>"
+                for name in sorted(set(f.relpath for f in sources))
             )
             src_html = f"<details><summary>Sources</summary><ul>{src_items}</ul></details>"
 
@@ -1651,12 +1471,12 @@ def _build_subject_overview_section(
         raw_info_html = str(item.get("raw_info_html", "") or "")
         if not raw_info_html:
             continue
-        raw_info_path = item.get("raw_info_path")
+        raw_info = item.get("raw_info")
         src_html = ""
-        if raw_info_path:
+        if raw_info is not None:
             src_html = (
                 "<details><summary>Raw info source</summary>"
-                f"<ul><li><code>{html.escape(str(raw_info_path))}</code></li></ul></details>"
+                f"<ul><li><code>{html.escape(raw_info.relpath)}</code></li></ul></details>"
             )
         panel_html = src_html + f"<div class='raw-info-wrap'>{raw_info_html}</div>"
         header_tabs.append((run_label, panel_html))
@@ -1671,10 +1491,15 @@ def _build_subject_overview_section(
     return overview_html
 
 
+def _path_of(found: Optional[Found]) -> Optional[str]:
+    return str(found.path) if found is not None else None
+
+
 def _build_subject_summary_section(
     *,
     subject: str,
     summary_payload: List[Dict[str, Any]],
+    gqi_tables: Sequence[Found],
 ) -> str:
     """Build metric-oriented QC summary tabs for one subject.
 
@@ -1684,20 +1509,20 @@ def _build_subject_summary_section(
     """
     run_payloads: List[Dict[str, Any]] = []
     for item in summary_payload:
-        report_strings_path = item.get("report_strings_path")
-        simple_metrics_path = item.get("simple_metrics_path")
+        report_texts = item.get("report_texts")
+        simple_metrics = item.get("simple_metrics")
         run_payloads.append(
             {
                 "run_label": str(item.get("run_label", "run")),
-                "report_strings_path": report_strings_path,
-                "simple_metrics_path": simple_metrics_path,
-                "report_strings": _safe_read_json(report_strings_path),
-                "simple_metrics": _safe_read_json(simple_metrics_path),
-                "source_paths": item.get("source_paths", []) or [],
+                "report_texts": report_texts,
+                "simple_metrics_file": simple_metrics,
+                "report_strings": _safe_read_json(_path_of(report_texts)),
+                "simple_metrics": _safe_read_json(_path_of(simple_metrics)),
+                "sources": item.get("sources", []) or [],
             }
         )
 
-    gqi_rows = _collect_subject_gqi_task_rows(subject=subject, summary_payload=summary_payload)
+    gqi_rows = _collect_subject_gqi_task_rows(subject=subject, gqi_tables=gqi_tables)
     metric_tabs: List[Tuple[str, str]] = [
         ("GQI", _build_subject_gqi_metric_panel(gqi_rows))
     ]
@@ -1732,9 +1557,9 @@ def _build_subject_summary_section(
                 report_text=report_text,
                 metric_data=metric_data,
                 gqi_rows=gqi_rows,
-                source_paths=run_item.get("source_paths", []),
-                report_strings_path=run_item.get("report_strings_path"),
-                simple_metrics_path=run_item.get("simple_metrics_path"),
+                sources=run_item.get("sources", []),
+                report_texts=run_item.get("report_texts"),
+                simple_metrics=run_item.get("simple_metrics_file"),
             )
             if panel_html:
                 run_tabs.append((run_label, panel_html))
@@ -1757,101 +1582,50 @@ def _build_subject_summary_section(
     return _build_subtabs_html("subject-qc-summary-metrics", metric_tabs, level=2)
 
 
-def _resolve_analysis_root_from_artifact(artifact_path: str) -> Optional[Path]:
-    """Resolve the MEGqc analysis root from one derivative artifact path.
-
-    Supports both layouts:
-    - legacy: ``.../derivatives/MEEGqc/...``
-    - profile: ``.../derivatives/MEEGqc/profiles/<analysis_id>/...``
-    """
-    if not artifact_path:
-        return None
-    p = Path(artifact_path)
-    parts = p.parts
-    if "MEEGqc" not in parts:
-        return None
-
-    idx = max(i for i, seg in enumerate(parts) if seg == "MEEGqc")
-    root = Path(*parts[: idx + 1])
-    if idx + 2 < len(parts) and parts[idx + 1] == "profiles":
-        return root / "profiles" / parts[idx + 2]
-    return root
-
-
 def _collect_subject_gqi_task_rows(
     *,
     subject: str,
-    summary_payload: List[Dict[str, Any]],
+    gqi_tables: Sequence[Found],
 ) -> List[Dict[str, Any]]:
-    """Collect subject-level GQI rows (task x attempt) from attempt TSV files."""
+    """Collect subject-level GQI rows (task x attempt) from the analysis's
+    GQI tables (``gqi_tables``, in the order of their names)."""
     subject_tokens = {str(subject), f"sub-{subject}"}
-    analysis_roots: List[Path] = []
-    for item in summary_payload:
-        report_strings_path = item.get("report_strings_path")
-        simple_metrics_path = item.get("simple_metrics_path")
-        for p in [report_strings_path, simple_metrics_path]:
-            root = _resolve_analysis_root_from_artifact(str(p) if p else "")
-            if root and root not in analysis_roots:
-                analysis_roots.append(root)
-
     rows: List[Dict[str, Any]] = []
-    for root in analysis_roots:
-        group_metrics_dir = root / "summary_reports" / "group_metrics"
-        if not group_metrics_dir.exists():
+    for table in gqi_tables:
+        attempt = int(table.param("attempt"))
+        # The modality of the table's name (today's: its folder and suffix).
+        _tsv_modality = table.param("modality") or "unknown"
+        try:
+            with table.path.open("r", encoding="utf-8") as f:
+                reader = csv.DictReader(f, delimiter="\t")
+                for record in reader:
+                    subj_val = str(record.get("subject", "")).strip()
+                    if subj_val not in subject_tokens:
+                        continue
+                    rows.append(
+                        {
+                            "attempt": attempt,
+                            "modality": record.get("modality", _tsv_modality),
+                            "task": str(record.get("task", "")).strip(),
+                            "GQI": str(record.get("GQI", "")).strip(),
+                            "ECG_mag_high_corr_num": str(record.get("ECG_mag_high_corr_num", "")).strip(),
+                            "ECG_mag_high_corr_percentage": str(record.get("ECG_mag_high_corr_percentage", "")).strip(),
+                            "ECG_grad_high_corr_num": str(record.get("ECG_grad_high_corr_num", "")).strip(),
+                            "ECG_grad_high_corr_percentage": str(record.get("ECG_grad_high_corr_percentage", "")).strip(),
+                            "ECG_eeg_high_corr_num": str(record.get("ECG_eeg_high_corr_num", "")).strip(),
+                            "ECG_eeg_high_corr_percentage": str(record.get("ECG_eeg_high_corr_percentage", "")).strip(),
+                            "EOG_mag_high_corr_num": str(record.get("EOG_mag_high_corr_num", "")).strip(),
+                            "EOG_mag_high_corr_percentage": str(record.get("EOG_mag_high_corr_percentage", "")).strip(),
+                            "EOG_grad_high_corr_num": str(record.get("EOG_grad_high_corr_num", "")).strip(),
+                            "EOG_grad_high_corr_percentage": str(record.get("EOG_grad_high_corr_percentage", "")).strip(),
+                            "EOG_eeg_high_corr_num": str(record.get("EOG_eeg_high_corr_num", "")).strip(),
+                            "EOG_eeg_high_corr_percentage": str(record.get("EOG_eeg_high_corr_percentage", "")).strip(),
+                            # Shown in the report: relative to the analysis folder.
+                            "tsv_path": table.relpath,
+                        }
+                    )
+        except Exception:
             continue
-
-        # Collect GQI TSVs from the per-modality subdirs.
-        _gqi_tsv_paths: list = []
-        for subdir in ("meg", "eeg"):
-            d = group_metrics_dir / subdir
-            if d.is_dir():
-                _gqi_tsv_paths.extend(d.glob("*GlobalQualityIndexAttempt*.tsv"))
-
-        for tsv_path in sorted(_gqi_tsv_paths):
-            match = re.search(r"Attempt(\d+)", tsv_path.name)
-            if not match:
-                continue
-            attempt = int(match.group(1))
-            # Determine modality from filename or parent directory
-            _tsv_name = tsv_path.name.lower()
-            _tsv_parent = tsv_path.parent.name.lower()
-            if "_eeg" in _tsv_name or _tsv_parent == "eeg":
-                _tsv_modality = "eeg"
-            elif "_meg" in _tsv_name or _tsv_parent == "meg":
-                _tsv_modality = "meg"
-            else:
-                _tsv_modality = "unknown"
-
-            try:
-                with tsv_path.open("r", encoding="utf-8") as f:
-                    reader = csv.DictReader(f, delimiter="\t")
-                    for record in reader:
-                        subj_val = str(record.get("subject", "")).strip()
-                        if subj_val not in subject_tokens:
-                            continue
-                        rows.append(
-                            {
-                                "attempt": attempt,
-                                "modality": record.get("modality", _tsv_modality),
-                                "task": str(record.get("task", "")).strip(),
-                                "GQI": str(record.get("GQI", "")).strip(),
-                                "ECG_mag_high_corr_num": str(record.get("ECG_mag_high_corr_num", "")).strip(),
-                                "ECG_mag_high_corr_percentage": str(record.get("ECG_mag_high_corr_percentage", "")).strip(),
-                                "ECG_grad_high_corr_num": str(record.get("ECG_grad_high_corr_num", "")).strip(),
-                                "ECG_grad_high_corr_percentage": str(record.get("ECG_grad_high_corr_percentage", "")).strip(),
-                                "ECG_eeg_high_corr_num": str(record.get("ECG_eeg_high_corr_num", "")).strip(),
-                                "ECG_eeg_high_corr_percentage": str(record.get("ECG_eeg_high_corr_percentage", "")).strip(),
-                                "EOG_mag_high_corr_num": str(record.get("EOG_mag_high_corr_num", "")).strip(),
-                                "EOG_mag_high_corr_percentage": str(record.get("EOG_mag_high_corr_percentage", "")).strip(),
-                                "EOG_grad_high_corr_num": str(record.get("EOG_grad_high_corr_num", "")).strip(),
-                                "EOG_grad_high_corr_percentage": str(record.get("EOG_grad_high_corr_percentage", "")).strip(),
-                                "EOG_eeg_high_corr_num": str(record.get("EOG_eeg_high_corr_num", "")).strip(),
-                                "EOG_eeg_high_corr_percentage": str(record.get("EOG_eeg_high_corr_percentage", "")).strip(),
-                                "tsv_path": str(tsv_path),
-                            }
-                        )
-            except Exception:
-                continue
 
     rows.sort(key=lambda x: (x.get("attempt", 0), x.get("task", "")))
     return rows
@@ -2165,9 +1939,9 @@ def _build_subject_qc_metric_run_panel(
     report_text: str,
     metric_data: Any,
     gqi_rows: List[Dict[str, Any]],
-    source_paths: List[str],
-    report_strings_path: Optional[str],
-    simple_metrics_path: Optional[str],
+    sources: Sequence[Found],
+    report_texts: Optional[Found],
+    simple_metrics: Optional[Found],
 ) -> str:
     """Build one run panel for one QC summary metric."""
     if not report_text and metric_data is None:
@@ -2197,13 +1971,13 @@ def _build_subject_qc_metric_run_panel(
 
     all_sources = sorted(
         set(
-            [str(p) for p in (source_paths or [])]
-            + [str(p) for p in [report_strings_path, simple_metrics_path] if p]
+            [f.relpath for f in (sources or [])]
+            + [f.relpath for f in (report_texts, simple_metrics) if f is not None]
         )
     )
     if all_sources:
         src_items = "".join(
-            f"<li><code>{html.escape(str(p))}</code></li>" for p in all_sources
+            f"<li><code>{html.escape(name)}</code></li>" for name in all_sources
         )
         blocks.append(f"<details><summary>Derivative sources</summary><ul>{src_items}</ul></details>")
 
@@ -2219,19 +1993,32 @@ def _megqc_version() -> str:
         return "unknown"
 
 
-def _build_settings_snapshot_section(config_dir: Optional[Path]) -> str:
+def latest_settings_snapshot(inventory: Inventory) -> Optional[Found]:
+    """The settings copy the analysis's calculation saved last: the one whose
+    name carries the latest date and time (decision D10: a copied folder
+    changes the files' modification times, not their names). None when the
+    analysis holds none."""
+    snapshots = newest_first(select(inventory, "used_settings"))
+    return snapshots[0] if snapshots else None
+
+
+def _build_settings_snapshot_section(settings_snapshot: Optional[Found]) -> str:
     """Render the Settings tab via the shared snapshot renderer.
 
     The implementation lives in ``universal_plots`` so the subject, QA dataset, QC
     group and multi-dataset reports all produce the same elegant, self-contained
-    snapshot from each profile's ``*UsedSettings*.ini`` file.
+    snapshot from each profile's ``*UsedSettings*.ini`` file. Without one, the
+    package's default settings are shown.
     """
     from meg_qc.plotting.universal_plots import (
         resolve_used_settings_path,
         parse_ini_settings_to_sections,
         build_settings_tab_html,
     )
-    settings_path = resolve_used_settings_path(config_dir)
+    if settings_snapshot is not None:
+        settings_path = settings_snapshot.path
+    else:
+        settings_path = resolve_used_settings_path(None)  # the package's default
     snapshot = parse_ini_settings_to_sections(settings_path)
     return build_settings_tab_html(
         [(None, snapshot)],
@@ -2572,8 +2359,9 @@ def _build_subject_report_html(
     metrics_payload: Dict[str, List[Dict[str, Any]]],
     overview_payload: List[Dict[str, Any]],
     summary_payload: List[Dict[str, Any]],
+    gqi_tables: Sequence[Found] = (),
+    settings_snapshot: Optional[Found] = None,
     embedded_eeg_note: bool = False,
-    config_dir: Optional[Path] = None,
 ) -> str:
     """Compose one self-contained subject report.
 
@@ -2619,7 +2407,7 @@ def _build_subject_report_html(
                         run_label=entry["run_label"],
                         derivatives=entry["derivatives"],
                         metric_note=entry.get("metric_note", ""),
-                        source_paths=entry.get("source_paths", []),
+                        sources=entry.get("sources", []),
                     ),
                 )
             )
@@ -2640,6 +2428,7 @@ def _build_subject_report_html(
             _build_subject_summary_section(
                 subject=subject,
                 summary_payload=summary_payload,
+                gqi_tables=gqi_tables,
             ),
         )
     )
@@ -2647,7 +2436,7 @@ def _build_subject_report_html(
     top_tabs.append(
         (
             "Settings",
-            _build_settings_snapshot_section(config_dir),
+            _build_settings_snapshot_section(settings_snapshot),
         )
     )
 
@@ -3268,172 +3057,35 @@ def csv_to_html_report(raw_info_path: str, metric: str, tsv_paths: List, report_
     return report_html_string
 
 
-def extract_raw_entities_from_obj(obj):
-
-    """
-    Function to create a key from the object excluding the 'desc' attribute
-
-    Parameters
-    ----------
-    obj : ancpbids object
-        An object from ancpbids.
-
-    Returns
-    -------
-    tuple
-        A tuple containing the name, extension, and suffix of the object.
-
-    """
-    # Remove the 'desc' part from the name, so we get the name of original raw that the deriv belongs to:
-    raw_name = re.sub(r'_desc-[^_]+', '', obj.name)
-    return (raw_name, obj.extension, obj.suffix)
-
-
-def sort_tsvs_by_raw(tsvs_by_metric: dict):
-
-    """
-    For every metric, if we got same raw entities, we can combine derivatives for the same raw into a list.
-    Since we collected entities not from raw but from derivatives, we need to remove the desc part from the name.
-    After that we combine files with the same 'name' in entity_val objects in 1 list:
-
-    Parameters
-    ----------
-    tsvs_by_metric : dict
-        A dictionary of metrics and their corresponding TSV files.
-
-    Returns
-    -------
-    combined_tsvs_by_metric : dict
-        A dictionary of metrics and their corresponding TSV files combined by raw entity
-
-    """
-
-    sorted_tsvs_by_metric_by_raw = {}
-
-    for metric, obj_dict in tsvs_by_metric.items():
-        combined_dict = defaultdict(list)
-
-        for obj, tsv_path in obj_dict.items():
-            raw_entities = extract_raw_entities_from_obj(obj)
-            combined_dict[raw_entities].extend(tsv_path)
-
-        # Convert keys back to original objects
-        final_dict = {}
-        for raw_entities, paths in combined_dict.items():
-            # Find the first object with the same key
-            for obj in obj_dict.keys():
-                if extract_raw_entities_from_obj(obj) == raw_entities:
-                    final_dict[obj] = paths
-                    break
-
-        sorted_tsvs_by_metric_by_raw[metric] = final_dict
-
-    pprint('___MEGqc___: ', 'sorted_tsvs_by_metric_by_raw: ', sorted_tsvs_by_metric_by_raw)
-
-    return sorted_tsvs_by_metric_by_raw
-
+@dataclass(frozen=True)
 class Deriv_to_plot:
+    """One file a subject report draws or reads: what the outputs package
+    found (:class:`meg_qc.outputs.Found`) and the report metric it belongs to
+    ("STDs", "ECGs", "RawInfo", ...)."""
 
-    """
-    A class to represent the derivatives to be plotted.
+    found: Found
+    metric: str
 
-    Attributes
-    ----------
-    path : str
-        The path to the TSV file.
-    metric : str
-        The metric to be plotted.
-    deriv_entity_obj : dict
-        The entity object of the derivative created with ANCPBIDS.
-    raw_entity_name : str
-        The name of the raw entity.
-    subject : str
-        The subject ID.
+    @property
+    def path(self) -> str:
+        """Where to read it: spelled from the analysis folder given."""
+        return str(self.found.path)
 
-    Methods
-    -------
-    __repr__()
-        Return a string representation of the object.
-    print_detailed_entities()
-        Print the detailed entities of the object.
-    find_raw_entity_name()
-        Find the raw entity name from the deriv entity name.
+    @property
+    def subject(self) -> str:
+        return self.found.recording.subject
 
-    """
+    @property
+    def raw_entity_name(self) -> str:
+        """The recording's name without desc and modality
+        (``sub-009_ses-1_task-deduction_run-1``): the key of its run tab."""
+        return self.found.recording.stem
 
-    def __init__(self, path: str, metric: str, deriv_entity_obj, raw_entity_name: str = None):
-
-        self.path = path
-        self.metric = metric
-        self.deriv_entity_obj = deriv_entity_obj
-        self.raw_entity_name = raw_entity_name
-
-        # Extract subject ID using a BIDS-compliant regex (alphanumeric labels)
-        name = deriv_entity_obj.get('name', '') or ''
-        match = re.search(r'sub-([A-Za-z0-9]+)_', name)
-        self.subject = match.group(1) if match else None
-
-        # Determine BIDS modality from the derivative folder structure.
-        # Files under ``calculation/meg/`` → 'meg', under ``calculation/eeg/`` → 'eeg'.
-        # This reflects the true BIDS datatype origin, not derived channel types.
-        self.bids_modality = self._infer_bids_modality_from_path(str(path))
-
-    def __repr__(self):
-
-        return (
-            f"Deriv_to_plot(\n"
-            f"    subject={self.subject},\n"
-            f"    path={self.path},\n"
-            f"    metric={self.metric},\n"
-            f"    bids_modality={self.bids_modality},\n"
-            f"    deriv_entity_obj={self.deriv_entity_obj},\n"
-            f"    raw_entity_name={self.raw_entity_name}\n"
-            f")"
-        )
-
-    @staticmethod
-    def _infer_bids_modality_from_path(path_str: str) -> str:
-        """Determine the BIDS modality from the derivative folder structure.
-
-        Files stored under ``calculation/meg/sub-X/`` → ``'meg'``
-        Files stored under ``calculation/eeg/sub-X/`` → ``'eeg'``
-
-        Falls back to the BIDS suffix in the filename (``_meg.tsv`` vs ``_eeg.tsv``)
-        and ultimately returns ``'unknown'``.
-        """
-        norm = path_str.replace('\\', '/')
-        # Check folder structure first (most reliable)
-        if '/calculation/meg/' in norm or '/calculation/meg\\' in norm:
-            return 'meg'
-        if '/calculation/eeg/' in norm or '/calculation/eeg\\' in norm:
-            return 'eeg'
-        # Fallback: check BIDS suffix in filename
-        basename = os.path.basename(norm)
-        if basename.endswith('_eeg.tsv') or basename.endswith('_eeg.json') or basename.endswith('_eeg.fif'):
-            return 'eeg'
-        if basename.endswith('_meg.tsv') or basename.endswith('_meg.json') or basename.endswith('_meg.fif'):
-            return 'meg'
-        return 'unknown'
-
-    def print_detailed_entities(self):
-
-        """
-        Print the detailed entities of the object, cos in ANCP representation it s cut.
-        Here skipping the last value, cos it s the contents.
-        If u got a lot of contents, like html it ll print you a book XD.
-        """
-
-        keys = list(self.deriv_entity_obj.keys())
-        for val in keys[:-1]:  # Iterate over all keys except the last one
-            print('_Deriv_: ', val, self.deriv_entity_obj[val])
-
-    def find_raw_entity_name(self):
-
-        """
-        Find the raw entity name from the deriv entity name
-        """
-
-        self.raw_entity_name = re.sub(r'_desc-.*', '', self.deriv_entity_obj['name'])
+    @property
+    def bids_modality(self) -> str:
+        """The BIDS modality of the recording ("meg" or "eeg"): its outputs'
+        folder and suffix, not the types of its channels."""
+        return self.found.recording.modality
 
 
 from joblib import Parallel, delayed
@@ -3441,17 +3093,16 @@ from joblib import Parallel, delayed
 
 def _write_subject_metric_log(
     *,
-    log_folders: List[Path],
+    analysis: Analysis,
+    modalities: List[str],
     subject: str,
     metric_log: List[Dict[str, Any]],
     has_meg: bool,
     has_eeg: bool,
 ) -> None:
-    """Write a per-subject metric status log as JSON and human-readable text.
-
-    The log files are written into every folder in *log_folders* (typically the
-    same directories that contain the HTML reports: ``meg/sub-X/``,
-    ``eeg/sub-X/``, etc.).
+    """Write a per-subject metric status log as JSON and human-readable text,
+    beside each of the subject's reports: one per modality in ``modalities``
+    ("meg", "eeg", or "" for the report without a modality folder).
     """
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     log_payload = {
@@ -3496,18 +3147,15 @@ def _write_subject_metric_log(
     txt_lines.append("")
     txt_content = "\n".join(txt_lines)
 
-    for log_folder in log_folders:
-        log_folder.mkdir(parents=True, exist_ok=True)
-        json_path = log_folder / f"sub-{subject}_desc-MetricLog_meg.json"
+    log_folders = []
+    for modality in modalities:
+        log_folders.append(path_for(analysis, "metric_log", subject=subject, modality=modality).parent)
         try:
-            with open(json_path, "w", encoding="utf-8") as f:
-                json.dump(log_payload, f, indent=2, ensure_ascii=False)
+            write(analysis, "metric_log", log_payload, subject=subject, modality=modality)
         except Exception as exc:
             print(f"___MEGqc___: Could not write metric log JSON: {exc}")
-
-        txt_path = log_folder / f"sub-{subject}_desc-MetricLog_meg.txt"
         try:
-            txt_path.write_text(txt_content, encoding="utf-8")
+            write(analysis, "metric_log_text", txt_content, subject=subject, modality=modality)
         except Exception as exc:
             print(f"___MEGqc___: Could not write metric log TXT: {exc}")
 
@@ -3529,36 +3177,36 @@ def _timed_subject_report(sub: str, **kwargs) -> dict:
 
 def process_subject(
         sub: str,
-        derivs_to_plot: list,
-        chosen_entities: dict,
+        derivs_to_plot: Sequence[Deriv_to_plot],
+        metrics: Sequence[str],
         plot_settings: dict,
-        output_derivatives_root: str,
+        analysis: Analysis,
         dataset_name: str,
-        analysis_segments: Optional[List[str]] = None,
+        gqi_tables: Sequence[Found] = (),
+        settings_snapshot: Optional[Found] = None,
 ):
     """Build one consolidated HTML report for a single subject.
+
+    ``derivs_to_plot`` are the subject's own files (:func:`report_inputs`),
+    ``metrics`` the report's metrics in its order (:func:`report_metrics`),
+    ``gqi_tables`` and ``settings_snapshot`` what the analysis holds of the
+    Global Quality Index and of the settings used. The report and the metric
+    logs are written into ``analysis`` through :func:`meg_qc.outputs.write`.
 
     The legacy implementation wrote one HTML per metric and run. This function
     now keeps the same metric computations but reorganizes output into one
     subject-level report with nested tabs and inline lazy Plotly rendering.
     """
 
-    reports_root = _ensure_megqc_output_layout(
-        output_derivatives_root,
-        analysis_segments=analysis_segments,
-    )
-    # Settings snapshots are saved under ``<megqc_root>/config`` by the
-    # calculation step; reports_root is ``<megqc_root>/reports``.
-    config_dir = Path(reports_root).parent / "config"
-
     # Sort run keys for deterministic tab ordering.
     existing_raws_per_sub = sorted(set(
         d.raw_entity_name for d in derivs_to_plot if d.subject == sub
     ))
-    run_tab_labels = _build_run_tab_labels(existing_raws_per_sub)
+    recordings = {d.raw_entity_name: d.found.recording for d in derivs_to_plot if d.subject == sub}
+    run_tab_labels = _build_run_tab_labels([recordings[name] for name in existing_raws_per_sub])
 
     metrics_to_plot = [
-        m for m in chosen_entities['METRIC']
+        m for m in metrics
         if m not in ['RawInfo', 'ReportStrings', 'SimpleMetrics']
     ]
     # ``metrics_payload`` drives the nested tab hierarchy:
@@ -3580,45 +3228,48 @@ def process_subject(
         if not derivs_for_this_raw:
             continue
 
-        raw_info_path = None
-        report_str_path = None
-        simple_metrics_path = None
+        raw_info = None
+        report_texts = None
+        simple_metrics = None
         for d in derivs_for_this_raw:
             if d.metric == 'RawInfo':
-                raw_info_path = d.path
+                raw_info = d.found
             elif d.metric == 'ReportStrings':
-                report_str_path = d.path
+                report_texts = d.found
             elif d.metric == 'SimpleMetrics':
-                simple_metrics_path = d.path
+                simple_metrics = d.found
+        raw_info_path = _path_of(raw_info)
+        report_str_path = _path_of(report_texts)
 
         run_label = run_tab_labels.get(raw_entity_name, _human_run_label(raw_entity_name))
-        run_source_paths = [
-            d.path
+        run_sources = [
+            d.found
             for d in derivs_for_this_raw
             if d.metric not in ['RawInfo', 'ReportStrings', 'SimpleMetrics']
         ]
         raw_info_html = _safe_load_raw_info_html(raw_info_path)
-        sensor_derivs, sensor_paths = _collect_run_sensor_derivatives(derivs_for_this_raw)
+        sensor_derivs, sensor_sources = _collect_run_sensor_derivatives(derivs_for_this_raw)
         overview_payload.append(
             {
                 "run_label": run_label,
                 "sensor_derivatives": sensor_derivs,
-                "source_paths": sensor_paths,
+                "sources": sensor_sources,
             }
         )
         summary_payload.append(
             {
                 "run_label": run_label,
-                "raw_info_path": raw_info_path,
+                "raw_info": raw_info,
                 "raw_info_html": raw_info_html,
-                "report_strings_path": report_str_path,
-                "simple_metrics_path": simple_metrics_path,
-                "source_paths": run_source_paths,
+                "report_texts": report_texts,
+                "simple_metrics": simple_metrics,
+                "sources": run_sources,
             }
         )
 
         for metric in metrics_to_plot:
-            tsv_paths = [d.path for d in derivs_for_this_raw if d.metric == metric]
+            metric_sources = [d.found for d in derivs_for_this_raw if d.metric == metric]
+            tsv_paths = [str(f.path) for f in metric_sources]
             # Head motion that could not be estimated writes no table, only
             # its reason: the Head tab still says why.
             if not tsv_paths and not (metric == 'Head'
@@ -3700,14 +3351,14 @@ def process_subject(
                 existing_entry["derivatives"] = derivatives + existing_entry["derivatives"]
                 if metric_note and metric_note not in existing_entry.get("metric_note", ""):
                     existing_entry["metric_note"] = metric_note + existing_entry.get("metric_note", "")
-                existing_entry["source_paths"] = existing_entry.get("source_paths", []) + tsv_paths
+                existing_entry["sources"] = existing_entry.get("sources", []) + metric_sources
             else:
                 metrics_payload[payload_key].append(
                     {
                         "run_label": run_label,
                         "derivatives": derivatives,
                         "metric_note": metric_note,
-                        "source_paths": tsv_paths,
+                        "sources": metric_sources,
                     }
                 )
 
@@ -3778,8 +3429,9 @@ def process_subject(
                     filtered[metric_key].append(deepcopy(entry))
         return filtered
 
-    # Always emit per-modality HTMLs when that modality has data
-    report_output_folders: List[Path] = []
+    # Always emit per-modality HTMLs when that modality has data; each
+    # report's modality ("" for the one without a modality folder).
+    report_modalities: List[str] = []
 
     if bids_has_meg:
         # Collect run_labels belonging to MEG BIDS modality
@@ -3806,14 +3458,12 @@ def process_subject(
             metrics_payload=meg_payload,
             overview_payload=meg_overview,
             summary_payload=meg_summary,
+            gqi_tables=gqi_tables,
+            settings_snapshot=settings_snapshot,
             embedded_eeg_note=meg_has_embedded_eeg,
-            config_dir=config_dir,
         )
-        meg_folder = reports_root / "meg" / f"sub-{sub}"
-        meg_folder.mkdir(parents=True, exist_ok=True)
-        meg_path = meg_folder / f"sub-{sub}_desc-subjectQaReport_meg.html"
-        meg_path.write_text(meg_html, encoding="utf-8")
-        report_output_folders.append(meg_folder)
+        write(analysis, "subject_report", meg_html, subject=sub, modality="meg")
+        report_modalities.append("meg")
 
     if bids_has_eeg:
         # Only include runs that truly belong to the EEG BIDS modality folder
@@ -3830,13 +3480,11 @@ def process_subject(
             metrics_payload=eeg_payload,
             overview_payload=eeg_overview,
             summary_payload=eeg_summary,
-            config_dir=config_dir,
+            gqi_tables=gqi_tables,
+            settings_snapshot=settings_snapshot,
         )
-        eeg_folder = reports_root / "eeg" / f"sub-{sub}"
-        eeg_folder.mkdir(parents=True, exist_ok=True)
-        eeg_path = eeg_folder / f"sub-{sub}_desc-subjectQaReport_eeg.html"
-        eeg_path.write_text(eeg_html, encoding="utf-8")
-        report_output_folders.append(eeg_folder)
+        write(analysis, "subject_report", eeg_html, subject=sub, modality="eeg")
+        report_modalities.append("eeg")
 
     # If neither BIDS modality was detected (e.g. only ALL-type derivs or unknown),
     # fall back to a single combined report
@@ -3847,23 +3495,89 @@ def process_subject(
             metrics_payload=metrics_payload,
             overview_payload=overview_payload,
             summary_payload=summary_payload,
-            config_dir=config_dir,
+            gqi_tables=gqi_tables,
+            settings_snapshot=settings_snapshot,
         )
-        subject_folder = reports_root / f"sub-{sub}"
-        subject_folder.mkdir(parents=True, exist_ok=True)
-        report_path = subject_folder / f"sub-{sub}_desc-subjectQaReport_meg.html"
-        report_path.write_text(report_html, encoding="utf-8")
-        report_output_folders.append(subject_folder)
+        write(analysis, "subject_report", report_html, subject=sub, modality="")
+        report_modalities.append("")
 
     # ── Write per-subject metric log file ────────────────────────────────
     _write_subject_metric_log(
-        log_folders=report_output_folders,
+        analysis=analysis,
+        modalities=report_modalities,
         subject=sub,
         metric_log=metric_log,
         has_meg=bids_has_meg,
         has_eeg=bids_has_eeg,
     )
     return
+
+
+#: The files each metric of the subject report reads: (kind, the values its
+#: name must have). Metrics not in METRIC_ORDER are read beside the figures.
+REPORT_INPUTS: Dict[str, Tuple[Tuple[str, Dict[str, str]], ...]] = {
+    "STDs": (("std_per_channel", {}),),
+    "PtPsManual": (("ptp_per_channel", {}),),
+    # The general PSD report gathers the noise and waves tables too.
+    "PSDs": (("psd_per_channel", {}), ("psd_noise", {}), ("psd_waves", {})),
+    # The calculation's reference and every plugin's (MEGnet's
+    # desc-ECGchannelmegnet, desc-ECGsmegnet, desc-ECGcomponentsmegnet).
+    "ECGs": (("ecg_reference", {}), ("ecg_per_channel", {}), ("reference_components", {"metric": "ECG"})),
+    "EOGs": (("eog_reference", {}), ("eog_per_channel", {}), ("reference_components", {"metric": "EOG"})),
+    "Muscle": (("muscle", {}),),
+    # MNE's positions (with the fit quality) and the motion table.
+    "Head": (("head_positions", {}), ("head_motion", {})),
+    "stimulus": (("stimulus", {}),),
+    "EventSummary": (("event_summary", {}),),
+    "RawInfo": (("recording_info", {}),),
+    "ReportStrings": (("report_texts", {}),),
+    "SimpleMetrics": (("simple_metrics", {}),),
+}
+
+#: The files that say a metric was calculated, so the report has its tab:
+#: a plugin's reference alone does not (it is drawn beside the
+#: calculation's), nor are the motion table alone (the Head tab is always
+#: there) or PtP's automatic variant (never written as a table).
+CALCULATED_BY: Dict[str, Tuple[Tuple[str, Dict[str, str]], ...]] = {
+    "STDs": (("std_per_channel", {}),),
+    "PtPsManual": (("ptp_per_channel", {}),),
+    "PSDs": (("psd_per_channel", {}), ("psd_noise", {}), ("psd_waves", {})),
+    "ECGs": (("ecg_reference", {"source": ""}), ("ecg_per_channel", {"source": ""})),
+    "EOGs": (("eog_reference", {"source": ""}), ("eog_per_channel", {"source": ""})),
+    "Muscle": (("muscle", {}),),
+    "Head": (("head_positions", {}),),
+    "RawInfo": (("recording_info", {}),),
+    "ReportStrings": (("report_texts", {}),),
+    "SimpleMetrics": (("simple_metrics", {}),),
+}
+
+
+def report_metrics(inventory: Inventory) -> List[str]:
+    """The subject report's metrics for what ``inventory`` holds: the
+    calculated ones in the report's order (:func:`in_report_order`), then
+    Head (its tab says why there is no motion when none was estimated), the
+    stimulus and event summary, and the three files every recording's
+    panels read (RawInfo, ReportStrings, SimpleMetrics)."""
+    calculated = [metric for metric, files in CALCULATED_BY.items()
+                  if any(select(inventory, kind, **values) for kind, values in files)]
+    metrics = in_report_order(calculated)
+    if "Head" not in metrics:
+        metrics.append("Head")
+    return metrics + ["stimulus", "EventSummary", "RawInfo", "ReportStrings", "SimpleMetrics"]
+
+
+def report_inputs(inventory: Inventory, metrics: Sequence[str]) -> Dict[str, List[Deriv_to_plot]]:
+    """Every subject's files for the report, by subject: for each metric in
+    ``metrics`` its files (:data:`REPORT_INPUTS`) in the order of their names
+    (the order of a metric's figures). Each subject's report gets only its
+    own list (finding F12: every subject's job used to carry every file of
+    the analysis)."""
+    by_subject: Dict[str, List[Deriv_to_plot]] = defaultdict(list)
+    for metric in dict.fromkeys(metrics):
+        files = [f for kind, values in REPORT_INPUTS[metric] for f in select(inventory, kind, **values)]
+        for found in sorted(files, key=lambda f: f.path.name):
+            by_subject[found.recording.subject].append(Deriv_to_plot(found=found, metric=metric))
+    return dict(by_subject)
 
 
 def make_plots_meg_qc(
@@ -3880,6 +3594,9 @@ def make_plots_meg_qc(
 
     ``output_layout='literal'`` reads and writes ``MEEGqc`` directly below
     ``derivatives_base``. The default keeps the existing BIDS-style tree.
+
+    What the analysis holds is found with ONE walk of its folder
+    (:func:`meg_qc.outputs.scan`); each subject's report gets its own files.
 
     Returns how long each subject's report took, as timing rows
     (:mod:`meg_qc.timing`), for the run's log.
@@ -3899,257 +3616,57 @@ def make_plots_meg_qc(
               'No data found in the given directory path! \nCheck directory path in config file and presence of data.')
         return
 
-    output_layout = normalize_output_layout(output_layout)
-    (
-        output_root,
-        output_derivatives_root,
-        _megqc_root,
-        _resolved_analysis_id,
-        analysis_segments,
-    ) = resolve_analysis_root(
-        dataset_path=dataset_path,
-        external_derivatives_root=derivatives_base,
-        output_layout=output_layout,
-        analysis_mode=analysis_mode,
-        analysis_id=analysis_id,
-        create_if_missing=True,
-    )
-    dataset_derivatives_root = os.path.join(dataset_path, "derivatives")
+    # Where the reports go (root) and where the calculation is read (source:
+    # the dataset's own outputs when an output folder holds none).
+    analysis = analysis_for(dataset_path, derivatives_base, output_layout, analysis_mode, analysis_id,
+                            create=True)
+    print(f"___MEGqc___: Reading derivatives from: {analysis.source}")
 
-    # Query derivatives source:
-    # - Prefer external derivatives tree when it already contains MEEGqc
-    #   calculations (useful for fully external pipelines).
-    # - Otherwise fall back to derivatives inside the input dataset, while
-    #   still writing reports into ``output_root``.
-    source_derivatives_root = output_derivatives_root
-    calc_rel = os.path.join('MEEGqc', *analysis_segments, 'calculation')
-    if not os.path.isdir(os.path.join(source_derivatives_root, calc_rel)):
-        source_derivatives_root = dataset_derivatives_root
+    inventory = scan(analysis)
+    calculated = [f for f in inventory.found if f.kind in IN_RECORDING_FOLDER]
+    if not calculated:
+        raise FileNotFoundError('___MEGqc___: No calculated derivatives found for this ds!')
+    recordings = {f.recording for f in calculated}
+    print(f"___MEGqc___: {len(calculated)} calculated files of {len(recordings)} recordings found.")
 
-    print(f"___MEGqc___: Reading derivatives from: {source_derivatives_root}")
+    metrics = report_metrics(inventory)
+    subjects = sorted({r.subject for r in recordings}, key=str)
 
-    query_dataset = None
-    query_base = dataset_path
+    def _values(entity):
+        return sorted({r.entity(entity) for r in recordings} - {None}, key=str)
 
-    # When derivatives are at an external location, load ANCPBIDS directly from
-    # output_root rather than building a symlink overlay.  output_root already
-    # contains derivatives/MEEGqc/calculation/ (written by the calculation step),
-    # so a fresh load_dataset() scan will find all TSV/JSON files there natively.
-    #
-    # Advantages over the old symlink-overlay approach:
-    #   • No os.symlink() calls  →  no WinError 1314 on locked-down Windows
-    #   • No temp directory or cleanup required
-    #   • Simpler code path, same result
-    using_external_derivatives = (
-        os.path.abspath(source_derivatives_root)
-        != os.path.abspath(dataset_derivatives_root)
-    )
-    if using_external_derivatives:
-        # BIDS-style external roots need dataset metadata. Literal roots are
-        # intentionally plain output folders.
-        if output_layout == "bids":
-            ensure_root_description(output_root, dataset_path)
-        query_base = output_root
-        query_dataset = ancpbids.load_dataset(output_root, DatasetOptions(lazy_loading=True))
-        print(f"___MEGqc___: External output detected. Loading ANCPBIDS from output_root: {output_root}")
-    else:
-        # The outputs inside the dataset, found through ancpbids until roadmap
-        # 2.2 step 5: the dataset WITH its derivatives (the raw load above
-        # leaves them out).
-        query_dataset = ancpbids.load_dataset(dataset_path, DatasetOptions(lazy_loading=True))
-
-    source_layout = output_layout if using_external_derivatives else "bids"
-    calculated_derivs_folder = derivative_scope(
-        source_layout,
-        *analysis_segments,
-        "calculation",
-    )
-
-    # Create output derivative folders once before subject-parallel processing.
-    _ensure_megqc_output_layout(
-        output_derivatives_root,
-        analysis_segments=analysis_segments,
-    )
-
-    # --------------------------------------------------------------------------------
-    # REPLACE THE SELECTOR WITH A HARDCODED "ALL" CHOICE
-    # --------------------------------------------------------------------------------
-    # 1) Get all discovered entities from the derivatives scope
-    entities_found = get_ds_entities(query_dataset, calculated_derivs_folder, query_base)
-
-    # Suppose 'description' is the metric list
-    all_metrics = entities_found.get('description', [])
-
-    # Deduplicated, in a fixed order (the report's own, below).
-    all_metrics = sorted(set(all_metrics))
-
-    # Collapse individual PSD descriptions into a single entry so that the
-    # general PSD report (``PSDs``) can gather all derivatives at once.  This
-    # prevents the loss of the ``PSDs`` report when only the noise/waves
-    # derivatives are present in the dataset.
-    psd_related = {'PSDnoiseMag', 'PSDnoiseGrad', 'PSDnoiseEeg',
-                    'PSDwavesMag', 'PSDwavesGrad', 'PSDwavesEeg'}
-    if psd_related.intersection(all_metrics):
-        all_metrics = [m for m in all_metrics if m not in psd_related]
-        if 'PSDs' not in all_metrics:
-            all_metrics.append('PSDs')
-
-    # Retain only recognized metrics and normalize some aliases. This prevents
-    # intermediate derivatives like ``ECGchannel`` from being treated as
-    # standalone metrics and generating separate HTML reports.
-    valid_metrics = {
-        'STDs': 'STDs',
-        'STD': 'STDs',
-        'PSDs': 'PSDs',
-        'PtPsManual': 'PtPsManual',
-        'PtPsAuto': 'PtPsAuto',
-        'ECGs': 'ECGs',
-        'ECGchannel': 'ECGs',
-        'EOGs': 'EOGs',
-        'EOGchannel': 'EOGs',
-        'Head': 'Head',
-        'Muscle': 'Muscle',
-        'RawInfo': 'RawInfo',
-        'ReportStrings': 'ReportStrings',
-        'SimpleMetrics': 'SimpleMetrics',
-    }
-    all_metrics = [valid_metrics[m] for m in all_metrics if m in valid_metrics]
-    # Remove duplicates (e.g. ECGchannel and ECGs both map to ECGs; without
-    # dedup the metric would be processed twice), in the report's order.
-    all_metrics = in_report_order(all_metrics)
-
-    # Now store it in chosen_entities as a list. ancpbids gives each entity's
-    # values as a set; sorted, so subjects are reported (and timed, and
-    # logged) in the same order in every run.
     chosen_entities = {
-        'subject': sorted(entities_found.get('subject', []), key=str),
-        'task': sorted(entities_found.get('task', []), key=str),
-        'session': sorted(entities_found.get('session', []), key=str),
-        'run': sorted(entities_found.get('run', []), key=str),
-        'METRIC': all_metrics
+        'subject': subjects,
+        'task': _values('task'),
+        'session': _values('ses'),
+        'run': _values('run'),
+        'METRIC': metrics,
     }
-
-    # Head motion's tab also shows when no recording got positions (the
-    # reasons are in the report strings).
-    if 'Head' not in chosen_entities['METRIC']:
-        chosen_entities['METRIC'].append('Head')
-    # And now you can append or pop, etc.
-    chosen_entities['METRIC'].append('stimulus')
-    chosen_entities['METRIC'].append('EventSummary')
-    chosen_entities['METRIC'].append('RawInfo')
-    chosen_entities['METRIC'].append('ReportStrings')
-    # Ensure SimpleMetrics is always present so that summary reports can be built
-    chosen_entities['METRIC'].append('SimpleMetrics')
 
     # 5) Define a simple plot_settings. Example: always 'mag' and 'grad'
     plot_settings = {'m_or_g': ['mag', 'grad', 'eeg']}
 
     print('___MEGqc___: CHOSEN entities to plot:', chosen_entities)
     print('___MEGqc___: CHOSEN settings:', plot_settings)
-    # --------------------------------------------------------------------------------
-
-    _calc_root = Path(calculated_derivs_folder)
-    if not _calc_root.is_absolute() and query_base:
-        _calc_root = Path(query_base) / _calc_root
-    plugin_sources = plugin_sources_in(_calc_root)
 
     try:
-        # 2. Collect TSVs for each sub + metric
-        tsvs_to_plot_by_metric = {}
-        tsv_entities_by_metric = {}
-
-        for metric in chosen_entities['METRIC']:
-            query_args = {
-                'subj': chosen_entities['subject'],
-                'task': chosen_entities['task'],
-                'suffix': ['meg', 'eeg'],
-                'extension': ['tsv', 'json', 'fif'],
-                'return_type': 'filename',
-                'desc': '',
-                'scope': calculated_derivs_folder,
-            }
-
-            # If the user (now "all") had multiple possible descs for PSDs, ECGs, etc.
-            if metric == 'PSDs':
-                # Include all PSD derivatives (noise and waves) so the PSD report is
-                # generated correctly — cover MAG, GRAD, and EEG variants.
-                query_args['desc'] = ['PSDs', 'PSDnoiseMag', 'PSDnoiseGrad', 'PSDnoiseEeg',
-                                      'PSDwavesMag', 'PSDwavesGrad', 'PSDwavesEeg']
-            elif metric in ('ECGs', 'EOGs'):
-                # The calculation's reference and every plugin's (e.g. MEGnet's
-                # desc-ECGchannelmegnet / desc-ECGsmegnet) found on disk.
-                kind = metric[:3]
-                query_args['desc'] = [f'{kind}channel', f'{kind}s'] + [
-                    f'{kind}{part}{src}' for src in sorted(plugin_sources)
-                    for part in ('channel', 's', 'components')]
-            elif metric == 'Head':
-                # MNE's positions (with the fit quality) and the motion table.
-                query_args['desc'] = ['Head', 'HeadMotion']
-            else:
-                query_args['desc'] = [metric]
-
-            # Do not constrain optional entities (session/run) globally in
-            # all-subject report generation. Applying a global run filter here
-            # can silently drop valid recordings that omit ``run-*`` in BIDS.
-
-            with temporary_dataset_base(query_dataset, query_base):
-                tsv_paths = list(query_dataset.query(**query_args))
-            # Augment with plugin files that ANCPBIDS may have missed
-            tsv_paths, entities_obj_augment = _augment_with_plugin_metric_files(
-                metric=metric,
-                tsv_paths=tsv_paths,
-                entities_obj=[],
-                calculated_derivs_folder=calculated_derivs_folder,
-                query_base=query_base,
-            )
-            # Sort by basename so the order matches entity-object sorting
-            # (which sorts by k['name'], also a basename). Using full-path
-            # sort can cause mismatches in multimodal datasets where
-            # directory structure (ses-eeg/ vs ses-meg/) differs from
-            # filename ordering.
-            tsvs_to_plot_by_metric[metric] = sorted(
-                tsv_paths, key=lambda p: os.path.basename(str(p)))
-
-            # Now query object form for ancpbids entities
-            query_args['return_type'] = 'object'
-            with temporary_dataset_base(query_dataset, query_base):
-                entities_obj = sorted(list(query_dataset.query(**query_args)), key=lambda k: k['name'])
-            tsv_entities_by_metric[metric] = entities_obj
-
-        # Convert them into a list of Deriv_to_plot objects
-        derivs_to_plot = []
-        for (tsv_metric, tsv_paths), (entity_metric, entity_vals) in zip(
-            tsvs_to_plot_by_metric.items(),
-            tsv_entities_by_metric.items()
-        ):
-            if tsv_metric != entity_metric:
-                raise ValueError('Different metrics in tsvs_to_plot_by_metric and entities_per_file')
-            if len(tsv_paths) != len(entity_vals):
-                raise ValueError(f'Different number of tsvs and entities for metric: {tsv_metric}')
-
-            for tsv_path, deriv_entities in zip(tsv_paths, entity_vals):
-                file_name_in_path = re.split(r'_(?:meg|eeg)\.', os.path.basename(tsv_path))[0]
-                file_name_in_obj = re.split(r'_(?:meg|eeg)\.', deriv_entities['name'])[0]
-
-                if file_name_in_obj not in file_name_in_path:
-                    raise ValueError('Different names in tsvs_to_plot_by_metric and entities_per_file')
-
-                deriv = Deriv_to_plot(path=tsv_path, metric=tsv_metric, deriv_entity_obj=deriv_entities)
-                deriv.find_raw_entity_name()
-                derivs_to_plot.append(deriv)
+        inputs = report_inputs(inventory, metrics)
+        gqi_tables = sorted(select(inventory, "gqi_table"), key=lambda f: f.relpath)
+        settings_snapshot = latest_settings_snapshot(inventory)
 
         # Parallel execution per subject
         results = Parallel(n_jobs=n_jobs)(
             delayed(_timed_subject_report)(
                 sub=sub,
-                derivs_to_plot=derivs_to_plot,
-                chosen_entities=chosen_entities,
+                derivs_to_plot=inputs.get(sub, []),
+                metrics=metrics,
                 plot_settings=plot_settings,
-                output_derivatives_root=output_derivatives_root,
+                analysis=analysis,
                 dataset_name=os.path.basename(os.path.normpath(dataset_path)),
-                analysis_segments=analysis_segments,
+                gqi_tables=gqi_tables,
+                settings_snapshot=settings_snapshot,
             )
-            for sub in chosen_entities['subject']
+            for sub in subjects
         )
 
         print("---------------------------------------------------------------")

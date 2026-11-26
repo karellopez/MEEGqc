@@ -1,7 +1,6 @@
 """How the reports recognize and name a plugin's ECG/EOG reference."""
 from __future__ import annotations
 
-import os
 
 import pandas as pd
 import pytest
@@ -78,25 +77,6 @@ def test_a_recordings_plugin_references_come_from_its_descs():
                                    lambda desc: "MEGnet")
     assert refs == {"megnet": "MEGnet"}
     assert rs.parse_plugin_references(rs.format_plugin_references(refs)) == refs
-
-
-@pytest.mark.skipif(os.name == "nt", reason="symbolic links need extra rights on Windows")
-def test_a_file_found_by_the_query_is_not_added_twice_through_a_link(tmp_path):
-    """On macOS /tmp is a link to /private/tmp: the report found each plugin
-    file twice and stopped with 'Different number of tsvs and entities'."""
-    from meg_qc.plotting.meg_qc_plots import _augment_with_plugin_metric_files
-    real = tmp_path / "real"
-    calc = real / "derivatives" / "MEEGqc" / "calculation" / "sub-01"
-    calc.mkdir(parents=True)
-    f = calc / "sub-01_task-x_desc-ECGsmegnet_meg.tsv"
-    f.write_text("a\n1\n")
-    link = tmp_path / "link"
-    link.symlink_to(real, target_is_directory=True)
-    found = [str(link / "derivatives" / "MEEGqc" / "calculation" / "sub-01" / f.name)]
-    paths, _ = _augment_with_plugin_metric_files(
-        metric="ECGs", tsv_paths=list(found), entities_obj=[],
-        calculated_derivs_folder="derivatives/MEEGqc/calculation", query_base=str(link))
-    assert paths == found
 
 
 def test_a_per_channel_table_takes_the_name_of_its_reference(tmp_path):

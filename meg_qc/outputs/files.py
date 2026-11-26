@@ -1,6 +1,7 @@
 """Finding, reading and writing MEEGqc's outputs by kind.
 
-* :func:`path_for` names the file of a kind (no I/O).
+* :func:`path_for` names the file of a kind (no I/O); :func:`beside` names
+  the file of another kind of the same recording, in the same folder.
 * :func:`scan` walks an analysis folder ONCE (``os.scandir``) and says what
   it holds: an :class:`Inventory` of :class:`Found` files, in today's form
   and every released one. :func:`select` picks from it; :func:`find` and
@@ -31,7 +32,7 @@ from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 from . import kinds as K
 from . import layout_bids, layout_meegqc
 from .location import MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, DERIVATIVES_FOLDER, Analysis
-from .names import Matched, Recording
+from .names import Matched, Recording, UnknownEntity, ordered, parse_name
 
 #: The layouts, by name: each a module with ``relpath`` and ``match``.
 LAYOUTS = {layout_meegqc.LAYOUT: layout_meegqc, layout_bids.LAYOUT: layout_bids}
@@ -105,6 +106,26 @@ def path_for(analysis: Analysis, kind, recording: Optional[Recording] = None, **
     k = K.kind(kind)
     rel = LAYOUTS[analysis.layout].relpath(k, recording, params)
     return _base_of(analysis, k.name).joinpath(*rel.split("/"))
+
+
+def beside(path, kind, **params) -> Optional[Path]:
+    """The file of ``kind`` (a kind of a recording's calculation folder) of
+    the recording whose output ``path`` is, in the same folder: a per-channel
+    table's reference table, for example. None when ``path`` is not named as
+    a recording's output. No I/O: the file may not exist."""
+    k = K.kind(kind)
+    if k.name not in K.IN_RECORDING_FOLDER:
+        raise ValueError(f"{k.name} is not written into a recording's calculation folder")
+    path = Path(path)
+    parts = parse_name(path.name)
+    if parts is None or parts.desc is None or parts.suffix not in K.MODALITIES:
+        return None
+    try:
+        recording = ordered(parts.entities, parts.suffix)
+    except UnknownEntity:
+        return None
+    # Every layout names the files of a recording's folder alike.
+    return path.with_name(layout_meegqc.relpath(k, recording, params).rsplit("/", 1)[-1])
 
 
 # --------------------------------------------------------------------------- #
@@ -251,6 +272,13 @@ def select(inventory: Inventory, kind=None, *, recording: Optional[Recording] = 
             continue
         out.append(f)
     return out
+
+
+def newest_first(found) -> List[Found]:
+    """``found`` (files of a kind whose name carries a ``stamp``, the settings
+    snapshots) newest first, by the stamp in their names: a copy of a folder
+    changes modification times, not names (decision D10)."""
+    return sorted(found, key=lambda f: f.param("stamp") or "", reverse=True)
 
 
 def find(analysis: Analysis, kind=None, **filters) -> List[Found]:
