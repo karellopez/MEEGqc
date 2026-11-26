@@ -1,10 +1,9 @@
 """Dataset-level QC plotting from Global Quality Index summary tables.
 
-This module builds an interactive HTML QC report from per-modality GQI TSVs:
-``summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt*_meg.tsv``
-``summary_reports/group_metrics/eeg/desc-GlobalQualityIndexAttempt*_eeg.tsv``
-produced by the GQI calculation pipeline.  Legacy combined TSVs at the root
-``group_metrics/`` level are also supported for backward compatibility.
+This module builds an interactive HTML QC report from the per-modality GQI
+tables (``desc-GlobalQualityIndexAttempt<N>_<modality>.tsv``) produced by the
+GQI calculation pipeline, found through :mod:`meg_qc.outputs` with the forms
+released versions wrote (the combined table of 0.7.x included).
 
 Public entrypoint
 -----------------
@@ -31,7 +30,6 @@ from meg_qc.plotting.reference_sources import (
     describe_source,
     format_plugin_references,
     label_for,
-    plugin_source_of_name,
     remember_label,
     source_key,
     symbols_for,
@@ -52,9 +50,11 @@ from meg_qc.plotting.meg_qc_plots import (
 )
 
 import meg_qc
+from meg_qc.outputs import Analysis, Found, Inventory, analysis_for, path_for, scan, select, write
+from meg_qc.outputs.kinds import STAMP_FORMAT
 from meg_qc.outputs.location import (
     dataset_derivatives_output,
-    resolve_analysis_root,
+    stored_path,
     validate_literal_dataset_names,
 )
 
@@ -119,9 +119,14 @@ class QCDatasetBundle:
     dataset_path: str
     dataset_name: str
     derivatives_root: str
-    reports_dir: Path
+    #: Where its reports go (``analysis.root``) and its inputs are read.
+    analysis: Analysis
     tsv_path: Path
     cfg_path: Optional[Path]
+    #: How the report names the table and the settings it read: relative to
+    #: the analysis folder, POSIX (``Found.relpath``), never absolute.
+    tsv_shown: str
+    cfg_shown: Optional[str]
     attempt: Optional[int]
     df: pd.DataFrame
     general_settings_snapshot: dict
@@ -254,137 +259,92 @@ COMPONENTS: Dict[str, List[ComponentSpec]] = {
 
 
 def _attempt_from_name(path: Path) -> Optional[int]:
-    # Parses the attempt index from the BIDS-valid name desc-GlobalQualityIndexAttempt<N>.
+    """The attempt of a GQI table the user names (``--input_tsv``), from its
+    name ``desc-GlobalQualityIndexAttempt<N>``. The analysis's own tables are
+    found by kind and carry their attempt (:func:`_attempt_of`)."""
     match = re.search(r"Attempt(\d+)", path.name)
     return int(match.group(1)) if match else None
 
 
-def _latest_attempt_tsv(group_metrics_dir: Path) -> Optional[Path]:
-    """Find the latest GQI attempt TSV, scanning per-modality subdirs first.
+def _attempt_of(found: Found) -> Optional[int]:
+    value = found.param("attempt")
+    return int(value) if value else None
 
-    Looks in ``group_metrics/meg/`` and ``group_metrics/eeg/`` for
-    per-modality files (``desc-GlobalQualityIndexAttempt*_{meg,eeg}.tsv``).
-    """
-    files: list = []
-    # Per-modality subdirectories (new layout)
-    for subdir in ("meg", "eeg"):
-        d = group_metrics_dir / subdir
-        if d.is_dir():
-            files.extend(d.glob("*GlobalQualityIndexAttempt*.tsv"))
-    if not files:
+
+def _in_folder(found: Found, folder: Path) -> bool:
+    """True when ``found`` was listed from ``folder`` (a scan spells each
+    path from the folder it walked)."""
+    return found.path == folder.joinpath(*found.relpath.split("/"))
+
+
+def _summary_files(analysis: Analysis, inventory: Inventory) -> Tuple[Path, List[Found], List[Found]]:
+    """The folder whose GQI the report reads, with its tables and settings:
+    the analysis folder's own; when it has none and the calculation is read
+    elsewhere (reports apart from the calculation, decision D4), the GQI
+    beside that calculation. One folder, so two folders' attempts are never
+    mixed."""
+    tables = select(inventory, "gqi_table")
+    root = Path(analysis.root)
+    folder = root if any(_in_folder(f, root) for f in tables) else Path(analysis.source)
+    return (folder, [f for f in tables if _in_folder(f, folder)],
+            [f for f in select(inventory, "gqi_settings") if _in_folder(f, folder)])
+
+
+def _latest_attempt_table(tables: Sequence[Found]) -> Optional[Found]:
+    """The table of the latest attempt (of two, the newest file)."""
+    if not tables:
         return None
-    files.sort(key=lambda p: (_attempt_from_name(p) or -1, p.stat().st_mtime), reverse=True)
-    return files[0]
+    return sorted(tables, key=lambda f: (_attempt_of(f) or -1, f.path.stat().st_mtime), reverse=True)[0]
 
 
-def _all_attempt_tsvs(group_metrics_dir: Path, attempt: Optional[int] = None) -> List[Path]:
-    """Return all GQI TSVs for an attempt (or latest), from per-modality subdirs."""
-    files: list = []
-    # Per-modality subdirectories (new layout)
-    for subdir in ("meg", "eeg"):
-        d = group_metrics_dir / subdir
-        if d.is_dir():
-            files.extend(d.glob("*GlobalQualityIndexAttempt*.tsv"))
-    if not files:
+def _attempt_tables(tables: Sequence[Found], attempt: Optional[int] = None) -> List[Found]:
+    """Every modality's table of ``attempt`` (the latest when None), by name."""
+    if not tables:
         return []
-
-    if attempt is not None:
-        files = [f for f in files if _attempt_from_name(f) == attempt]
+    if attempt is None:
+        attempt = max(_attempt_of(f) or 0 for f in tables)
+        chosen = [f for f in tables if (_attempt_of(f) or 0) == attempt]
     else:
-        # Keep only files from the latest attempt number
-        latest = max(_attempt_from_name(f) or 0 for f in files)
-        files = [f for f in files if (_attempt_from_name(f) or 0) == latest]
-
-    return sorted(files, key=lambda p: p.name)
+        chosen = [f for f in tables if _attempt_of(f) == attempt]
+    return sorted(chosen, key=lambda f: f.path.name)
 
 
-def _resolve_input_paths(
-    dataset_path: str,
-    derivatives_base: Optional[str],
+def _resolve_inputs(
+    analysis: Analysis,
+    inventory: Inventory,
     input_tsv: Optional[str],
     attempt: Optional[int],
-    output_layout: str = "bids",
-    analysis_mode: str = "legacy",
-    analysis_id: Optional[str] = None,
-) -> Tuple[str, str, Path, Optional[Path], Optional[int], Path]:
-    """Resolve derivatives root, selected TSV, matching config, and reports dir."""
-    (
-        _output_root,
-        derivatives_root,
-        megqc_root,
-        _resolved_analysis_id,
-        analysis_segments,
-    ) = resolve_analysis_root(
-        dataset_path=dataset_path,
-        external_derivatives_root=derivatives_base,
-        output_layout=output_layout,
-        analysis_mode=analysis_mode,
-        analysis_id=analysis_id,
-        create_if_missing=True,
-    )
-
-    # Reports always go to the resolved (external) path.
-    reports_dir = Path(megqc_root) / "reports"
-    reports_dir.mkdir(parents=True, exist_ok=True)
-
-    summary_root = Path(megqc_root) / "summary_reports"
-    group_metrics_dir = summary_root / "group_metrics"
-    config_dir = summary_root / "config"
-
-    # Scenario C: if GQI data lives in the original BIDS dataset (calc ran without
-    # external path), fall back to reading from there while still writing to the
-    # external reports_dir.
-    if not group_metrics_dir.exists() and derivatives_base is not None:
-        original_megqc_root = os.path.join(
-            dataset_path, "derivatives", "MEEGqc", *analysis_segments
-        )
-        original_summary_root = Path(original_megqc_root) / "summary_reports"
-        original_group_metrics_dir = original_summary_root / "group_metrics"
-        if original_group_metrics_dir.exists():
-            megqc_root = original_megqc_root
-            summary_root = original_summary_root
-            group_metrics_dir = original_group_metrics_dir
-            config_dir = original_summary_root / "config"
-            print(
-                "___MEGqc___: QC dataset report: Scenario C — "
-                f"reading GQI from original dataset: {group_metrics_dir}"
-            )
-
+):
+    """The table the report is made from (the user's, else the latest or the
+    requested attempt's), how the report names it, the attempt's settings,
+    the attempt, and the tables to load: every modality's of that attempt,
+    each with its modality (None for the user's own file)."""
+    folder, tables, settings = _summary_files(analysis, inventory)
+    if folder != Path(analysis.root) and tables:
+        print("___MEGqc___: QC dataset report: Scenario C: "
+              f"reading GQI from original dataset: {folder}")
     if input_tsv:
         tsv_path = Path(input_tsv)
         if not tsv_path.exists():
             raise FileNotFoundError(f"Input TSV does not exist: {tsv_path}")
+        tsv_shown = stored_path(tsv_path, folder)
+        resolved_attempt = _attempt_from_name(tsv_path)
     else:
         if attempt is not None:
-            tsv_candidates = _all_attempt_tsvs(group_metrics_dir, attempt=attempt)
-            if not tsv_candidates:
-                raise FileNotFoundError(
-                    f"Requested attempt {attempt} not found in {group_metrics_dir}"
-                )
-            tsv_path = tsv_candidates[0]
+            candidates = _attempt_tables(tables, attempt)
+            if not candidates:
+                raise FileNotFoundError(f"Requested attempt {attempt} not found in {folder}")
+            chosen = candidates[0]
         else:
-            tsv_path = _latest_attempt_tsv(group_metrics_dir)
-            if tsv_path is None:
-                raise FileNotFoundError(
-                    f"No desc-GlobalQualityIndexAttempt*_*.tsv found in {group_metrics_dir}"
-                )
-
-    resolved_attempt = _attempt_from_name(tsv_path)
-    cfg_path = None
+            chosen = _latest_attempt_table(tables)
+            if chosen is None:
+                raise FileNotFoundError(f"No desc-GlobalQualityIndexAttempt*_*.tsv found in {folder}")
+        tsv_path, tsv_shown, resolved_attempt = chosen.path, chosen.relpath, _attempt_of(chosen)
+    cfg = None
     if resolved_attempt is not None:
-        candidate = config_dir / f"desc-GlobalQualityIndexAttempt{resolved_attempt}_settings.ini"
-        if candidate.exists():
-            cfg_path = candidate
-
-    return derivatives_root, megqc_root, tsv_path, cfg_path, resolved_attempt, reports_dir
-
-
-_PROV_ENTITY_RE = re.compile(
-    r"sub-(?P<subject>[^_]+)"
-    r"(?:_ses-(?P<session>[^_]+))?"
-    r"(?:_task-(?P<task>[^_]+))?"
-    r"(?:_run-(?P<run>[^_]+))?"
-)
+        cfg = next((f for f in settings if _attempt_of(f) == resolved_attempt), None)
+    to_load = [(f.path, f.param("modality")) for f in _attempt_tables(tables, resolved_attempt)]
+    return tsv_path, tsv_shown, cfg, resolved_attempt, to_load or [(tsv_path, None)]
 
 
 def _read_first_signal_source(path: Path) -> str:
@@ -410,16 +370,17 @@ def _read_first_signal_source(path: Path) -> str:
     return "n/a"
 
 
-def _attach_signal_provenance(df: pd.DataFrame, megqc_root) -> pd.DataFrame:
+def _attach_signal_provenance(df: pd.DataFrame, inventory: Inventory) -> pd.DataFrame:
     """Add ecg_signal_source / eog_signal_source to a QC table.
 
     GQI tables written since MEEGqc 1.3 carry these columns; older ones do
     not record where the ECG/EOG reference signal came from. The calculation
-    writes that per recording into desc-ECGchannel / desc-EOGchannel TSVs, so
-    those are matched back on the BIDS entities (subject, session, task, run)
-    parsed from their filenames, which gives the same values for new tables
-    and fills old ones. Recordings with no match keep "n/a" - the column is
-    additive and never removes rows.
+    writes that per recording into its ECG/EOG reference tables (the kinds
+    ``ecg_reference`` and ``eog_reference`` of :mod:`meg_qc.outputs`), so
+    those are matched back on the recording's subject, session, task and run,
+    which gives the same values for new tables and fills old ones.
+    Recordings with no match keep "n/a" - the column is additive and never
+    removes rows.
     """
     if df is None or df.empty:
         return df
@@ -428,37 +389,27 @@ def _attach_signal_provenance(df: pd.DataFrame, megqc_root) -> pd.DataFrame:
             df[col] = "n/a"
     if "plugin_references" not in df.columns:
         df["plugin_references"] = ""
-    calc_dir = Path(megqc_root) / "calculation"
-    if not calc_dir.is_dir():
-        return df
+
+    def _recording_key(found: Found) -> Tuple[str, str, str, str]:
+        rec = found.recording
+        return (rec.subject or "n/a", rec.session or "", rec.entity("task") or "", rec.entity("run") or "")
 
     found: Dict[Tuple[str, str, str, str], Dict[str, str]] = {}
-    for desc, col in (("ECGchannel", "ecg_signal_source"), ("EOGchannel", "eog_signal_source")):
-        # "_" after the desc value: the primary reference only. Without it
-        # the pattern also matched desc-ECGchannelmegnet (MEGnet's own
-        # reference), which then overwrote the primary reference's source.
-        for tsv in calc_dir.rglob(f"*desc-{desc}_*.tsv"):
-            m = _PROV_ENTITY_RE.search(tsv.name)
-            if not m:
-                continue
-            key = (
-                str(m.group("subject") or "n/a"),
-                str(m.group("session") or ""),
-                str(m.group("task") or ""),
-                str(m.group("run") or ""),
-            )
-            found.setdefault(key, {})[col] = _read_first_signal_source(tsv)
+    for kind, col in (("ecg_reference", "ecg_signal_source"), ("eog_reference", "eog_signal_source")):
+        # The recording's own reference only (source ""): a plugin's
+        # (desc-ECGchannelmegnet) must not overwrite the primary one's source.
+        for table in select(inventory, kind, source=""):
+            found.setdefault(_recording_key(table), {})[col] = _read_first_signal_source(table.path)
     # A plugin's own reference (desc-ECGchannelmegnet): analyzed for the
     # recording whether or not it replaced the recorded one.
-    for tsv in calc_dir.rglob("*desc-*channel*.tsv"):
-        source = plugin_source_of_name(tsv.name)
-        m = _PROV_ENTITY_RE.search(tsv.name)
-        if not source or not m:
-            continue
-        key = (str(m.group("subject") or "n/a"), str(m.group("session") or ""),
-               str(m.group("task") or ""), str(m.group("run") or ""))
-        _read_first_signal_source(tsv)                      # notes its display name
-        found.setdefault(key, {}).setdefault("plugin_references", {})[source] = label_for(source)
+    for kind in ("ecg_reference", "eog_reference"):
+        for table in select(inventory, kind):
+            source = table.param("source")
+            if not source:
+                continue
+            _read_first_signal_source(table.path)                # notes its display name
+            found.setdefault(_recording_key(table), {}).setdefault("plugin_references", {})[source] = \
+                label_for(source)
     if not found:
         return df
 
@@ -511,45 +462,30 @@ def _load_one_dataset_bundle(
     analysis_mode: str = "legacy",
     analysis_id: Optional[str] = None,
 ) -> QCDatasetBundle:
-    (
-        derivatives_root,
-        megqc_root,
-        tsv_path,
-        cfg_path,
-        resolved_attempt,
-        reports_dir,
-    ) = _resolve_input_paths(
-        dataset_path=dataset_path,
-        derivatives_base=derivatives_base,
-        input_tsv=input_tsv,
-        attempt=attempt,
-        output_layout=output_layout,
-        analysis_mode=analysis_mode,
-        analysis_id=analysis_id,
-    )
+    # Where the reports go (root) and where the calculation is read (source:
+    # the dataset's own outputs when an output folder holds none, D4).
+    analysis = analysis_for(dataset_path, derivatives_base, output_layout, analysis_mode, analysis_id,
+                            create=True)
+    inventory = scan(analysis)
+    tsv_path, tsv_shown, cfg, resolved_attempt, to_load = _resolve_inputs(
+        analysis, inventory, input_tsv, attempt)
 
-    # Load all per-modality TSVs for this attempt and concatenate them.
-    # _resolve_input_paths returns one representative tsv_path; we also
-    # look for sibling modality TSVs from the same attempt.
-    summary_root = Path(megqc_root) / "summary_reports"
-    group_metrics_dir = summary_root / "group_metrics"
-    all_tsvs = _all_attempt_tsvs(group_metrics_dir, attempt=resolved_attempt)
-    if not all_tsvs:
-        # Fallback: use the single TSV resolved above (legacy combined file)
-        all_tsvs = [tsv_path]
-
+    # Every modality's table of this attempt, concatenated.
     dfs = []
-    for tp in all_tsvs:
+    for tp, modality in to_load:
         # Keep BIDS entity labels as strings so leading zeros survive
         # (e.g. session "01" must not be parsed to the integer 1 -> "ses-1").
         df_part = pd.read_csv(
             tp, sep="\t", low_memory=False, dtype={"session": str, "subject": str, "run": str}
         )
-        # Tag modality from filename or parent directory
+        # Tag modality from the table's kind (or, for the user's own file,
+        # from its name or folder)
         if "modality" not in df_part.columns:
             tname = tp.name.lower()
             tparent = tp.parent.name.lower()
-            if "_eeg" in tname or tparent == "eeg":
+            if modality:
+                df_part["modality"] = modality
+            elif "_eeg" in tname or tparent == "eeg":
                 df_part["modality"] = "eeg"
             elif "_meg" in tname or tparent == "meg":
                 df_part["modality"] = "meg"
@@ -566,20 +502,30 @@ def _load_one_dataset_bundle(
     # ECG/EOG provenance. Join it in from the calculation derivatives so the QC
     # report can show whether a metric rests on a recorded channel, an MNE
     # reconstruction, or a plugin's synthetic component (e.g. MEGnet's).
-    df = _attach_signal_provenance(df, megqc_root)
+    df = _attach_signal_provenance(df, inventory)
 
+    cfg_path = cfg.path if cfg is not None else None
     return QCDatasetBundle(
         dataset_path=dataset_path,
         dataset_name=dataset_name,
-        derivatives_root=derivatives_root,
-        reports_dir=reports_dir,
+        derivatives_root=str((analysis.holder or analysis.root).parent),
+        analysis=analysis,
         tsv_path=tsv_path,
         cfg_path=cfg_path,
+        tsv_shown=tsv_shown,
+        cfg_shown=cfg.relpath if cfg is not None else None,
         attempt=resolved_attempt,
         df=df,
-        general_settings_snapshot=_general_settings_snapshot(megqc_root),
+        general_settings_snapshot=_general_settings_snapshot(inventory),
         gqi_settings_snapshot=_config_snapshot(cfg_path),
     )
+
+
+def _source_rows(bundle: QCDatasetBundle) -> List[str]:
+    """The report's machine-readable lines: the GQI table and settings it
+    read, as they are named in the analysis folder (relative, POSIX)."""
+    config = bundle.cfg_shown if bundle.cfg_shown is not None else "No matched config file found"
+    return [f"{bundle.dataset_name}: tsv={bundle.tsv_shown}", f"{bundle.dataset_name}: config={config}"]
 
 
 # ---------------------------------------------------------------------------
@@ -2458,17 +2404,21 @@ def _config_snapshot(cfg_path: Optional[Path]) -> dict:
     return parse_ini_settings_to_sections(cfg_path)
 
 
-def _general_settings_snapshot(megqc_root: str) -> dict:
+def _general_settings_snapshot(inventory: Inventory) -> dict:
     """Structured, QA-safe snapshot of the general MEGqc settings ini.
 
-    Same source the QA report uses; QC-threshold keys stay hidden from this view.
+    Same source the QA report uses (the settings copy the calculation saved
+    last, by the stamp in its name); QC-threshold keys stay hidden from this
+    view.
     """
+    from meg_qc.plotting.meg_qc_plots import latest_settings_snapshot
     from meg_qc.plotting.universal_plots import (
-        resolve_used_settings_path,
+        default_settings_path,
         parse_ini_settings_to_sections,
         QA_DISALLOWED_TOKENS,
     )
-    settings_path = resolve_used_settings_path(Path(megqc_root) / "config")
+    snapshot = latest_settings_snapshot(inventory)
+    settings_path = snapshot.path if snapshot is not None else default_settings_path()
     return parse_ini_settings_to_sections(settings_path, disallowed_tokens=QA_DISALLOWED_TOKENS)
 
 
@@ -3656,28 +3606,42 @@ def _build_report_html(
 
 
 def _resolve_qc_report_path(
-    output_html: Optional[str],
-    reports_dir: Path,
+    output_html: str,
     modality: str,
     default_name: str,
 ) -> Path:
-    """Where a per-modality QC dataset report should be written.
+    """Where a per-modality QC dataset report goes when the caller names a path.
 
-    Without ``output_html`` it goes next to the derivatives, as before. With it
-    the caller decides, so a report can be produced from derivatives that are
-    read-only or shared. A dataset can yield both a MEG and an EEG report, so
-    the modality is inserted before the suffix to avoid one overwriting the
-    other; a path ending in a separator (or an existing directory) is treated
-    as a directory and keeps the default BIDS-style filename.
+    Without ``output_html`` it goes into the analysis folder
+    (:func:`_write_qc_report`). With it the caller decides, so a report can
+    be produced from derivatives that are read-only or shared. A dataset can
+    yield both a MEG and an EEG report, so the modality is inserted before
+    the suffix to avoid one overwriting the other; a path ending in a
+    separator (or an existing directory) is treated as a directory and keeps
+    the default BIDS-style filename.
     """
-    if not output_html:
-        return reports_dir / modality / default_name
     p = Path(output_html)
     if str(output_html).endswith(("/", os.sep)) or p.is_dir():
         return p / default_name
     if p.suffix:
         return p.with_name(f"{p.stem}_{modality}{p.suffix}")
     return p / default_name
+
+
+def _write_qc_report(bundle: QCDatasetBundle, report_html: str, modality: str,
+                     output_html: Optional[str]) -> Path:
+    """Write one modality's QC report of ``bundle``'s attempt: into its
+    analysis folder (:func:`meg_qc.outputs.write`), or where ``output_html``
+    says."""
+    if not output_html:
+        return write(bundle.analysis, "dataset_qc_report", report_html, attempt=bundle.attempt,
+                     modality=modality)
+    default_name = path_for(bundle.analysis, "dataset_qc_report", attempt=bundle.attempt,
+                            modality=modality).name
+    path = _resolve_qc_report_path(output_html, modality, default_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(report_html, encoding="utf-8")
+    return path
 
 
 def make_dataset_qc_plots_meg_qc(
@@ -3734,10 +3698,7 @@ def make_dataset_qc_plots_meg_qc(
     report_html = _build_report_html(
         report_name=bundle.dataset_name,
         df=bundle.df,
-        source_rows=[
-            f"{bundle.dataset_name}: tsv={bundle.tsv_path}",
-            f"{bundle.dataset_name}: config={bundle.cfg_path if bundle.cfg_path is not None else 'No matched config file found'}",
-        ],
+        source_rows=_source_rows(bundle),
         attempt_text=str(bundle.attempt) if bundle.attempt is not None else "n/a",
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
@@ -3768,16 +3729,12 @@ def make_dataset_qc_plots_meg_qc(
         print(f"___MEGqc___: Derivatives root: {bundle.derivatives_root}")
 
     # ── Per-modality separate HTML reports ──────────────────────────────
-    _common_src = [
-        f"{bundle.dataset_name}: tsv={bundle.tsv_path}",
-        f"{bundle.dataset_name}: config={bundle.cfg_path if bundle.cfg_path is not None else 'No matched config file found'}",
-    ]
+    _common_src = _source_rows(bundle)
     _common_kw = dict(
         attempt_text=str(bundle.attempt) if bundle.attempt is not None else "n/a",
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
     )
-    _sfx = f"Attempt{bundle.attempt}" if bundle.attempt is not None else ""
 
     # MEG-only report (Combined+MAG+GRAD) — only if this dataset has MEG recordings.
     # _has_modality uses the BIDS 'modality' column (set from TSV subfolder/filename)
@@ -3789,10 +3746,7 @@ def make_dataset_qc_plots_meg_qc(
             report_name=bundle.dataset_name, df=meg_df, source_rows=_common_src,
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"], **_common_kw,
         )
-        meg_path = _resolve_qc_report_path(
-            output_html, bundle.reports_dir, "meg", f"desc-datasetQcReport{_sfx}_meg.html")
-        meg_path.parent.mkdir(parents=True, exist_ok=True)
-        meg_path.write_text(meg_html, encoding="utf-8")
+        meg_path = _write_qc_report(bundle, meg_html, "meg", output_html)
         print(f"___MEGqc___:   MEG QC report: {meg_path}")
 
     # EEG-only report — only if this dataset has genuine EEG recordings.
@@ -3803,19 +3757,16 @@ def make_dataset_qc_plots_meg_qc(
             report_name=bundle.dataset_name, df=eeg_df, source_rows=_common_src,
             allowed_tabs=["EEG"], **_common_kw,
         )
-        eeg_path = _resolve_qc_report_path(
-            output_html, bundle.reports_dir, "eeg", f"desc-datasetQcReport{_sfx}_eeg.html")
-        eeg_path.parent.mkdir(parents=True, exist_ok=True)
-        eeg_path.write_text(eeg_html, encoding="utf-8")
+        eeg_path = _write_qc_report(bundle, eeg_html, "eeg", output_html)
         print(f"___MEGqc___:   EEG QC report: {eeg_path}")
 
     if out_path:
         return out_path
     # Return primary per-modality path
     if has_meg:
-        return bundle.reports_dir / "meg" / f"desc-datasetQcReport{_sfx}_meg.html"
+        return meg_path
     if has_eeg:
-        return bundle.reports_dir / "eeg" / f"desc-datasetQcReport{_sfx}_eeg.html"
+        return eeg_path
     return None
 
 
@@ -3880,10 +3831,7 @@ def make_dataset_qc_plots_multi_meg_qc(
     report_name = " + ".join(names)
     source_rows: List[str] = []
     for b in bundles:
-        source_rows.append(f"{b.dataset_name}: tsv={b.tsv_path}")
-        source_rows.append(
-            f"{b.dataset_name}: config={b.cfg_path if b.cfg_path is not None else 'No matched config file found'}"
-        )
+        source_rows.extend(_source_rows(b))
     attempts = sorted({str(b.attempt) if b.attempt is not None else "n/a" for b in bundles})
     attempt_text = ", ".join(attempts)
     general_snapshots = {b.dataset_name: b.general_settings_snapshot for b in bundles}
@@ -3913,13 +3861,21 @@ def make_dataset_qc_plots_multi_meg_qc(
 
     # ── Per-modality separate HTML reports ──────────────────────────────
     # Keep per-modality reports beside the explicitly requested combined report,
-    # or beside the first dataset's derivatives when no output was given.
-    base_dir = out_path.parent if out_path is not None else bundles[0].reports_dir
+    # or in the first dataset's analysis folder when no output was given.
     # Generic filename (no dataset list — long names break some file systems)
     # plus the GQI attempt and a unique run id so repeated runs never collide
     # and names are identical across operating systems.
-    attempt_suffix = f"Attempt{attempt}" if attempt is not None else ""
-    run_id = dt.datetime.now().strftime("Date%Y%m%dTime%H%M%S")
+    run_id = dt.datetime.now().strftime(STAMP_FORMAT)
+    requested = out_path
+
+    def _write_multi(report_html: str, modality: str) -> Path:
+        values = dict(attempt=attempt, stamp=run_id, modality=modality)
+        if requested is None:
+            return write(bundles[0].analysis, "multi_qc_report", report_html, **values)
+        path = requested.parent / modality / path_for(bundles[0].analysis, "multi_qc_report", **values).name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(report_html, encoding="utf-8")
+        return path
 
     def _modality_subset(modality_df):
         """Restrict title/sources/snapshots to the datasets actually present in
@@ -3949,10 +3905,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=meg_gen, gqi_settings_snapshots=meg_gqi,
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"],
         )
-        meg_dir = base_dir / "meg"
-        meg_dir.mkdir(parents=True, exist_ok=True)
-        meg_path = meg_dir / f"desc-multiDatasetQcReport{attempt_suffix}{run_id}_meg.html"
-        meg_path.write_text(meg_html, encoding="utf-8")
+        meg_path = _write_multi(meg_html, "meg")
         print(f"___MEGqc___:   MEG QC multi report: {meg_path}")
         if out_path is None:
             out_path = meg_path
@@ -3967,10 +3920,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=eeg_gen, gqi_settings_snapshots=eeg_gqi,
             allowed_tabs=["EEG"],
         )
-        eeg_dir = base_dir / "eeg"
-        eeg_dir.mkdir(parents=True, exist_ok=True)
-        eeg_path = eeg_dir / f"desc-multiDatasetQcReport{attempt_suffix}{run_id}_eeg.html"
-        eeg_path.write_text(eeg_html, encoding="utf-8")
+        eeg_path = _write_multi(eeg_html, "eeg")
         print(f"___MEGqc___:   EEG QC multi report: {eeg_path}")
         if out_path is None:
             out_path = eeg_path

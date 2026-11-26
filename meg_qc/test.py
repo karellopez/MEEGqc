@@ -40,7 +40,8 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
 from meg_qc.timing import Laps, end_log_with_timings, format_duration
 from meg_qc.derivative_description import write_description
 from meg_qc.logs import utf8_console
-from meg_qc.outputs import Analysis, analysis_for
+from meg_qc.outputs import Analysis, analysis_for, find
+from meg_qc.outputs.kinds import CALCULATION
 from meg_qc.outputs.location import (
     dataset_derivatives_output,
     normalize_output_layout,
@@ -426,16 +427,18 @@ def validate_plot_request(
             )
 
 
-def _has_calculation_results(megqc_root: str) -> bool:
-    """True when the calculation wrote at least one file for this analysis."""
-    calc = Path(megqc_root) / "calculation"
+def _has_calculation_results(analysis: Analysis) -> bool:
+    """True when the calculation wrote at least one file for this analysis,
+    where the reports read it (``analysis.source``: the dataset's own
+    calculation when reports go to an output folder that holds none)."""
+    calc = Path(analysis.source) / CALCULATION
     return calc.is_dir() and any(p.is_file() for p in calc.rglob("*"))
 
 
-def _why_nothing_was_calculated(megqc_root: str) -> str:
-    errors = Path(megqc_root) / "excluded_subjects_errors.json"
-    if errors.is_file():
-        return f"no recording could be calculated; why each one failed: {errors}"
+def _why_nothing_was_calculated(analysis: Analysis) -> str:
+    errors = find(analysis, "subject_errors")
+    if errors:
+        return f"no recording could be calculated; why each one failed: {errors[0].path}"
     return "it has no calculated results."
 
 
@@ -562,8 +565,13 @@ def run_plotting_dispatch(
     calculated = []
     roots: Dict[str, Analysis] = {}
     for ds in ds_list:
-        analysis = analysis_for(ds, dataset_outputs[ds], output_layout, effective_mode, effective_id,
-                                create=True)
+        # Only named first: a dataset that cannot be reported leaves the
+        # output folder as it found it.
+        try:
+            analysis = analysis_for(ds, dataset_outputs[ds], output_layout, effective_mode, effective_id)
+        except FileNotFoundError as exc:
+            logger(f"No reports for {ds}: {exc}")
+            continue
         # The folder that holds the MEEGqc folder (derivatives/, or the
         # literal output folder).
         derivatives_root = (analysis.holder or analysis.root).parent
@@ -572,11 +580,12 @@ def run_plotting_dispatch(
             f"{derivatives_root} (analysis_root={analysis.root}, "
             f"analysis_id={analysis.profile or 'legacy'})"
         )
-        roots[ds] = analysis
-        if _has_calculation_results(analysis.root):
+        if _has_calculation_results(analysis):
             calculated.append(ds)
+            roots[ds] = analysis_for(ds, dataset_outputs[ds], output_layout, effective_mode, effective_id,
+                                     create=True)
         else:
-            logger(f"No reports for {ds}: {_why_nothing_was_calculated(analysis.root)}")
+            logger(f"No reports for {ds}: {_why_nothing_was_calculated(analysis)}")
 
     # A dataset whose every recording failed (or that was never calculated)
     # has nothing to plot. Reports used to stop the whole run there with a
@@ -1345,7 +1354,7 @@ def run_gqi_dispatch(
         ds_start = time.time()
         from meg_qc import logs as meegqc_logs
         with meegqc_logs.run_log(analysis, "gqi", {"Dataset": dataset_path, "Settings": cfg_path}):
-            generate_gqi_summary(dataset_path, str(analysis.root), cfg_path)
+            generate_gqi_summary(analysis, cfg_path)
         logger(
             f"[GQI] Dataset {idx}/{len(ds_list)} finished in "
             f"{format_duration(time.time() - ds_start)}: {dataset_path}"

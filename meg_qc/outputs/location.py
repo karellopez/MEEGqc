@@ -273,8 +273,10 @@ def list_analysis_profiles(
     BIDS dataset) but now wants to direct plotting reports to an external
     output path.  Without this dual search the GUI "Load profiles" dialog shows
     nothing and ``resolve_analysis_root`` raises ``FileNotFoundError``.
+
+    Reads only: no folder is created to list it.
     """
-    _, derivatives_root = resolve_output_roots(
+    _, derivatives_root = output_roots(
         dataset_path,
         external_derivatives_root,
         output_layout=output_layout,
@@ -318,9 +320,10 @@ def has_only_legacy_derivatives(
 
     Lets the CLI and GUI show a clear, actionable message when a user tries to
     build reports from derivatives produced by a pre-BIDS-rename MEEGqc version.
+    Reads only: nothing is created to answer.
     """
     try:
-        _output_root, derivatives_root = resolve_output_roots(
+        _output_root, derivatives_root = output_roots(
             dataset_path,
             external_derivatives_root,
             output_layout=output_layout,
@@ -346,6 +349,10 @@ def resolve_analysis_root(
 ) -> Tuple[str, str, str, Optional[str], List[str]]:
     """Resolve output roots plus profile-specific MEGqc folder.
 
+    Without ``create_if_missing`` nothing is created or written: the folders
+    are only named (a check that refuses to report must leave an output
+    folder as it found it).
+
     Returns
     -------
     tuple
@@ -360,7 +367,8 @@ def resolve_analysis_root(
             f"{', '.join(sorted(ANALYSIS_MODES))}."
         )
 
-    output_root, derivatives_root = resolve_output_roots(
+    roots = resolve_output_roots if create_if_missing else output_roots
+    output_root, derivatives_root = roots(
         dataset_path,
         external_derivatives_root,
         output_layout=output_layout,
@@ -437,7 +445,8 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
                  *, create: bool = False, calculation: bool = False) -> Analysis:
     """The analysis of one dataset, by the rule of :func:`resolve_analysis_root`
     (``create`` is its ``create_if_missing``, and the folders and the external
-    root's description it writes are written here too).
+    root's description it writes are written here too; without ``create``
+    nothing is written).
 
     ``source`` follows the reports' rule: with an output folder given
     (``derivatives_output``) and no ``calculation`` there, the calculation is

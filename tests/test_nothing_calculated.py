@@ -10,7 +10,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 import meg_qc
+from meg_qc.outputs import Analysis
 from meg_qc.test import (
     _has_calculation_results,
     run_all_dispatch,
@@ -78,8 +81,56 @@ def test_plotting_skips_only_the_dataset_without_results(tmp_path, monkeypatch):
 
 def test_an_empty_calculation_folder_is_not_a_result(tmp_path):
     root = tmp_path / "MEEGqc"
+    analysis = Analysis(root=root, source=root, dataset=tmp_path)
     (root / "calculation").mkdir(parents=True)
-    assert not _has_calculation_results(str(root))
+    assert not _has_calculation_results(analysis)
     (root / "calculation" / "sub-01").mkdir()
     (root / "calculation" / "sub-01" / "a.tsv").write_text("")
-    assert _has_calculation_results(str(root))
+    assert _has_calculation_results(analysis)
+
+
+# ── reports apart from the calculation (Scenario C, decision D4) ──────────
+
+def _calculated(ds: Path, *profile: str) -> None:
+    calc = ds.joinpath("derivatives", "MEEGqc", *profile, "calculation", "meg", "sub-01")
+    calc.mkdir(parents=True)
+    (calc / "sub-01_task-rest_desc-STDs_meg.tsv").write_text("x\n1\n")
+
+
+def _files_in(folder: Path) -> list:
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*")) if folder.exists() else []
+
+
+@pytest.mark.parametrize("layout", ["bids", "literal"])
+@pytest.mark.parametrize("mode, profile", [("non-profile", None), ("reuse-profile", "p1"),
+                                           ("latest-profile", None)])
+def test_reports_go_to_an_output_folder_the_calculation_is_not_in(tmp_path, monkeypatch, layout,
+                                                                    mode, profile):
+    """Calculated in the dataset, reported into another folder: the reports
+    read the dataset's calculation (F2: the command line refused, saying the
+    output folder had no calculated results)."""
+    ds = _dataset(tmp_path, "ds", None)
+    _calculated(ds, *(["profiles", "p1"] if mode != "non-profile" else []))
+    out = tmp_path / "reports_here"
+    seen = []
+    monkeypatch.setattr("meg_qc.plotting.meg_qc_plots.make_plots_meg_qc",
+                        lambda ds_, **kw: seen.append(kw["derivatives_base"]))
+    log: list[str] = []
+    run_plotting_dispatch([str(ds)], derivatives_output=str(out), qa_subject=True, logger=log.append,
+                          analysis_mode=mode, analysis_id=profile, output_layout=layout)
+    assert seen == [str(out)], log
+    assert not any(line.startswith("No reports for") for line in log)
+
+
+@pytest.mark.parametrize("mode, profile", [("non-profile", None), ("reuse-profile", "p1"),
+                                           ("latest-profile", None)])
+def test_refusing_to_report_writes_nothing_into_the_output_folder(tmp_path, mode, profile):
+    ds = _dataset(tmp_path, "ds", None)
+    out = tmp_path / "reports_here"
+    out.mkdir()
+    log: list[str] = []
+    assert run_plotting_dispatch([str(ds)], derivatives_output=str(out), qa_subject=True,
+                                 logger=log.append, analysis_mode=mode, analysis_id=profile) == {}
+    assert any(line.startswith(f"No reports for {ds}") for line in log), log
+    assert _files_in(out) == []
+    assert _files_in(ds / "derivatives") == []

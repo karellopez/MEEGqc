@@ -28,7 +28,9 @@ import pandas as pd
 import plotly.graph_objects as go
 
 import meg_qc
-from meg_qc.outputs.location import resolve_analysis_root
+from meg_qc.outputs import Analysis, analysis_for, scan, write
+from meg_qc.outputs.kinds import STAMP_FORMAT
+from meg_qc.outputs.location import holding_meegqc_folder, stored_path
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.meg_qc_dataset_plots import (
     ChTypeAccumulator,
@@ -38,7 +40,6 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     _build_condition_effect_section,
     _build_subtabs_html,
     _combine_accumulators,
-    _discover_run_records,
     _epoch_consistency_notes,
     _epoch_values_from_profiles,
     _figure_to_div,
@@ -61,6 +62,7 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     plot_histogram_distribution,
     plot_topomap_if_available,
     plot_violin_with_subject_jitter,
+    run_records,
 )
 # Shared "Plot settings" panel (issue #136) - one source of truth across reports.
 from meg_qc.plotting.meg_qc_plots import (
@@ -107,8 +109,12 @@ class SampleBundle:
 
     sample_id: str
     dataset_path: str
-    derivatives_root: str
-    reports_dir: Path
+    #: Where its reports go (``analysis.root``) and its calculation is read.
+    analysis: Analysis
+    #: The dataset and the folder holding the MEEGqc folder it was read from,
+    #: as the report names them (relative, POSIX: :func:`_shown_folder`).
+    dataset_shown: str
+    derivatives_shown: str
     settings_snapshot: dict
     tab_accumulators: Dict[str, ChTypeAccumulator]
 
@@ -120,6 +126,19 @@ def _sanitize_token(value: str) -> str:
 
 def _safe_sample_id(dataset_path: str) -> str:
     return _sanitize_token(os.path.basename(os.path.normpath(dataset_path)))
+
+
+def _shown_folder(folder: Path, *bases: Optional[Path]) -> str:
+    """How the report names ``folder`` (a dataset, or the folder holding its
+    MEEGqc folder): POSIX, from the parent of the first of ``bases`` (the
+    dataset, the output folder given) that holds it, so it starts with that
+    folder's name (``ds_1``, ``ds_1/derivatives``, ``out/ds_1/derivatives``);
+    its name alone when none does. Never an absolute path: it means nothing
+    once the report is moved or read elsewhere (CROSS_PLATFORM_RULES 1.1, 1.6)."""
+    for base in bases:
+        if base is not None and (folder == base or base in folder.parents):
+            return stored_path(folder, base.parent)
+    return folder.name
 
 
 def _strip_outer_section(html: str) -> str:
@@ -140,51 +159,23 @@ def _collect_sample_bundle(
     analysis_id: Optional[str] = None,
 ) -> Optional[SampleBundle]:
     """Load one dataset into MAG/GRAD/combined accumulators."""
-    (
-        _output_root,
-        derivatives_root,
-        megqc_root,
-        _resolved_analysis_id,
-        analysis_segments,
-    ) = resolve_analysis_root(
-        dataset_path=dataset_path,
-        external_derivatives_root=derivatives_base,
-        output_layout=output_layout,
-        analysis_mode=analysis_mode,
-        analysis_id=analysis_id,
-        create_if_missing=True,
-    )
+    # Where the reports go (root) and where the calculation is read (source:
+    # the dataset's own outputs when an output folder holds none, D4).
+    analysis = analysis_for(dataset_path, derivatives_base, output_layout, analysis_mode, analysis_id,
+                            create=True)
     sample_id = _safe_sample_id(dataset_path)
+    if Path(analysis.source) != Path(analysis.root):
+        print(f"___MEGqc___: Multi-sample QA: Scenario C: "
+              f"reading calculation from original dataset: {analysis.source}")
 
-    # Reports always go to the resolved (external) path.
-    reports_dir = Path(megqc_root) / "reports"
-
-    # Source: prefer external path, fall back to original dataset (Scenario C).
-    source_megqc_root = megqc_root
-    calculation_dir = Path(source_megqc_root) / "calculation"
-    if not calculation_dir.exists() and derivatives_base is not None:
-        original_megqc_root = os.path.join(
-            dataset_path, "derivatives", "MEEGqc", *analysis_segments
-        )
-        original_calc_dir = Path(original_megqc_root) / "calculation"
-        if original_calc_dir.exists():
-            source_megqc_root = original_megqc_root
-            calculation_dir = original_calc_dir
-            print(
-                f"___MEGqc___: Multi-sample QA: Scenario C — "
-                f"reading calculation from original dataset: {calculation_dir}"
-            )
-
-    if not calculation_dir.exists():
-        print(f"___MEGqc___: Multi-sample QA: skipping {sample_id}, calculation folder missing: {calculation_dir}")
+    inventory = scan(analysis)
+    records = run_records(inventory)
+    if not records:
+        print(f"___MEGqc___: Multi-sample QA: skipping {sample_id}, no run TSV derivatives found "
+              f"in {analysis.source}.")
         return None
 
-    run_records = _discover_run_records(calculation_dir)
-    if not run_records:
-        print(f"___MEGqc___: Multi-sample QA: skipping {sample_id}, no run TSV derivatives found.")
-        return None
-
-    acc_by_type = _build_accumulators_for_runs(run_records, n_jobs=n_jobs)
+    acc_by_type = _build_accumulators_for_runs(records, n_jobs=n_jobs)
 
     combined_acc = _combine_accumulators(acc_by_type)
     # Build tab accumulators, filtering out types with no data.
@@ -201,12 +192,17 @@ def _collect_sample_bundle(
         print(f"___MEGqc___: Multi-sample QA: skipping {sample_id}, no usable run summaries.")
         return None
 
+    dataset = Path(dataset_path)
+    output = Path(derivatives_base) if derivatives_base is not None else None
+    # The folder holding the MEEGqc folder the calculation was read from.
+    derivatives = Path(holding_meegqc_folder(analysis.source) or analysis.source).parent
     return SampleBundle(
         sample_id=sample_id,
         dataset_path=dataset_path,
-        derivatives_root=derivatives_root,
-        reports_dir=reports_dir,
-        settings_snapshot=_load_settings_snapshot(source_megqc_root),
+        analysis=analysis,
+        dataset_shown=_shown_folder(dataset, dataset),
+        derivatives_shown=_shown_folder(derivatives, dataset, output),
+        settings_snapshot=_load_settings_snapshot(inventory),
         tab_accumulators=tab_accumulators,
     )
 
@@ -1750,7 +1746,7 @@ def _build_multi_dataset_report_html(
     # nothing overflows its box).
     settings_pairs = [(bundle.sample_id, bundle.settings_snapshot) for bundle in bundles]
     mr_rows = [
-        f"{bundle.sample_id}: dataset={bundle.dataset_path}, derivatives={bundle.derivatives_root}"
+        f"{bundle.sample_id}: dataset={bundle.dataset_shown}, derivatives={bundle.derivatives_shown}"
         for bundle in bundles
     ]
     settings_tab_id = f"tab-{len(tab_order)}"
@@ -2773,8 +2769,16 @@ def make_multi_dataset_plots_meg_qc(
     # Filenames stay generic (no dataset list — long names break some file
     # systems) and carry a unique run id so repeated runs never collide and the
     # name is identical across platforms.
-    primary_reports_dir = bundles[0].reports_dir
-    run_id = dt.datetime.now().strftime("Date%Y%m%dTime%H%M%S")
+    run_id = dt.datetime.now().strftime(STAMP_FORMAT)
+
+    def _write_report(report_html: str, modality: str) -> Path:
+        """Into the first dataset's analysis folder, or beside the path given."""
+        if output_report_path is None:
+            return write(bundles[0].analysis, "multi_qa_report", report_html, stamp=run_id, modality=modality)
+        path = Path(output_report_path).parent / modality / (Path(output_report_path).stem + f"_{modality}.html")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(report_html, encoding="utf-8")
+        return path
 
     result = {}
 
@@ -2786,14 +2790,7 @@ def make_multi_dataset_plots_meg_qc(
                       if any(_bundle_has_modality(b, t) for b in meg_bundles)]
         if meg_shared:
             meg_html = _build_multi_dataset_report_html(meg_bundles, meg_shared, modality_label="MEG")
-            meg_dir = primary_reports_dir / "meg"
-            meg_dir.mkdir(parents=True, exist_ok=True)
-            if output_report_path is not None:
-                meg_path = Path(output_report_path).parent / "meg" / (Path(output_report_path).stem + "_meg.html")
-            else:
-                meg_path = meg_dir / f"desc-multiDatasetQaReport{run_id}_meg.html"
-            meg_path.parent.mkdir(parents=True, exist_ok=True)
-            meg_path.write_text(meg_html, encoding="utf-8")
+            meg_path = _write_report(meg_html, "meg")
             result["meg_report"] = meg_path
             print(f"___MEGqc___: Multi-sample MEG QA report created: {meg_path}")
             meg_ids = [b.sample_id for b in meg_bundles]
@@ -2808,14 +2805,7 @@ def make_multi_dataset_plots_meg_qc(
     # ── EEG multi-dataset report ───────────────────────────────────────
     if len(eeg_bundles) >= 2:
         eeg_html = _build_multi_dataset_report_html(eeg_bundles, eeg_tabs_all, modality_label="EEG")
-        eeg_dir = primary_reports_dir / "eeg"
-        eeg_dir.mkdir(parents=True, exist_ok=True)
-        if output_report_path is not None:
-            eeg_path = Path(output_report_path).parent / "eeg" / (Path(output_report_path).stem + "_eeg.html")
-        else:
-            eeg_path = eeg_dir / f"desc-multiDatasetQaReport{run_id}_eeg.html"
-        eeg_path.parent.mkdir(parents=True, exist_ok=True)
-        eeg_path.write_text(eeg_html, encoding="utf-8")
+        eeg_path = _write_report(eeg_html, "eeg")
         result["eeg_report"] = eeg_path
         print(f"___MEGqc___: Multi-sample EEG QA report created: {eeg_path}")
         eeg_ids = [b.sample_id for b in eeg_bundles]

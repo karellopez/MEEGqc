@@ -33,15 +33,13 @@ def _metrics(tmp_path, ecg_source=None, eog_source="recorded"):
 
 
 def _summary(tmp_path, path, exclude):
-    out = tmp_path / f"summary_{exclude}.json"
-    gqi.create_summary_report(str(path), None, str(out),
-                              {"compute_gqi": True, "include_ecg_eog": True,
-                               "exclude_synthetic_references": exclude,
-                               "ch": {"start": 0, "end": 100, "weight": 0.35},
-                               "corr": {"start": 0, "end": 100, "weight": 0.3},
-                               "mus": {"start": 0, "end": 100, "weight": 0.2},
-                               "psd": {"start": 0, "end": 100, "weight": 0.15}})
-    return json.loads(out.read_text())
+    return gqi.create_summary_report(str(path), f"summary_{exclude}.json",
+                                     {"compute_gqi": True, "include_ecg_eog": True,
+                                      "exclude_synthetic_references": exclude,
+                                      "ch": {"start": 0, "end": 100, "weight": 0.35},
+                                      "corr": {"start": 0, "end": 100, "weight": 0.3},
+                                      "mus": {"start": 0, "end": 100, "weight": 0.2},
+                                      "psd": {"start": 0, "end": 100, "weight": 0.15}})
 
 
 def test_the_source_the_metric_recorded_is_used(tmp_path):

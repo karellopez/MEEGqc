@@ -19,7 +19,7 @@ from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.calculation import meg_qc_pipeline as pipeline
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc.calculation.objects import QC_channel
-from meg_qc.outputs import Analysis
+from meg_qc.outputs import Analysis, scan
 from meg_qc.outputs.location import stored_path
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import universal_plots as up
@@ -39,8 +39,10 @@ POSITIONS = {
 }
 
 
-def _std_table(folder: Path, run_key: str, rows) -> Path:
-    """A desc-STDs table: ``rows`` is a list of (name, type, [epoch values])."""
+def _std_table(root: Path, run_key: str, rows) -> Path:
+    """A desc-STDs table of recording ``run_key``, in its calculation folder
+    of the analysis folder ``root``: ``rows`` is a list of (name, type,
+    [epoch values])."""
     records = []
     for name, ch_type, epochs in rows:
         x, y, z = POSITIONS[name]
@@ -49,15 +51,20 @@ def _std_table(folder: Path, run_key: str, rows) -> Path:
                "STD all": float(np.mean(epochs))}
         rec.update({f"STD epoch_{i}": v for i, v in enumerate(epochs)})
         records.append(rec)
+    folder = root / "calculation" / "meg" / run_key.split("_")[0]
+    folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{run_key}_desc-STDs_meg.tsv"
     pd.DataFrame(records).to_csv(path, sep="\t", index=False)
     return path
 
 
-def _record(path: Path, run_key: str) -> dsp.RunRecord:
-    meta = dsp._parse_entities_from_run_key(run_key)
-    meta.bids_suffix = "meg"
-    return dsp.RunRecord(meta=meta, files={"STDs": path})
+def _records(tmp_path: Path, tables) -> dict:
+    """The dataset report's records of an analysis holding ``tables``
+    ({run key: rows}), found as the report finds them (one scan)."""
+    root = tmp_path / "MEEGqc"
+    for run_key, rows in tables.items():
+        _std_table(root, run_key, rows)
+    return dsp.run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
 
 
 #: Recording A lists its channels in one order; recording B in another, and
@@ -71,10 +78,9 @@ B_ROWS = [("MEG0141", "mag", [5000.0, 7000.0]), ("MEG0211", "mag", [8.0, 8.0]),
 
 @pytest.fixture
 def two_recordings(tmp_path):
-    a = _std_table(tmp_path, "sub-01_task-rest", A_ROWS)
-    b = _std_table(tmp_path, "sub-02_task-rest", B_ROWS)
-    return {"sub-01_task-rest_meg": _record(a, "sub-01_task-rest"),
-            "sub-02_task-rest_meg": _record(b, "sub-02_task-rest")}
+    records = _records(tmp_path, {"sub-01_task-rest": A_ROWS, "sub-02_task-rest": B_ROWS})
+    assert sorted(records) == ["sub-01_task-rest_meg", "sub-02_task-rest_meg"]
+    return records
 
 
 def _median_per_channel(rows):
@@ -154,38 +160,98 @@ def test_the_channel_by_epoch_map_labels_and_combines_rows_by_channel(two_record
         np.testing.assert_allclose(values, expected, rtol=1e-12, err_msg=name)
 
 
-def test_a_worker_merge_gives_what_one_process_gives(two_recordings):
-    """Subject batches computed apart (as the parallel path does) and merged."""
-    alone = dsp._build_accumulators_for_runs(two_recordings, n_jobs=1)["mag"]
-    merged = {ch: dsp.ChTypeAccumulator() for ch in dsp.CH_TYPES}
-    for key in sorted(two_recordings):
-        part = dsp._process_subject_batch([two_recordings[key]])
-        for ch in dsp.CH_TYPES:
-            dsp._merge_single_ch_accumulator(merged[ch], part[ch])
-    merged = merged["mag"]
-    (cond,) = alone.std_topomap_by_condition
-    assert merged.std_channels_by_condition == alone.std_channels_by_condition
-    assert _by_name(merged.std_topomap_by_condition[cond]) == pytest.approx(
-        _by_name(alone.std_topomap_by_condition[cond]), rel=1e-12)
-    for x, y in zip(merged.std_heatmap_runs_by_condition[cond], alone.std_heatmap_runs_by_condition[cond]):
-        np.testing.assert_allclose(dsp._pad_rows(x, 5), dsp._pad_rows(y, 5), rtol=1e-12)
-    np.testing.assert_allclose(
-        dsp._mean_matrix_from_sum_count(merged.std_heatmap_sum_by_condition[cond],
-                                        merged.std_heatmap_count_by_condition[cond]),
-        dsp._mean_matrix_from_sum_count(alone.std_heatmap_sum_by_condition[cond],
-                                        alone.std_heatmap_count_by_condition[cond]), rtol=1e-12)
+def _same(a, b, where="") -> None:
+    """``a`` and ``b`` hold the same values, bit for bit (arrays, NaN
+    included), in the same order."""
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        np.testing.assert_array_equal(np.asarray(a), np.asarray(b), err_msg=where)
+    elif hasattr(a, "__dataclass_fields__"):
+        assert type(a) is type(b), where
+        for name in a.__dataclass_fields__:
+            _same(getattr(a, name), getattr(b, name), f"{where}.{name}")
+    elif isinstance(a, dict):
+        assert list(a) == list(b), where
+        for key in a:
+            _same(a[key], b[key], f"{where}[{key!r}]")
+    elif isinstance(a, (list, tuple)):
+        assert len(a) == len(b), where
+        for i, (x, y) in enumerate(zip(a, b)):
+            _same(x, y, f"{where}[{i}]")
+    elif isinstance(a, float) and np.isnan(a):
+        assert isinstance(b, float) and np.isnan(b), where
+    else:
+        assert a == b, where
+
+
+def test_one_and_three_jobs_give_the_same_report(tmp_path):
+    """Recordings are added in ONE order whatever the number of jobs (1.14
+    finding (e)): with subjects whose labels are prefixes of each other, in
+    another channel order each, with values whose sums depend on the order
+    they are taken in."""
+    rng = np.random.default_rng(3)
+    names = ["MEG0111", "MEG0121", "MEG0131", "MEG0141", "MEG0211"]
+    tables = {}
+    for sub in ("1", "10", "2", "100"):
+        for task in ("rest", "task"):
+            order = rng.permutation(names)[: int(rng.integers(3, 6))]
+            tables[f"sub-{sub}_task-{task}"] = [
+                (str(name), "mag", list(rng.lognormal(0.0, 1.0, 4) * 1e-13)) for name in order]
+    records = _records(tmp_path, tables)
+    one = dsp._build_accumulators_for_runs(records, n_jobs=1)
+    three = dsp._build_accumulators_for_runs(records, n_jobs=3)
+    _same(one, three, "accumulators")
+
+    def payloads(acc):
+        """The figures of the global QA section (topographies, channel by
+        epoch maps: what the merge of 1.2.0 combined differently), of the MAG
+        and the combined tab. The rest of a report is drawn from the same
+        accumulators, compared in full above."""
+        dsp._reset_lazy_figure_store()
+        dsp._build_global_qa_section(acc["mag"], "MAG", "fT", False)
+        dsp._build_global_qa_section(dsp._combine_accumulators(acc), "Combined (mag+grad)", "fT", True)
+        return dict(dsp._LAZY_PLOT_PAYLOADS)
+
+    first, second = payloads(one), payloads(three)
+    assert first and first == second
+    # The one order: by run key, so sub-10 and sub-100 come before sub-1_.
+    rows = [row.run_key for row in one["mag"].run_rows]
+    assert rows == sorted(f"{key}" for key in tables)
+
+
+def test_the_batches_follow_the_one_order(tmp_path):
+    records = _records(tmp_path, {key: A_ROWS for key in (
+        "sub-1_task-a", "sub-10_task-a", "sub-1_task-b", "sub-2_task-a")})
+    order = [records[key] for key in sorted(records)]
+    batches = dsp._subject_batches(order)
+    assert [[r.meta.run_key for r in batch] for batch in batches] == [
+        ["sub-10_task-a"], ["sub-1_task-a", "sub-1_task-b"], ["sub-2_task-a"]]
+    assert [r for batch in batches for r in batch] == order
+
+
+def test_a_table_at_the_top_of_the_calculation_folder_is_no_recording(tmp_path):
+    """The trap the design found for 2.3: a dataset-level table in
+    ``calculation/`` named like a recording's (``task-Z_desc-..._meg.tsv``)
+    was taken for a recording with run key ``task-Z``."""
+    records = _records(tmp_path, {"sub-01_task-rest": A_ROWS})
+    root = tmp_path / "MEEGqc"
+    for name in ("task-rest_desc-STDs_meg.tsv", "task-rest_desc-DatasetMatrix_meg.tsv",
+                 "sub-01_task-rest_desc-STDs_meg.tsv"):
+        (root / "calculation" / name).write_text("Name\tType\nMEG0111\tmag\n")
+    inventory = scan(Analysis(root=root, source=root, dataset=tmp_path))
+    assert "calculation/task-rest_desc-STDs_meg.tsv" in inventory.unknown
+    found = dsp.run_records(inventory)
+    assert sorted(found) == sorted(records) == ["sub-01_task-rest_meg"]
+    assert found["sub-01_task-rest_meg"].found["STDs"].relpath == \
+        "calculation/meg/sub-01/sub-01_task-rest_desc-STDs_meg.tsv"
 
 
 def test_mag_and_grad_of_one_recording_are_stacked_together(tmp_path):
     """The combined view puts every recording's GRAD rows at the same rows,
     also for a recording without MAG channels."""
-    both = _std_table(tmp_path, "sub-01_task-rest", [
-        ("MEG0111", "mag", [1.0, 1.0]), ("MEG0121", "mag", [2.0, 2.0]),
-        ("MEG0112", "grad", [3.0, 3.0]), ("MEG0122", "grad", [4.0, 4.0])])
-    grad_only = _std_table(tmp_path, "sub-02_task-rest", [
-        ("MEG0122", "grad", [40.0, 40.0]), ("MEG0112", "grad", [30.0, 30.0])])
-    records = {"sub-01_task-rest_meg": _record(both, "sub-01_task-rest"),
-               "sub-02_task-rest_meg": _record(grad_only, "sub-02_task-rest")}
+    records = _records(tmp_path, {
+        "sub-01_task-rest": [("MEG0111", "mag", [1.0, 1.0]), ("MEG0121", "mag", [2.0, 2.0]),
+                             ("MEG0112", "grad", [3.0, 3.0]), ("MEG0122", "grad", [4.0, 4.0])],
+        "sub-02_task-rest": [("MEG0122", "grad", [40.0, 40.0]), ("MEG0112", "grad", [30.0, 30.0])]})
     combined = dsp._combine_accumulators(dsp._build_accumulators_for_runs(records, n_jobs=1))
     (cond,) = combined.std_channels_by_condition
     names = combined.std_channels_by_condition[cond]
@@ -447,7 +513,8 @@ def _simple_metrics(folder: Path, name: str):
     (folder / f"{name}_desc-SimpleMetrics_meg.json").write_text(json.dumps(data))
 
 
-def test_the_gqi_table_lists_the_recordings_in_order(tmp_path, monkeypatch):
+@pytest.mark.parametrize("reverse", [False, True], ids=["listed in order", "listed backwards"])
+def test_the_gqi_table_lists_the_recordings_in_order(tmp_path, monkeypatch, reverse):
     raw = tmp_path / "ds"
     raw.mkdir()
     (raw / "dataset_description.json").write_text(json.dumps({"Name": "Study", "BIDSVersion": "1.9.0"}))
@@ -458,9 +525,11 @@ def test_the_gqi_table_lists_the_recordings_in_order(tmp_path, monkeypatch):
         ses = [p for p in name.split("_") if p.startswith("ses-")]
         _simple_metrics(calc / sub / (ses[0] if ses else ""), name)
     # Whatever order the file system lists them in.
-    real_glob = gqi.glob.glob
-    monkeypatch.setattr(gqi.glob, "glob", lambda *a, **k: sorted(real_glob(*a, **k), reverse=True))
-    gqi.generate_gqi_summary(str(raw), str(tmp_path / "MEEGqc"), str(SETTINGS))
+    real_scandir = os.scandir
+    monkeypatch.setattr(os, "scandir", lambda path: sorted(real_scandir(path), key=lambda e: e.name,
+                                                            reverse=reverse))
+    root = tmp_path / "MEEGqc"
+    gqi.generate_gqi_summary(Analysis(root=root, source=root, dataset=raw), str(SETTINGS))
     table = pd.read_csv(tmp_path / "MEEGqc" / "summary_reports" / "group_metrics" / "meg"
                         / "desc-GlobalQualityIndexAttempt1_meg.tsv", sep="\t", dtype=str,
                         keep_default_na=False)

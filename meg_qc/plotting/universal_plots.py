@@ -241,31 +241,11 @@ SETTINGS_TAB_CSS = """
 """
 
 
-def resolve_used_settings_path(config_dir) -> Optional[Path]:
-    """Locate the settings snapshot written by the calculation step.
-
-    Prefers the newest ``*UsedSettings*.ini`` snapshot saved under the analysis
-    ``config`` folder (the exact settings used for this run — every profile gets
-    one), falls back to any ``.ini`` there, then to the packaged default
-    ``settings.ini`` so the snapshot is never empty.
-    """
-    if config_dir is not None:
-        try:
-            cfg_dir = Path(config_dir)
-            if cfg_dir.is_dir():
-                snaps = sorted(
-                    cfg_dir.glob("*UsedSettings*.ini"),
-                    key=lambda p: p.stat().st_mtime,
-                    reverse=True,
-                )
-                if snaps:
-                    return snaps[0]
-                any_ini = sorted(cfg_dir.glob("*.ini"), key=lambda p: p.stat().st_mtime, reverse=True)
-                if any_ini:
-                    return any_ini[0]
-        except Exception:
-            pass
-    # Package default fallback (meg_qc/settings/settings.ini).
+def default_settings_path() -> Optional[Path]:
+    """The package's default ``settings.ini``: what a report's Settings tab
+    shows when the analysis holds no settings snapshot (the snapshot itself
+    is found through :mod:`meg_qc.outputs`, newest by the stamp in its name:
+    :func:`meg_qc.plotting.meg_qc_plots.latest_settings_snapshot`)."""
     default = Path(__file__).resolve().parent.parent / "settings" / "settings.ini"
     return default if default.exists() else None
 

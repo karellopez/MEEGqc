@@ -1,9 +1,9 @@
 """Dataset-level QA plotting for MEGqc derivatives.
 
 This module builds dataset-level QA HTML reports from machine-readable outputs
-already produced by the MEGqc calculation step. It reads derivative TSV files
-from ``derivatives/MEEGqc/calculation`` and writes dataset-level HTML reports to
-``derivatives/MEEGqc/reports``.
+already produced by the MEGqc calculation step. It finds each recording's
+tables through :mod:`meg_qc.outputs` (one scan of the analysis folder) and
+writes the report there (``reports/<modality>/desc-datasetQaReport_<modality>.html``).
 
 Public entrypoint
 -----------------
@@ -52,8 +52,9 @@ except Exception:
     delayed = None
 
 import meg_qc
-from meg_qc.outputs.location import resolve_analysis_root
-from meg_qc.outputs.location import resolve_output_roots as _resolve_output_roots
+from meg_qc.outputs import Analysis, Found, Inventory, Recording, analysis_for, path_for, scan, write
+from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, fill
+from meg_qc.outputs.kinds import kind as output_kind
 from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, BLUE_RED_COLORSCALE
 from meg_qc.plotting.universal_plots import amplitude_scale_unit, _add_colormap_menu_3d
 # Shared "Plot settings" panel (issue #136): one source of truth for the panel
@@ -65,6 +66,7 @@ from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_JS,
     _infer_figure_kind,
     _infer_updatemenu_title,
+    latest_settings_snapshot,
 )
 
 
@@ -102,7 +104,14 @@ class RunMeta:
 @dataclass
 class RunRecord:
     meta: RunMeta
-    files: Dict[str, Path] = field(default_factory=dict)
+    #: The recording's tables (:class:`meg_qc.outputs.Found`), by today's desc
+    #: ("STDs", "NoisyEpochsOnSTDBaseMag", "ECGchannelmegnet").
+    found: Dict[str, Found] = field(default_factory=dict)
+
+    @property
+    def files(self) -> Dict[str, Path]:
+        """Where each table is, by desc (to read it)."""
+        return {desc: Path(f.path) for desc, f in self.found.items()}
 
 
 @dataclass
@@ -177,9 +186,9 @@ class RunMetricRow:
     # physiological QC rests on synthetic signals.
     ecg_signal_source: str = "n/a"
     eog_signal_source: str = "n/a"
-    # A plugin's display name ("MEGnet"), read in the worker that loaded the
-    # recording, so the report can name the plugin even where it is not
-    # installed (labels learned inside a worker process stay there).
+    # A plugin's display name ("MEGnet"), read from the recording's reference
+    # table, so the report can name the plugin even where it is not
+    # installed.
     ecg_signal_source_label: str = ""
     eog_signal_source_label: str = ""
     # Plugins whose own reference was analyzed for this recording (beside the
@@ -283,92 +292,48 @@ class ChTypeAccumulator:
     source_paths: set = field(default_factory=set)
 
 
-def resolve_output_roots(
-    dataset_path: str,
-    external_derivatives_root: Optional[str],
-    output_layout: str = "bids",
-) -> Tuple[str, str]:
-    """Return output root and derivatives root respecting optional override."""
-    return _resolve_output_roots(
-        dataset_path,
-        external_derivatives_root,
-        output_layout=output_layout,
-    )
+def _run_meta(recording: Recording) -> RunMeta:
+    """What the report says about a recording, from the entities of its name."""
+    def entity(key: str) -> str:
+        return recording.entity(key) or "n/a"
 
-
-def _parse_entities_from_run_key(run_key: str) -> RunMeta:
-    entities = {}
-    for token in run_key.split("_"):
-        if "-" not in token:
-            continue
-        key, value = token.split("-", 1)
-        entities[key] = value
-
-    condition = entities.get("acq") or entities.get("proc") or entities.get("recording") or "n/a"
+    condition = recording.entity("acq") or recording.entity("proc") or recording.entity("recording") or "n/a"
     return RunMeta(
-        run_key=run_key,
-        subject=entities.get("sub", "n/a"),
-        session=entities.get("ses", "n/a"),
-        task=entities.get("task", "n/a"),
-        run=entities.get("run", "n/a"),
+        run_key=recording.stem,
+        subject=entity("sub"),
+        session=entity("ses"),
+        task=entity("task"),
+        run=entity("run"),
         condition=condition,
-        acquisition=entities.get("acq", "n/a"),
-        recording=entities.get("recording", "n/a"),
-        processing=entities.get("proc", "n/a"),
+        acquisition=entity("acq"),
+        recording=entity("recording"),
+        processing=entity("proc"),
+        bids_suffix=recording.modality,
     )
 
 
-def _extract_run_and_desc(file_name: str) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """Return (run_key, desc, bids_suffix) from a derivative TSV filename.
+def run_records(inventory: Inventory) -> Dict[str, RunRecord]:
+    """Every recording the analysis holds tables of, with its tables by desc,
+    keyed ``<run key>_<modality>`` (a MEG and an EEG recording with the same
+    entities stay apart and go to their own modality's accumulators).
 
-    The BIDS suffix ('meg' or 'eeg') is the authoritative modality indicator
-    and must be used to route channel-type data into the correct accumulator.
-    EEG channels embedded inside a MEG recording (_meg.tsv) must NOT be
-    treated as EEG-modality data.
+    From the inventory (:func:`meg_qc.outputs.scan`): a table is taken only
+    when it is named as a recording's calculation output in its folder (a
+    table at the top of ``calculation/`` is none), under today's desc in
+    every form released versions wrote, and of two copies of one table the
+    newest (the scan's rule; the report used to keep the newest too).
     """
-    match = re.search(r"_desc-([^_]+)_(meg|eeg)\.tsv$", file_name, flags=re.IGNORECASE)
-    if not match:
-        return None, None, None
-    desc = match.group(1)
-    bids_suffix = match.group(2).lower()  # "meg" or "eeg"
-    run_key = file_name.split("_desc-")[0]
-    return run_key, desc, bids_suffix
-
-
-def _discover_run_records(calculation_dir: Path) -> Dict[str, RunRecord]:
-    """Scan calculation derivatives and group files by run key.
-
-    A run may have repeated outputs for the same desc (reruns or updates).
-    We keep only the newest file for each run+desc pair so group plots reflect
-    the latest available derivative without requiring cleanup of old files.
-    """
-    tmp_files: Dict[str, Dict[str, List[Path]]] = defaultdict(lambda: defaultdict(list))
-    run_meta: Dict[str, RunMeta] = {}
-
-    for tsv_path in calculation_dir.rglob("*.tsv"):
-        run_key, desc, bids_suffix = _extract_run_and_desc(tsv_path.name)
-        if run_key is None or desc is None:
+    records: Dict[str, RunRecord] = {}
+    for found in inventory.found:
+        k = output_kind(found.kind)
+        if found.kind not in IN_RECORDING_FOLDER or k.form != "table":
             continue
-        # Use a composite key so that a MEG recording and an EEG recording
-        # with the same BIDS entities (sub/ses/task/run) are kept as separate
-        # RunRecords and routed to the correct modality accumulator.
-        full_key = f"{run_key}_{bids_suffix}"
-        tmp_files[full_key][desc].append(tsv_path)
-        if full_key not in run_meta:
-            meta = _parse_entities_from_run_key(run_key)
-            meta.bids_suffix = bids_suffix
-            run_meta[full_key] = meta
-
-    run_records: Dict[str, RunRecord] = {}
-    for full_key, desc_map in tmp_files.items():
-        record = RunRecord(meta=run_meta[full_key], files={})
-        for desc, paths in desc_map.items():
-            # Keep only the newest file for a given run + desc.
-            chosen = sorted(paths, key=lambda p: p.stat().st_mtime)[-1]
-            record.files[desc] = chosen
-        run_records[full_key] = record
-
-    return run_records
+        recording = found.recording
+        key = f"{recording.stem}_{recording.modality}"
+        if key not in records:
+            records[key] = RunRecord(meta=_run_meta(recording))
+        records[key].found[fill(k.desc, dict(found.params))] = found
+    return records
 
 
 def _read_tsv(path: Path) -> Optional[pd.DataFrame]:
@@ -488,29 +453,6 @@ def _load_sensor_layout(path: Path) -> Dict[str, SensorLayout]:
         z = pd.to_numeric(df_ch[z_col], errors="coerce").to_numpy(dtype=float) if z_col is not None else None
         out[ch_type] = SensorLayout(x=x, y=y, names=_channel_names(df_ch, ch_type), z=z)
     return out
-
-
-def _store_topomap_payload_if_missing(
-    payloads_by_condition: Dict[str, TopomapPayload],
-    condition_label: str,
-    layout: Optional[SensorLayout],
-    values: np.ndarray,
-) -> None:
-    if condition_label in payloads_by_condition or layout is None:
-        return
-    vals = np.asarray(values, dtype=float).reshape(-1)
-    n = min(vals.size, layout.x.size, layout.y.size, len(layout.names))
-    if n < 3:
-        return
-    payloads_by_condition[condition_label] = TopomapPayload(
-        layout=SensorLayout(
-            x=np.asarray(layout.x[:n], dtype=float),
-            y=np.asarray(layout.y[:n], dtype=float),
-            names=list(layout.names[:n]),
-            z=(np.asarray(layout.z[:n], dtype=float) if layout.z is not None else None),
-        ),
-        values=vals[:n],
-    )
 
 
 def _channel_rows(index: List[str], names: Sequence[str]) -> np.ndarray:
@@ -2589,20 +2531,23 @@ def _topomap_blocks(
     return "".join(chunks)
 
 
-def _load_settings_snapshot(megqc_root: str) -> dict:
+def _load_settings_snapshot(inventory: Inventory) -> dict:
     """Structured, QA-safe snapshot of the settings used for this analysis.
 
     Delegates to the shared renderer in ``universal_plots`` so the QA dataset (and
     multi-dataset) reports show the same elegant card view as the subject report.
-    It parses *whatever* sections exist in the profile's ``*UsedSettings*.ini``
-    (future-proof) while hiding QC-threshold keys from the QA view.
+    It parses *whatever* sections exist in the settings copy the calculation
+    saved last (the newest by the stamp in its name, decision D10; the
+    package's default settings when there is none) while hiding QC-threshold
+    keys from the QA view.
     """
     from meg_qc.plotting.universal_plots import (
-        resolve_used_settings_path,
+        default_settings_path,
         parse_ini_settings_to_sections,
         QA_DISALLOWED_TOKENS,
     )
-    settings_path = resolve_used_settings_path(Path(megqc_root) / "config")
+    snapshot = latest_settings_snapshot(inventory)
+    settings_path = snapshot.path if snapshot is not None else default_settings_path()
     return parse_ini_settings_to_sections(settings_path, disallowed_tokens=QA_DISALLOWED_TOKENS)
 
 
@@ -2653,7 +2598,9 @@ def _summary_table_html(acc: ChTypeAccumulator) -> str:
 
 
 def _machine_readable_rows(tab_accumulators: Dict[str, "ChTypeAccumulator"]) -> List[str]:
-    """Union of machine-readable derivative paths consumed across all tabs."""
+    """Union of machine-readable derivative paths consumed across all tabs:
+    each relative to the analysis folder and POSIX (``Found.relpath``), never
+    a native absolute path (CROSS_PLATFORM_RULES 1.1, 1.6)."""
     paths: set = set()
     for acc in tab_accumulators.values():
         paths |= set(getattr(acc, "source_paths", set()) or set())
@@ -3015,7 +2962,7 @@ def _reference_provenance_html(df: pd.DataFrame, *, scope_label: str = "") -> st
 def _run_rows_dataframe(rows: List[RunMetricRow]) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
-    for row in rows:  # plugin display names read in the workers
+    for row in rows:  # plugin display names read from the recordings' tables
         remember_label(source_key(row.ecg_signal_source), row.ecg_signal_source_label)
         remember_label(source_key(row.eog_signal_source), row.eog_signal_source_label)
         for source, label in parse_plugin_references(row.plugin_references).items():
@@ -7713,6 +7660,9 @@ def _update_accumulator_for_loaded_run(
 ) -> None:
     """Update accumulators for a run using preloaded derivative arrays."""
     files = record.files
+    # How the report names each table it read: relative to the analysis
+    # folder, POSIX.
+    shown = {desc: found.relpath for desc, found in record.found.items()}
     condition_label = _condition_label(record.meta)
 
     std_data = loaded.std_data
@@ -7852,7 +7802,7 @@ def _update_accumulator_for_loaded_run(
                 _layout_by_desc("STDs").get(ch_type),
                 ch_summary_default_all,
             )
-            acc.source_paths.add(str(files["STDs"]))
+            acc.source_paths.add(shown["STDs"])
             module_seen["STD"] = True
 
         if ch_type in ptp_data:
@@ -7921,9 +7871,9 @@ def _update_accumulator_for_loaded_run(
                     ch_summary_default_all,
                 )
             if "PtPsManual" in files:
-                acc.source_paths.add(str(files["PtPsManual"]))
+                acc.source_paths.add(shown["PtPsManual"])
             elif "PtPsAuto" in files:
-                acc.source_paths.add(str(files["PtPsAuto"]))
+                acc.source_paths.add(shown["PtPsAuto"])
             module_seen["PTP"] = True
 
         if ch_type in psd_data:
@@ -7948,7 +7898,7 @@ def _update_accumulator_for_loaded_run(
                 _layout_by_desc("PSDs").get(ch_type),
                 ratios_all,
             )
-            acc.source_paths.add(str(files["PSDs"]))
+            acc.source_paths.add(shown["PSDs"])
             module_seen["PSD"] = True
 
         if ch_type in ecg_raw_data:
@@ -7965,7 +7915,7 @@ def _update_accumulator_for_loaded_run(
                 _layout_by_desc("ECGs").get(ch_type),
                 vals_all,
             )
-            acc.source_paths.add(str(files["ECGs"]))
+            acc.source_paths.add(shown["ECGs"])
             module_seen["ECG"] = True
 
         if ch_type in eog_raw_data:
@@ -7982,7 +7932,7 @@ def _update_accumulator_for_loaded_run(
                 _layout_by_desc("EOGs").get(ch_type),
                 vals_all,
             )
-            acc.source_paths.add(str(files["EOGs"]))
+            acc.source_paths.add(shown["EOGs"])
             module_seen["EOG"] = True
 
         if ch_type in muscle_data:
@@ -7997,7 +7947,7 @@ def _update_accumulator_for_loaded_run(
                 row.muscle_mean = _as_float(np.nanmean(scores))
                 row.muscle_median = _as_float(np.nanmedian(scores))
                 row.muscle_p95 = _as_float(np.nanquantile(scores, 0.95))
-            acc.source_paths.add(str(files["Muscle"]))
+            acc.source_paths.add(shown["Muscle"])
             module_seen["Muscle"] = True
 
         acc.run_rows.append(row)
@@ -8061,12 +8011,6 @@ def _load_run_data(record: RunRecord) -> LoadedRunData:
     )
 
 
-def _update_accumulator_for_run(acc_by_type: Dict[str, ChTypeAccumulator], record: RunRecord) -> None:
-    """Sequential update entrypoint (single-run read + aggregation)."""
-    loaded = _load_run_data(record)
-    _update_accumulator_for_loaded_run(acc_by_type, record, loaded)
-
-
 def _normalize_n_jobs(n_jobs: int) -> int:
     try:
         n_jobs = int(n_jobs)
@@ -8077,345 +8021,92 @@ def _normalize_n_jobs(n_jobs: int) -> int:
     return n_jobs
 
 
-def _merge_list_map(dst: Dict[str, List], src: Dict[str, List]) -> None:
-    for key, vals in src.items():
-        if vals:
-            dst[key].extend(vals)
-
-
-def _merge_sum_count_dict(
-    dst_sum: Dict[str, np.ndarray],
-    dst_count: Dict[str, np.ndarray],
-    src_sum: Dict[str, np.ndarray],
-    src_count: Dict[str, np.ndarray],
-) -> None:
-    for cond, src_sum_matrix in src_sum.items():
-        s = np.asarray(src_sum_matrix, dtype=float)
-        if s.ndim != 2 or s.size == 0:
-            continue
-        c = np.asarray(src_count.get(cond, np.zeros_like(s, dtype=float)), dtype=float)
-        if c.shape != s.shape:
-            c = np.zeros_like(s, dtype=float)
-
-        if cond not in dst_sum:
-            dst_sum[cond] = s.copy()
-            dst_count[cond] = c.copy()
-            continue
-
-        prev_s = np.asarray(dst_sum[cond], dtype=float)
-        prev_c = np.asarray(dst_count.get(cond, np.zeros_like(prev_s, dtype=float)), dtype=float)
-        n_rows = max(prev_s.shape[0], s.shape[0])
-        n_cols = max(prev_s.shape[1], s.shape[1])
-
-        def _pad(a: np.ndarray) -> np.ndarray:
-            if a.shape == (n_rows, n_cols):
-                return a
-            return np.pad(
-                a,
-                ((0, n_rows - a.shape[0]), (0, n_cols - a.shape[1])),
-                mode="constant",
-                constant_values=0.0,
-            )
-
-        dst_sum[cond] = _pad(prev_s) + _pad(s)
-        dst_count[cond] = _pad(prev_c) + _pad(c)
-
-
-def _merge_topomap_mean_dict(
-    dst_payloads: Dict[str, TopomapPayload],
-    dst_counts: Dict[str, np.ndarray],
-    src_payloads: Dict[str, TopomapPayload],
-    src_counts: Dict[str, np.ndarray],
-) -> None:
-    """Merge a worker's per-condition running means into ``dst``, channel by
-    channel name (see ``_merged_topomap``)."""
-    for cond, src_payload in src_payloads.items():
-        src_vals = np.asarray(src_payload.values, dtype=float).reshape(-1)
-        if src_vals.size == 0:
-            continue
-        src_cnt = src_counts.get(cond)
-        if src_cnt is None:
-            src_cnt = np.isfinite(src_vals).astype(float)
-        merged, counts = _merged_topomap(dst_payloads.get(cond), dst_counts.get(cond), src_payload, src_cnt)
-        dst_payloads[cond] = merged
-        dst_counts[cond] = counts
-
-
-def _realign_matrices(dst: "ChTypeAccumulator", src: "ChTypeAccumulator") -> None:
-    """Put the rows of every STD / PtP matrix ``src`` holds (a worker's
-    accumulator, in ITS channel order) in ``dst``'s channel order, extending
-    ``dst``'s order with the channels it has not seen; afterwards the
-    matrices of both are combined row by row as before."""
-    for prefix in ("std", "ptp"):
-        dst_index_by_cond = getattr(dst, f"{prefix}_channels_by_condition")
-        for cond, src_index in getattr(src, f"{prefix}_channels_by_condition").items():
-            dst_index = dst_index_by_cond.setdefault(cond, [])
-            rows = _channel_rows(dst_index, src_index)
-            n = len(dst_index)
-
-            def moved(matrix, fill=np.nan):
-                arr = np.atleast_2d(np.asarray(matrix, dtype=float))
-                return _rows_at(arr, rows[: arr.shape[0]], n, fill=fill)
-
-            runs = getattr(src, f"{prefix}_heatmap_runs_by_condition")
-            if cond in runs:
-                runs[cond] = [moved(m) for m in runs[cond]]
-            for name, fill in (("heatmap_by_condition", np.nan),
-                               ("heatmap_upper_by_condition", np.nan),
-                               ("heatmap_sum_by_condition", 0.0),
-                               ("heatmap_count_by_condition", 0.0)):
-                matrices = getattr(src, f"{prefix}_{name}")
-                if cond in matrices:
-                    matrices[cond] = moved(matrices[cond], fill)
-            src_index[:] = list(dst_index)
-
-
-def _merge_representative_state(
-    dst_matrix: Dict[str, np.ndarray],
-    dst_score: Dict[str, float],
-    dst_history: Dict[str, List[float]],
-    src_matrix: Dict[str, np.ndarray],
-    src_score: Dict[str, float],
-    src_history: Dict[str, List[float]],
-) -> None:
-    for cond, hist in src_history.items():
-        finite_hist = _finite_array(hist)
-        if finite_hist.size:
-            dst_history[cond].extend(finite_hist.tolist())
-
-    for cond, matrix in src_matrix.items():
-        s = float(src_score.get(cond, np.nan))
-        if cond not in dst_matrix:
-            dst_matrix[cond] = np.asarray(matrix, dtype=float)
-            dst_score[cond] = s
-            continue
-
-        history = _finite_array(dst_history.get(cond, []))
-        if history.size == 0:
-            prev = float(dst_score.get(cond, np.nan))
-            if (not np.isfinite(prev)) and np.isfinite(s):
-                dst_matrix[cond] = np.asarray(matrix, dtype=float)
-                dst_score[cond] = s
-            continue
-
-        target = float(np.nanmedian(history))
-        prev = float(dst_score.get(cond, np.nan))
-        if np.isfinite(s) and ((not np.isfinite(prev)) or abs(s - target) <= abs(prev - target)):
-            dst_matrix[cond] = np.asarray(matrix, dtype=float)
-            dst_score[cond] = s
-
-
-def _merge_upper_tail_state(
-    dst_matrix: Dict[str, np.ndarray],
-    dst_score: Dict[str, float],
-    src_matrix: Dict[str, np.ndarray],
-    src_score: Dict[str, float],
-) -> None:
-    for cond, matrix in src_matrix.items():
-        s = float(src_score.get(cond, np.nan))
-        prev = float(dst_score.get(cond, float("-inf")))
-        if cond not in dst_matrix or (np.isfinite(s) and ((not np.isfinite(prev)) or s >= prev)):
-            dst_matrix[cond] = np.asarray(matrix, dtype=float)
-            dst_score[cond] = s
-
-
-def _merge_single_ch_accumulator(dst: ChTypeAccumulator, src: ChTypeAccumulator) -> None:
-    _realign_matrices(dst, src)
-    dst.subjects.update(src.subjects)
-    dst.run_count += int(src.run_count)
-    dst.runs_by_condition.update(src.runs_by_condition)
-    dst.module_present.update(src.module_present)
-    dst.module_missing.update(src.module_missing)
-
-    _merge_list_map(dst.std_dist_by_condition, src.std_dist_by_condition)
-    _merge_list_map(dst.std_dist_mean_by_condition, src.std_dist_mean_by_condition)
-    _merge_list_map(dst.std_dist_upper_by_condition, src.std_dist_upper_by_condition)
-    _merge_list_map(dst.std_heatmap_runs_by_condition, src.std_heatmap_runs_by_condition)
-    _merge_list_map(dst.std_heatmap_run_keys_by_condition, src.std_heatmap_run_keys_by_condition)
-    _merge_list_map(dst.std_epoch_counts_by_condition, src.std_epoch_counts_by_condition)
-    dst.std_window_profiles.extend(src.std_window_profiles)
-    for cond, profiles in src.std_window_profiles_by_condition.items():
-        dst.std_window_profiles_by_condition[cond].extend(profiles)
-
-    _merge_list_map(dst.ptp_dist_by_condition, src.ptp_dist_by_condition)
-    _merge_list_map(dst.ptp_dist_mean_by_condition, src.ptp_dist_mean_by_condition)
-    _merge_list_map(dst.ptp_dist_upper_by_condition, src.ptp_dist_upper_by_condition)
-    _merge_list_map(dst.ptp_heatmap_runs_by_condition, src.ptp_heatmap_runs_by_condition)
-    _merge_list_map(dst.ptp_heatmap_run_keys_by_condition, src.ptp_heatmap_run_keys_by_condition)
-    _merge_list_map(dst.ptp_epoch_counts_by_condition, src.ptp_epoch_counts_by_condition)
-    dst.ptp_window_profiles.extend(src.ptp_window_profiles)
-    for cond, profiles in src.ptp_window_profiles_by_condition.items():
-        dst.ptp_window_profiles_by_condition[cond].extend(profiles)
-
-    _merge_list_map(dst.psd_ratio_by_condition, src.psd_ratio_by_condition)
-    _merge_list_map(dst.psd_harmonics_ratio_by_condition, src.psd_harmonics_ratio_by_condition)
-    dst.psd_profiles.extend(src.psd_profiles)
-    for cond, profiles in src.psd_profiles_by_condition.items():
-        dst.psd_profiles_by_condition[cond].extend(profiles)
-
-    _merge_list_map(dst.ecg_corr_by_condition, src.ecg_corr_by_condition)
-    _merge_list_map(dst.eog_corr_by_condition, src.eog_corr_by_condition)
-
-    _merge_list_map(dst.muscle_scalar_by_condition, src.muscle_scalar_by_condition)
-    _merge_list_map(dst.muscle_mean_by_condition, src.muscle_mean_by_condition)
-    dst.muscle_profiles.extend(src.muscle_profiles)
-    for cond, profiles in src.muscle_profiles_by_condition.items():
-        dst.muscle_profiles_by_condition[cond].extend(profiles)
-
-    for subject, profiles in src.std_subject_profiles.items():
-        dst.std_subject_profiles[subject].extend(profiles)
-    for subject, profiles in src.ptp_subject_profiles.items():
-        dst.ptp_subject_profiles[subject].extend(profiles)
-
-    _merge_representative_state(
-        dst.std_heatmap_by_condition,
-        dst.std_heatmap_score_by_condition,
-        dst.std_heatmap_score_history,
-        src.std_heatmap_by_condition,
-        src.std_heatmap_score_by_condition,
-        src.std_heatmap_score_history,
-    )
-    _merge_representative_state(
-        dst.ptp_heatmap_by_condition,
-        dst.ptp_heatmap_score_by_condition,
-        dst.ptp_heatmap_score_history,
-        src.ptp_heatmap_by_condition,
-        src.ptp_heatmap_score_by_condition,
-        src.ptp_heatmap_score_history,
-    )
-    _merge_upper_tail_state(
-        dst.std_heatmap_upper_by_condition,
-        dst.std_heatmap_upper_score_by_condition,
-        src.std_heatmap_upper_by_condition,
-        src.std_heatmap_upper_score_by_condition,
-    )
-    _merge_upper_tail_state(
-        dst.ptp_heatmap_upper_by_condition,
-        dst.ptp_heatmap_upper_score_by_condition,
-        src.ptp_heatmap_upper_by_condition,
-        src.ptp_heatmap_upper_score_by_condition,
-    )
-
-    _merge_sum_count_dict(
-        dst.std_heatmap_sum_by_condition,
-        dst.std_heatmap_count_by_condition,
-        src.std_heatmap_sum_by_condition,
-        src.std_heatmap_count_by_condition,
-    )
-    _merge_sum_count_dict(
-        dst.ptp_heatmap_sum_by_condition,
-        dst.ptp_heatmap_count_by_condition,
-        src.ptp_heatmap_sum_by_condition,
-        src.ptp_heatmap_count_by_condition,
-    )
-
-    _merge_topomap_mean_dict(
-        dst.std_topomap_by_condition,
-        dst.std_topomap_count_by_condition,
-        src.std_topomap_by_condition,
-        src.std_topomap_count_by_condition,
-    )
-    _merge_topomap_mean_dict(
-        dst.ptp_topomap_by_condition,
-        dst.ptp_topomap_count_by_condition,
-        src.ptp_topomap_by_condition,
-        src.ptp_topomap_count_by_condition,
-    )
-    _merge_topomap_mean_dict(
-        dst.psd_topomap_by_condition,
-        dst.psd_topomap_count_by_condition,
-        src.psd_topomap_by_condition,
-        src.psd_topomap_count_by_condition,
-    )
-    _merge_topomap_mean_dict(
-        dst.ecg_topomap_by_condition,
-        dst.ecg_topomap_count_by_condition,
-        src.ecg_topomap_by_condition,
-        src.ecg_topomap_count_by_condition,
-    )
-    _merge_topomap_mean_dict(
-        dst.eog_topomap_by_condition,
-        dst.eog_topomap_count_by_condition,
-        src.eog_topomap_by_condition,
-        src.eog_topomap_count_by_condition,
-    )
-
-    dst.run_rows.extend(src.run_rows)
-    dst.source_paths.update(src.source_paths)
-
-
-def _group_run_records_by_subject(run_records: Dict[str, RunRecord]) -> List[List[RunRecord]]:
-    groups: Dict[str, List[RunRecord]] = defaultdict(list)
-    for run_key in sorted(run_records):
-        record = run_records[run_key]
-        if record.meta.subject != "n/a":
-            group_key = record.meta.subject
+def _subject_batches(records: Sequence[RunRecord]) -> List[List[RunRecord]]:
+    """``records`` (in the report's order) cut where the subject changes:
+    what one worker loads. A recording without a subject is a batch alone."""
+    batches: List[List[RunRecord]] = []
+    for record in records:
+        last = batches[-1][-1] if batches else None
+        if last is not None and record.meta.subject != "n/a" and last.meta.subject == record.meta.subject:
+            batches[-1].append(record)
         else:
-            group_key = f"no_subject::{run_key}"
-        groups[group_key].append(record)
-    return [groups[key] for key in sorted(groups)]
+            batches.append([record])
+    return batches
 
 
-def _process_subject_batch(records: Sequence[RunRecord]) -> Dict[str, ChTypeAccumulator]:
-    """Process one subject batch fully inside a worker."""
-    local_acc: Dict[str, ChTypeAccumulator] = {ch: ChTypeAccumulator() for ch in CH_TYPES}
-    for record in sorted(records, key=lambda rec: rec.meta.run_key):
-        _update_accumulator_for_run(local_acc, record)
-    return local_acc
+def _load_batch(records: Sequence[RunRecord]) -> List[LoadedRunData]:
+    """One worker's part: the tables of ``records``, read, in their order."""
+    return [_load_run_data(record) for record in records]
+
+
+def _loaded_in_order(records: Sequence[RunRecord], n_jobs: int):
+    """Each record's tables, read, in the order of ``records``: by subject
+    batches in worker processes when ``n_jobs`` allows, else one by one."""
+    if n_jobs == 1 or len(records) <= 1 or Parallel is None or delayed is None:
+        for record in records:
+            yield _load_run_data(record)
+        return
+    batches = _subject_batches(records)
+    print(
+        "___MEGqc___: Parallel subject processing enabled: "
+        f"n_jobs={n_jobs}, subject_batches={len(batches)}."
+    )
+    loaded = Parallel(n_jobs=n_jobs, backend="loky", prefer="processes", return_as="generator")(
+        delayed(_load_batch)(batch) for batch in batches
+    )
+    for batch in loaded:
+        yield from batch
+
+
+def _accumulated(records: Sequence[RunRecord], loaded) -> Dict[str, ChTypeAccumulator]:
+    acc_by_type: Dict[str, ChTypeAccumulator] = {ch: ChTypeAccumulator() for ch in CH_TYPES}
+    for record, data in zip(records, loaded, strict=True):
+        _update_accumulator_for_loaded_run(acc_by_type, record, data)
+    return acc_by_type
 
 
 def _build_accumulators_for_runs(
     run_records: Dict[str, RunRecord],
     n_jobs: int = 1,
 ) -> Dict[str, ChTypeAccumulator]:
-    """Build channel-type accumulators with optional subject-parallel workers."""
+    """Build channel-type accumulators, one recording at a time, in ONE order
+    (sorted by run key and modality) whatever ``n_jobs`` is.
+
+    Reading the tables is most of the time (about nine tenths on the
+    fixtures), so that is what ``n_jobs`` workers do, a subject's recordings
+    each; every recording is then added to the accumulators here, in that
+    order. 1.2.0 added each subject's recordings to its own accumulators in
+    a worker and merged them, in subject order: another order than one job's
+    (``sub-10`` sorts before ``sub-1_`` by run key, after ``sub-1`` by
+    subject), other float sums, another representative heatmap; the same
+    data gave another report with another number of jobs.
+    """
     n_jobs = _normalize_n_jobs(n_jobs)
-    acc_by_type: Dict[str, ChTypeAccumulator] = {ch: ChTypeAccumulator() for ch in CH_TYPES}
-    run_keys = sorted(run_records)
-
-    if n_jobs == 1 or len(run_keys) <= 1:
-        for run_key in run_keys:
-            _update_accumulator_for_run(acc_by_type, run_records[run_key])
-        return acc_by_type
-
+    records = [run_records[key] for key in sorted(run_records)]
+    if n_jobs == 1 or len(records) <= 1:
+        return _accumulated(records, _loaded_in_order(records, 1))
     if Parallel is None or delayed is None:
         print("___MEGqc___: joblib is unavailable; falling back to sequential run processing.")
-        for run_key in run_keys:
-            _update_accumulator_for_run(acc_by_type, run_records[run_key])
-        return acc_by_type
-
-    subject_batches = _group_run_records_by_subject(run_records)
-    print(
-        "___MEGqc___: Parallel subject processing enabled: "
-        f"n_jobs={n_jobs}, subject_batches={len(subject_batches)}."
-    )
+        return _accumulated(records, _loaded_in_order(records, 1))
     try:
-        partials = Parallel(n_jobs=n_jobs, backend="loky", prefer="processes")(
-            delayed(_process_subject_batch)(batch) for batch in subject_batches
-        )
-        for part in partials:
-            for ch in CH_TYPES:
-                _merge_single_ch_accumulator(acc_by_type[ch], part[ch])
+        return _accumulated(records, _loaded_in_order(records, n_jobs))
     except Exception as exc:
         print(f"___MEGqc___: Parallel processing failed ({exc}); falling back to sequential processing.")
-        acc_by_type = {ch: ChTypeAccumulator() for ch in CH_TYPES}
-        for run_key in run_keys:
-            _update_accumulator_for_run(acc_by_type, run_records[run_key])
-    return acc_by_type
+        return _accumulated(records, _loaded_in_order(records, 1))
 
 
 def _resolve_dataset_report_path(
-    output_report_path: Optional[str],
-    reports_dir: Path,
+    output_report_path: str,
     modality: str,
     default_name: str,
 ) -> Path:
-    """Where a dataset-level report should be written.
+    """Where a dataset-level report goes when the caller names a path.
 
-    Without ``output_report_path`` the report goes next to the derivatives it
-    was built from, as before. With it, the caller decides - which is what
-    allows a report to be produced without writing into the dataset's
-    derivatives tree (read-only inputs, shared results, interim runs).
+    Without ``output_report_path`` the report goes into the analysis folder it
+    was built from (:func:`_write_dataset_report`). With it, the caller
+    decides - which is what allows a report to be produced without writing
+    into the dataset's derivatives tree (read-only inputs, shared results,
+    interim runs).
 
     A dataset can yield both a MEG and an EEG report, so a single explicit path
     would collide. When both exist the modality is inserted before the suffix:
@@ -8423,15 +8114,25 @@ def _resolve_dataset_report_path(
     ending in ``/`` (or an existing directory) is treated as a directory and
     keeps the default BIDS-style filename.
     """
-    if not output_report_path:
-        return reports_dir / modality / default_name
-
     p = Path(output_report_path)
     if str(output_report_path).endswith(("/", os.sep)) or p.is_dir():
         return p / default_name
     if p.suffix:
         return p.with_name(f"{p.stem}_{modality}{p.suffix}")
     return p / default_name
+
+
+def _write_dataset_report(analysis: Analysis, report_html: str, modality: str,
+                          output_report_path: Optional[str]) -> Path:
+    """Write one modality's dataset QA report: into the analysis folder
+    (:func:`meg_qc.outputs.write`), or where ``output_report_path`` says."""
+    if not output_report_path:
+        return write(analysis, "dataset_qa_report", report_html, modality=modality)
+    default_name = path_for(analysis, "dataset_qa_report", modality=modality).name
+    path = _resolve_dataset_report_path(output_report_path, modality, default_name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(report_html, encoding="utf-8")
+    return path
 
 
 def make_dataset_plots_meg_qc(
@@ -8470,55 +8171,24 @@ def make_dataset_plots_meg_qc(
         Mapping ``{"report": Path(...)}`` for the generated dataset-level HTML.
     """
 
-    (
-        _output_root,
-        derivatives_root,
-        megqc_root,
-        _resolved_analysis_id,
-        analysis_segments,
-    ) = resolve_analysis_root(
-        dataset_path=dataset_path,
-        external_derivatives_root=derivatives_base,
-        output_layout=output_layout,
-        analysis_mode=analysis_mode,
-        analysis_id=analysis_id,
-        create_if_missing=True,
-    )
+    # Where the report goes (root) and where the calculation is read (source:
+    # the dataset's own outputs when an output folder holds none, D4).
+    analysis = analysis_for(dataset_path, derivatives_base, output_layout, analysis_mode, analysis_id,
+                            create=True)
     dataset_name = os.path.basename(os.path.normpath(dataset_path))
+    if Path(analysis.source) != Path(analysis.root):
+        print(f"___MEGqc___: Group QA: Scenario C: reading calculation from original dataset: "
+              f"{analysis.source}")
 
-    # Reports always go to the resolved (external) path.
-    reports_dir = Path(megqc_root) / "reports"
-    reports_dir.mkdir(parents=True, exist_ok=True)
-
-    # Source: prefer the external path, but fall back to the original dataset
-    # when calculation was run without an external output path (Scenario C).
-    source_megqc_root = megqc_root
-    calculation_dir = Path(source_megqc_root) / "calculation"
-    if not calculation_dir.exists() and derivatives_base is not None:
-        original_megqc_root = os.path.join(
-            dataset_path, "derivatives", "MEEGqc", *analysis_segments
-        )
-        original_calc_dir = Path(original_megqc_root) / "calculation"
-        if original_calc_dir.exists():
-            source_megqc_root = original_megqc_root
-            calculation_dir = original_calc_dir
-            print(
-                f"___MEGqc___: Group QA: Scenario C — "
-                f"reading calculation from original dataset: {calculation_dir}"
-            )
-
-    if not calculation_dir.exists():
-        print(f"___MEGqc___: Group QA: calculation folder not found: {calculation_dir}")
+    inventory = scan(analysis)
+    run_records_by_key = run_records(inventory)
+    if not run_records_by_key:
+        print(f"___MEGqc___: Group QA: no run-level TSV derivatives found in {analysis.source}")
         return {}
 
-    run_records = _discover_run_records(calculation_dir)
-    if not run_records:
-        print(f"___MEGqc___: Group QA: no run-level TSV derivatives found under {calculation_dir}")
-        return {}
+    acc_by_type = _build_accumulators_for_runs(run_records_by_key, n_jobs=n_jobs)
 
-    acc_by_type = _build_accumulators_for_runs(run_records, n_jobs=n_jobs)
-
-    settings_snapshot = _load_settings_snapshot(source_megqc_root)
+    settings_snapshot = _load_settings_snapshot(inventory)
     combined_acc = _combine_accumulators(acc_by_type)
 
     # Build tab accumulators, filtering out types with no data.
@@ -8540,17 +8210,15 @@ def make_dataset_plots_meg_qc(
     # MEG report: Combined + MAG + GRAD tabs (only if any MEG data exists)
     meg_accs = {k: v for k, v in tab_accumulators.items()
                 if k in ("Combined (mag+grad)", "MAG", "GRAD")}
+    written: Dict[str, Path] = {}
     if any(acc.run_count > 0 for acc in meg_accs.values()):
         meg_html = _build_report_html(
             dataset_name=dataset_name,
             tab_accumulators=meg_accs,
             settings_snapshot=settings_snapshot,
         )
-        meg_path = _resolve_dataset_report_path(
-            output_report_path, reports_dir, "meg", "desc-datasetQaReport_meg.html")
-        meg_path.parent.mkdir(parents=True, exist_ok=True)
-        meg_path.write_text(meg_html, encoding="utf-8")
-        print(f"___MEGqc___:   MEG report: {meg_path}")
+        written["meg"] = _write_dataset_report(analysis, meg_html, "meg", output_report_path)
+        print(f"___MEGqc___:   MEG report: {written['meg']}")
 
     # EEG report: EEG tab only (only if EEG data exists)
     eeg_acc = tab_accumulators.get("EEG")
@@ -8560,20 +8228,8 @@ def make_dataset_plots_meg_qc(
             tab_accumulators={"EEG": eeg_acc},
             settings_snapshot=settings_snapshot,
         )
-        eeg_path = _resolve_dataset_report_path(
-            output_report_path, reports_dir, "eeg", "desc-datasetQaReport_eeg.html")
-        eeg_path.parent.mkdir(parents=True, exist_ok=True)
-        eeg_path.write_text(eeg_html, encoding="utf-8")
-        print(f"___MEGqc___:   EEG report: {eeg_path}")
+        written["eeg"] = _write_dataset_report(analysis, eeg_html, "eeg", output_report_path)
+        print(f"___MEGqc___:   EEG report: {written['eeg']}")
 
-    # Determine primary report path for return value
-    meg_accs_check = {k: v for k, v in tab_accumulators.items()
-                      if k in ("Combined (mag+grad)", "MAG", "GRAD")}
-    if any(acc.run_count > 0 for acc in meg_accs_check.values()):
-        primary_path = _resolve_dataset_report_path(
-            output_report_path, reports_dir, "meg", "desc-datasetQaReport_meg.html")
-    else:
-        primary_path = _resolve_dataset_report_path(
-            output_report_path, reports_dir, "eeg", "desc-datasetQaReport_eeg.html")
-
-    return {"report": primary_path}
+    # The primary report: MEG's when there is one.
+    return {"report": written.get("meg") or written.get("eeg")}

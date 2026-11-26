@@ -1716,7 +1716,7 @@ def make_derivative_meg_qc(
 
             # Generate Global Quality Index reports and group table
             try:
-                generate_gqi_summary(dataset_path, str(analysis.root), config_file_path)
+                generate_gqi_summary(analysis, config_file_path)
             except Exception as e:
                 print("___MEGqc___: Failed to create global quality reports", e)
             laps.lap('Global Quality Index tables')

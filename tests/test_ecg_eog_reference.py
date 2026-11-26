@@ -71,8 +71,9 @@ def test_qc_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
     calc.mkdir(parents=True)
     _reference_tsv(calc, "ECGchannel", "recorded")
     _reference_tsv(calc, "ECGchannelmegnet", "megnet")   # a plugin's independent one
+    from meg_qc.outputs import Analysis, scan
     out = _attach_signal_provenance(pd.DataFrame({"subject": ["sub-01"], "task": ["rest"]}),
-                                    tmp_path)
+                                    scan(Analysis(root=tmp_path, source=tmp_path, dataset=tmp_path)))
     assert out.loc[0, "ecg_signal_source"] == "recorded"
 
 

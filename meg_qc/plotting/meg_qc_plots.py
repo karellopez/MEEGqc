@@ -2011,14 +2011,14 @@ def _build_settings_snapshot_section(settings_snapshot: Optional[Found]) -> str:
     package's default settings are shown.
     """
     from meg_qc.plotting.universal_plots import (
-        resolve_used_settings_path,
+        default_settings_path,
         parse_ini_settings_to_sections,
         build_settings_tab_html,
     )
     if settings_snapshot is not None:
         settings_path = settings_snapshot.path
     else:
-        settings_path = resolve_used_settings_path(None)  # the package's default
+        settings_path = default_settings_path()
     snapshot = parse_ini_settings_to_sections(settings_path)
     return build_settings_tab_html(
         [(None, snapshot)],

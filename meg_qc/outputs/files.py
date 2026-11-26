@@ -514,7 +514,9 @@ def write(analysis: Analysis, kind, content, *, recording: Optional[Recording] =
 
 def next_attempt(analysis: Analysis) -> int:
     """The number of the next GQI attempt: one more than the highest
-    ``global_quality_index_<N>`` in ``summary_reports`` (1 when none)."""
+    ``global_quality_index_<N>`` in ``summary_reports`` or the highest
+    attempt whose settings are in ``summary_reports/config`` (an attempt
+    that found no recording writes only its settings); 1 when none."""
     folder = Path(analysis.root) / K.SUMMARY_REPORTS
     prefix = K.GQI_ATTEMPT_FOLDER.split("{", 1)[0]
     numbers = []
@@ -523,6 +525,13 @@ def next_attempt(analysis: Analysis) -> int:
             tail = entry.name[len(prefix):] if entry.name.startswith(prefix) else ""
             if tail.isdigit():
                 numbers.append(int(tail))
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    try:
+        for entry in os.scandir(folder / K.CONFIG):
+            m = _match(f"{K.SUMMARY_REPORTS}/{K.CONFIG}/{entry.name}")
+            if m is not None and m.kind == "gqi_settings":
+                numbers.append(int(dict(m.params)["attempt"]))
     except (FileNotFoundError, NotADirectoryError):
         pass
     return max(numbers) + 1 if numbers else 1

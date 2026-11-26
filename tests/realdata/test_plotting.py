@@ -37,3 +37,38 @@ def test_eeg_subject_qa_report(one_eeg, isolated_dataset, full_config, cli):
     assert r.returncode == 0, r.stdout[-3000:]
     assert list((root / "reports").glob("eeg/sub-*/*subjectQaReport*.html")), \
         "no EEG subject QA report"
+
+
+def _files(folder):
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+
+
+@pytest.mark.parametrize("profile", [None, "p1"], ids=["non-profile", "profile"])
+def test_reports_into_a_folder_apart_from_the_calculation(one_meg, isolated_dataset, fast_config, cli,
+                                                          tmp_path, profile):
+    """Scenario C (decision D4): calculated in the dataset, the subject,
+    dataset QA and dataset QC reports go into another folder, from the
+    command line. Until 2.2 it refused: "it has no calculated results"
+    (finding F2), and wrote into that folder while refusing."""
+    ds = isolated_dataset(one_meg[1])
+    calc_mode = ["--analysis_mode", "new-profile", "--analysis_id", profile] if profile else []
+    r = cli(["run-meegqc", "--inputdata", str(ds), "--config", str(fast_config), "--n_jobs", "1", *calc_mode])
+    assert r.returncode == 0, r.stdout[-3000:]
+    inside = ds / "derivatives" / "MEEGqc"
+    before = _files(inside)
+    out = tmp_path / "reports_out"
+    plot_mode = (["--analysis_mode", "reuse-profile", "--analysis_id", profile] if profile
+                 else ["--analysis_mode", "non-profile"])
+    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--derivatives_output", str(out),
+             "--qa-subject", "--qa-dataset", "--qc-dataset", *plot_mode])
+    assert r.returncode == 0, r.stdout[-3000:]
+    assert "No reports for" not in r.stdout and "Nothing to plot" not in r.stdout, r.stdout[-3000:]
+    root = out / ds.name / "derivatives" / "MEEGqc"
+    if profile:
+        root = root / "profiles" / profile
+    reports = root / "reports"
+    assert list(reports.glob("meg/sub-*/*_desc-subjectQaReport_meg.html")), _files(out)
+    assert (reports / "meg" / "desc-datasetQaReport_meg.html").is_file(), _files(out)
+    assert list(reports.glob("meg/desc-datasetQcReportAttempt*_meg.html")), _files(out)
+    # The calculation's folder is left as it was.
+    assert _files(inside) == before

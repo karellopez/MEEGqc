@@ -1,0 +1,186 @@
+"""The dataset QA, dataset QC and multi-dataset reports find and write their
+files through meg_qc.outputs (MEEGQC_NEXT_ROUND_PLAN M2.2, step 6), and name
+their sources relative to the analysis folder, never as an absolute path
+(1.14 finding (a), CROSS_PLATFORM_RULES 1.1 and 1.6). No test data: synthetic
+analysis folders with the GQI computed on them.
+
+The figures of each tab are replaced by a placeholder (drawing them takes
+about a minute per report and they name no file); everything else of each
+report, its Settings tab with the list of sources included, is made as a
+run makes it. The golden comparison checks the whole reports."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from meg_qc.calculation.metrics import summary_report_GQI as gqi
+from meg_qc.outputs import analysis_for
+from meg_qc.plotting import meg_qc_dataset_plots as dsp
+from meg_qc.plotting import meg_qc_dataset_qc_plots as qcp
+from meg_qc.plotting import meg_qc_multi_dataset_plots as multi
+
+SETTINGS = Path(__file__).resolve().parents[1] / "meg_qc" / "settings" / "settings.ini"
+CHANNELS = ("MEG0111", "MEG0121", "MEG0131", "MEG0141")
+#: (subject, session) of each dataset's recordings.
+RECORDINGS = (("01", "1"), ("02", None))
+_LISTED = re.compile(r"<li><code>([^<]*)</code></li>")
+
+
+def _recording(folder: Path, stem: str, seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    folder.mkdir(parents=True, exist_ok=True)
+    epochs = rng.lognormal(0.0, 0.3, (len(CHANNELS), 3)) * 1e-12
+    table = {"Name": list(CHANNELS), "Type": ["mag"] * len(CHANNELS), "Lobe": ["Left Frontal"] * 4,
+             "Lobe Color": ["#1f77b4"] * 4, "Sensor_location_0": [0.0, 0.02, 0.04, 0.02],
+             "Sensor_location_1": [0.0, 0.02, 0.0, -0.02], "Sensor_location_2": [0.05, 0.06, 0.05, 0.06],
+             "STD all": epochs.mean(axis=1)}
+    table.update({f"STD epoch_{i}": epochs[:, i] for i in range(3)})
+    pd.DataFrame(table).to_csv(folder / f"{stem}_desc-STDs_meg.tsv", sep="\t", index=False)
+    pd.DataFrame({"ECG": [0.1, 0.2], "signal_source": ["recorded", None]}).to_csv(
+        folder / f"{stem}_desc-ECGchannel_meg.tsv", sep="\t", index=False)
+    chans = {name: [0.1 * i, 0.0] for i, name in enumerate(CHANNELS)}
+    metrics = {
+        "STD": {"STD_all_time_series": {"mag": {"percent_of_noisy_ch": 10.0, "percent_of_flat_ch": 0.0}}},
+        "PTP_MANUAL": {"ptp_manual_all": {"mag": {"percent_of_noisy_ch": 5.0, "percent_of_flat_ch": 0.0}}},
+        "PSD": {"PSD_global": {"mag": {"details": {"50.0": {
+            "percent_of_this_noise_ampl_relative_to_all_signal_global": 5.0}}}}},
+        "ECG": {"all_channels_ranked_by_ECG_contamination_level": {"mag": chans}, "description": "ECG"},
+        "EOG": {"all_channels_ranked_by_EOG_contamination_level": {"mag": chans}, "description": "EOG"},
+        "MUSCLE": {},
+    }
+    (folder / f"{stem}_desc-SimpleMetrics_meg.json").write_text(json.dumps(metrics))
+
+
+def _calculated_dataset(path: Path, seed: int = 0) -> Path:
+    """A dataset with its calculation and one GQI attempt in derivatives/MEEGqc."""
+    (path / "sub-01").mkdir(parents=True)
+    (path / "dataset_description.json").write_text(json.dumps({"Name": path.name, "BIDSVersion": "1.9.0"}))
+    analysis = analysis_for(path, create=True, calculation=True)
+    for i, (sub, ses) in enumerate(RECORDINGS):
+        folder = analysis.root / "calculation" / "meg" / f"sub-{sub}" / (f"ses-{ses}" if ses else "")
+        stem = f"sub-{sub}" + (f"_ses-{ses}" if ses else "") + "_task-rest"
+        _recording(folder, stem, seed + i)
+    config = analysis.root / "config"
+    config.mkdir()
+    (config / "desc-UsedSettingsDate20261124Time180000_settings.ini").write_text("[GENERAL]\nx = 1\n")
+    gqi.generate_gqi_summary(analysis, str(SETTINGS))
+    return path
+
+
+@pytest.fixture(autouse=True)
+def _no_figures(monkeypatch):
+    monkeypatch.setattr(dsp, "_build_tab_content", lambda tab, acc, is_combined: "<p>figures</p>")
+    monkeypatch.setattr(qcp, "_tab_content", lambda df, tab: "<p>figures</p>")
+    monkeypatch.setattr(multi, "_build_tab_content", lambda bundles, tab: "<p>figures</p>")
+
+
+def _assert_no_absolute_path(text: str, *folders: Path) -> None:
+    for folder in folders:
+        for spelling in {str(folder), str(folder.resolve()), folder.as_posix()}:
+            assert spelling not in text, spelling
+
+
+@pytest.mark.parametrize("apart", [False, True], ids=["in the dataset", "apart from the calculation"])
+def test_the_dataset_reports_name_their_sources_relative_to_the_analysis(tmp_path, apart):
+    dataset = _calculated_dataset(tmp_path / "ds1")
+    out = tmp_path / "out" if apart else None
+    report = dsp.make_dataset_plots_meg_qc(str(dataset), derivatives_base=None if out is None else str(out),
+                                           analysis_mode="non-profile")["report"]
+    qc = qcp.make_dataset_qc_plots_meg_qc(str(dataset), derivatives_base=None if out is None else str(out),
+                                          analysis_mode="non-profile")
+    root = (out / "ds1" if apart else dataset) / "derivatives" / "MEEGqc"
+    assert report == root / "reports" / "meg" / "desc-datasetQaReport_meg.html"
+    assert qc == root / "reports" / "meg" / "desc-datasetQcReportAttempt1_meg.html"
+    qa_text, qc_text = report.read_text(encoding="utf-8"), qc.read_text(encoding="utf-8")
+    listed = set(_LISTED.findall(qa_text))
+    assert listed == {"calculation/meg/sub-01/ses-1/sub-01_ses-1_task-rest_desc-STDs_meg.tsv",
+                      "calculation/meg/sub-02/sub-02_task-rest_desc-STDs_meg.tsv"}
+    listed = set(_LISTED.findall(qc_text))
+    assert listed == {"ds1: tsv=summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv",
+                      "ds1: config=summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini"}
+    _assert_no_absolute_path(qa_text + qc_text, tmp_path)
+    # The QC report read where the reports go; nothing was written beside the
+    # calculation when the reports go elsewhere.
+    if apart:
+        assert not (dataset / "derivatives" / "MEEGqc" / "reports").exists()
+
+
+def test_the_multi_dataset_reports_name_their_datasets_relative(tmp_path):
+    first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
+    reports = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], analysis_mode="non-profile")
+    qa_text = reports["meg_report"].read_text(encoding="utf-8")
+    assert reports["meg_report"].parent == first / "derivatives" / "MEEGqc" / "reports" / "meg"
+    assert set(_LISTED.findall(qa_text)) == {"ds1: dataset=ds1, derivatives=ds1/derivatives",
+                                             "ds2: dataset=ds2, derivatives=ds2/derivatives"}
+    qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], analysis_mode="non-profile")
+    assert re.fullmatch(r"desc-multiDatasetQcReportDate\d{8}Time\d{6}_meg\.html", qc.name)
+    qc_text = qc.read_text(encoding="utf-8")
+    assert {f"{d}: tsv=summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv"
+            for d in ("ds1", "ds2")} <= set(_LISTED.findall(qc_text))
+    _assert_no_absolute_path(qa_text + qc_text, tmp_path)
+
+
+def test_an_output_folder_is_named_from_its_parent(tmp_path):
+    """External and literal output folders: the derivatives folder is named
+    from the parent of the output folder given, the dataset by its name."""
+    dataset, out = tmp_path / "data" / "ds1", tmp_path / "outputs" / "run"
+    assert multi._shown_folder(dataset, dataset) == "ds1"
+    assert multi._shown_folder(dataset / "derivatives", dataset, out) == "ds1/derivatives"
+    assert multi._shown_folder(out / "ds1" / "derivatives", dataset, out) == "run/ds1/derivatives"
+    assert multi._shown_folder(out, dataset, out) == "run"
+    assert multi._shown_folder(tmp_path / "elsewhere", dataset, out) == "elsewhere"
+
+
+def test_the_qc_report_reads_one_folders_attempts(tmp_path):
+    """With the GQI computed in the dataset and again into the output folder
+    the reports go to, the QC report reads the output folder's attempts only,
+    never the two folders' tables of one attempt together."""
+    dataset = _calculated_dataset(tmp_path / "ds1")
+    out = tmp_path / "out"
+    gqi.generate_gqi_summary(analysis_for(dataset, out, create=True), str(SETTINGS))
+    bundle = qcp._load_one_dataset_bundle(str(dataset), derivatives_base=str(out), input_tsv=None,
+                                          attempt=None, analysis_mode="non-profile")
+    assert bundle.tsv_path == out / "ds1" / "derivatives" / "MEEGqc" / bundle.tsv_shown
+    assert len(bundle.df) == len(RECORDINGS)
+
+
+def test_the_dataset_report_reads_the_forms_released_versions_wrote(tmp_path):
+    """0.7.x (calculation/sub-X/), 0.9.0 to 1.0.7 (underscore names, read
+    under today's desc) and 1.0.8 to 1.1.0 (no ses-Y folder) beside today's."""
+    root = tmp_path / "MEEGqc"
+    calc = root / "calculation"
+    _recording(calc / "sub-01", "sub-01_task-rest", 0)                        # 0.7.0
+    _recording(calc / "meg" / "sub-02", "sub-02_ses-1_task-rest", 1)          # 1.0.8
+    _recording(calc / "meg" / "sub-03" / "ses-1", "sub-03_ses-1_task-rest", 2)  # 1.1.1
+    old = calc / "meg" / "sub-04" / "sub-04_task-rest_desc-Noisy_epochs_on_std_base_mag_meg.tsv"
+    old.parent.mkdir(parents=True)
+    old.write_text("Name\tType\nMEG0111\tmag\n")                              # 0.9.0
+    from meg_qc.outputs import Analysis, scan
+    records = dsp.run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
+    assert sorted(records) == ["sub-01_task-rest_meg", "sub-02_ses-1_task-rest_meg",
+                               "sub-03_ses-1_task-rest_meg", "sub-04_task-rest_meg"]
+    assert records["sub-02_ses-1_task-rest_meg"].meta.session == "1"
+    assert list(records["sub-04_task-rest_meg"].found) == ["NoisyEpochsOnSTDBaseMag"]
+    acc = dsp._build_accumulators_for_runs(records)["mag"]
+    assert acc.run_count == 3 and sorted(acc.subjects) == ["01", "02", "03"]
+
+
+@pytest.mark.parametrize("name, modality", [
+    ("group_metrics/meg/Global_Quality_Index_attempt_1_meg.tsv", "meg"),   # 0.9.0 to 1.0.7
+    ("group_metrics/Global_Quality_Index_attempt_1.tsv", "meg"),           # 0.6.4 to 0.7.9
+])
+def test_the_qc_report_reads_the_gqi_tables_released_versions_wrote(tmp_path, name, modality):
+    dataset = tmp_path / "ds1"
+    (dataset / "sub-01").mkdir(parents=True)
+    table = dataset / "derivatives" / "MEEGqc" / "summary_reports" / name
+    table.parent.mkdir(parents=True)
+    table.write_text("subject\ttask\tGQI\nsub-01\trest\t81.5\n")
+    bundle = qcp._load_one_dataset_bundle(str(dataset), derivatives_base=None, input_tsv=None, attempt=None,
+                                          analysis_mode="non-profile")
+    assert bundle.tsv_shown == f"summary_reports/{name}" and bundle.attempt == 1
+    assert list(bundle.df["modality"]) == [modality] and list(bundle.df["GQI"]) == [81.5]

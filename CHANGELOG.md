@@ -26,6 +26,22 @@ Updates page.
   file system happened to return them.
 - Subject reports name the files they were drawn from relative to MEEGqc's output folder
   (`calculation/meg/sub-01/...`), not by an absolute path of the computer that made them.
+- Reports can again be written to a folder apart from the calculation, from the command line
+  and from the GUI: with the calculation in the dataset and `--derivatives_output` (or the
+  GUI's output folder) set to another folder, the subject, dataset QA and dataset QC reports
+  read the dataset's results and go into that folder. The reports stopped with "it has no
+  calculated results", and wrote a `dataset_description.json` into the folder while refusing;
+  a dataset that cannot be reported now leaves the folder as it found it.
+- The dataset QA, dataset QC and multi-dataset reports name their sources relative to the
+  dataset's MEEGqc folder (`calculation/meg/sub-01/...`,
+  `summary_reports/group_metrics/meg/...`), and the datasets of a multi-dataset report by
+  their folder names, not by absolute paths of the computer that made them.
+- The dataset QA report gives the same result with any number of jobs. With several jobs it
+  added the recordings in another order (`sub-10` before or after `sub-1`), so its values
+  could differ in their last digits and the recording shown as representative could change.
+- The Global Quality Index tells MEG from EEG by the recording, not by the folder it is in: on
+  macOS and Linux, the recordings of a MEG dataset kept in a folder named `eeg` went into the
+  EEG table.
 - The Settings editor no longer rounds small numbers. Values such as `ptp_top_limit = 1e-12`
   or `muscle_end = 0.0001` were shown in a box with three decimals, and pressing OK without
   editing anything saved them as 0. They are now edited exactly as written.
