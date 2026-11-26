@@ -1524,3 +1524,58 @@ def run_gqi():
         analysis_id=args.analysis_id,
         logger=print,
     )
+
+
+def run_summarize(argv: Optional[Sequence[str]] = None) -> int:
+    """``meegqc-summarize``: write the summaries an analysis folder lacks
+    (outputs of earlier versions, or a run that stopped before its end),
+    from its metric files, without computing any metric
+    (:func:`meg_qc.summaries.summarize`). Returns the exit status: 0 when
+    every recording was summarized, 1 when a folder holds no calculation or a
+    recording could not be summarized."""
+    utf8_console()
+    parser = argparse.ArgumentParser(
+        prog=_invocation_name("meegqc-summarize"),
+        description=(
+            "Write the per-recording and dataset summaries of MEEGqc outputs that lack them "
+            "(written by an earlier version, or by a run that stopped before its end), from "
+            "the metric files already there. No metric is computed, and nothing else in the "
+            "folder changes."),
+    )
+    parser.add_argument(
+        "folders", nargs="+", metavar="FOLDER",
+        help=("A MEEGqc folder (derivatives/MEEGqc, with or without profiles), one profile's "
+              "folder, a dataset or an output folder given to the calculation."),
+    )
+    parser.add_argument(
+        "--rebuild", action="store_true",
+        help="Write every recording's summaries again, also those already written.",
+    )
+    args = parser.parse_args(argv)
+
+    from meg_qc import summaries
+    from meg_qc.outputs import analyses_in
+
+    status = 0
+    clock = Laps()
+    for folder in args.folders:
+        analyses = analyses_in(folder)
+        if not analyses:
+            print(f"___MEGqc___: {folder} holds no MEEGqc calculation: nothing to summarize.")
+            status = 1
+            continue
+        for analysis in analyses:
+            start = time.time()
+            done = summaries.summarize(analysis, rebuild=args.rebuild)
+            print(f"___MEGqc___: {analysis.root}: {len(done.recordings)} recording(s) summarized, "
+                  f"{len(done.files)} file(s) written in {format_duration(time.time() - start)}.")
+            for modality, reason in done.datasets:
+                print(f"___MEGqc___:   dataset summaries ({modality}) written: {reason}.")
+            if not done.recordings and not done.datasets:
+                print("___MEGqc___:   every summary was up to date.")
+            if done.failed:
+                status = 1
+                for name, why in done.failed:
+                    print(f"___MEGqc___:   {name} could not be summarized: {why}")
+    print(f"___MEGqc___: Summaries finished in {format_duration(clock.elapsed())}.")
+    return status

@@ -1,0 +1,378 @@
+"""Does every stored summary hold what the reports compute? (roadmap 2.3a)
+
+:func:`compare` reads an analysis folder's summaries and computes the same
+quantities the way the reports compute them from the metric files, through
+the reports' own code: the dataset report's accumulation of one recording
+(``_update_accumulator_for_loaded_run``) and of the whole dataset
+(``_build_accumulators_for_runs``, its heatmap variants and its recording
+rows), the subject report's PSD topography value (``_psd_mains_ratio_df``)
+and the GQI's measures (``create_summary_report``). What no report computes
+is checked against a direct computation from the metric table it comes from
+(the flagged epochs of a channel, the highest muscle z-score of each second,
+the duration). Every number must be bit-identical (NaN equal to NaN): the
+summaries are made by the same operations in the same order, and read back
+exactly (``meg_qc.summaries.numbers``).
+
+Used by tests/test_summaries.py (synthetic outputs), tests/realdata (the
+fixture bundle's outputs) and the verification runs of the plan (golden and
+real-size outputs).
+"""
+from __future__ import annotations
+
+import json
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, List
+
+import numpy as np
+import pandas as pd
+
+from meg_qc import summaries as S
+from meg_qc.calculation.metrics.summary_report_GQI import create_summary_report
+from meg_qc.outputs import Analysis, read, scan, select
+from meg_qc.plotting import meg_qc_dataset_plots as dsp
+from meg_qc.plotting import universal_plots as up
+
+
+@dataclass
+class Tally:
+    """How many values were compared, by summary file, and what differed."""
+
+    compared: Counter = field(default_factory=Counter)
+    differences: List[str] = field(default_factory=list)
+
+    def same(self, what: str, mine, theirs, where: str) -> None:
+        a = np.asarray(mine, dtype=float).reshape(-1)
+        b = np.asarray(theirs, dtype=float).reshape(-1)
+        self.compared[what] += int(b.size)
+        if a.shape != b.shape:
+            self.differences.append(f"{where}: {what}: {a.size} values, the report has {b.size}")
+        elif not np.array_equal(a, b, equal_nan=True):
+            bad = int(np.sum(~((a == b) | (np.isnan(a) & np.isnan(b)))))
+            self.differences.append(f"{where}: {what}: {bad} of {a.size} values differ")
+
+    def same_text(self, what: str, mine, theirs, where: str) -> None:
+        self.compared[what] += 1
+        if list(mine) != list(theirs):
+            self.differences.append(f"{where}: {what}: {list(mine)[:4]} vs {list(theirs)[:4]}")
+
+
+def _read(found, numeric=()):
+    if found is None:
+        return None
+    if found.kind == "recording_summary" or found.kind == "dataset_summary_index":
+        return read(found)
+    table = read(found, verbatim=True)
+    return S.numbers(table, [c for c in table.columns if c in numeric or c.startswith("epoch_")])
+
+
+_CHANNEL_NUMBERS = [c for c in S.COLUMNS["channel_summary"] if c not in ("name", "type", "lobe", "units")]
+_EPOCH_NUMBERS = [c for c in S.COLUMNS["epoch_summary"] if c not in ("type", "units")]
+_ROW_NUMBERS = list(S.TYPE_SCALARS) + [c for c in S.RECORDING_SCALARS if c.startswith("head_")]
+_ROW_TEXTS = [c for c in S.RECORDING_SCALARS if not c.startswith("head_")]
+
+
+def _one(inventory, kind, recording):
+    found = select(inventory, kind, recording=recording)
+    return found[0] if found else None
+
+
+def _payload_by_name(payload) -> Dict[str, tuple]:
+    z = payload.layout.z
+    return {str(n): (payload.layout.x[i], payload.layout.y[i], z[i] if z is not None else np.nan,
+                     payload.values[i], payload.recordings[i] if payload.recordings is not None else np.nan)
+            for i, n in enumerate(payload.layout.names)}
+
+
+_TOPOMAPS = (("std_topomap_by_condition", "std_median"), ("ptp_topomap_by_condition", "ptp_q95"),
+             ("psd_topomap_by_condition", "mains_ratio"), ("ecg_topomap_by_condition", "ecg_abs_r"),
+             ("eog_topomap_by_condition", "eog_abs_r"))
+_POOLED = (("std_dist_mean_by_condition", "std_mean"), ("std_dist_upper_by_condition", "std_q95"),
+           ("std_dist_by_condition", "std_median"), ("ptp_dist_by_condition", "ptp_q95"),
+           ("ptp_dist_mean_by_condition", "ptp_mean"), ("ptp_dist_upper_by_condition", "ptp_q99"),
+           ("psd_ratio_by_condition", "mains_ratio"), ("psd_harmonics_ratio_by_condition", "mains_harmonics_ratio"),
+           ("ecg_corr_by_condition", "ecg_abs_r"), ("eog_corr_by_condition", "eog_abs_r"))
+
+
+def _recording(tally: Tally, inventory, record) -> None:
+    """One recording's ChannelSummary, EpochSummary, MuscleProfile and Summary
+    against the dataset report's accumulation of that recording alone, the
+    subject report and the GQI."""
+    rec = record.recording
+    where = rec.stem
+    channel = _read(_one(inventory, "channel_summary", rec), _CHANNEL_NUMBERS)
+    epoch = _read(_one(inventory, "epoch_summary", rec), _EPOCH_NUMBERS)
+    muscle = _read(_one(inventory, "muscle_profile", rec), ("second", "zscore_max"))
+    summary = _read(_one(inventory, "recording_summary", rec))
+    if summary is None:
+        tally.differences.append(f"{where}: no Summary")
+        return
+    acc_by_type = {t: dsp.ChTypeAccumulator() for t in S.CH_TYPES}
+    loaded = S.read_recording_tables(record)
+    dsp._update_accumulator_for_loaded_run(acc_by_type, record, loaded)
+    condition = S.condition_of(record.meta)
+    for ch_type, acc in acc_by_type.items():
+        if acc.run_count == 0:
+            if ch_type in summary["channel_types"]:
+                tally.differences.append(f"{where}: {ch_type} in the Summary, not in the report")
+            continue
+        part = channel[channel["type"] == ch_type] if channel is not None else pd.DataFrame()
+        names = part["name"].astype(str).tolist() if not part.empty else []
+        by_name = {n: i for i, n in enumerate(names)}
+        # Per channel, with every channel the report placed (NaN too).
+        for attribute, column in _TOPOMAPS:
+            payload = getattr(acc, attribute).get(condition)
+            if payload is None:
+                continue
+            theirs = _payload_by_name(payload)
+            tally.same_text("channel_summary.name", sorted(theirs), sorted(set(theirs) & set(names)), where)
+            rows = [by_name[n] for n in theirs if n in by_name]
+            got = part.iloc[rows]
+            tally.same(f"channel_summary.{column}", got[column], [v[3] for v in theirs.values()], where)
+            for i, axis in enumerate("xyz"):
+                tally.same(f"channel_summary.{axis}", got[axis], [v[i] for v in theirs.values()], where)
+        # The pooled lists: the channels' finite values, in the tables' order.
+        for attribute, column in _POOLED:
+            theirs = getattr(acc, attribute).get(condition, [])
+            if column in part and (theirs or part[column].notna().any()):
+                tally.same(f"channel_summary.{column}", S.finite_values(part[column]), theirs, where)
+        # The epoch profiles.
+        for prefix, profiles in (("std", acc.std_window_profiles), ("ptp", acc.ptp_window_profiles)):
+            for profile in profiles:
+                rows = epoch[epoch["type"] == ch_type]
+                for name in ("q05", "q25", "q50", "q75", "q95", "mean", "top5"):
+                    tally.same(f"epoch_summary.{prefix}_{name}", rows[f"{prefix}_{name}"], profile[name], where)
+        # The recording's row: what distributions and rankings read.
+        (row,) = acc.run_rows
+        mine = summary["channel_types"][ch_type]
+        values = summary["recording_values"]
+        tally.same("recording_summary", [mine[c] if mine[c] is not None else np.nan for c in S.TYPE_SCALARS],
+                   [getattr(row, c) for c in S.TYPE_SCALARS], where)
+        tally.same("recording_summary", [values[c] if values[c] is not None else np.nan
+                                         for c in S.RECORDING_SCALARS if c.startswith("head_")],
+                   [getattr(row, c) for c in S.RECORDING_SCALARS if c.startswith("head_")], where)
+        tally.same_text("recording_summary", [values[c] for c in _ROW_TEXTS], [getattr(row, c) for c in _ROW_TEXTS],
+                        where)
+        if acc.muscle_mean_by_condition.get(condition):
+            tally.same("recording_summary.muscle", [mine["muscle_mean"], mine["muscle_p95"]],
+                       [acc.muscle_mean_by_condition[condition][0], acc.muscle_scalar_by_condition[condition][0]],
+                       where)
+        # The subject report's PSD topography value.
+        if "PSDs" in record.found and not part.empty:
+            df_ch, _ = up._psd_mains_ratio_df(record.found["PSDs"], ch_type)
+            if df_ch is not None:
+                names_psd = df_ch["Name"].astype(str).tolist()
+                tally.same("channel_summary.mains_peak_ratio",
+                           part.set_index("name").loc[names_psd, "mains_peak_ratio"],
+                           df_ch["__psd_mains_ratio__"], where)
+        # Flagged epochs: computed from the metric's tables directly.
+        for prefix, metric in (("std", "STD"), ("ptp", "PtP")):
+            for flag, word in (("noisy", "Noisy"), ("flat", "Flat")):
+                found = record.found.get(f"{word}EpochsOn{metric}Base{ch_type.capitalize()}")
+                if found is None:
+                    continue
+                table = pd.read_csv(found.path, sep="\t", index_col=0, dtype=str)
+                epochs = [c for c in table.columns if c.isdigit()]
+                body = table.loc[[n for n in table.index if n in by_name], epochs] == "True"
+                tally.same(f"channel_summary.{prefix}_{flag}_epochs_percent",
+                           part.set_index("name").loc[list(body.index), f"{prefix}_{flag}_epochs_percent"],
+                           100.0 * body.sum(axis=1) / len(epochs), where)
+                rows = epoch[epoch["type"] == ch_type]
+                tally.same(f"epoch_summary.{prefix}_{flag}_channels_percent",
+                           rows[f"{prefix}_{flag}_channels_percent"],
+                           pd.to_numeric(table.loc[f"% {flag} channels", epochs]), where)
+    # Each epoch's onset, from the event summary.
+    events = record.files.get("EventSummary")
+    if events is not None and epoch is not None:
+        onsets = read(events).get("epoch_onset_times_s") or []
+        for ch_type in epoch["type"].unique():
+            rows = epoch[epoch["type"] == ch_type]
+            expected = [onsets[int(e)] if e == e and int(e) < len(onsets) else np.nan for e in rows["epoch"]]
+            tally.same("epoch_summary.onset", rows["onset"], expected, where)
+    # The GQI's measures, from the GQI's own code.
+    simple = record.files.get("SimpleMetrics")
+    if simple is not None:
+        theirs = create_summary_report(simple)["GQI_metrics"]
+        tally.same("recording_summary.gqi_measures",
+                   [np.nan if summary["gqi_measures"][k] is None else summary["gqi_measures"][k] for k in theirs],
+                   [np.nan if v is None else v for v in theirs.values()], where)
+    # The muscle profile: the highest z-score of each second, grouped by
+    # pandas, of the scores as the reports read them (their parser, which is
+    # off in the last place for some numbers: meg_qc.summaries.numbers).
+    if "Muscle" in record.found:
+        table = pd.read_csv(record.found["Muscle"].path, sep="\t", usecols=["data_times", "scores_muscle"],
+                            dtype=str).apply(pd.to_numeric, errors="coerce")
+        scored = table.dropna()
+        if not scored.empty:
+            maxima = scored.groupby(np.floor(scored["data_times"]).astype(int))["scores_muscle"].max()
+            full = maxima.reindex(range(int(np.floor(table["data_times"].min())),
+                                        int(np.floor(table["data_times"].max())) + 1))
+            tally.same("muscle_profile.second", muscle["second"], full.index, where)
+            tally.same("muscle_profile.zscore_max", muscle["zscore_max"], full.to_numpy(), where)
+            times = table["data_times"].dropna().to_numpy()
+            tally.same("recording_summary.duration_s", [summary["duration_s"]],
+                       [round(times.size * float(np.median(np.diff(times))), 6)], where)
+    # The references' events, from their tables' first rows.
+    for metric in ("ECG", "EOG"):
+        found = record.found.get(f"{metric}channel")
+        if found is None:
+            continue
+        first = pd.read_csv(found.path, sep="\t", nrows=1, dtype=str, keep_default_na=False).iloc[0]
+        block = summary[metric.lower()]
+        tally.same(f"recording_summary.{metric.lower()}",
+                   [np.nan if block[k] is None else block[k] for k in ("n_events", "events_rate_per_min")],
+                   [float(first[k]) if first.get(k, "") else np.nan for k in ("n_events", "events_rate_per_min")],
+                   where)
+
+
+def _dataset(tally: Tally, inventory, records, modality) -> None:
+    """A modality's dataset summaries against the dataset report's
+    accumulation of every recording."""
+    acc_by_type = dsp._build_accumulators_for_runs({S.record_key(r.recording): r for r in records}, n_jobs=1)
+    index = select(inventory, "dataset_summary_index", modality=modality)
+    if not index:
+        tally.differences.append(f"{modality}: no dataset summary index")
+        return
+    content = read(index[0])
+    tally.same_text("dataset_summary_index.recordings", [r["recording"] for r in content["recordings"]],
+                    [r.recording.stem for r in records], modality)
+    recordings = _read(select(inventory, "dataset_recordings", modality=modality)[0],
+                       _ROW_NUMBERS + ["n_channels", "std_n_epochs", "ptp_n_epochs", "duration_s"])
+    channels_found = select(inventory, "dataset_channels", modality=modality)
+    channels = _read(channels_found[0], [c for c in S.COLUMNS["dataset_channels"]
+                                         if c not in ("task", "type", "name", "units")]) if channels_found else None
+    for ch_type, acc in acc_by_type.items():
+        if acc.run_count == 0:
+            continue
+        frame = dsp._run_rows_dataframe(acc.run_rows)
+        mine = recordings[recordings["channel_type"] == ch_type]
+        tally.same_text("dataset_recordings.run_key", mine["run_key"], frame["run_key"], modality)
+        for column in _ROW_NUMBERS:
+            tally.same(f"dataset_recordings.{column}", mine[column], frame[column], modality)
+        for column in _ROW_TEXTS + ["subject", "session", "task", "run", "condition_label"]:
+            # A table cell is n/a where the report holds an empty text.
+            tally.same_text(f"dataset_recordings.{column}", mine[column].astype(str),
+                            frame[column].astype(str).replace("", "n/a"), modality)
+        # The dataset topographies (means over recordings, channel by name).
+        for attribute, value in _TOPOMAPS:
+            for condition, payload in getattr(acc, attribute).items():
+                task = condition if condition != "all recordings" else "n/a"
+                part = channels[(channels["type"] == ch_type) & (channels["task"] == task)]
+                theirs = _payload_by_name(payload)
+                got = part.set_index("name").loc[list(theirs)]
+                tally.same(f"dataset_channels.{value}_mean", got[f"{value}_mean"], [v[3] for v in theirs.values()],
+                           modality)
+                tally.same(f"dataset_channels.{value}_recordings", got[f"{value}_recordings"],
+                           [v[4] for v in theirs.values()], modality)
+                if attribute == "std_topomap_by_condition":
+                    for i, axis in enumerate("xyz"):
+                        tally.same(f"dataset_channels.{axis}", got[axis], [v[i] for v in theirs.values()], modality)
+        # The heatmaps: the report's variants of the recordings' matrices.
+        for prefix, matrix in (("std", "STDs"), ("ptp", "PtPsManual")):
+            variants = dsp._heatmap_variants_by_condition_from_acc(
+                getattr(acc, f"{prefix}_heatmap_runs_by_condition"), getattr(acc, f"{prefix}_heatmap_by_condition"),
+                getattr(acc, f"{prefix}_heatmap_sum_by_condition"), getattr(acc, f"{prefix}_heatmap_count_by_condition"),
+                getattr(acc, f"{prefix}_heatmap_upper_by_condition"))
+            for condition, by_variant in variants.items():
+                task = "" if condition == "all recordings" else condition
+                found = select(inventory, "dataset_matrix", modality=modality, task=task, matrix=matrix)
+                if not found:
+                    tally.differences.append(f"{modality}: no {matrix} matrix of {condition}")
+                    continue
+                table = _read(found[0])
+                names = getattr(acc, f"{prefix}_channels_by_condition")[condition]
+                for statistic, variant in (("median", "Median"), ("mean", "Mean"), ("q95", "Upper tail")):
+                    rows = table[(table["type"] == ch_type) & (table["statistic"] == statistic)]
+                    tally.same_text("dataset_matrix.name", rows["name"], names, modality)
+                    expected = by_variant[variant]
+                    got = rows[[f"epoch_{e}" for e in range(expected.shape[1])]].to_numpy(dtype=float)
+                    tally.same(f"dataset_matrix.{statistic}", got, expected, modality)
+    # The muscle profile over recordings: the report's quantiles of the
+    # recordings' per-second profiles (aligned by second, not by sample).
+    muscle_found = select(inventory, "dataset_muscle_profile", modality=modality)
+    profiles = {}
+    for record in records:
+        found = _one(inventory, "muscle_profile", record.recording)
+        if found is not None:
+            table = _read(found, ("second", "zscore_max"))
+            profiles[record.recording.stem] = (record, table)
+    if profiles:
+        table = _read(muscle_found[0], ["second", "recordings", "q05", "q25", "q50", "q75", "q95"])
+        everything = [t["zscore_max"].to_numpy(dtype=float) for _r, t in profiles.values()]
+        theirs = S.muscle_quantiles(everything)
+        rows = table[table["scope"] == "dataset"]
+        for label in ("q05", "q25", "q50", "q75", "q95"):
+            tally.same(f"dataset_muscle_profile.{label}", rows[label], theirs[label], modality)
+
+
+def compare(analysis: Analysis) -> Tally:
+    """Every recording's and modality's summaries of ``analysis`` against
+    the reports' own computations; ``Tally.differences`` empty when equal."""
+    tally = Tally()
+    inventory = scan(analysis)
+    records = S.run_records(inventory)
+    for key in sorted(records):
+        _recording(tally, inventory, records[key])
+    for modality in ("meg", "eeg"):
+        mine = [records[k] for k in sorted(records) if records[k].recording.modality == modality]
+        if mine:
+            _dataset(tally, inventory, mine, modality)
+    return tally
+
+
+def check_calculation(root, name: str, kinds=("channel_summary", "epoch_summary", "recording_summary")) -> Tally:
+    """After a calculation into the MEEGqc folder ``root``: every recording
+    has its summaries (``kinds``), each modality its dataset summaries, up to
+    date, and every number in them is what the reports compute."""
+    from meg_qc.outputs import analyses_in
+
+    (analysis,) = analyses_in(root)
+    inventory = scan(analysis)
+    records = S.run_records(inventory)
+    assert records, f"{name}: no recording's results"
+    for record in records.values():
+        have = {f.kind for f in select(inventory, recording=record.recording)}
+        assert set(kinds) <= have, f"{name}: {record.recording.stem} lacks {set(kinds) - have}"
+    for modality in {r.recording.modality for r in records.values()}:
+        assert select(inventory, "dataset_summary_index", modality=modality), f"{name}: no {modality} index"
+        assert S.dataset_stale(inventory, modality) is None, name
+    # What computed each recording: this version, and the settings snapshot
+    # the run wrote (the newest that lists the recording's raw file).
+    import hashlib
+    import meg_qc
+    from meg_qc.outputs import newest_first, recording_from_raw
+    listings = newest_first(select(inventory, "used_settings_recordings"))
+    snapshots = {f.param("stamp"): f for f in select(inventory, "used_settings")}
+    for found in select(inventory, "recording_summary"):
+        summary = read(found)
+        listing = next(f for f in listings if any(
+            recording_from_raw(raw, found.recording.modality).stem == found.recording.stem
+            for raws in read(f).values() for raw in raws))
+        expected = hashlib.sha256(Path(snapshots[listing.param("stamp")].path).read_bytes()).hexdigest()
+        assert summary["settings_sha256"] == expected, f"{name}: {found.relpath}"
+        assert summary["meegqc_version"] == meg_qc.__version__ == summary["summarized_by"], name
+    tally = compare(analysis)
+    assert tally.differences == [], f"{name}: {tally.differences[:5]}"
+    return tally
+
+
+def main(argv=None) -> int:
+    import argparse
+    from meg_qc.outputs import analyses_in
+
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("folders", nargs="+")
+    args = parser.parse_args(argv)
+    status = 0
+    for folder in args.folders:
+        for analysis in analyses_in(folder):
+            tally = compare(analysis)
+            print(json.dumps({"analysis": str(analysis.root), "compared": dict(sorted(tally.compared.items())),
+                              "total": sum(tally.compared.values()), "differences": tally.differences}, indent=1))
+            status |= bool(tally.differences)
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -124,6 +124,9 @@ Updates page.
 
 ### Changed
 
+- A recording without a stimulus channel gets no stimulus file (`desc-stimulus`). Up to
+  1.2.0 an empty one-byte file was written, and the subject report listed it among its
+  sources.
 - The EOG channel is chosen by the shape of the blinks it carries, not by its position or its
   energy. On 15 benchmark recordings the right channel was chosen 15 times (the first channel:
   5, MNE's energy rule: 13), and recordings without blinks no longer report dozens of false
@@ -176,6 +179,19 @@ Updates page.
 
 ### Added
 
+- The calculation stores the summaries its reports derive: for each recording, one row per
+  channel (`desc-ChannelSummary`), one row per channel type and epoch (`desc-EpochSummary`),
+  the highest muscle z-score of each second (`desc-MuscleProfile`) and its scalars with the
+  MEEGqc version and the settings that computed it (`desc-Summary`, JSON); for each dataset,
+  at the top of `calculation/`, one row per recording, per channel, per second of muscle
+  score and per channel and epoch of each task (`desc-Dataset...`), with an index of what
+  they were made from. They are written after each recording's metrics and at the end of
+  every run, also a resumed one, and made again when a recording is added, removed or
+  computed again. The muscle profile is per second, so recordings at different sampling
+  rates line up by time. Every number equals what the reports compute.
+- A command, `meegqc-summarize <folder>`, writes these summaries for outputs of earlier
+  versions from their metric files, without computing any metric again; nothing else in the
+  folder changes. `--rebuild` writes them all again.
 - Timings: every calculation and subject-report log ends with a table of how long each stage,
   recording and subject took, also written as `logs/<log>_timings.tsv`. Durations read
   `0 d 00 h 06 min 13 s`.

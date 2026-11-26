@@ -1,9 +1,11 @@
 """The BIDS layout, as far as it is decided: a skeleton.
 
 The same two functions and three names as :mod:`meg_qc.outputs.layout_meegqc`. What is
-decided (MEEGQC_NEXT_ROUND_PLAN, sections 14, 14b, 14c): a recording's results
-in ``calculation/sub-X/[ses-Y/]<mod>/`` under today's names and content; the
-analysis's description, README and ``.bidsignore`` in ``calculation/``,
+decided (MEEGQC_NEXT_ROUND_PLAN, sections 13, 14, 14b, 14c): a recording's
+results and their summaries in ``calculation/sub-X/[ses-Y/]<mod>/`` under
+today's names and content; the dataset's summaries at the top of
+``calculation/``, as in the MEEGqc layout; the analysis's description, README
+and ``.bidsignore`` in ``calculation/``,
 MEEGqc's own description in the MEEGqc folder above a profile; the GQI,
 the settings snapshots and the temporary files where the MEEGqc layout puts
 them. Every other kind raises :class:`NotDecided`, so this layout cannot hold
@@ -34,11 +36,12 @@ class NotDecided(NotInLayout):
 #: Per-recording kinds whose BIDS form is still open (inventory, M2.1).
 UNDECIDED_RECORDING_KINDS = frozenset({"stimulus", "head_positions", "head_motion"})
 
-#: Kinds placed exactly where the MEEGqc layout places them.
+#: Kinds placed exactly where the MEEGqc layout places them; the dataset's
+#: summaries are at the top of ``calculation/`` in both (section 13).
 SAME_AS_MEEGQC = frozenset({
     "gqi_recording", "gqi_table", "gqi_settings", "used_settings", "used_settings_recordings",
     "holder_description", "temp_recording", "temp_plugin_recording", "temp_plugin_cache",
-})
+}) | frozenset(K.DATASET_SUMMARIES)
 
 #: Kinds in ``calculation/``.
 IN_CALCULATION = {

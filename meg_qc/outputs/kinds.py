@@ -141,6 +141,8 @@ PATTERNS: Dict[str, str] = {
     "unsplit": r"[a-zA-Z]+-[a-zA-Z0-9]+(?:_[a-zA-Z]+-[a-zA-Z0-9]+)*",
     "step": r"[A-Z]+(?:_[A-Z]+)*",
     "hash": r"[0-9a-f]{12}",
+    "task": r"[a-zA-Z0-9]+",
+    "matrix": r"STDs|PtPsManual",
     "any": r".+?",
 }
 
@@ -285,7 +287,9 @@ def _recording(name, desc, extension=".tsv", form="table", params=(), always=Fal
 KINDS: Tuple[Kind, ...] = (
     # --- per recording, in its calculation folder -------------------------
     _recording("recording_info", "RawInfo", ".fif", "info", always=True),
-    _recording("stimulus", "stimulus", always=True),
+    # Not written for a recording without a stimulus channel (up to 1.2.0 a
+    # one-byte file was).
+    _recording("stimulus", "stimulus"),
     _recording("event_summary", "EventSummary", ".json", "json", always=True, since="0.7.9"),
     _recording("report_texts", "ReportStrings", ".json", "json", always=True),
     _recording("simple_metrics", "SimpleMetrics", ".json", "json", always=True),
@@ -322,6 +326,12 @@ KINDS: Tuple[Kind, ...] = (
     _recording("muscle", "Muscle"),
     _recording("head_positions", "Head"),
     _recording("head_motion", "HeadMotion", since="1.2.0"),
+    # The summaries of a recording's results (meg_qc.summaries), written
+    # after its metrics (the last kinds of a recording's folder).
+    _recording("channel_summary", "ChannelSummary", since="M2.3"),
+    _recording("epoch_summary", "EpochSummary", since="M2.3"),
+    _recording("muscle_profile", "MuscleProfile", since="M2.3"),
+    _recording("recording_summary", "Summary", ".json", "json", always=True, since="M2.3"),
     # --- per recording, elsewhere ------------------------------------------
     _recording("gqi_recording", "GlobalSummaryReportAttempt{attempt}", ".json", "json",
                params=("attempt",), since="1.0.8",
@@ -342,6 +352,18 @@ KINDS: Tuple[Kind, ...] = (
          since="1.0.8"),
     Kind("dataset_qc_report", "dataset", "datasetQcReport[Attempt{attempt}]", ".html", "html",
          ("attempt", "modality"), since="1.0.8"),
+    # The dataset's summaries (meg_qc.summaries), built from its recordings'
+    # summaries at the end of a calculation; one set per modality.
+    Kind("dataset_recordings", "dataset", "DatasetRecordings", ".tsv", "table", ("modality",),
+         since="M2.3"),
+    Kind("dataset_channels", "dataset", "DatasetChannels", ".tsv", "table", ("modality",),
+         since="M2.3"),
+    Kind("dataset_muscle_profile", "dataset", "DatasetMuscleProfile", ".tsv", "table", ("modality",),
+         since="M2.3"),
+    Kind("dataset_matrix", "dataset", "Dataset{matrix}", ".tsv", "table", ("task", "matrix", "modality"),
+         since="M2.3"),
+    Kind("dataset_summary_index", "dataset", "DatasetSummaryIndex", ".json", "json", ("modality",),
+         since="M2.3"),
     # --- per analysis (run or profile) -------------------------------------
     Kind("description", "analysis", None, ".json", "json", always=True, since="<=0.6.2"),
     Kind("holder_description", "analysis", None, ".json", "json", since="1.2.0"),
@@ -379,9 +401,19 @@ KINDS: Tuple[Kind, ...] = (
 _BY_NAME = {k.name: k for k in KINDS}
 
 #: The kinds written into a recording's calculation folder (``<R>``), in
-#: registry order: what one recording's calculation produces.
+#: registry order: what one recording's calculation produces, its metrics'
+#: results and then their summaries.
 IN_RECORDING_FOLDER: Tuple[str, ...] = tuple(
-    k.name for k in KINDS[:KINDS.index(_BY_NAME["head_motion"]) + 1])
+    k.name for k in KINDS[:KINDS.index(_BY_NAME["recording_summary"]) + 1])
+#: The summaries of a recording's results (meg_qc.summaries writes them, the
+#: metrics do not), the last kinds of :data:`IN_RECORDING_FOLDER`.
+RECORDING_SUMMARIES: Tuple[str, ...] = ("channel_summary", "epoch_summary", "muscle_profile",
+                                        "recording_summary")
+#: The summaries of a dataset's recordings, one set per modality, at the top
+#: of the results folder.
+DATASET_SUMMARIES: Tuple[str, ...] = ("dataset_recordings", "dataset_channels",
+                                      "dataset_muscle_profile", "dataset_matrix",
+                                      "dataset_summary_index")
 
 
 def kind(name) -> Kind:

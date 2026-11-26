@@ -131,8 +131,10 @@ def test_every_desc_the_calculation_writes_is_a_kind_of_today():
         assert kind.extension == _CONTENT_EXTENSION[content_type], desc
         assert K.fill(kind.desc, values) == desc
         covered.add(kind.name)
-    # ...and every kind of a recording's folder is written by something.
-    assert covered == set(K.IN_RECORDING_FOLDER)
+    # ...and every kind of a recording's folder is written by a metric, but
+    # the summaries of its results (meg_qc.summaries writes them).
+    assert covered == set(K.IN_RECORDING_FOLDER) - set(K.RECORDING_SUMMARIES)
+    assert K.IN_RECORDING_FOLDER[-len(K.RECORDING_SUMMARIES):] == K.RECORDING_SUMMARIES
 
 
 def test_kind_for_desc_examples():

@@ -17,7 +17,8 @@ a metric (``STDs``), a channel type (``mag``) or a modality suffix
   ``history/recordings/<M|E>/``;
 * a subject's report and metric logs: ``people/<subject>/``; its progress
   record ``history/finished/``;
-* a dataset's GQI tables and settings and its reports: ``overview/``;
+* a dataset's GQI tables and settings, its summaries and its reports:
+  ``overview/``;
   reports across datasets ``overview/across/``;
 * the analysis's own files (description, settings snapshots, manifest, run
   logs, timings, the excluded subjects): ``run-info/``; the MEEGqc folder's
@@ -64,7 +65,8 @@ _KIND_OF_CODE = {code: name for name, code in CODES.items()}
 
 _RECORDING = frozenset(K.IN_RECORDING_FOLDER)
 _SUBJECT = frozenset({"subject_report", "metric_log", "metric_log_text"})
-_DATASET = frozenset({"gqi_table", "gqi_settings", "dataset_qa_report", "dataset_qc_report"})
+_DATASET = frozenset({"gqi_table", "gqi_settings", "dataset_qa_report", "dataset_qc_report"}
+                     | set(K.DATASET_SUMMARIES))
 _ACROSS = frozenset({"multi_qa_report", "multi_qc_report"})
 _ANALYSIS = frozenset({"description", "holder_description", "used_settings", "used_settings_recordings",
                        "profile_manifest", "run_log", "timings", "excluded_subjects", "subject_errors"})

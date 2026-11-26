@@ -34,7 +34,6 @@ from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_p
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.meg_qc_dataset_plots import (
     ChTypeAccumulator,
-    TopomapPayload,
     _build_accumulators_for_runs,
     _build_cohort_overview_section,
     _build_condition_effect_section,
@@ -44,7 +43,6 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     _epoch_values_from_profiles,
     _figure_to_div,
     _figure_block,
-    _finite_array,
     _heatmap_variants_by_condition_from_acc,
     _hex_to_rgba,
     _lazy_payload_script_tags_html,
@@ -62,9 +60,9 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     plot_histogram_distribution,
     plot_topomap_if_available,
     plot_violin_with_subject_jitter,
-    run_records,
 )
 # Shared "Plot settings" panel (issue #136) - one source of truth across reports.
+from meg_qc.summaries import TopomapPayload, finite_values, run_records
 from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_CSS,
     _PLOT_SETTINGS_HTML,
@@ -367,7 +365,7 @@ def _label_sample_condition_values(sample_id: str, values_by_condition: Dict[str
     out: Dict[str, List[float]] = defaultdict(list)
     all_vals: List[float] = []
     for cond, vals in sorted(values_by_condition.items(), key=lambda x: str(x[0])):
-        arr = _finite_array(vals)
+        arr = finite_values(vals)
         if arr.size == 0:
             continue
         label = f"{sample_id} | {cond}"
@@ -410,7 +408,7 @@ def _subject_points_labeled(df: pd.DataFrame, value_col: str) -> pd.DataFrame:
     by_cond = tmp.groupby(["sample_id", "condition_label", "subject"], dropna=False)
     for (sample_id, cond, subject), group in by_cond:
         vals = pd.to_numeric(group[value_col], errors="coerce").to_numpy(dtype=float)
-        vals = _finite_array(vals)
+        vals = finite_values(vals)
         if vals.size == 0:
             continue
         tasks = sorted({str(t) for t in group.get("task", pd.Series([], dtype=str)).astype(str).tolist() if str(t) != "n/a"})
@@ -432,7 +430,7 @@ def _subject_points_labeled(df: pd.DataFrame, value_col: str) -> pd.DataFrame:
     by_all = tmp.groupby(["sample_id", "subject"], dropna=False)
     for (sample_id, subject), group in by_all:
         vals = pd.to_numeric(group[value_col], errors="coerce").to_numpy(dtype=float)
-        vals = _finite_array(vals)
+        vals = finite_values(vals)
         if vals.size == 0:
             continue
         tasks = sorted({str(t) for t in group.get("task", pd.Series([], dtype=str)).astype(str).tolist() if str(t) != "n/a"})

@@ -70,7 +70,10 @@ from meg_qc.outputs.location import (
     stored_path,
     validate_literal_dataset_names,
 )
+from meg_qc.outputs.files import settings_snapshot
 from meg_qc.raw_dataset import load_raw_dataset
+from meg_qc import summaries
+import meg_qc
 from meg_qc.calculation.resource_budget import (
     effective_jobs, DEFAULT_EXPANSION, DEFAULT_MEM_FRACTION,
 )
@@ -1080,10 +1083,10 @@ _FORM_OF_CONTENT = {'df': 'table', 'json': 'json', 'info': 'info'}
 _NOT_WRITTEN = ('matplotlib', 'plotly', 'report')
 
 
-def _write_recording(result, analysis: Analysis, recording: Recording) -> int:
+def _write_recording(result, analysis: Analysis, recording: Recording) -> list:
     """Write one recording's results into ``analysis``, each file named by its
-    kind and written atomically (:func:`meg_qc.outputs.write`). Returns how
-    many files were written.
+    kind and written atomically (:func:`meg_qc.outputs.write`). Returns the
+    files written (:class:`meg_qc.outputs.Found`).
 
     Every result is matched to its kind before anything is written: a name
     the registry does not know, or a content its kind does not hold, stops
@@ -1106,7 +1109,21 @@ def _write_recording(result, analysis: Analysis, recording: Recording) -> int:
             planned.append((found[0], found[1], deriv.content))
     for out_kind, params, content in planned:
         write(analysis, out_kind, content, recording=rec, **params)
-    return len(planned)
+    return [found_for(analysis, out_kind, rec, **params) for out_kind, params, _content in planned]
+
+
+def _write_summaries(written: list, settings_sha256: Optional[str]) -> None:
+    """Write the summaries of the recording whose results ``written`` are
+    (:mod:`meg_qc.summaries`), computed from those files. A failure is said
+    and leaves the recording's results as they are; the run's end makes the
+    summaries a recording lacks."""
+    try:
+        record = summaries.record_of(written)
+        summaries.write_recording_summaries(
+            record, summaries.Provenance(meg_qc.__version__, settings_sha256))
+    except Exception as exc:
+        print(f'___MEGqc___: The summaries of this recording could not be written '
+              f'({type(exc).__name__}: {exc}); the end of the run tries again.')
 
 
 def process_one_recording(
@@ -1116,8 +1133,10 @@ def process_one_recording(
         all_qc_params: dict,
         internal_qc_params: dict,
         timer: Optional[StageTimer] = None,
+        settings_sha256: Optional[str] = None,
 ):
-    """Compute one recording and write its derivatives. One unit of work.
+    """Compute one recording and write its derivatives, then their summaries
+    (:mod:`meg_qc.summaries`). One unit of work.
 
     Everything here is scoped to a single recording: its own files, its own
     line in the progress record. Nothing is shared with other recordings, so
@@ -1125,6 +1144,8 @@ def process_one_recording(
     loses at most the recordings in flight. ``timer`` times its stages (see
     :mod:`meg_qc.timing`). A raw file whose name no output can be named after
     (an entity no BIDS schema knows) fails here, before it is computed.
+    ``settings_sha256``: the SHA-256 of the run's settings snapshot, which the
+    recording's summary records.
     """
     timer = timer if timer is not None else StageTimer()
     recording = recording_from_raw(data_file)
@@ -1148,7 +1169,7 @@ def process_one_recording(
     errors = list(res.get('metric_errors') or [])
     try:
         with timer.stage('write'):
-            n_artifacts = _write_recording(res, analysis, recording)
+            written = _write_recording(res, analysis, recording)
     except Exception as exc:
         import traceback as _tb
         errors.append({
@@ -1166,11 +1187,14 @@ def process_one_recording(
                 'file': os.path.basename(str(data_file)),
                 'status': 'failed', 'errors': errors}
 
+    with timer.stage('summaries'):
+        _write_summaries(written, settings_sha256)
+
     # Recorded only once the artifacts are on disk, so resume never counts a
     # recording that was not actually written.
     progress.record(data_file, 'partial' if errors else 'ok', errors)
     print('___MEGqc___: wrote %d artifact(s) for %s'
-          % (n_artifacts, os.path.basename(str(data_file))))
+          % (len(written), os.path.basename(str(data_file))))
     return {'sub': sub, 'recording': recording_id(data_file),
             'file': os.path.basename(str(data_file)),
             'status': 'partial' if errors else 'ok', 'errors': errors}
@@ -1512,6 +1536,9 @@ def make_derivative_meg_qc(
 
             all_qc_params = (given_qc_params if config_file_path == default_config_file_path
                              else _read_settings(config_file_path))
+            # What each recording's summary records as the settings it was
+            # computed with: the snapshot this run writes at its end.
+            settings_digest = summaries.settings_sha256(settings_snapshot(config_file_path))
 
             # Determine which subjects to run
             dataset_sub_list = check_sub_list(requested_sub_list, dataset)
@@ -1603,6 +1630,7 @@ def make_derivative_meg_qc(
                         analysis=analysis,
                         all_qc_params=all_qc_params,
                         internal_qc_params=internal_qc_params,
+                        settings_sha256=settings_digest,
                     )
                     for _s, _f in _work
                 )
@@ -1614,6 +1642,29 @@ def make_derivative_meg_qc(
                 _r['log'] for _r in results
                 if _r and _r.get('log') and _r.get('log_pid') != os.getpid()])
             laps.lap('Computing the recordings')
+
+            # The summaries a recording lacks (one computed by an earlier run
+            # or version, one whose summaries failed), then the dataset's,
+            # built again whenever they are out of date (also after a resumed
+            # run). Before this run's settings snapshot and manifest are
+            # written: an earlier run's recordings are attributed to what
+            # computed them.
+            computed_here = {}
+            for _r in results:
+                if _r and _r.get('status') in ('ok', 'partial'):
+                    try:
+                        computed_here[recording_from_raw(_r['file']).stem] = summaries.Provenance(
+                            meg_qc.__version__, settings_digest)
+                    except (UnknownEntity, ValueError):
+                        pass
+            try:
+                _summarized = summaries.summarize(analysis, known=computed_here)
+                for _modality, _reason in _summarized.datasets:
+                    print(f'___MEGqc___: Dataset summaries ({_modality}) written: {_reason}.')
+            except Exception as exc:
+                print(f'___MEGqc___: The dataset summaries could not be written: '
+                      f'{type(exc).__name__}: {exc}')
+            laps.lap('Recording and dataset summaries')
 
             # ---------------------------------------------------------------
             # Aggregate per recording results back into the per-subject shape

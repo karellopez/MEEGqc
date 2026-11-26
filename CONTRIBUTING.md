@@ -46,6 +46,13 @@ shows the total and each file in its summary.
   `tests/test_outputs_third_layout.py` on a caller that depends on where a
   file lives. ancpbids reads only the raw dataset, through
   `meg_qc/raw_dataset.py`.
+- A number a report derives from the metric files is computed in
+  `meg_qc/summaries.py`, which the calculation runs to store it and the reports
+  call: one definition of every such computation.
+  `tests/fixtures/summary_equality.py` checks every stored summary against the
+  reports' own code. Read a summary table with `meg_qc.summaries.numbers` (or
+  `float_precision="round_trip"`): pandas' default parser is off in the last
+  place for about a third of the numbers.
 - A new behavior comes with a test that fails without it.
 - A renamed setting, function or file is renamed everywhere; old names are not
   kept as aliases. An old setting value is refused with a sentence that names

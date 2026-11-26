@@ -89,6 +89,7 @@ run-meegqc = "meg_qc.test:run_megqc"
 run-meegqc-plotting = "meg_qc.test:get_plots"
 get-meegqc-config = "meg_qc.test:get_config"
 meegqc-plugins = "meg_qc.plugins.cli:main"
+meegqc-summarize = "meg_qc.test:run_summarize"
 
 [tool.setuptools]
 include-package-data = true

@@ -1,4 +1,5 @@
-"""Calculation runs on every dataset in the bundle and writes BIDS-valid names."""
+"""Calculation runs on every dataset in the bundle and writes BIDS-valid names,
+and the summaries of what it computed (meg_qc.summaries)."""
 import re
 
 import pytest
@@ -6,7 +7,8 @@ import pytest
 pytestmark = pytest.mark.realdata
 
 
-def test_calculation_writes_bids_valid_derivatives(any_dataset, isolated_dataset, fast_config, cli):
+def test_calculation_writes_bids_valid_derivatives(any_dataset, isolated_dataset, fast_config, cli,
+                                                   summary_equality):
     """Every dataset (all formats) loads, processes, writes derivatives with
     BIDS-valid desc labels, and does not hit the FileExistsError regression (#137)."""
     name, path = any_dataset
@@ -45,3 +47,5 @@ def test_calculation_writes_bids_valid_derivatives(any_dataset, isolated_dataset
         if m and not re.fullmatch(r"[A-Za-z0-9]+", m.group(1)):
             bad.append(f.name)
     assert not bad, f"{name}: non-BIDS desc labels: {bad[:5]}"
+
+    summary_equality.check_calculation(ds / "derivatives" / "MEEGqc", name)

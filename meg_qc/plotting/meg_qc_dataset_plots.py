@@ -22,19 +22,15 @@ from collections import Counter, defaultdict
 from itertools import count
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from functools import lru_cache
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 from meg_qc.plotting.reference_sources import (
     contribution_html,
     describe_source,
-    first_row,
-    format_plugin_references,
     parse_plugin_references,
-    plugin_references_in,
     remember_label,
     source_key,
     symbols_for,
@@ -52,12 +48,32 @@ except Exception:
     delayed = None
 
 import meg_qc
-from meg_qc.outputs import Analysis, Found, Inventory, Recording, analysis_for, listed_as, path_for, read, scan, write
-from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, fill
-from meg_qc.outputs.kinds import kind as output_kind
+from meg_qc.outputs import Analysis, Inventory, analysis_for, listed_as, path_for, scan, write
 from meg_qc.outputs.location import NON_PROFILE
 from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, BLUE_RED_COLORSCALE
-from meg_qc.plotting.universal_plots import amplitude_scale_unit, _add_colormap_menu_3d
+from meg_qc.plotting.universal_plots import _add_colormap_menu_3d
+from meg_qc.summaries import (
+    CH_TYPES,
+    RecordingTables,
+    RunMetricRow,
+    RunRecord,
+    SensorLayout,
+    TopomapPayload,
+    add_to_topomap_mean,
+    channel_rows,
+    condition_of,
+    finite_values,
+    mains_frequency,
+    matrix_variants,
+    muscle_quantiles,
+    pad_matrix,
+    read_recording_tables,
+    robust_normalize,
+    rows_at,
+    run_records,
+    shared_values,
+    type_values,
+)
 # Shared "Plot settings" panel (issue #136): one source of truth for the panel
 # CSS/HTML/JS, figure-kind classification, and control-title inference, reused
 # across the subject / dataset / multi-dataset reports.
@@ -72,7 +88,6 @@ from meg_qc.plotting.meg_qc_plots import (
 
 
 MODULES = ("STD", "PTP", "PSD", "ECG", "EOG", "Muscle")
-CH_TYPES = ("mag", "grad", "eeg")
 MAX_POINTS_ECDF = 2500
 MAX_POINTS_PROFILE = 2000
 MAX_POINTS_VIOLIN = 3000
@@ -86,123 +101,6 @@ _LAZY_PLOT_COUNTER = count(1)
 _LAZY_PAYLOAD_COUNTER = count(1)
 _LAZY_PLOT_PAYLOADS: Dict[str, str] = {}
 TESLA_TO_PICO = 1e12
-
-
-@dataclass
-class RunMeta:
-    run_key: str
-    subject: str = "n/a"
-    session: str = "n/a"
-    task: str = "n/a"
-    run: str = "n/a"
-    condition: str = "n/a"
-    acquisition: str = "n/a"
-    recording: str = "n/a"
-    processing: str = "n/a"
-    bids_suffix: str = "n/a"  # BIDS modality suffix: "meg" or "eeg" — from derivative filename
-
-
-@dataclass
-class RunRecord:
-    meta: RunMeta
-    #: The recording's tables (:class:`meg_qc.outputs.Found`), by today's desc
-    #: ("STDs", "NoisyEpochsOnSTDBaseMag", "ECGchannelmegnet").
-    found: Dict[str, Found] = field(default_factory=dict)
-
-
-@dataclass
-class LoadedRunData:
-    std_data: Dict[str, np.ndarray] = field(default_factory=dict)
-    ptp_data: Dict[str, np.ndarray] = field(default_factory=dict)
-    # The channel of each row of std_data / ptp_data, per channel type.
-    std_names: Dict[str, List[str]] = field(default_factory=dict)
-    ptp_names: Dict[str, List[str]] = field(default_factory=dict)
-    psd_data: Dict[str, Tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)
-    ecg_raw_data: Dict[str, np.ndarray] = field(default_factory=dict)
-    eog_raw_data: Dict[str, np.ndarray] = field(default_factory=dict)
-    muscle_data: Dict[str, np.ndarray] = field(default_factory=dict)
-    ptp_desc: Optional[str] = None
-    layout_cache: Dict[str, Dict[str, "SensorLayout"]] = field(default_factory=dict)
-
-
-@dataclass
-class SensorLayout:
-    x: np.ndarray
-    y: np.ndarray
-    names: List[str]
-    z: Optional[np.ndarray] = None
-
-
-@dataclass
-class TopomapPayload:
-    layout: SensorLayout
-    values: np.ndarray
-    # How many recordings each channel's value is the mean of (None when the
-    # payload is not an average over recordings). A channel missing from some
-    # recordings shows the mean of those that have it, and the figures say so.
-    recordings: Optional[np.ndarray] = None
-
-
-@dataclass
-class RunMetricRow:
-    run_key: str
-    subject: str
-    session: str
-    task: str
-    run: str
-    condition: str
-    acquisition: str
-    recording: str
-    processing: str
-    channel_type: str
-    std_mean: float = np.nan
-    std_median: float = np.nan
-    std_upper_tail: float = np.nan
-    std_median_norm: float = np.nan
-    std_upper_tail_norm: float = np.nan
-    ptp_mean: float = np.nan
-    ptp_median: float = np.nan
-    ptp_upper_tail: float = np.nan
-    ptp_median_norm: float = np.nan
-    ptp_upper_tail_norm: float = np.nan
-    mains_ratio: float = np.nan
-    mains_harmonics_ratio: float = np.nan
-    ecg_mean_abs_corr: float = np.nan
-    ecg_p95_abs_corr: float = np.nan
-    eog_mean_abs_corr: float = np.nan
-    eog_p95_abs_corr: float = np.nan
-    muscle_mean: float = np.nan
-    muscle_median: float = np.nan
-    muscle_p95: float = np.nan
-    # Where the ECG/EOG reference signal came from for this recording:
-    # "recorded" (a real ECG/EOG channel), "mne_reconstructed" (rebuilt by MNE
-    # from the MEG channels) or a plugin's name such as "megnet" (a synthetic
-    # component picked by MEGnet). Written per recording by the calculation module; surfaced here so
-    # dataset- and multi-dataset-level reports can show how much of their
-    # physiological QC rests on synthetic signals.
-    ecg_signal_source: str = "n/a"
-    eog_signal_source: str = "n/a"
-    # A plugin's display name ("MEGnet"), read from the recording's reference
-    # table, so the report can name the plugin even where it is not
-    # installed.
-    ecg_signal_source_label: str = ""
-    eog_signal_source_label: str = ""
-    # Plugins whose own reference was analyzed for this recording (beside the
-    # recorded one or instead of it): "megnet:MEGnet".
-    plugin_references: str = ""
-    # Head motion of the recording (desc-HeadMotion; one value per recording,
-    # repeated on its rows of each channel type).
-    head_max_displacement: float = np.nan
-    head_fd_mean: float = np.nan
-    head_fd_percent: float = np.nan
-    head_max_rotation: float = np.nan
-    head_origin_x: float = np.nan
-    head_origin_y: float = np.nan
-    head_origin_z: float = np.nan
-    # How far a plugin's events agreed with the recorded (or reconstructed)
-    # reference of the same recording: "megnet:ECG:0.98:0.95;megnet:EOG:..."
-    # (source, kind, precision, recall).
-    plugin_agreement: str = ""
 
 
 @dataclass
@@ -290,99 +188,6 @@ class ChTypeAccumulator:
     sources: set = field(default_factory=set)
 
 
-def _run_meta(recording: Recording) -> RunMeta:
-    """What the report says about a recording, from the entities of its name."""
-    def entity(key: str) -> str:
-        return recording.entity(key) or "n/a"
-
-    condition = recording.entity("acq") or recording.entity("proc") or recording.entity("recording") or "n/a"
-    return RunMeta(
-        run_key=recording.stem,
-        subject=entity("sub"),
-        session=entity("ses"),
-        task=entity("task"),
-        run=entity("run"),
-        condition=condition,
-        acquisition=entity("acq"),
-        recording=entity("recording"),
-        processing=entity("proc"),
-        bids_suffix=recording.modality,
-    )
-
-
-def run_records(inventory: Inventory) -> Dict[str, RunRecord]:
-    """Every recording the analysis holds tables of, with its tables by desc,
-    keyed ``<run key>_<modality>`` (a MEG and an EEG recording with the same
-    entities stay apart and go to their own modality's accumulators).
-
-    From the inventory (:func:`meg_qc.outputs.scan`): a table is taken only
-    when it is named as a recording's calculation output in its folder (a
-    table at the top of ``calculation/`` is none), under today's desc in
-    every form released versions wrote, and of two copies of one table the
-    newest (the scan's rule; the report used to keep the newest too).
-    """
-    records: Dict[str, RunRecord] = {}
-    for found in inventory.found:
-        k = output_kind(found.kind)
-        if found.kind not in IN_RECORDING_FOLDER or k.form != "table":
-            continue
-        recording = found.recording
-        key = f"{recording.stem}_{recording.modality}"
-        if key not in records:
-            records[key] = RunRecord(meta=_run_meta(recording))
-        records[key].found[fill(k.desc, dict(found.params))] = found
-    return records
-
-
-def _read_tsv(found: Found) -> Optional[pd.DataFrame]:
-    """Read TSV robustly for heterogeneous derivatives.
-
-    We intentionally load everything as strings and convert per-column later.
-    This avoids mixed-type parser instability on large datasets and keeps
-    parsing behavior deterministic across modules.
-    """
-    try:
-        df = read(found, dtype=str)
-        # Drop stale index column from old derivatives saved with index=True
-        df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
-        return df
-    except Exception:
-        return None
-
-
-def _col_sort_key(name: str) -> Tuple[int, str]:
-    tail = name.rsplit("_", 1)[-1]
-    if tail.isdigit():
-        return int(tail), name
-    return 10**9, name
-
-
-def _finite_array(values: Sequence[float]) -> np.ndarray:
-    arr = np.asarray(values, dtype=float).reshape(-1)
-    return arr[np.isfinite(arr)]
-
-
-def _as_float(value: float) -> float:
-    return float(value) if np.isfinite(value) else float("nan")
-
-
-def _robust_normalize_array(values: np.ndarray) -> np.ndarray:
-    arr = np.asarray(values, dtype=float).reshape(-1)
-    finite = np.isfinite(arr)
-    if not np.any(finite):
-        return np.full(arr.shape, np.nan, dtype=float)
-    core = arr[finite]
-    center = float(np.nanmedian(core))
-    q25, q75 = np.nanquantile(core, [0.25, 0.75])
-    scale = float(q75 - q25)
-    if (not np.isfinite(scale)) or scale <= np.finfo(float).eps:
-        std = float(np.nanstd(core))
-        scale = std if std > np.finfo(float).eps else 1.0
-    out = np.full(arr.shape, np.nan, dtype=float)
-    out[finite] = (arr[finite] - center) / scale
-    return out
-
-
 def _normalize_profile_quantiles(profile: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
     fields = ["q05", "q25", "q50", "q75", "q95", "top5"]
     all_values = []
@@ -392,7 +197,7 @@ def _normalize_profile_quantiles(profile: Dict[str, np.ndarray]) -> Dict[str, np
     if not all_values:
         return dict(profile)
 
-    pool = _finite_array(np.concatenate(all_values))
+    pool = finite_values(np.concatenate(all_values))
     if pool.size == 0:
         return dict(profile)
     center = float(np.nanmedian(pool))
@@ -412,194 +217,12 @@ def _normalize_profile_quantiles(profile: Dict[str, np.ndarray]) -> Dict[str, np
     return out
 
 
-def _safe_channel_subset(df: pd.DataFrame, ch_type: str) -> pd.DataFrame:
-    if "Type" not in df.columns:
-        return pd.DataFrame()
-    ch_series = df["Type"].astype(str).str.lower()
-    return df.loc[ch_series == ch_type].copy()
-
-
-def _channel_names(df_ch: pd.DataFrame, ch_type: str) -> List[str]:
-    """The channel name of each row of one channel type's part of a table
-    (``<type>_<row>`` when the table names no channels)."""
-    name_col = _find_column(df_ch, ["Name", "name", "Channel", "channel"])
-    if name_col is not None:
-        return df_ch[name_col].fillna("").astype(str).tolist()
-    return [f"{ch_type}_{idx}" for idx in range(len(df_ch))]
-
-
-def _load_sensor_layout(found: Found) -> Dict[str, SensorLayout]:
-    df = _read_tsv(found)
-    if df is None:
-        return {}
-
-    x_col = _find_column(df, ["Sensor_location_0", "sensor_location_0", "loc_x", "x"])
-    y_col = _find_column(df, ["Sensor_location_1", "sensor_location_1", "loc_y", "y"])
-    z_col = _find_column(df, ["Sensor_location_2", "sensor_location_2", "loc_z", "z"])
-    if x_col is None or y_col is None:
-        return {}
-
-    out: Dict[str, SensorLayout] = {}
-    for ch_type in CH_TYPES:
-        df_ch = _safe_channel_subset(df, ch_type)
-        if df_ch.empty:
-            continue
-        x = pd.to_numeric(df_ch[x_col], errors="coerce").to_numpy(dtype=float)
-        y = pd.to_numeric(df_ch[y_col], errors="coerce").to_numpy(dtype=float)
-        z = pd.to_numeric(df_ch[z_col], errors="coerce").to_numpy(dtype=float) if z_col is not None else None
-        out[ch_type] = SensorLayout(x=x, y=y, names=_channel_names(df_ch, ch_type), z=z)
-    return out
-
-
-def _channel_rows(index: List[str], names: Sequence[str]) -> np.ndarray:
-    """The position in ``index`` of each channel in ``names``.
-
-    ``index`` is the channel order a condition's per-channel arrays share; a
-    name it does not hold yet is appended to it (so it only grows at its end,
-    and an array aligned to it earlier stays right once padded at the end).
-    """
-    positions = {name: i for i, name in enumerate(index)}
-    rows = np.empty(len(names), dtype=int)
-    for i, name in enumerate(names):
-        name = str(name)
-        if name not in positions:
-            positions[name] = len(index)
-            index.append(name)
-        rows[i] = positions[name]
-    return rows
-
-
-def _rows_at(matrix: np.ndarray, rows: np.ndarray, n_rows: int, fill: float = np.nan) -> np.ndarray:
-    """``matrix`` (one row per channel, in its own recording's order) with
-    row i at row ``rows[i]`` of an ``n_rows``-row matrix; the rows of
-    channels this recording does not have hold ``fill``."""
-    arr = np.atleast_2d(np.asarray(matrix, dtype=float))
-    n = min(arr.shape[0], len(rows))
-    out = np.full((n_rows, arr.shape[1]), fill, dtype=float)
-    out[np.asarray(rows[:n], dtype=int)] = arr[:n]
-    return out
-
-
 def _pad_rows(matrix: np.ndarray, n_rows: int, fill: float = np.nan) -> np.ndarray:
     """``matrix`` with ``fill`` rows added at its end up to ``n_rows`` rows."""
     arr = np.atleast_2d(np.asarray(matrix, dtype=float))
     if arr.size == 0 or arr.shape[0] >= n_rows:
         return arr
     return np.vstack([arr, np.full((n_rows - arr.shape[0], arr.shape[1]), fill, dtype=float)])
-
-
-def _merged_topomap(
-    a: Optional[TopomapPayload],
-    a_counts: Optional[np.ndarray],
-    b: TopomapPayload,
-    b_counts: np.ndarray,
-) -> Tuple[TopomapPayload, np.ndarray]:
-    """Two running means of per-channel values, combined channel by channel
-    NAME: each mean weighted by how many recordings it holds (``*_counts``).
-
-    A channel in only one of them keeps that one's mean and count; a channel
-    new to ``a`` is appended with ``b``'s position. Positions of channels in
-    both are ``a``'s. The result's ``recordings`` is its counts.
-    """
-    b_names = [str(n) for n in b.layout.names]
-    b_vals = np.asarray(b.values, dtype=float).reshape(-1)
-    b_cnt = np.asarray(b_counts, dtype=float).reshape(-1)
-    if a is None:
-        z = np.asarray(b.layout.z, dtype=float).copy() if b.layout.z is not None else None
-        merged = TopomapPayload(
-            layout=SensorLayout(
-                x=np.asarray(b.layout.x, dtype=float).copy(),
-                y=np.asarray(b.layout.y, dtype=float).copy(),
-                names=b_names,
-                z=z,
-            ),
-            values=b_vals.copy(),
-            recordings=b_cnt.copy(),
-        )
-        return merged, b_cnt.copy()
-
-    names = [str(n) for n in a.layout.names]
-    n_old = len(names)
-    rows = _channel_rows(names, b_names)
-    n = len(names)
-    new = rows >= n_old
-
-    def _grown(values, fill: float) -> np.ndarray:
-        out = np.full(n, fill, dtype=float)
-        vals = np.asarray(values, dtype=float).reshape(-1)[:n_old]
-        out[: vals.size] = vals
-        return out
-
-    x = _grown(a.layout.x, np.nan)
-    y = _grown(a.layout.y, np.nan)
-    x[rows[new]] = np.asarray(b.layout.x, dtype=float).reshape(-1)[new]
-    y[rows[new]] = np.asarray(b.layout.y, dtype=float).reshape(-1)[new]
-    z = None
-    if a.layout.z is not None or b.layout.z is not None:
-        z = _grown(a.layout.z if a.layout.z is not None else [], np.nan)
-        if b.layout.z is not None:
-            z[rows[new]] = np.asarray(b.layout.z, dtype=float).reshape(-1)[new]
-
-    a_vals = _grown(a.values, np.nan)
-    a_cnt = _grown(a_counts if a_counts is not None else np.isfinite(a.values), 0.0)
-    num = np.where(np.isfinite(a_vals), a_vals, 0.0) * a_cnt
-    den = a_cnt.copy()
-    np.add.at(num, rows, np.where(np.isfinite(b_vals), b_vals, 0.0) * b_cnt)
-    np.add.at(den, rows, b_cnt)
-    out = np.full(n, np.nan, dtype=float)
-    np.divide(num, np.maximum(den, np.finfo(float).eps), out=out, where=den > 0)
-    merged = TopomapPayload(
-        layout=SensorLayout(x=x, y=y, names=names, z=z),
-        values=out,
-        recordings=den.copy(),
-    )
-    return merged, den
-
-
-def _update_topomap_payload_mean(
-    payloads_by_condition: Dict[str, TopomapPayload],
-    counts_by_condition: Dict[str, np.ndarray],
-    condition_label: str,
-    layout: Optional[SensorLayout],
-    values: np.ndarray,
-) -> None:
-    """Add one recording's per-channel values (``values[i]`` belongs to
-    ``layout.names[i]``) to the condition's running mean, channel by channel
-    NAME.
-
-    Recordings list their channels in their own order and need not have the
-    same channels: each channel's mean is over the recordings with a finite
-    value for it (the count is kept per channel, also on the payload as
-    ``recordings``), and a channel first seen in a later recording is added
-    at its position. Until 1.14 values were added by position and the first
-    recording's names kept, so a dataset topography could show a value at
-    another channel.
-    """
-    if layout is None:
-        return
-    vals = np.asarray(values, dtype=float).reshape(-1)
-    n = min(vals.size, layout.x.size, layout.y.size, len(layout.names))
-    if n < 3:
-        return
-    vals = vals[:n]
-    finite = np.isfinite(vals)
-    one = TopomapPayload(
-        layout=SensorLayout(
-            x=np.asarray(layout.x[:n], dtype=float),
-            y=np.asarray(layout.y[:n], dtype=float),
-            names=[str(name) for name in layout.names[:n]],
-            z=(np.asarray(layout.z[:n], dtype=float) if layout.z is not None else None),
-        ),
-        values=np.where(finite, vals, np.nan),
-    )
-    merged, counts = _merged_topomap(
-        payloads_by_condition.get(condition_label),
-        counts_by_condition.get(condition_label),
-        one,
-        finite.astype(float),
-    )
-    payloads_by_condition[condition_label] = merged
-    counts_by_condition[condition_label] = counts
 
 
 def _coverage_sentence(payload: Optional[TopomapPayload]) -> str:
@@ -630,238 +253,6 @@ def _coverage_notes(payload: TopomapPayload, n: int) -> List[str]:
         f" (mean of {int(k)} of {int(most)} recordings)" if 0 < k < most else ""
         for k in rec[:n]
     ]
-
-
-def _load_std_or_ptp_matrix(
-    found: Found, epoch_prefix: str, overall_column: str,
-) -> Tuple[Dict[str, np.ndarray], Dict[str, List[str]]]:
-    """Per channel type, the channels x epochs matrix and the channel of each
-    of its rows."""
-    df = _read_tsv(found)
-    if df is None:
-        return {}, {}
-
-    epoch_cols = sorted([c for c in df.columns if c.startswith(epoch_prefix)], key=_col_sort_key)
-    out: Dict[str, np.ndarray] = {}
-    names: Dict[str, List[str]] = {}
-
-    for ch_type in CH_TYPES:
-        df_ch = _safe_channel_subset(df, ch_type)
-        if df_ch.empty:
-            continue
-
-        if epoch_cols:
-            matrix = df_ch[epoch_cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-        elif overall_column in df_ch.columns:
-            matrix = (
-                df_ch[[overall_column]].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-            )
-        else:
-            continue
-
-        if matrix.size > 0:
-            out[ch_type] = matrix
-            names[ch_type] = _channel_names(df_ch, ch_type)
-
-    return out, names
-
-
-def _load_psd_matrix(found: Found) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
-    df = _read_tsv(found)
-    if df is None:
-        return {}
-
-    freq_cols = []
-    for col in df.columns:
-        if col.startswith("PSD_Hz_"):
-            try:
-                freq = float(col.replace("PSD_Hz_", ""))
-                freq_cols.append((freq, col))
-            except ValueError:
-                continue
-    if not freq_cols:
-        return {}
-
-    freq_cols.sort(key=lambda x: x[0])
-    freqs = np.asarray([fc[0] for fc in freq_cols], dtype=float)
-    col_names = [fc[1] for fc in freq_cols]
-
-    out: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
-    for ch_type in CH_TYPES:
-        df_ch = _safe_channel_subset(df, ch_type)
-        if df_ch.empty:
-            continue
-        matrix = df_ch[col_names].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-        if matrix.size > 0:
-            out[ch_type] = (freqs, matrix)
-    return out
-
-
-def _find_column(df: pd.DataFrame, candidates: Iterable[str]) -> Optional[str]:
-    lower_map = {c.lower(): c for c in df.columns}
-    for cand in candidates:
-        if cand.lower() in lower_map:
-            return lower_map[cand.lower()]
-    return None
-
-
-def _load_correlation_values(found: Found, metric: str) -> Dict[str, np.ndarray]:
-    df = _read_tsv(found)
-    if df is None:
-        return {}
-
-    metric = metric.lower()
-    col = _find_column(df, [f"{metric}_corr_coeff", f"{metric}_similarity_score"])
-    if col is None:
-        return {}
-
-    out: Dict[str, np.ndarray] = {}
-    for ch_type in CH_TYPES:
-        df_ch = _safe_channel_subset(df, ch_type)
-        if df_ch.empty:
-            continue
-        vals = pd.to_numeric(df_ch[col], errors="coerce").to_numpy(dtype=float)
-        out[ch_type] = np.abs(vals)
-    return out
-
-
-def _parse_muscle_ch_type(value: str) -> Optional[str]:
-    value = str(value).lower()
-    if "grad" in value:
-        return "grad"
-    if "eeg" in value or "ecog" in value or "seeg" in value or "ieeg" in value:
-        return "eeg"
-    if "mag" in value:
-        return "mag"
-    return None
-
-
-def _load_muscle_scores(found: Found) -> Dict[str, np.ndarray]:
-    df = _read_tsv(found)
-    if df is None or "scores_muscle" not in df.columns:
-        return {}
-
-    scores = pd.to_numeric(df["scores_muscle"], errors="coerce").to_numpy(dtype=float)
-    scores = _finite_array(scores)
-    if not scores.size:
-        return {}
-
-    ch_type = None
-    if "ch_type" in df.columns:
-        ch_non_na = df["ch_type"].dropna()
-        if not ch_non_na.empty:
-            ch_type = _parse_muscle_ch_type(str(ch_non_na.iloc[0]))
-    if ch_type is None:
-        # The recording's modality (its name's suffix, never a folder's):
-        # EEG, else magnetometers for MEG data.
-        recording = found.recording
-        ch_type = "eeg" if recording is not None and recording.modality == "eeg" else "mag"
-
-    return {ch_type: scores}
-
-
-def _condition_label(meta: RunMeta) -> str:
-    parts = []
-    if meta.task != "n/a":
-        parts.append(meta.task)
-    if not parts:
-        return "all recordings"
-    return ", ".join(parts)
-
-
-def _profile_quantiles(matrix: np.ndarray) -> Dict[str, np.ndarray]:
-    q = np.nanquantile(matrix, [0.05, 0.25, 0.50, 0.75, 0.95], axis=0)
-    mean = np.nanmean(matrix, axis=0)
-    top5 = np.full(matrix.shape[1], np.nan, dtype=float)
-    for idx in range(matrix.shape[1]):
-        col = _finite_array(matrix[:, idx])
-        if col.size == 0:
-            continue
-        k = min(5, col.size)
-        top5[idx] = float(np.mean(np.sort(col)[-k:]))
-    return {"q05": q[0], "q25": q[1], "q50": q[2], "q75": q[3], "q95": q[4], "mean": mean, "top5": top5}
-
-
-def _compute_mains_ratio(psd_matrix: np.ndarray, freqs: np.ndarray, dropna: bool = True) -> np.ndarray:
-    if psd_matrix.size == 0 or freqs.size == 0:
-        return np.array([], dtype=float)
-
-    fmax = float(np.nanmax(freqs))
-    if not np.isfinite(fmax) or fmax <= 0:
-        return np.array([], dtype=float)
-
-    targets = []
-    for base in (50.0, 60.0):
-        harmonic = base
-        while harmonic <= fmax + 1.0:
-            targets.append(harmonic)
-            harmonic += base
-
-    if not targets:
-        return np.array([], dtype=float)
-
-    mask = np.zeros(freqs.shape, dtype=bool)
-    for target in targets:
-        mask |= np.abs(freqs - target) <= 1.0
-    if not np.any(mask):
-        return np.array([], dtype=float)
-
-    total = np.nansum(psd_matrix, axis=1)
-    mains = np.nansum(psd_matrix[:, mask], axis=1)
-    ratio = mains / np.maximum(total, np.finfo(float).eps)
-    return _finite_array(ratio) if dropna else ratio
-
-
-def _compute_mains_and_harmonics_ratio(psd_matrix: np.ndarray, freqs: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    psd_matrix = np.asarray(psd_matrix, dtype=float)
-    freqs = np.asarray(freqs, dtype=float).reshape(-1)
-    if psd_matrix.size == 0 or freqs.size == 0:
-        return np.array([], dtype=float), np.array([], dtype=float)
-
-    ref_profile = np.nanmedian(psd_matrix, axis=0)
-    mains_base = _infer_mains_frequency(freqs, ref_profile)
-    if mains_base is None:
-        fallback = _compute_mains_ratio(psd_matrix, freqs, dropna=False)
-        return fallback, np.full(fallback.shape, np.nan, dtype=float)
-
-    mains_mask = np.abs(freqs - mains_base) <= 1.0
-    harmonic_mask = np.zeros(freqs.shape, dtype=bool)
-    harmonic = mains_base * 2.0
-    fmax = float(np.nanmax(freqs))
-    while harmonic <= fmax + 0.5:
-        harmonic_mask |= np.abs(freqs - harmonic) <= 1.0
-        harmonic += mains_base
-
-    total = np.nansum(psd_matrix, axis=1)
-    denom = np.maximum(total, np.finfo(float).eps)
-    mains_ratio = np.nansum(psd_matrix[:, mains_mask], axis=1) / denom
-    harmonics_ratio = np.nansum(psd_matrix[:, harmonic_mask], axis=1) / denom
-    return mains_ratio, harmonics_ratio
-
-
-def _infer_mains_frequency(freqs: np.ndarray, psd_q50: np.ndarray) -> Optional[float]:
-    freqs = np.asarray(freqs, dtype=float).reshape(-1)
-    psd_q50 = np.asarray(psd_q50, dtype=float).reshape(-1)
-    if freqs.size == 0 or psd_q50.size == 0:
-        return None
-
-    n = min(freqs.size, psd_q50.size)
-    freqs = freqs[:n]
-    psd_q50 = psd_q50[:n]
-    finite = np.isfinite(freqs) & np.isfinite(psd_q50)
-    if not np.any(finite):
-        return None
-    freqs = freqs[finite]
-    psd_q50 = psd_q50[finite]
-
-    candidate_scores: Dict[float, float] = {}
-    for base in (50.0, 60.0):
-        band = (freqs >= base - 3.0) & (freqs <= base + 3.0)
-        if np.any(band):
-            candidate_scores[base] = float(np.nanmax(psd_q50[band]))
-    if not candidate_scores:
-        return None
-    return max(candidate_scores.items(), key=lambda item: item[1])[0]
 
 
 def _aggregate_window_profiles(profiles: List[Dict[str, np.ndarray]]) -> Optional[Dict[str, np.ndarray]]:
@@ -901,12 +292,12 @@ def _aggregate_psd_profiles(profiles: List[Dict[str, np.ndarray]]) -> Optional[D
         return None
 
     ref = max(profiles, key=lambda p: len(p["freqs"]))
-    ref_freqs = _finite_array(ref["freqs"])
+    ref_freqs = finite_values(ref["freqs"])
     if ref_freqs.size == 0:
         return None
 
     def _to_ref_grid(freqs: np.ndarray, values: np.ndarray) -> np.ndarray:
-        freqs = _finite_array(freqs)
+        freqs = finite_values(freqs)
         values = np.asarray(values, dtype=float).reshape(-1)
         if freqs.size == 0 or values.size == 0:
             return np.full(ref_freqs.shape, np.nan, dtype=float)
@@ -945,31 +336,6 @@ def _aggregate_psd_profiles(profiles: List[Dict[str, np.ndarray]]) -> Optional[D
     return out
 
 
-def _aggregate_muscle_profiles(profiles: List[np.ndarray]) -> Optional[Dict[str, np.ndarray]]:
-    if not profiles:
-        return None
-
-    max_len = max(len(p) for p in profiles)
-    if max_len == 0:
-        return None
-
-    arr = np.full((len(profiles), max_len), np.nan, dtype=float)
-    for i, profile in enumerate(profiles):
-        vals = np.asarray(profile, dtype=float).reshape(-1)
-        if vals.size == 0:
-            continue
-        arr[i, : len(vals)] = vals
-
-    return {
-        "x": np.arange(max_len, dtype=int),
-        "q05": np.nanquantile(arr, 0.05, axis=0),
-        "q25": np.nanquantile(arr, 0.25, axis=0),
-        "q50": np.nanquantile(arr, 0.50, axis=0),
-        "q75": np.nanquantile(arr, 0.75, axis=0),
-        "q95": np.nanquantile(arr, 0.95, axis=0),
-    }
-
-
 def _update_representative_matrix(
     matrix_by_condition: Dict[str, np.ndarray],
     score_by_condition: Dict[str, float],
@@ -983,7 +349,7 @@ def _update_representative_matrix(
 
     history = score_history[condition_label]
     history.append(float(run_score))
-    finite_history = _finite_array(history)
+    finite_history = finite_values(history)
     if finite_history.size == 0:
         return
     target = float(np.nanmedian(finite_history))
@@ -1062,45 +428,6 @@ def _mean_matrix_from_sum_count(sum_matrix: np.ndarray, count_matrix: np.ndarray
     return out
 
 
-def _pad_matrix_with_nan(matrix: np.ndarray, n_rows: int, n_cols: int) -> np.ndarray:
-    arr = np.asarray(matrix, dtype=float)
-    if arr.ndim != 2:
-        return np.full((n_rows, n_cols), np.nan, dtype=float)
-    out = np.full((n_rows, n_cols), np.nan, dtype=float)
-    r = min(n_rows, arr.shape[0])
-    c = min(n_cols, arr.shape[1])
-    out[:r, :c] = arr[:r, :c]
-    return out
-
-
-def _aggregate_heatmap_variants_from_runs(
-    run_matrices_by_condition: Dict[str, List[np.ndarray]],
-) -> Dict[str, Dict[str, np.ndarray]]:
-    """Aggregate one condition-level matrix per summary variant.
-
-    Output structure is:
-    ``{condition: {"Median": matrix, "Mean": matrix, "Upper tail": matrix}}``.
-    All variants for a condition share the same shape, so epoch axis stays
-    stable while users switch between variants.
-    """
-    out: Dict[str, Dict[str, np.ndarray]] = {}
-    for cond, matrices in run_matrices_by_condition.items():
-        mats = [np.asarray(m, dtype=float) for m in matrices if np.asarray(m).ndim == 2 and np.asarray(m).size > 0]
-        if not mats:
-            continue
-        n_rows = max(m.shape[0] for m in mats)
-        n_cols = max(m.shape[1] for m in mats)
-        stack = np.full((len(mats), n_rows, n_cols), np.nan, dtype=float)
-        for idx, mat in enumerate(mats):
-            stack[idx, :, :] = _pad_matrix_with_nan(mat, n_rows, n_cols)
-        out[cond] = {
-            "Median": np.nanmedian(stack, axis=0),
-            "Mean": np.nanmean(stack, axis=0),
-            "Upper tail": np.nanquantile(stack, 0.95, axis=0),
-        }
-    return out
-
-
 def _epoch_consistency_notes(
     run_matrices_by_condition: Dict[str, List[np.ndarray]],
 ) -> Dict[str, str]:
@@ -1126,7 +453,7 @@ def _epoch_consistency_notes(
 
 
 def _ecdf(values: Sequence[float]) -> Tuple[np.ndarray, np.ndarray]:
-    arr = _finite_array(values)
+    arr = finite_values(values)
     if arr.size == 0:
         return np.array([], dtype=float), np.array([], dtype=float)
     x = np.sort(arr)
@@ -1181,7 +508,7 @@ def plot_violin_channel_distribution(
 ) -> Optional[go.Figure]:
     fig = go.Figure()
     for label in sorted(values_by_condition):
-        vals = _finite_array(values_by_condition[label])
+        vals = finite_values(values_by_condition[label])
         if vals.size == 0:
             continue
         keep = _downsample_indices(vals.size, MAX_POINTS_VIOLIN)
@@ -1344,8 +671,8 @@ def plot_psd_median_band(
 
     freqs = np.asarray(psd_quantiles["x"], dtype=float)
     q50 = np.asarray(psd_quantiles["q50"], dtype=float)
-    mains = _infer_mains_frequency(freqs, q50)
-    finite_freqs = _finite_array(freqs)
+    mains = mains_frequency(freqs, q50)
+    finite_freqs = finite_values(freqs)
     if mains is not None and finite_freqs.size:
         max_freq = float(np.nanmax(finite_freqs))
         harmonic = mains
@@ -1377,7 +704,7 @@ def plot_psd_median_band(
 
 
 def _robust_bounds(values: np.ndarray) -> Optional[Tuple[float, float]]:
-    vals = _finite_array(values)
+    vals = finite_values(values)
     if vals.size == 0:
         return None
     lo, hi = np.nanquantile(vals, [0.02, 0.98])
@@ -1422,7 +749,7 @@ def plot_heatmap_sorted_channels_windows(
 
     n_rows = max(arr.shape[0] for arr in raw_variants.values())
     n_cols = max(arr.shape[1] for arr in raw_variants.values())
-    padded = {label: _pad_matrix_with_nan(arr, n_rows, n_cols) for label, arr in raw_variants.items()}
+    padded = {label: pad_matrix(arr, n_rows, n_cols) for label, arr in raw_variants.items()}
     if channel_names is not None:
         supplied = [str(n) for n in channel_names]
     else:
@@ -2211,29 +1538,29 @@ def _normalize_figure_for_mode(fig: Optional[go.Figure], mode: str) -> Optional[
             if t in ("scatter", "scattergl", "violin", "box"):
                 arr = _trace_numeric(getattr(tr, "y", None))
                 if arr is not None:
-                    tr.y = _robust_normalize_array(arr)
+                    tr.y = robust_normalize(arr)
         if mode in ("x", "auto"):
             if t == "histogram":
                 arr = _trace_numeric(getattr(tr, "x", None))
                 if arr is not None:
-                    tr.x = _robust_normalize_array(arr)
+                    tr.x = robust_normalize(arr)
             elif mode == "x" and t in ("scatter", "scattergl"):
                 arr = _trace_numeric(getattr(tr, "x", None))
                 if arr is not None:
-                    tr.x = _robust_normalize_array(arr)
+                    tr.x = robust_normalize(arr)
         if mode in ("z", "auto") and t == "heatmap":
             z = np.asarray(getattr(tr, "z", np.array([])), dtype=float)
             if z.size:
-                tr.z = _robust_normalize_array(z.reshape(-1)).reshape(z.shape)
+                tr.z = robust_normalize(z.reshape(-1)).reshape(z.shape)
         if mode == "color" and t in ("scatter", "scattergl"):
             marker = getattr(tr, "marker", None)
             if marker is not None and getattr(marker, "color", None) is not None:
                 arr = _trace_numeric(marker.color)
                 if arr is not None:
-                    marker.color = _robust_normalize_array(arr)
+                    marker.color = robust_normalize(arr)
             arr = _trace_numeric(getattr(tr, "customdata", None))
             if arr is not None:
-                tr.customdata = _robust_normalize_array(arr)
+                tr.customdata = robust_normalize(arr)
 
     if mode in ("y", "auto"):
         for axis_name in ("yaxis", "yaxis2", "yaxis3", "yaxis4", "yaxis5", "yaxis6"):
@@ -2814,52 +2141,6 @@ def _pooled_topomap_payload(
     )
 
 
-_SIGNAL_SOURCE_CACHE: Dict[str, str] = {}
-_SIGNAL_SOURCE_LABELS: Dict[str, str] = {}
-
-
-def _read_signal_source(found: Optional[Found]) -> str:
-    """Read the ECG/EOG provenance label from a desc-*channel TSV.
-
-    The calculation module writes ``signal_source`` on the first data row of
-    ``desc-ECGchannel``/``desc-EOGchannel`` ("recorded", "mne_reconstructed" or
-    a plugin's name, e.g. "megnet", with its display name in
-    ``signal_source_label``). Only that first row carries it, so the whole file
-    is not needed.
-    Returns "n/a" when the file is missing or does not carry the column, which
-    is the case for outputs produced before provenance was recorded.
-    """
-    if found is None:
-        return "n/a"
-    key = str(found.path)
-    cached = _SIGNAL_SOURCE_CACHE.get(key)
-    if cached is not None:
-        return cached
-    value = "n/a"
-    row = first_row(found)
-    for col in ("signal_source", "recorded_or_reconstructed"):
-        if row.get(col, "").strip():
-            value = row[col].strip()
-            break
-    if row.get("signal_source_label", "").strip():
-        _SIGNAL_SOURCE_LABELS[key] = row["signal_source_label"].strip()
-        remember_label(source_key(value), row["signal_source_label"].strip())
-    _SIGNAL_SOURCE_CACHE[key] = value
-    return value
-
-
-def _signal_source_label(found: Optional[Found]) -> str:
-    """The display name ``found`` (a reference table) records, once read by
-    :func:`_read_signal_source`; "" for none."""
-    return _SIGNAL_SOURCE_LABELS.get(str(found.path), "") if found is not None else ""
-
-
-def _plugin_label(found: Found) -> str:
-    """The display name a plugin's reference table records ("MEGnet")."""
-    _read_signal_source(found)          # reads (and caches) the name too
-    return _SIGNAL_SOURCE_LABELS.get(str(found.path), "")
-
-
 def reference_provenance_summary(df: pd.DataFrame) -> Dict[str, Dict[str, int]]:
     """Count recordings by ECG/EOG signal provenance.
 
@@ -3021,7 +2302,7 @@ def plot_subject_condition_violin(
     fig = go.Figure()
     for label in sorted(data["condition_label"].unique()):
         vals = data.loc[data["condition_label"] == label, value_col].to_numpy(dtype=float)
-        vals = _finite_array(vals)
+        vals = finite_values(vals)
         if vals.size == 0:
             continue
         keep = _downsample_indices(vals.size, MAX_POINTS_VIOLIN)
@@ -3143,7 +2424,7 @@ def plot_subject_ranking_table(df: pd.DataFrame, title: str) -> Optional[go.Figu
         return None
 
     def _p95(series: pd.Series) -> float:
-        vals = _finite_array(series.to_numpy(dtype=float))
+        vals = finite_values(series.to_numpy(dtype=float))
         return float(np.nanquantile(vals, 0.95)) if vals.size else np.nan
 
     grouped = df.groupby("subject", dropna=False).agg(
@@ -3209,7 +2490,7 @@ def plot_subject_metric_heatmap(df: pd.DataFrame, title: str) -> Optional[go.Fig
     for idx, col in enumerate(metrics.values()):
         raw[:, idx] = agg[col].to_numpy(dtype=float)
         # Normalize per metric column for comparability across heterogeneous units.
-        z[:, idx] = _robust_normalize_array(raw[:, idx])
+        z[:, idx] = robust_normalize(raw[:, idx])
 
     bounds = _robust_bounds(z)
     zmin = bounds[0] if bounds is not None else None
@@ -3295,7 +2576,7 @@ def plot_subject_condition_effect(
 def _values_with_task_agnostic(values_by_condition: Dict[str, List[float]]) -> Dict[str, List[float]]:
     out: Dict[str, List[float]] = {"all tasks": []}
     for cond, vals in sorted(values_by_condition.items()):
-        finite = _finite_array(vals).tolist()
+        finite = finite_values(vals).tolist()
         out[cond] = finite
         out["all tasks"].extend(finite)
     if not out["all tasks"]:
@@ -3324,7 +2605,7 @@ def _epoch_values_from_profiles(
         for prof in profiles:
             if field not in prof:
                 continue
-            out[cond].extend(_finite_array(prof[field]).tolist())
+            out[cond].extend(finite_values(prof[field]).tolist())
     return dict(out)
 
 
@@ -3379,7 +2660,7 @@ def _heatmap_variants_by_condition_from_acc(
     upper_by_condition: Dict[str, np.ndarray],
 ) -> Dict[str, Dict[str, np.ndarray]]:
     """Return per-condition matrix variants without creating an all-tasks matrix."""
-    variants = _aggregate_heatmap_variants_from_runs(run_matrices_by_condition)
+    variants = matrix_variants(run_matrices_by_condition)
     if variants:
         return variants
 
@@ -3404,7 +2685,7 @@ def _heatmap_variants_by_condition_from_acc(
 
 
 def _kde_curve(values: np.ndarray, n_points: int = 220) -> Optional[Tuple[np.ndarray, np.ndarray]]:
-    vals = _finite_array(values)
+    vals = finite_values(values)
     if vals.size < 2:
         return None
     vmin = float(np.nanmin(vals))
@@ -3733,7 +3014,7 @@ def plot_histogram_distribution(
         "#e377c2",
     ]
     for idx, label in enumerate(sorted(values_by_group)):
-        vals = _finite_array(values_by_group[label])
+        vals = finite_values(values_by_group[label])
         if vals.size == 0:
             continue
         keep = _downsample_indices(vals.size, MAX_POINTS_VIOLIN)
@@ -3790,7 +3071,7 @@ def plot_density_distribution(
 ) -> Optional[go.Figure]:
     fig = go.Figure()
     for label in sorted(values_by_group):
-        vals = _finite_array(values_by_group[label])
+        vals = finite_values(values_by_group[label])
         if vals.size < 2:
             continue
         keep = _downsample_indices(vals.size, MAX_POINTS_VIOLIN)
@@ -3824,7 +3105,7 @@ def plot_violin_with_subject_jitter(
     show_density_ridge: bool = True,
     spanmode: str = "soft",
 ) -> Optional[go.Figure]:
-    labels = [k for k in values_by_group if _finite_array(values_by_group[k]).size > 0]
+    labels = [k for k in values_by_group if finite_values(values_by_group[k]).size > 0]
     if not labels:
         return None
 
@@ -3841,7 +3122,7 @@ def plot_violin_with_subject_jitter(
         "#e377c2",
     ]
     for idx, label in enumerate(labels):
-        vals = _finite_array(values_by_group[label])
+        vals = finite_values(values_by_group[label])
         keep = _downsample_indices(vals.size, MAX_POINTS_VIOLIN)
         vals = vals[keep]
         color = palette[idx % len(palette)]
@@ -3895,7 +3176,7 @@ def plot_violin_with_subject_jitter(
         by_condition_subject = tmp.groupby(["condition_label", "subject"], dropna=False)
         for (label, subject), group in by_condition_subject:
             vals = pd.to_numeric(group[point_col], errors="coerce").to_numpy(dtype=float)
-            vals = _finite_array(vals)
+            vals = finite_values(vals)
             if vals.size == 0:
                 continue
             value = float(np.nanmedian(vals))
@@ -3912,7 +3193,7 @@ def plot_violin_with_subject_jitter(
         by_subject = tmp.groupby("subject", dropna=False)
         for subject, group in by_subject:
             vals = pd.to_numeric(group[point_col], errors="coerce").to_numpy(dtype=float)
-            vals = _finite_array(vals)
+            vals = finite_values(vals)
             if vals.size == 0:
                 continue
             value = float(np.nanmedian(vals))
@@ -4039,7 +3320,7 @@ def plot_box_with_subject_jitter(
     y_title: str,
 ) -> Optional[go.Figure]:
     """Boxplot view with the same subject-level jitter overlay used in violin views."""
-    labels = [k for k in values_by_group if _finite_array(values_by_group[k]).size > 0]
+    labels = [k for k in values_by_group if finite_values(values_by_group[k]).size > 0]
     if not labels:
         return None
 
@@ -4056,7 +3337,7 @@ def plot_box_with_subject_jitter(
         "#e377c2",
     ]
     for idx, label in enumerate(labels):
-        vals = _finite_array(values_by_group[label])
+        vals = finite_values(values_by_group[label])
         keep = _downsample_indices(vals.size, MAX_POINTS_VIOLIN)
         vals = vals[keep]
         color = palette[idx % len(palette)]
@@ -4088,7 +3369,7 @@ def plot_box_with_subject_jitter(
         by_condition_subject = tmp.groupby(["condition_label", "subject"], dropna=False)
         for (label, subject), group in by_condition_subject:
             vals = pd.to_numeric(group[point_col], errors="coerce").to_numpy(dtype=float)
-            vals = _finite_array(vals)
+            vals = finite_values(vals)
             if vals.size == 0:
                 continue
             value = float(np.nanmedian(vals))
@@ -4105,7 +3386,7 @@ def plot_box_with_subject_jitter(
         by_subject = tmp.groupby("subject", dropna=False)
         for subject, group in by_subject:
             vals = pd.to_numeric(group[point_col], errors="coerce").to_numpy(dtype=float)
-            vals = _finite_array(vals)
+            vals = finite_values(vals)
             if vals.size == 0:
                 continue
             value = float(np.nanmedian(vals))
@@ -4244,7 +3525,7 @@ def plot_recording_metric_heatmap(
         vals = pd.to_numeric(data[col], errors="coerce").to_numpy(dtype=float)
         raw_cols.append(vals)
         # Per-metric robust normalization improves visual contrast in mixed-unit matrices.
-        z_cols.append(_robust_normalize_array(vals))
+        z_cols.append(robust_normalize(vals))
         labels.append(label)
 
     z = np.column_stack(z_cols)
@@ -4582,7 +3863,7 @@ def plot_subject_epoch_small_multiples(
 
 def _normalize_matrix(matrix: np.ndarray) -> np.ndarray:
     arr = np.asarray(matrix, dtype=float)
-    flat = _robust_normalize_array(arr.reshape(-1))
+    flat = robust_normalize(arr.reshape(-1))
     return flat.reshape(arr.shape)
 
 
@@ -4685,11 +3966,11 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
         combined.sources.update(acc.sources)
 
         for cond, vals in acc.std_dist_by_condition.items():
-            combined.std_dist_by_condition[cond].extend(_finite_array(vals).tolist())
+            combined.std_dist_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, vals in acc.std_dist_mean_by_condition.items():
-            combined.std_dist_mean_by_condition[cond].extend(_finite_array(vals).tolist())
+            combined.std_dist_mean_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, vals in acc.std_dist_upper_by_condition.items():
-            combined.std_dist_upper_by_condition[cond].extend(_finite_array(vals).tolist())
+            combined.std_dist_upper_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, mats in acc.std_heatmap_runs_by_condition.items():
             keys = acc.std_heatmap_run_keys_by_condition.get(cond, [])
             for idx, mat in enumerate(mats):
@@ -4697,11 +3978,11 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
                 std_runs_by_cond_by_type[ch_type][cond].append(
                     (key, _pad_rows(mat, _n_rows(acc, "std", cond))))
         for cond, vals in acc.ptp_dist_by_condition.items():
-            combined.ptp_dist_by_condition[cond].extend(_finite_array(vals).tolist())
+            combined.ptp_dist_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, vals in acc.ptp_dist_mean_by_condition.items():
-            combined.ptp_dist_mean_by_condition[cond].extend(_finite_array(vals).tolist())
+            combined.ptp_dist_mean_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, vals in acc.ptp_dist_upper_by_condition.items():
-            combined.ptp_dist_upper_by_condition[cond].extend(_finite_array(vals).tolist())
+            combined.ptp_dist_upper_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, mats in acc.ptp_heatmap_runs_by_condition.items():
             keys = acc.ptp_heatmap_run_keys_by_condition.get(cond, [])
             for idx, mat in enumerate(mats):
@@ -5004,7 +4285,7 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
         "|r| (unitless)",
     )
     muscle_profile = plot_quantile_band_timecourse(
-        _aggregate_muscle_profiles(acc.muscle_profiles),
+        muscle_quantiles(acc.muscle_profiles),
         "Muscle score epoch profile",
         "Global pooled epoch index",
         "Muscle score (z-score, unitless)",
@@ -5166,7 +4447,7 @@ def _subject_scores_from_df(df: pd.DataFrame, metric_col: str) -> Dict[str, floa
         return {}
     out = {}
     for subject, group in df.groupby("subject"):
-        vals = _finite_array(group[metric_col].to_numpy(dtype=float))
+        vals = finite_values(group[metric_col].to_numpy(dtype=float))
         out[str(subject)] = float(np.nanmedian(vals)) if vals.size else float("nan")
     return out
 
@@ -5824,7 +5105,7 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
     VariantSpec = Tuple[str, Dict[str, List[float]], str]
 
     def _count_map_values(values_map: Dict[str, List[float]]) -> int:
-        return int(sum(_finite_array(vals).size for vals in values_map.values()))
+        return int(sum(finite_values(vals).size for vals in values_map.values()))
 
     def _panel_counts_html(
         point_col: str,
@@ -6363,7 +5644,7 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
     ) + _condition_figure_blocks(
         {
             cond: plot_quantile_band_timecourse(
-                _aggregate_muscle_profiles(profiles),
+                muscle_quantiles(profiles),
                 title=f"Muscle epoch envelope ({cond})",
                 x_title="Epoch index",
                 y_title="Muscle score (z-score)",
@@ -7562,28 +6843,6 @@ def _build_report_html(
 """
 
 
-_AGREEMENT_DESC = re.compile(r"^(ECG|EOG)channel([a-z][a-z0-9]*)$")
-
-
-def _plugin_agreement(files: Dict[str, Found]) -> str:
-    """Each plugin reference's agreement with the recording's own reference,
-    from the first row of its ``desc-<kind>channel<plugin>`` table."""
-    parts = []
-    for desc, found in sorted(files.items()):
-        match = _AGREEMENT_DESC.match(str(desc))
-        if not match:
-            continue
-        try:
-            row = read(found, rows=1)
-        except Exception:
-            continue
-        if {"agreement_precision", "agreement_recall"} <= set(row.columns):
-            prec, rec = row["agreement_precision"].iloc[0], row["agreement_recall"].iloc[0]
-            if pd.notna(prec) and pd.notna(rec):
-                parts.append(f"{match.group(2)}:{match.group(1)}:{float(prec):.4f}:{float(rec):.4f}")
-    return ";".join(parts)
-
-
 def plugin_agreement_summary(df: pd.DataFrame) -> List[Tuple[str, str, int, float, float, float]]:
     """``(source, kind, recordings, median precision, median recall, lowest
     recall)`` over the recordings where a plugin's events could be compared
@@ -7607,50 +6866,19 @@ def plugin_agreement_summary(df: pd.DataFrame) -> List[Tuple[str, str, int, floa
     return out
 
 
-@lru_cache(maxsize=4096)
-def _head_motion_summary(found: Found) -> Dict[str, float]:
-    """A recording's head motion in a few numbers, from its ``desc-HeadMotion``
-    table (one row per second): largest displacement from the start, mean
-    framewise displacement, share of seconds above the FD threshold, largest
-    rotation, and the mean position of the head origin in the device."""
-    try:
-        df = read(found)
-    except Exception:
-        return {}
-    if df.empty or "displacement" not in df.columns:
-        return {}
-    fd = pd.to_numeric(df["fd"], errors="coerce").to_numpy(dtype=float)[1:]
-    thr = pd.to_numeric(df.get("fd_threshold_mm"), errors="coerce").dropna()
-    thr = float(thr.iloc[0]) if len(thr) else 1.0
-    out = {
-        "head_max_displacement": float(np.nanmax(df["displacement"])),
-        "head_fd_mean": float(np.nanmean(fd)) if fd.size else np.nan,
-        "head_fd_percent": float(100.0 * np.nanmean(fd > thr)) if fd.size else np.nan,
-        "head_max_rotation": float(np.nanmax(df["rotation"])) if "rotation" in df.columns else np.nan,
-    }
-    for axis in "xyz":
-        col = f"origin_{axis}"
-        out[f"head_{col}"] = float(np.nanmean(df[col])) if col in df.columns else np.nan
-    return out
-
-
 def _update_accumulator_for_loaded_run(
     acc_by_type: Dict[str, ChTypeAccumulator],
     record: RunRecord,
-    loaded: LoadedRunData,
+    loaded: RecordingTables,
 ) -> None:
-    """Update accumulators for a run using preloaded derivative arrays."""
+    """Add one recording to the accumulators: its values for each channel
+    type are computed by :func:`meg_qc.summaries.type_values` (what the
+    calculation stores as the recording's summaries), and gathered here by
+    the recording's task."""
     files = record.found
-    condition_label = _condition_label(record.meta)
-
-    std_data = loaded.std_data
-    ptp_data = loaded.ptp_data
-    psd_data = loaded.psd_data
-    ecg_raw_data = loaded.ecg_raw_data
-    eog_raw_data = loaded.eog_raw_data
-    muscle_data = loaded.muscle_data
-    ptp_desc = loaded.ptp_desc
+    condition = condition_of(record.meta)
     layout_cache = loaded.layout_cache
+    shared = shared_values(record)
 
     def _layout_by_desc(desc: str) -> Dict[str, SensorLayout]:
         if desc not in files:
@@ -7658,12 +6886,12 @@ def _update_accumulator_for_loaded_run(
         return layout_cache.get(desc, {})
 
     run_ch_types = set()
-    run_ch_types.update(std_data.keys())
-    run_ch_types.update(ptp_data.keys())
-    run_ch_types.update(psd_data.keys())
-    run_ch_types.update(ecg_raw_data.keys())
-    run_ch_types.update(eog_raw_data.keys())
-    run_ch_types.update(muscle_data.keys())
+    run_ch_types.update(loaded.std_data.keys())
+    run_ch_types.update(loaded.ptp_data.keys())
+    run_ch_types.update(loaded.psd_data.keys())
+    run_ch_types.update(loaded.ecg_raw_data.keys())
+    run_ch_types.update(loaded.eog_raw_data.keys())
+    run_ch_types.update(loaded.muscle_data.keys())
 
     for ch_type in run_ch_types:
         if ch_type not in CH_TYPES:
@@ -7682,247 +6910,184 @@ def _update_accumulator_for_loaded_run(
             continue  # MEG channel types inside an EEG recording → skip
 
         acc = acc_by_type[ch_type]
-        # Per-channel-type amplitude scaling to display units: mag -> fT, grad ->
-        # fT/cm (planar) or fT (axial), eeg -> µV. Replaces the old flat pT scale.
-        _amp_scale, _ = amplitude_scale_unit(ch_type)
         acc.run_count += 1
         if record.meta.subject != "n/a":
             acc.subjects.add(record.meta.subject)
-        acc.runs_by_condition[condition_label] += 1
+        acc.runs_by_condition[condition] += 1
 
         module_seen = {module: False for module in MODULES}
-        row = RunMetricRow(
-            run_key=record.meta.run_key,
-            subject=record.meta.subject,
-            session=record.meta.session,
-            task=record.meta.task,
-            run=record.meta.run,
-            condition=record.meta.condition,
-            acquisition=record.meta.acquisition,
-            recording=record.meta.recording,
-            processing=record.meta.processing,
-            channel_type=ch_type,
-            ecg_signal_source=_read_signal_source(files.get("ECGchannel")),
-            eog_signal_source=_read_signal_source(files.get("EOGchannel")),
-            ecg_signal_source_label=_signal_source_label(files.get("ECGchannel")),
-            eog_signal_source_label=_signal_source_label(files.get("EOGchannel")),
-            plugin_references=format_plugin_references(plugin_references_in(
-                files, lambda desc: _plugin_label(files[desc]))),
-            **(_head_motion_summary(files["HeadMotion"]) if "HeadMotion" in files else {}),
-            plugin_agreement=_plugin_agreement(files),
-        )
+        # Amplitudes in display units per channel type (mag -> fT, grad ->
+        # fT/cm (planar) or fT (axial), eeg -> µV), see amplitude_scale_unit.
+        values = type_values(record, loaded, ch_type, shared)
+        row = values.row
 
-        if ch_type in std_data:
-            matrix = np.asarray(std_data[ch_type], dtype=float) * _amp_scale
+        if values.std is not None:
+            std = values.std
             # The same rows in the condition's channel order (by name): what
             # is combined across recordings channel by channel.
-            std_index = acc.std_channels_by_condition.setdefault(condition_label, [])
-            std_rows = _channel_rows(std_index, loaded.std_names.get(
-                ch_type, [f"{ch_type}_{idx}" for idx in range(matrix.shape[0])]))
-            aligned = _rows_at(matrix, std_rows, len(std_index))
+            std_index = acc.std_channels_by_condition.setdefault(condition, [])
+            std_rows = channel_rows(std_index, std.names)
+            aligned = rows_at(std.matrix, std_rows, len(std_index))
             # Channel scalar summaries are used for distribution views.
-            ch_summary_default_all = np.nanmedian(matrix, axis=1)
-            ch_summary_mean_all = np.nanmean(matrix, axis=1)
-            ch_summary_upper_all = np.nanquantile(matrix, 0.95, axis=1)
-            ch_summary_norm = _robust_normalize_array(ch_summary_default_all)
-            ch_summary_default = _finite_array(ch_summary_default_all)
-            ch_summary_mean = _finite_array(ch_summary_mean_all)
-            ch_summary_upper = _finite_array(ch_summary_upper_all)
+            ch_summary_default = finite_values(std.per_channel)
+            ch_summary_mean = finite_values(std.mean)
+            ch_summary_upper = finite_values(std.upper)
             if ch_summary_default.size:
-                acc.std_dist_by_condition[condition_label].extend(ch_summary_default.tolist())
-                std_central_score = float(np.nanmedian(ch_summary_default))
-                std_upper_score = float(np.nanquantile(ch_summary_upper if ch_summary_upper.size else ch_summary_default, 0.95))
+                acc.std_dist_by_condition[condition].extend(ch_summary_default.tolist())
                 _update_representative_matrix(
                     acc.std_heatmap_by_condition,
                     acc.std_heatmap_score_by_condition,
                     acc.std_heatmap_score_history,
-                    condition_label,
+                    condition,
                     aligned,
-                    std_central_score,
+                    std.central,
                 )
                 _update_upper_tail_matrix(
                     acc.std_heatmap_upper_by_condition,
                     acc.std_heatmap_upper_score_by_condition,
-                    condition_label,
+                    condition,
                     aligned,
-                    std_upper_score,
+                    std.upper_tail,
                 )
-                row.std_median = _as_float(std_central_score)
-                row.std_upper_tail = _as_float(std_upper_score)
             if ch_summary_mean.size:
-                acc.std_dist_mean_by_condition[condition_label].extend(ch_summary_mean.tolist())
-                row.std_mean = _as_float(np.nanmean(ch_summary_mean))
+                acc.std_dist_mean_by_condition[condition].extend(ch_summary_mean.tolist())
             if ch_summary_upper.size:
-                acc.std_dist_upper_by_condition[condition_label].extend(ch_summary_upper.tolist())
-            ch_summary_norm_finite = _finite_array(ch_summary_norm)
-            if ch_summary_norm_finite.size:
-                row.std_median_norm = _as_float(np.nanmedian(ch_summary_norm_finite))
-                row.std_upper_tail_norm = _as_float(np.nanquantile(ch_summary_norm_finite, 0.95))
-            std_profile = _profile_quantiles(matrix)
+                acc.std_dist_upper_by_condition[condition].extend(ch_summary_upper.tolist())
             # Profile quantiles preserve epoch structure with channel collapse.
-            acc.std_window_profiles.append(std_profile)
-            acc.std_window_profiles_by_condition[condition_label].append(std_profile)
+            acc.std_window_profiles.append(std.profile)
+            acc.std_window_profiles_by_condition[condition].append(std.profile)
             _accumulate_matrix_mean(
                 acc.std_heatmap_sum_by_condition,
                 acc.std_heatmap_count_by_condition,
-                condition_label,
+                condition,
                 aligned,
             )
-            acc.std_heatmap_runs_by_condition[condition_label].append(aligned)
-            acc.std_heatmap_run_keys_by_condition[condition_label].append(record.meta.run_key)
-            acc.std_epoch_counts_by_condition[condition_label].append(int(matrix.shape[1]))
+            acc.std_heatmap_runs_by_condition[condition].append(aligned)
+            acc.std_heatmap_run_keys_by_condition[condition].append(record.meta.run_key)
+            acc.std_epoch_counts_by_condition[condition].append(int(std.matrix.shape[1]))
             if record.meta.subject != "n/a":
-                acc.std_subject_profiles[record.meta.subject].append(std_profile)
-            _update_topomap_payload_mean(
+                acc.std_subject_profiles[record.meta.subject].append(std.profile)
+            add_to_topomap_mean(
                 acc.std_topomap_by_condition,
                 acc.std_topomap_count_by_condition,
-                condition_label,
+                condition,
                 _layout_by_desc("STDs").get(ch_type),
-                ch_summary_default_all,
+                std.per_channel,
             )
             acc.sources.add(files["STDs"])
             module_seen["STD"] = True
 
-        if ch_type in ptp_data:
-            matrix = np.asarray(ptp_data[ch_type], dtype=float) * _amp_scale
-            ptp_index = acc.ptp_channels_by_condition.setdefault(condition_label, [])
-            ptp_rows = _channel_rows(ptp_index, loaded.ptp_names.get(
-                ch_type, [f"{ch_type}_{idx}" for idx in range(matrix.shape[0])]))
-            aligned = _rows_at(matrix, ptp_rows, len(ptp_index))
-            ch_summary_default_all = np.nanquantile(matrix, 0.95, axis=1)
-            ch_summary_mean_all = np.nanmean(matrix, axis=1)
-            ch_summary_upper_all = np.nanquantile(matrix, 0.99, axis=1)
-            ch_summary_norm = _robust_normalize_array(ch_summary_default_all)
-            ch_summary_default = _finite_array(ch_summary_default_all)
-            ch_summary_mean = _finite_array(ch_summary_mean_all)
-            ch_summary_upper = _finite_array(ch_summary_upper_all)
+        if values.ptp is not None:
+            ptp = values.ptp
+            ptp_index = acc.ptp_channels_by_condition.setdefault(condition, [])
+            ptp_rows = channel_rows(ptp_index, ptp.names)
+            aligned = rows_at(ptp.matrix, ptp_rows, len(ptp_index))
+            ch_summary_default = finite_values(ptp.per_channel)
+            ch_summary_mean = finite_values(ptp.mean)
+            ch_summary_upper = finite_values(ptp.upper)
             if ch_summary_default.size:
-                acc.ptp_dist_by_condition[condition_label].extend(ch_summary_default.tolist())
-                ptp_central_score = float(np.nanmedian(ch_summary_default))
-                ptp_upper_score = float(np.nanquantile(ch_summary_upper if ch_summary_upper.size else ch_summary_default, 0.95))
+                acc.ptp_dist_by_condition[condition].extend(ch_summary_default.tolist())
                 _update_representative_matrix(
                     acc.ptp_heatmap_by_condition,
                     acc.ptp_heatmap_score_by_condition,
                     acc.ptp_heatmap_score_history,
-                    condition_label,
+                    condition,
                     aligned,
-                    ptp_central_score,
+                    ptp.central,
                 )
                 _update_upper_tail_matrix(
                     acc.ptp_heatmap_upper_by_condition,
                     acc.ptp_heatmap_upper_score_by_condition,
-                    condition_label,
+                    condition,
                     aligned,
-                    ptp_upper_score,
+                    ptp.upper_tail,
                 )
-                row.ptp_median = _as_float(ptp_central_score)
-                row.ptp_upper_tail = _as_float(ptp_upper_score)
             if ch_summary_mean.size:
-                acc.ptp_dist_mean_by_condition[condition_label].extend(ch_summary_mean.tolist())
-                row.ptp_mean = _as_float(np.nanmean(ch_summary_mean))
+                acc.ptp_dist_mean_by_condition[condition].extend(ch_summary_mean.tolist())
             if ch_summary_upper.size:
-                acc.ptp_dist_upper_by_condition[condition_label].extend(ch_summary_upper.tolist())
-            ch_summary_norm_finite = _finite_array(ch_summary_norm)
-            if ch_summary_norm_finite.size:
-                row.ptp_median_norm = _as_float(np.nanmedian(ch_summary_norm_finite))
-                row.ptp_upper_tail_norm = _as_float(np.nanquantile(ch_summary_norm_finite, 0.95))
-            ptp_profile = _profile_quantiles(matrix)
-            acc.ptp_window_profiles.append(ptp_profile)
-            acc.ptp_window_profiles_by_condition[condition_label].append(ptp_profile)
+                acc.ptp_dist_upper_by_condition[condition].extend(ch_summary_upper.tolist())
+            acc.ptp_window_profiles.append(ptp.profile)
+            acc.ptp_window_profiles_by_condition[condition].append(ptp.profile)
             _accumulate_matrix_mean(
                 acc.ptp_heatmap_sum_by_condition,
                 acc.ptp_heatmap_count_by_condition,
-                condition_label,
+                condition,
                 aligned,
             )
-            acc.ptp_heatmap_runs_by_condition[condition_label].append(aligned)
-            acc.ptp_heatmap_run_keys_by_condition[condition_label].append(record.meta.run_key)
-            acc.ptp_epoch_counts_by_condition[condition_label].append(int(matrix.shape[1]))
+            acc.ptp_heatmap_runs_by_condition[condition].append(aligned)
+            acc.ptp_heatmap_run_keys_by_condition[condition].append(record.meta.run_key)
+            acc.ptp_epoch_counts_by_condition[condition].append(int(ptp.matrix.shape[1]))
             if record.meta.subject != "n/a":
-                acc.ptp_subject_profiles[record.meta.subject].append(ptp_profile)
-            if ptp_desc is not None:
-                _update_topomap_payload_mean(
+                acc.ptp_subject_profiles[record.meta.subject].append(ptp.profile)
+            if loaded.ptp_desc is not None:
+                add_to_topomap_mean(
                     acc.ptp_topomap_by_condition,
                     acc.ptp_topomap_count_by_condition,
-                    condition_label,
-                    _layout_by_desc(ptp_desc).get(ch_type),
-                    ch_summary_default_all,
+                    condition,
+                    _layout_by_desc(loaded.ptp_desc).get(ch_type),
+                    ptp.per_channel,
                 )
             if "PtPsManual" in files:
                 acc.sources.add(files["PtPsManual"])
             module_seen["PTP"] = True
 
-        if ch_type in psd_data:
-            freqs, matrix = psd_data[ch_type]
-            ratios_all, harmonics_all = _compute_mains_and_harmonics_ratio(matrix, freqs)
-            ratios = _finite_array(ratios_all)
+        if values.psd is not None:
+            psd = values.psd
+            ratios = finite_values(psd.mains)
             if ratios.size:
-                acc.psd_ratio_by_condition[condition_label].extend(ratios.tolist())
-                row.mains_ratio = _as_float(np.nanmean(ratios))
-            harmonics = _finite_array(harmonics_all)
+                acc.psd_ratio_by_condition[condition].extend(ratios.tolist())
+            harmonics = finite_values(psd.harmonics)
             if harmonics.size:
-                acc.psd_harmonics_ratio_by_condition[condition_label].extend(harmonics.tolist())
-                row.mains_harmonics_ratio = _as_float(np.nanmean(harmonics))
-            quant = _profile_quantiles(matrix)
-            quant["freqs"] = freqs
-            acc.psd_profiles.append(quant)
-            acc.psd_profiles_by_condition[condition_label].append(quant)
-            _update_topomap_payload_mean(
+                acc.psd_harmonics_ratio_by_condition[condition].extend(harmonics.tolist())
+            acc.psd_profiles.append(psd.profile)
+            acc.psd_profiles_by_condition[condition].append(psd.profile)
+            add_to_topomap_mean(
                 acc.psd_topomap_by_condition,
                 acc.psd_topomap_count_by_condition,
-                condition_label,
+                condition,
                 _layout_by_desc("PSDs").get(ch_type),
-                ratios_all,
+                psd.mains,
             )
             acc.sources.add(files["PSDs"])
             module_seen["PSD"] = True
 
-        if ch_type in ecg_raw_data:
-            vals_all = np.asarray(ecg_raw_data[ch_type], dtype=float)
-            vals = _finite_array(vals_all)
+        if values.ecg is not None:
+            vals = finite_values(values.ecg)
             if vals.size:
-                acc.ecg_corr_by_condition[condition_label].extend(vals.tolist())
-                row.ecg_mean_abs_corr = _as_float(np.nanmean(vals))
-                row.ecg_p95_abs_corr = _as_float(np.nanquantile(vals, 0.95))
-            _update_topomap_payload_mean(
+                acc.ecg_corr_by_condition[condition].extend(vals.tolist())
+            add_to_topomap_mean(
                 acc.ecg_topomap_by_condition,
                 acc.ecg_topomap_count_by_condition,
-                condition_label,
+                condition,
                 _layout_by_desc("ECGs").get(ch_type),
-                vals_all,
+                values.ecg,
             )
             acc.sources.add(files["ECGs"])
             module_seen["ECG"] = True
 
-        if ch_type in eog_raw_data:
-            vals_all = np.asarray(eog_raw_data[ch_type], dtype=float)
-            vals = _finite_array(vals_all)
+        if values.eog is not None:
+            vals = finite_values(values.eog)
             if vals.size:
-                acc.eog_corr_by_condition[condition_label].extend(vals.tolist())
-                row.eog_mean_abs_corr = _as_float(np.nanmean(vals))
-                row.eog_p95_abs_corr = _as_float(np.nanquantile(vals, 0.95))
-            _update_topomap_payload_mean(
+                acc.eog_corr_by_condition[condition].extend(vals.tolist())
+            add_to_topomap_mean(
                 acc.eog_topomap_by_condition,
                 acc.eog_topomap_count_by_condition,
-                condition_label,
+                condition,
                 _layout_by_desc("EOGs").get(ch_type),
-                vals_all,
+                values.eog,
             )
             acc.sources.add(files["EOGs"])
             module_seen["EOG"] = True
 
-        if ch_type in muscle_data:
-            scores = _finite_array(muscle_data[ch_type])
+        if values.muscle is not None:
+            scores = values.muscle
             if scores.size:
                 acc.muscle_profiles.append(scores)
-                acc.muscle_profiles_by_condition[condition_label].append(scores)
-                acc.muscle_mean_by_condition[condition_label].append(float(np.nanmean(scores)))
-                acc.muscle_scalar_by_condition[condition_label].append(
+                acc.muscle_profiles_by_condition[condition].append(scores)
+                acc.muscle_mean_by_condition[condition].append(float(np.nanmean(scores)))
+                acc.muscle_scalar_by_condition[condition].append(
                     float(np.nanquantile(scores, 0.95))
                 )
-                row.muscle_mean = _as_float(np.nanmean(scores))
-                row.muscle_median = _as_float(np.nanmedian(scores))
-                row.muscle_p95 = _as_float(np.nanquantile(scores, 0.95))
             acc.sources.add(files["Muscle"])
             module_seen["Muscle"] = True
 
@@ -7933,55 +7098,6 @@ def _update_accumulator_for_loaded_run(
                 acc.module_present[module] += 1
             else:
                 acc.module_missing[module] += 1
-
-
-def _load_run_data(record: RunRecord) -> LoadedRunData:
-    """Load per-run machine-readable arrays once for optional parallel prefetch."""
-    files = record.found
-
-    std_data: Dict[str, np.ndarray] = {}
-    ptp_data: Dict[str, np.ndarray] = {}
-    psd_data: Dict[str, Tuple[np.ndarray, np.ndarray]] = {}
-    ecg_raw_data: Dict[str, np.ndarray] = {}
-    eog_raw_data: Dict[str, np.ndarray] = {}
-    muscle_data: Dict[str, np.ndarray] = {}
-    ptp_desc: Optional[str] = None
-
-    std_names: Dict[str, List[str]] = {}
-    ptp_names: Dict[str, List[str]] = {}
-    if "STDs" in files:
-        std_data, std_names = _load_std_or_ptp_matrix(files["STDs"], "STD epoch_", "STD all")
-    if "PtPsManual" in files:
-        ptp_desc = "PtPsManual"
-        ptp_data, ptp_names = _load_std_or_ptp_matrix(files["PtPsManual"], "PtP epoch_", "PtP all")
-    if "PSDs" in files:
-        psd_data = _load_psd_matrix(files["PSDs"])
-    if "ECGs" in files:
-        ecg_raw_data = _load_correlation_values(files["ECGs"], "ecg")
-    if "EOGs" in files:
-        eog_raw_data = _load_correlation_values(files["EOGs"], "eog")
-    if "Muscle" in files:
-        muscle_data = _load_muscle_scores(files["Muscle"])
-
-    layout_cache: Dict[str, Dict[str, SensorLayout]] = {}
-    for desc in ("STDs", "PSDs", "ECGs", "EOGs"):
-        if desc in files:
-            layout_cache[desc] = _load_sensor_layout(files[desc])
-    if ptp_desc is not None and ptp_desc in files:
-        layout_cache[ptp_desc] = _load_sensor_layout(files[ptp_desc])
-
-    return LoadedRunData(
-        std_data=std_data,
-        ptp_data=ptp_data,
-        std_names=std_names,
-        ptp_names=ptp_names,
-        psd_data=psd_data,
-        ecg_raw_data=ecg_raw_data,
-        eog_raw_data=eog_raw_data,
-        muscle_data=muscle_data,
-        ptp_desc=ptp_desc,
-        layout_cache=layout_cache,
-    )
 
 
 def _normalize_n_jobs(n_jobs: int) -> int:
@@ -8007,9 +7123,9 @@ def _subject_batches(records: Sequence[RunRecord]) -> List[List[RunRecord]]:
     return batches
 
 
-def _load_batch(records: Sequence[RunRecord]) -> List[LoadedRunData]:
+def _load_batch(records: Sequence[RunRecord]) -> List[RecordingTables]:
     """One worker's part: the tables of ``records``, read, in their order."""
-    return [_load_run_data(record) for record in records]
+    return [read_recording_tables(record) for record in records]
 
 
 def _loaded_in_order(records: Sequence[RunRecord], n_jobs: int):
@@ -8017,7 +7133,7 @@ def _loaded_in_order(records: Sequence[RunRecord], n_jobs: int):
     batches in worker processes when ``n_jobs`` allows, else one by one."""
     if n_jobs == 1 or len(records) <= 1 or Parallel is None or delayed is None:
         for record in records:
-            yield _load_run_data(record)
+            yield read_recording_tables(record)
         return
     batches = _subject_batches(records)
     print(

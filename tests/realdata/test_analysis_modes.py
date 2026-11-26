@@ -1,4 +1,7 @@
 """Analysis modes (non-profile / profile) and skip/rerun semantics."""
+import json
+import re
+
 import pytest
 
 pytestmark = pytest.mark.realdata
@@ -71,3 +74,29 @@ def test_skip_skips_processed_subjects_and_rerun_overwrites(one_meg, isolated_da
     r3 = cli(run + ["--processed_subjects_policy", "rerun"])
     assert r3.returncode == 0
     assert "FileExistsError" not in (r3.stdout + r3.stderr)
+
+
+def test_a_resumed_run_summarizes_what_an_earlier_run_left(two_subject_dataset, isolated_dataset, fast_config,
+                                                            cli, summary_equality):
+    """The first subject computed by a run that wrote no summaries (an
+    earlier version), the others by a resumed run: its end summarizes the
+    first subject's recordings from their metric files and builds the
+    dataset's summaries over every recording."""
+    name, path = two_subject_dataset
+    ds = isolated_dataset(path)
+    subjects = sorted(p.name[len("sub-"):] for p in ds.glob("sub-*") if p.is_dir())
+    run = [*BASE, "--inputdata", str(ds), "--config", str(fast_config)]
+    assert cli(run + ["--subs", subjects[0]]).returncode == 0
+    summary = re.compile(r"_desc-(ChannelSummary|EpochSummary|MuscleProfile|Summary|Dataset[A-Za-z]+)_(meg|eeg)\.")
+    removed = [p for p in _calc(ds).rglob("*") if p.is_file() and summary.search(p.name)]
+    assert removed, "the first run wrote no summaries"
+    for p in removed:
+        p.unlink()
+    r = cli(run)
+    assert r.returncode == 0, r.stdout[-3000:]
+    tally = summary_equality.check_calculation(ds / "derivatives" / "MEEGqc", name)
+    (index,) = _calc(ds).glob("desc-DatasetSummaryIndex_*.json")
+    listed = [entry["recording"] for entry in json.loads(index.read_text())["recordings"]]
+    assert any(stem.startswith(f"sub-{subjects[0]}_") for stem in listed), "the first subject's recordings"
+    assert any(stem.startswith(f"sub-{subjects[1]}_") for stem in listed), "the resumed run's"
+    assert tally.compared["dataset_recordings.std_median"] > 0

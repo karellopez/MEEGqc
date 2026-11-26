@@ -304,6 +304,20 @@ def cli():
     return run_cli
 
 
+@pytest.fixture(scope="session")
+def summary_equality():
+    """tests/fixtures/summary_equality.py: every stored summary against the
+    reports' own computations (roadmap 2.3a)."""
+    import importlib.util
+    import sys
+    path = Path(__file__).parent / "fixtures" / "summary_equality.py"
+    spec = importlib.util.spec_from_file_location("summary_equality", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["summary_equality"] = module  # its dataclasses look themselves up there
+    spec.loader.exec_module(module)
+    return module
+
+
 @pytest.fixture
 def found_file():
     """The :class:`meg_qc.outputs.Found` of a file a test wrote by hand, as a

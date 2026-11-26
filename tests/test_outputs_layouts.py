@@ -40,8 +40,10 @@ def golden_analysis(base: Path, golden: str, placement: str, profile: str, folde
 def test_the_fixture_lists_every_golden_file():
     rows = golden_rows()
     per_variant = {g: sum(1 for r in rows if r[0] == g) for g in ("G1", "G2", "G3", "G4", "G5")}
-    # The design's counts (MEEGQC_NEXT_ROUND_PLAN M2.2 section 6).
-    assert per_variant == {"G1": 103, "G2": 67, "G3": 164, "G4": 76, "G5": 216}
+    # The design's counts (MEEGQC_NEXT_ROUND_PLAN M2.2 section 6), with the
+    # summaries of 2.3a (G1 +14, G2 +10, G3 +20, G4 +14, G5 +28) and no
+    # stimulus file for G4's two EEG recordings without a stimulus channel.
+    assert per_variant == {"G1": 117, "G2": 77, "G3": 184, "G4": 88, "G5": 244}
     assert {r[1] for r in rows} == {"in-dataset", "external", "literal"}
     assert not any(r[4].startswith("/") or ":" in r[4] for r in rows)
 
@@ -63,7 +65,7 @@ def test_every_golden_file_is_a_kind_and_its_path_is_built_back(tmp_path):
         rebuilt = path_for(analysis, found.kind, found.recording, **dict(found.params))
         assert rebuilt == analysis.root.joinpath(*rel.split("/")), rel
         kinds_seen.add(found.kind)
-    assert len(kinds_seen) == 48
+    assert len(kinds_seen) == 57  # 48 and the nine summary kinds
 
 
 def test_a_scan_of_the_golden_trees_finds_every_file_and_nothing_unknown(tmp_path):
@@ -273,12 +275,13 @@ _DECIDED_IN_RECORDING_FOLDER = tuple(k for k in K.IN_RECORDING_FOLDER
 _DECIDED_IN_CALCULATION = {"description": "dataset_description.json", "readme": "README",
                            "bidsignore": ".bidsignore"}
 _DECIDED_AS_MEEGQC = ("gqi_recording", "gqi_table", "gqi_settings", "used_settings", "used_settings_recordings",
-                      "holder_description", "temp_recording", "temp_plugin_recording", "temp_plugin_cache")
+                      "holder_description", "temp_recording", "temp_plugin_recording", "temp_plugin_cache",
+                      ) + K.DATASET_SUMMARIES  # the dataset's summaries at the top of calculation/ (section 13)
 _DECIDED = set(_DECIDED_IN_RECORDING_FOLDER) | set(_DECIDED_IN_CALCULATION) | set(_DECIDED_AS_MEEGQC)
 _ANY_VALUES = {"ch": "Grad", "source": "", "metric": "ECG", "attempt": "2", "stamp": "Date20261126Time101010",
                "started": "2026-11-26_101010", "run": "calculation", "n": "", "subject": "009", "modality": "meg",
                "run_log": "2026-11-26_101010_calculation", "step": "FILTERED", "hash": "0123456789ab",
-               "plugin": "megnet"}
+               "plugin": "megnet", "task": "rest", "matrix": "STDs"}
 
 
 def _values(kind_name):

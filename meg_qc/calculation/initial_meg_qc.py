@@ -425,7 +425,9 @@ def stim_data_to_df(raw: mne.io.Raw, epoching_params: dict = None):
     Returns
     -------
     stim_deriv : list
-        List with QC_derivative object with stimulus time-series data.
+        List with QC_derivative object with stimulus time-series data; empty
+        when the recording has no stimulus channel (no file is written for it;
+        up to 1.2.0 an empty table was, one byte).
     stim_channel_event_counts : dict
         ``{channel_name: {event_id: count, ...}, ...}`` for every stim channel.
     """
@@ -439,7 +441,7 @@ def stim_data_to_df(raw: mne.io.Raw, epoching_params: dict = None):
 
     if len(stim_channels) == 0:
         print('___MEGqc___: ', 'No stimulus channels found.')
-        stim_df = pd.DataFrame()
+        return [], stim_channel_event_counts
     else:
         stim_channel_names = [raw.info['ch_names'][ch] for ch in stim_channels]
         # Extract data for stimulus channels

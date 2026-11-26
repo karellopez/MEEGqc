@@ -39,7 +39,7 @@ _CASES = [
 
 @pytest.mark.parametrize("ds_name,expected", _CASES, ids=[c[0] for c in _CASES])
 def test_full_output_produced(
-    ds_name, expected, named_dataset, isolated_dataset, full_config, cli
+    ds_name, expected, named_dataset, isolated_dataset, full_config, cli, summary_equality
 ):
     """Run the common metrics and assert every expected output file exists.
 
@@ -76,6 +76,11 @@ def test_full_output_produced(
     subjects = {str(r.get("subject", "")) for r in rows}
     assert subjects and all(s.startswith("sub-") for s in subjects), (
         f"{ds_name}: GQI subject labels are not sub-XXX: {sorted(subjects)}")
+
+    # every recording's summaries, equal to what the reports compute
+    tally = summary_equality.check_calculation(root, ds_name, kinds=(
+        "channel_summary", "epoch_summary", "muscle_profile", "recording_summary"))
+    assert tally.compared["muscle_profile.zscore_max"] > 0 and tally.compared["dataset_matrix.median"] > 0
 
     # a session-nested recording must carry its ses label in the table
     if any("_ses-" in r.name for r in recordings):

@@ -16,6 +16,9 @@ Today's form, relative to ``<M>``:
 * the GQI: ``summary_reports/global_quality_index_<N>/sub-X/<stem>_desc-GlobalSummaryReportAttempt<N>_<mod>.json``,
   ``summary_reports/group_metrics/<mod>/desc-GlobalQualityIndexAttempt<N>_<mod>.tsv``,
   ``summary_reports/config/desc-GlobalQualityIndexAttempt<N>_settings.ini``;
+* a dataset's summaries: ``calculation/desc-Dataset{Recordings,Channels,MuscleProfile}_<mod>.tsv``,
+  ``calculation/[task-<task>_]desc-Dataset{STDs,PtPsManual}_<mod>.tsv``,
+  ``calculation/desc-DatasetSummaryIndex_<mod>.json``;
 * the reports: ``reports/<mod>/sub-X/sub-X_desc-subjectQaReport_<mod>.html`` (and
   the metric logs beside it, always ``_meg``), ``reports/<mod>/desc-datasetQaReport_<mod>.html``,
   ``desc-datasetQcReport[Attempt<N>]``, ``desc-multiDatasetQaReport<stamp>``,
@@ -69,6 +72,12 @@ PATHS: Dict[str, object] = {
     "gqi_settings": _join(K.SUMMARY_REPORTS, K.CONFIG, "desc-{DESC}_settings.ini"),
     "dataset_qa_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
     "dataset_qc_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
+    # The dataset's summaries, at the top of the results folder (plan 13).
+    "dataset_recordings": _join(K.CALCULATION, "desc-{DESC}_{modality}.tsv"),
+    "dataset_channels": _join(K.CALCULATION, "desc-{DESC}_{modality}.tsv"),
+    "dataset_muscle_profile": _join(K.CALCULATION, "desc-{DESC}_{modality}.tsv"),
+    "dataset_matrix": _join(K.CALCULATION, "[task-{task}_]desc-{DESC}_{modality}.tsv"),
+    "dataset_summary_index": _join(K.CALCULATION, "desc-{DESC}_{modality}.json"),
     "description": K.DESCRIPTION_FILE,
     "holder_description": K.DESCRIPTION_FILE,
     "used_settings": _join(K.CONFIG, "desc-{DESC}_settings.ini"),
@@ -273,8 +282,8 @@ def match(relpath: str) -> Optional[Matched]:
     """Which kind ``relpath`` (POSIX, relative to ``<M>``) is, in today's
     form or a released version's; None when no version wrote such a name."""
     parts = relpath.split("/")
-    if parts[0] == K.CALCULATION:
-        return _match_calculation(parts) if len(parts) > 2 else None
+    if parts[0] == K.CALCULATION and len(parts) > 2:
+        return _match_calculation(parts)
     head = parts[0] if len(parts) > 1 else ""
     for regex, k, variant, fixed in _RULES.get(head, ()):
         found = regex.fullmatch(relpath)

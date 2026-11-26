@@ -12,6 +12,7 @@ from meg_qc.outputs import (
     select, write,
 )
 from meg_qc.outputs.kinds import MODALITIES
+from meg_qc.summaries import bad_channel_percent, high_correlations, mean_or_none, muscle_percent, noise_power_percent
 
 
 def _safe_dict(val):
@@ -163,40 +164,11 @@ def create_summary_report(
     # Number of events used when computing the muscle metric
     total_events = muscle.get("total_number_of_events")
 
-    # Extract PSD noise information for magnetometers, gradiometers, and EEG
-    psd_details_mag = _safe_dict(_safe_dict(psd_global.get("mag")).get("details"))
-    psd_details_grad = _safe_dict(_safe_dict(psd_global.get("grad")).get("details"))
-    psd_details_eeg = _safe_dict(_safe_dict(psd_global.get("eeg")).get("details"))
-
-    has_mag_psd = bool(psd_details_mag)
-    has_grad_psd = bool(psd_details_grad)
-    has_eeg_psd = bool(psd_details_eeg)
-
-    # Percentage of power attributed to noise for each sensor type
-    noisy_power_mag = (
-        sum(
-            d.get("percent_of_this_noise_ampl_relative_to_all_signal_global", 0)
-            for d in psd_details_mag.values()
-        )
-        if has_mag_psd
-        else None
-    )
-    noisy_power_grad = (
-        sum(
-            d.get("percent_of_this_noise_ampl_relative_to_all_signal_global", 0)
-            for d in psd_details_grad.values()
-        )
-        if has_grad_psd
-        else None
-    )
-    noisy_power_eeg = (
-        sum(
-            d.get("percent_of_this_noise_ampl_relative_to_all_signal_global", 0)
-            for d in psd_details_eeg.values()
-        )
-        if has_eeg_psd
-        else None
-    )
+    # Percentage of power attributed to noise for each sensor type (the
+    # measures are computed in meg_qc.summaries, which stores them too)
+    noisy_power_mag = noise_power_percent(psd_global, "mag")
+    noisy_power_grad = noise_power_percent(psd_global, "grad")
+    noisy_power_eeg = noise_power_percent(psd_global, "eeg")
 
     # Average noise level across available sensor types. For CTF data only the
     # gradiometer branch is available, but Elekta data (mag+grad) keeps the
@@ -371,19 +343,7 @@ def create_summary_report(
         results = []
         percentages = []
         sensor_map = {"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}
-        for sensor_type in ["mag", "grad", "eeg"]:
-            entries = data.get(section)
-            entries = _safe_dict(entries)
-            entries = _safe_dict(entries.get(contamination_key))
-            entries = _safe_dict(entries.get(sensor_type))
-            entries = _safe_dict(entries.get("details"))
-            total = len(entries)
-            high_corr = sum(
-                1
-                for _, pair in entries.items()
-                if isinstance(pair, (list, tuple)) and pair and abs(pair[0]) > 0.8
-            )
-            percent = 100 * high_corr / total if total > 0 else 0
+        for sensor_type, high_corr, total, percent in high_correlations(data, section, contamination_key):
             percentages.append(percent)
             results.append(
                 {
@@ -420,42 +380,14 @@ def create_summary_report(
     eog_noisy = is_noisy(eog_desc)
 
     # Average percentage of bad (noisy or flat) channels for STD and PTP
-    if std_present:
-        std_global = _safe_dict(data["STD"].get("STD_all_time_series"))
-        vals = []
-        for st in ["mag", "grad", "eeg"]:
-            st_data = _safe_dict(std_global.get(st))
-            if st_data:
-                vals.append(st_data.get("percent_of_noisy_ch"))
-                vals.append(st_data.get("percent_of_flat_ch"))
-        vals = [v for v in vals if v is not None]
-        std_pct = mean(vals) if vals else None
-    else:
-        std_pct = None
-
-    if ptp_present:
-        ptp_global = _safe_dict(data["PTP_MANUAL"].get("ptp_manual_all"))
-        vals = []
-        for st in ["mag", "grad", "eeg"]:
-            st_data = _safe_dict(ptp_global.get(st))
-            if st_data:
-                vals.append(st_data.get("percent_of_noisy_ch"))
-                vals.append(st_data.get("percent_of_flat_ch"))
-        vals = [v for v in vals if v is not None]
-        ptp_pct = mean(vals) if vals else None
-    else:
-        ptp_pct = None
+    std_pct = bad_channel_percent(data["STD"].get("STD_all_time_series")) if std_present else None
+    ptp_pct = bad_channel_percent(data["PTP_MANUAL"].get("ptp_manual_all")) if ptp_present else None
 
     vals = [v for v in (std_pct, ptp_pct) if v is not None]
     bad_pct = mean(vals) if vals else None
 
-    def mean_or_end(percs):
-        """Return mean of list or ``None`` when empty."""
-        vals = [p for p in percs if p is not None]
-        return mean(vals) if vals else None
-
-    ecg_pct = mean_or_end(ecg_percents)
-    eog_pct = mean_or_end(eog_percents)
+    ecg_pct = mean_or_none(ecg_percents)
+    eog_pct = mean_or_none(eog_percents)
 
     # Where each reference came from (recorded, mne_reconstructed or a
     # plugin's name), and whether the settings leave it out of the GQI.
@@ -483,9 +415,7 @@ def create_summary_report(
     )
 
     muscle_events = _safe_dict(muscle.get("zscore_thresholds")).get("number_muscle_events")
-    muscle_pct = None
-    if muscle_events is not None and total_events is not None:
-        muscle_pct = 100.0 * muscle_events / total_events if total_events else float(muscle_events)
+    muscle_pct = muscle_percent(muscle)
 
     if bad_pct is not None:
         q_ch = quality_q(bad_pct, thresholds["ch"]["start"], thresholds["ch"]["end"])

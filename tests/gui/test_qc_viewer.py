@@ -612,3 +612,43 @@ def test_a_viewer_deleted_while_it_searches_keeps_the_search_until_it_ends(qapp,
     wait_until(qapp, ended)
     assert thread.isFinished()
     flush(qapp)
+
+
+# --------------------------------------------------------------------------- #
+# A recording without a stimulus channel has no stimulus file (roadmap 2.3a)
+# --------------------------------------------------------------------------- #
+def test_a_recording_without_a_stimulus_file_loads_its_annotations(qapp, viewer, tmp_path):
+    """The calculation writes no stimulus table for a recording without a
+    stimulus channel (up to 1.2.0 a one-byte file): the viewer loads the
+    rest, its events from the event summary, and says nothing of it."""
+    from meg_qc.outputs import recording_from_raw, write
+    ds = tmp_path / "ds"
+    raw = raw_file(ds, FIRST)
+    a = write_results(analysis(ds), FIRST)
+    write(a, "event_summary", {"bids_events_info": {"event_onsets_s": [1.5, 4.0], "event_ids": [2, 3],
+                                                    "id_to_trial_type": {"2": "go", "3": "stop"}}},
+          recording=recording_from_raw(f"{FIRST}_meg.fif"))
+    viewer.find_annotations(str(raw))
+    searched(qapp, viewer)
+    annotations = viewer._annotation_mgr.annotations
+    assert annotations.stim_channels == []
+    assert annotations.events == []
+    assert annotations.bids_event_onsets == [1.5, 4.0] and annotations.bids_event_ids == [2, 3]
+    assert flagged(viewer) == {CHANNEL[FIRST]}
+    assert viewer._annot_status_label.text().startswith(f"Annotations of {FIRST} ")
+    assert "could not be read" not in viewer._annot_status_label.text()
+
+
+def test_a_recording_with_a_stimulus_table_still_shows_its_channels(qapp, viewer, tmp_path):
+    import pandas as pd
+    from meg_qc.outputs import recording_from_raw, write
+    ds = tmp_path / "ds"
+    raw = raw_file(ds, FIRST)
+    a = write_results(analysis(ds), FIRST)
+    write(a, "stimulus", pd.DataFrame({"STI101": [0.0, 5.0, 5.0, 0.0], "time": [0.0, 0.5, 1.0, 1.5]}),
+          recording=recording_from_raw(f"{FIRST}_meg.fif"))
+    viewer.find_annotations(str(raw))
+    searched(qapp, viewer)
+    annotations = viewer._annotation_mgr.annotations
+    assert annotations.stim_channels == ["STI101"]
+    assert [(e.time, e.event_id) for e in annotations.events] == [(0.5, 5)]

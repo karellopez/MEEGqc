@@ -53,7 +53,7 @@ ACQ = recording_from_raw("sub-020_task-rest_acq-x_meg.fif")
 #: A value for every value a kind's name has.
 VALUES = {"ch": "Mag", "source": "", "metric": "ECG", "attempt": "1", "stamp": "Date20261126Time101010",
           "started": "2026-11-26_101010", "run": "calculation", "n": "", "subject": "009", "modality": "meg",
-          "run_log": "2026-11-26_101010_calculation"}
+          "run_log": "2026-11-26_101010_calculation", "task": "deduction", "matrix": "STDs"}
 #: Kinds this proof writes: every kind of today's, except those neither
 #: layout writes (README, .bidsignore, the retired kinds), the temporary
 #: files and the external folder's description (kept where the MEEGqc
@@ -313,7 +313,8 @@ def test_descriptions_and_logs_are_written_the_same_in_every_layout(tmp_path, re
 
 
 def test_report_inputs_and_dataset_records_are_listed_alike_in_every_layout(tmp_path, registered):
-    from meg_qc.plotting.meg_qc_dataset_plots import _machine_readable_rows, ChTypeAccumulator, run_records
+    from meg_qc.plotting.meg_qc_dataset_plots import _machine_readable_rows, ChTypeAccumulator
+    from meg_qc.summaries import run_records
     from meg_qc.plotting.meg_qc_plots import report_inputs, report_metrics
     listed = []
     for analysis in _analyses(tmp_path):

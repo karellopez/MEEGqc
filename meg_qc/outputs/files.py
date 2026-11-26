@@ -14,7 +14,8 @@
 * :func:`read` gives a file's content as today's readers hold it,
   :func:`write` writes one exactly as today's writers do (the same bytes),
   through a temporary sibling replaced at the end, so a killed run leaves no
-  half-written file.
+  half-written file; :func:`write_beside` writes a recording's file beside
+  another of its files.
 
 Paths are spelled from the folder the caller gave (never resolved here,
 CROSS_PLATFORM_RULES 1.5), ``Found.relpath`` is POSIX, and names are taken
@@ -513,15 +514,14 @@ _REPLACE_TRIES = 10
 _REPLACE_WAIT = 0.2
 
 
-def _settings_copy(given: str, path: str) -> None:
-    """The settings snapshot: the run's settings file ``given``, completed
-    with the section (or keys) of every installed plugin it lacks (the
-    plugin then ran with those defaults, and the copy should say so). Byte
-    for byte when nothing is missing; otherwise in the file's own encoding
-    (configparser reads with the locale's, so a Windows file saved as ANSI is
-    not UTF-8)."""
+def settings_snapshot(given) -> bytes:
+    """The bytes of the settings snapshot a run on the settings file
+    ``given`` writes: the file, completed with the section (or keys) of
+    every installed plugin it lacks (the plugin then ran with those
+    defaults, and the copy should say so). Byte for byte when nothing is
+    missing; otherwise in the file's own encoding (configparser reads with
+    the locale's, so a Windows file saved as ANSI is not UTF-8)."""
     import locale
-    import shutil
     from meg_qc.plugins.registry import with_plugin_sections
 
     with open(given, "rb") as src:
@@ -534,14 +534,24 @@ def _settings_copy(given: str, path: str) -> None:
         except (UnicodeDecodeError, LookupError):
             continue
     else:
-        shutil.copy(given, path)
-        return
+        return data
     completed = with_plugin_sections(text)
-    if completed == text:
+    return data if completed == text else completed.encode(encoding)
+
+
+def _settings_copy(given: str, path: str) -> None:
+    """The settings snapshot (:func:`settings_snapshot`): a copy of ``given``
+    when nothing is missing, else the completed text."""
+    import shutil
+
+    data = settings_snapshot(given)
+    with open(given, "rb") as src:
+        unchanged = src.read() == data
+    if unchanged:
         shutil.copy(given, path)
         return
-    with open(path, "w", encoding=encoding, newline="") as dst:
-        dst.write(completed)
+    with open(path, "wb") as dst:
+        dst.write(data)
 
 
 def _write_content(kind: K.Kind, content, path: Path) -> None:
@@ -610,7 +620,22 @@ def write(analysis: Analysis, kind, content, *, recording: Optional[Recording] =
     k = K.kind(kind)
     if k.until is not None:
         raise ValueError(f"{k.name} is not written since MEEGqc {k.until}")
-    path = path_for(analysis, k, recording, **params)
+    return _write_at(k, content, path_for(analysis, k, recording, **params))
+
+
+def write_beside(found: Found, kind, content, **params) -> Path:
+    """Write ``content`` as ``kind`` (a kind of a recording's calculation
+    folder) where :func:`beside` names it: beside ``found``, a file of the
+    same recording, in the folder its other results are in, whichever
+    layout or released form wrote them. Returns the path."""
+    other = beside(found, kind, **params)
+    if other is None:
+        raise ValueError(f"{found.relpath} is not a recording's output, so nothing is written beside it")
+    return _write_at(K.kind(kind), content, Path(other.path))
+
+
+def _write_at(k: K.Kind, content, path: Path) -> Path:
+    """Write ``content`` as ``k`` into ``path`` through a temporary sibling."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
     try:

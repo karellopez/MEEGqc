@@ -638,3 +638,12 @@ def analyses_near(raw_file, extra_roots: Sequence = ()) -> List[Analysis]:
     for root in extra_roots:
         found += _analyses_at(Path(root), dataset)
     return _unique(found)
+
+
+def analyses_in(folder) -> List[Analysis]:
+    """The analyses a folder given by the user is in or holds (an analysis
+    folder, a profile, a MEEGqc folder with its profiles, a dataset, an
+    output folder: see :func:`_analyses_at`), each once, spelled from
+    ``folder``. Only analysis folders that hold a calculation; ``[]`` when
+    there is none."""
+    return _unique(_analyses_at(Path(folder), None))

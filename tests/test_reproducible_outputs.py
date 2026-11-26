@@ -24,7 +24,7 @@ from meg_qc.outputs.location import stored_path
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import universal_plots as up
 from meg_qc.plotting.meg_qc_plots import METRIC_ORDER, in_report_order
-from meg_qc.plotting.universal_plots import amplitude_scale_unit
+from meg_qc.summaries import amplitude_scale_unit, run_records
 
 SETTINGS = Path(__file__).resolve().parents[1] / "meg_qc" / "settings" / "settings.ini"
 
@@ -64,7 +64,7 @@ def _records(tmp_path: Path, tables) -> dict:
     root = tmp_path / "MEEGqc"
     for run_key, rows in tables.items():
         _std_table(root, run_key, rows)
-    return dsp.run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
+    return run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
 
 
 #: Recording A lists its channels in one order; recording B in another, and
@@ -239,7 +239,7 @@ def test_a_table_at_the_top_of_the_calculation_folder_is_no_recording(tmp_path):
         (root / "calculation" / name).write_text("Name\tType\nMEG0111\tmag\n")
     inventory = scan(Analysis(root=root, source=root, dataset=tmp_path))
     assert "calculation/task-rest_desc-STDs_meg.tsv" in inventory.unknown
-    found = dsp.run_records(inventory)
+    found = run_records(inventory)
     assert sorted(found) == sorted(records) == ["sub-01_task-rest_meg"]
     assert found["sub-01_task-rest_meg"].found["STDs"].relpath == \
         "calculation/meg/sub-01/sub-01_task-rest_desc-STDs_meg.tsv"

@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from meg_qc import summaries
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc.outputs import analysis_for
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
@@ -161,7 +162,7 @@ def test_the_dataset_report_reads_the_forms_released_versions_wrote(tmp_path):
     old.parent.mkdir(parents=True)
     old.write_text("Name\tType\nMEG0111\tmag\n")                              # 0.9.0
     from meg_qc.outputs import Analysis, scan
-    records = dsp.run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
+    records = summaries.run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
     assert sorted(records) == ["sub-01_task-rest_meg", "sub-02_ses-1_task-rest_meg",
                                "sub-03_ses-1_task-rest_meg", "sub-04_task-rest_meg"]
     assert records["sub-02_ses-1_task-rest_meg"].meta.session == "1"
@@ -283,7 +284,8 @@ def test_a_muscle_table_without_its_type_takes_the_recordings_modality(tmp_path,
         path = tmp_path / "eeg" / "ds" / "derivatives" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("data_times\tscores_muscle\n0.0\t1.5\n1.0\t2.5\n")
-        assert list(dsp._load_muscle_scores(found_file(path))) == [expected]
+        found = found_file(path)
+        assert list(summaries.muscle_scores(summaries.read_table(found), found.recording)) == [expected]
 
 
 def test_a_settings_snapshot_in_another_encoding_is_shown(tmp_path, found_file):

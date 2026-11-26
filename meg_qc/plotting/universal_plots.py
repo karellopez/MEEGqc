@@ -15,6 +15,7 @@ from meg_qc.calculation.objects import QC_derivative, MEG_channel
 from meg_qc.outputs import Found, read
 from meg_qc.plotting.reference_sources import source_label as reference_source_label
 from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, make_flat_sensor_figure, BLUE_RED_COLORSCALE, COLORMAP_OPTIONS
+from meg_qc.summaries import amplitude_scale_unit, mains_peak_ratio
 
 
 def seeded_random(*parts) -> random.Random:
@@ -504,34 +505,6 @@ def get_tit_and_unit(m_or_g: str, psd: bool = False):
         unit='?'
 
     return m_or_g_tit, unit
-
-
-def amplitude_scale_unit(ch_type, system=None):
-    """Return ``(scale, unit_label)`` to convert SI amplitudes to display units.
-
-    Used to keep units identical across every figure / report:
-
-    - Magnetometers: Tesla -> femtotesla (fT), x1e15.
-    - Gradiometers: planar (Neuromag / Elekta / MEGIN, stored in T/m) -> fT/cm,
-      x1e13; axial (CTF / 4D-BTi / KIT, stored in T) -> fT, x1e15.
-    - EEG / ECG / EOG: Volts -> microvolts (uV), x1e6.
-
-    ``system`` is the acquisition system string (e.g. from ``get_meg_system``)
-    used only to pick planar vs axial gradiometer convention.
-    """
-    t = str(ch_type or '').lower()
-    sys = str(system or '').upper()
-    if t == 'mag':
-        return 1e15, 'fT'
-    if t == 'grad':
-        axial = any(s in sys for s in ('CTF', '4D', 'BTI', 'MAGNES', 'KIT', 'YOKOGAWA', 'RICOH'))
-        if axial:
-            return 1e15, 'fT'
-        return 1e13, 'fT/cm'
-    if t in ('eeg', 'ecg', 'eog'):
-        return 1e6, 'µV'
-    return 1.0, 'a.u.'
-
 
 
 # ── Stimulus / Event Summary Plotting ──────────────────────────────────────
@@ -2347,8 +2320,9 @@ def _psd_mains_ratio_df(found: Found, ch_type: str):
     """Return ``(df_ch, ch_tit)`` with a ``__psd_mains_ratio__`` column.
 
     Shared by the 3D and 2D PSD topomaps so both use the identical per-channel
-    scalar (mains-band PSD divided by a low-frequency baseline). Returns
-    ``(None, None)`` when the file/columns are unsuitable.
+    scalar (mains-band PSD divided by a low-frequency baseline,
+    :func:`meg_qc.summaries.mains_peak_ratio`). Returns ``(None, None)`` when
+    the file/columns are unsuitable.
     """
     if found.kind != 'psd_per_channel':
         return None, None
@@ -2366,28 +2340,10 @@ def _psd_mains_ratio_df(found: Found, ch_type: str):
         return None, None
 
     psd_matrix = df_ch[freq_cols].apply(pd.to_numeric, errors='coerce').to_numpy(dtype=float)
-    if psd_matrix.size == 0 or np.isnan(psd_matrix).all():
+    ratio = mains_peak_ratio(psd_matrix, freqs)
+    if ratio is None:
         return None, None
-
-    mains_mask = (freqs >= 45.0) & (freqs <= 65.0)
-    if np.any(mains_mask):
-        mains_band = psd_matrix[:, mains_mask]
-        mains_freqs = freqs[mains_mask]
-        mains_idx_local = int(np.nanargmax(np.nanmedian(mains_band, axis=0)))
-        mains_freq = float(mains_freqs[mains_idx_local])
-        mains_idx = int(np.where(mains_mask)[0][mains_idx_local])
-    else:
-        mains_idx = int(np.nanargmax(np.nanmedian(psd_matrix, axis=0)))
-        mains_freq = float(freqs[mains_idx])
-
-    baseline_mask = (freqs >= 1.0) & (freqs <= 40.0) & ((freqs < mains_freq - 2.0) | (freqs > mains_freq + 2.0))
-    if np.any(baseline_mask):
-        baseline = np.nanmedian(psd_matrix[:, baseline_mask], axis=1)
-    else:
-        baseline = np.nanmedian(psd_matrix, axis=1)
-
-    eps = np.nanmedian(np.abs(psd_matrix)) * 1e-9 + 1e-30
-    df_ch['__psd_mains_ratio__'] = psd_matrix[:, mains_idx] / (baseline + eps)
+    df_ch['__psd_mains_ratio__'] = ratio
 
     ch_tit, _ = get_tit_and_unit(ch_type)
     return df_ch, ch_tit

@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from meg_qc import summaries
 from meg_qc.plotting import universal_plots as up
 
 
@@ -74,10 +75,9 @@ def test_the_component_table_belongs_to_its_plugin():
 
 
 def test_the_dataset_report_reads_each_recordings_head_motion(tmp_path, found_file):
-    from meg_qc.plotting import meg_qc_dataset_plots as dp
     path = _motion_table(tmp_path / "sub-01_task-a_desc-HeadMotion_meg.tsv",
                          displacement=[0, 2, 3], fd=[0, 2, 0.5])
-    out = dp._head_motion_summary(found_file(path))
+    out = summaries.head_motion_summary(found_file(path))
     assert out["head_max_displacement"] == 3
     assert out["head_fd_mean"] == pytest.approx(1.25)
     assert out["head_fd_percent"] == pytest.approx(50.0)
@@ -110,9 +110,9 @@ def test_the_dataset_report_says_how_far_a_plugin_agreed_with_the_recordings(tmp
         paths[i] = found_file(path)
     rows = pd.DataFrame({
         "run_key": ["a", "a", "b"],
-        "plugin_agreement": [dp._plugin_agreement({"ECGchannelmegnet": paths[0], "ECGs": paths[0]}),
-                             dp._plugin_agreement({"ECGchannelmegnet": paths[0]}),
-                             dp._plugin_agreement({"ECGchannelmegnet": paths[1]})],
+        "plugin_agreement": [summaries.plugin_agreement({"ECGchannelmegnet": paths[0], "ECGs": paths[0]}),
+                             summaries.plugin_agreement({"ECGchannelmegnet": paths[0]}),
+                             summaries.plugin_agreement({"ECGchannelmegnet": paths[1]})],
     })
     assert rows.loc[0, "plugin_agreement"] == "megnet:ECG:0.9800:0.9500"
     ((source, kind, n, prec, rec, low),) = dp.plugin_agreement_summary(rows)

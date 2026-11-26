@@ -203,8 +203,8 @@ def test_every_golden_recording_is_found_in_its_analysis_and_nowhere_else(tmp_pa
         path = Path(os.path.normpath(root / rel))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
-        if not rel.startswith(K.CALCULATION + "/"):
-            continue
+        if not rel.startswith(K.CALCULATION + "/") or rel.count("/") == 1:
+            continue  # not a recording's (the dataset's summaries are at the top of calculation/)
         name = rel.rsplit("/", 1)[1]
         stem, modality = name.split("_desc-")[0], name.rsplit("_", 1)[1].split(".")[0]
         if placement == "in-dataset":

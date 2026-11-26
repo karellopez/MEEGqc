@@ -8,7 +8,8 @@ durations line up in a column and never change format as they grow::
     0 d 01 h 12 min 40 s
 
 A recording's processing is timed stage by stage with a :class:`StageTimer`
-(initial processing, each metric, the plugin references, writing). The run
+(initial processing, each metric, the plugin references, writing, the
+summaries). The run
 gathers every recording's stages into rows, writes them to
 ``<log>_timings.tsv`` beside the run's log (one row per recording and stage)
 and ends the log with :func:`timing_table`: the wall time against the time
@@ -47,6 +48,7 @@ STAGE_LABELS = {
     "Head": "Head motion",
     "Muscle": "Muscle",
     "write": "Writing results",
+    "summaries": "Summaries",
     "other": "Other (setup, cleanup)",
     "report": "Report",
 }

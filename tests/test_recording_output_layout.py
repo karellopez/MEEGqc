@@ -33,7 +33,7 @@ def test_recording_derivative_output_layout(tmp_path, output_layout, profile):
                             "new-profile" if profile else "non-profile", profile,
                             create=True, calculation=True)
 
-    count = _write_recording(result, analysis, recording_from_raw(raw_dir / RAW))
+    written = _write_recording(result, analysis, recording_from_raw(raw_dir / RAW))
 
     root = output / source.name / "derivatives" if output_layout == "bids" else output
     segments = ["profiles", profile] if profile else []
@@ -41,7 +41,7 @@ def test_recording_derivative_output_layout(tmp_path, output_layout, profile):
         root / "MEEGqc" / Path(*segments) / "calculation" / "meg" / "sub-01"
         / "sub-01_task-rest_run-01_desc-STDs_meg.tsv"
     )
-    assert count == 1
+    assert [f.path for f in written] == [target]
     pd.testing.assert_frame_equal(pd.read_csv(target, sep="\t"), values)
     assert not (source / "derivatives").exists()
     if output_layout == "literal":

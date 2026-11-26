@@ -114,11 +114,11 @@ def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
     _written_through_ancpbids(dataset, raw, derivs)
     theirs = source / "derivatives" / "MEEGqc"
     mine = tmp_path / "mine" / "MEEGqc"
-    count = _write_recording({"meg_system": "MEG", "QC_derivs": {"all": derivs}}, _analysis(mine),
+    founds = _write_recording({"meg_system": "MEG", "QC_derivs": {"all": derivs}}, _analysis(mine),
                              recording_from_raw(RAW))
     written = sorted(p for p in mine.rglob("*") if p.is_file())
     theirs_files = sorted(p.relative_to(theirs).as_posix() for p in theirs.rglob("*") if p.is_file())
-    assert count == 4
+    assert sorted(f.path for f in founds) == written
     assert [p.relative_to(mine).as_posix() for p in written] == theirs_files
     for path in written:
         other = theirs / path.relative_to(mine)

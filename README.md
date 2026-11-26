@@ -144,6 +144,9 @@ run-meegqc-plotting --inputdata /path/to/bids_dataset
 # 4. (optional) Recompute the Global Quality Index summaries
 globalqualityindex --inputdata /path/to/bids_dataset
 
+# 5. (outputs of earlier versions) Write the per-recording and dataset summaries
+meegqc-summarize /path/to/bids_dataset
+
 # Pipeline in one command (calculation + plotting)
 run-meegqc --inputdata /path/to/bids_dataset --config ./config/settings.ini --run-all
 ```
@@ -158,6 +161,7 @@ Both naming families work, you can mix and match. Every `meeg*` command is an al
 | `get-meegqc-config`   | `get-megqc-config`         | Write the default `settings.ini` to a target directory   |
 | `globalqualityindex`  | (no alias)                 | Recompute the GQI summaries on existing derivatives      |
 | `meegqc-plugins`      | (no alias)                 | List, install and remove plugins                         |
+| `meegqc-summarize`    | (no alias)                 | Write the summaries outputs of earlier versions lack     |
 
 Note the two flag spellings: `run-megqc` uses `--n_jobs` (with underscore); `run-megqc-plotting` uses `--njobs` (no underscore). They are not interchangeable.
 
