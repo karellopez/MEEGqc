@@ -4,11 +4,12 @@ the forms released versions wrote, and the BIDS layout's skeleton."""
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 import pytest
 
-from meg_qc.outputs import Analysis, NotDecided, detect, path_for, scan
+from meg_qc.outputs import Analysis, NotDecided, detect, path_for, scan, write
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs import layout_bids, layout_meegqc
 from meg_qc.outputs.names import recording_from_raw
@@ -260,14 +261,87 @@ def test_the_bids_layout_puts_a_recording_s_results_in_sub_ses_modality(tmp_path
         layout_meegqc.relpath("gqi_table", params={"attempt": 1, "modality": "meg"})
 
 
-@pytest.mark.parametrize("kind", ["stimulus", "head_positions", "head_motion", "recording_log", "subject_report",
-                                  "metric_log", "progress", "dataset_qa_report", "dataset_qc_report",
-                                  "profile_manifest", "run_log", "timings", "excluded_subjects", "subject_errors",
-                                  "external_root_description", "multi_qa_report", "multi_qc_report"])
-def test_the_bids_layout_refuses_what_it_does_not_define_yet(kind):
+#: What section 14 of MEEGQC_NEXT_ROUND_PLAN decided, and only that: a
+#: recording's results in ``calculation/sub-X/[ses-Y/]<mod>/`` under today's
+#: names (the plan keeps the stimulus table and the two head tables open), the
+#: profile's description, README and .bidsignore in ``calculation/`` (the
+#: derivative dataset), MEEGqc's own description in the MEEGqc folder, and
+#: the GQI, the settings snapshots and the temporary files where the MEEGqc
+#: layout keeps them.
+_DECIDED_IN_RECORDING_FOLDER = tuple(k for k in K.IN_RECORDING_FOLDER
+                                     if k not in ("stimulus", "head_positions", "head_motion"))
+_DECIDED_IN_CALCULATION = {"description": "dataset_description.json", "readme": "README",
+                           "bidsignore": ".bidsignore"}
+_DECIDED_AS_MEEGQC = ("gqi_recording", "gqi_table", "gqi_settings", "used_settings", "used_settings_recordings",
+                      "holder_description", "temp_recording", "temp_plugin_recording", "temp_plugin_cache")
+_DECIDED = set(_DECIDED_IN_RECORDING_FOLDER) | set(_DECIDED_IN_CALCULATION) | set(_DECIDED_AS_MEEGQC)
+_ANY_VALUES = {"ch": "Grad", "source": "", "metric": "ECG", "attempt": "2", "stamp": "Date20261126Time101010",
+               "started": "2026-11-26_101010", "run": "calculation", "n": "", "subject": "009", "modality": "meg",
+               "run_log": "2026-11-26_101010_calculation", "step": "FILTERED", "hash": "0123456789ab",
+               "plugin": "megnet"}
+
+
+def _values(kind_name):
+    values = {p: _ANY_VALUES[p] for p in K.kind(kind_name).params}
+    if kind_name == "reference_components":
+        values["source"] = "megnet"  # a plugin's: its name requires one
+    return values
+
+
+@pytest.mark.parametrize("raw, folder", [
+    ("sub-009_ses-1_task-deduction_run-1_meg.fif", "calculation/sub-009/ses-1/meg"),
+    ("sub-CC320904_task-smt_meg.fif", "calculation/sub-CC320904/meg"),
+    ("sub-01_ses-eeg_task-action_run-01_eeg.set", "calculation/sub-01/ses-eeg/eeg"),
+], ids=["session", "no session", "eeg"])
+def test_the_bids_layout_names_a_recording_s_results_as_section_14_decided(raw, folder):
+    """sub-X/[ses-Y/]<mod>/ (the folder order BIDS has), today's file names."""
+    recording = recording_from_raw(raw)
+    for name in _DECIDED_IN_RECORDING_FOLDER:
+        today = layout_meegqc.relpath(name, recording, _values(name)).rsplit("/", 1)[-1]
+        assert layout_bids.relpath(name, recording, _values(name)) == f"{folder}/{today}", name
+
+
+def test_the_bids_layout_puts_the_derivative_dataset_s_files_in_calculation(tmp_path):
+    for name, file_name in _DECIDED_IN_CALCULATION.items():
+        assert layout_bids.relpath(name) == f"calculation/{file_name}"
+    holder = tmp_path / "derivatives" / "MEEGqc"
+    profile = Analysis(root=holder / "profiles" / "p1", source=holder / "profiles" / "p1", dataset=tmp_path,
+                       layout="bids", holder=holder, profile="p1")
+    assert path_for(profile, "description") == holder / "profiles" / "p1" / "calculation" / "dataset_description.json"
+    assert path_for(profile, "holder_description") == holder / "dataset_description.json", \
+        "MEEGqc's own description, in the MEEGqc folder"
+
+
+@pytest.mark.parametrize("name", _DECIDED_AS_MEEGQC)
+def test_the_bids_layout_keeps_the_gqi_the_settings_and_the_temporary_files_where_meegqc_does(name):
+    recording = _REC if K.kind(name).level in ("recording", "temporary") else None
+    assert layout_bids.relpath(name, recording, _values(name)) == \
+        layout_meegqc.relpath(name, recording, _values(name))
+
+
+@pytest.mark.parametrize("name", [k.name for k in K.KINDS if k.until is None and k.name not in _DECIDED])
+def test_the_bids_layout_refuses_every_kind_section_14_left_open(tmp_path, name):
+    """Every kind not decided, found from the registry (a kind added later is
+    refused until 2.4 decides it), with the sentence, and nothing is written."""
+    sentence = f"the BIDS layout does not define {name} yet (MEEGQC_NEXT_ROUND_PLAN 2.4)"
+    recording = _REC if K.kind(name).level == "recording" else None
     with pytest.raises(NotDecided) as caught:
-        layout_bids.relpath(kind, _REC, {"subject": "009", "modality": "meg"})
-    assert str(caught.value) == f"the BIDS layout does not define {kind} yet (MEEGQC_NEXT_ROUND_PLAN 2.4)"
+        layout_bids.relpath(name, recording, _values(name))
+    assert str(caught.value) == sentence == layout_bids.refusal(name)
+    root = tmp_path / "MEEGqc"
+    analysis = Analysis(root=root, source=root, dataset=tmp_path, layout="bids", holder=tmp_path,
+                        external_root=tmp_path / "out")
+    with pytest.raises(NotDecided, match=re.escape(sentence)):
+        write(analysis, name, "x", recording=recording, **_values(name))
+    assert not root.exists()
+
+
+def test_the_bids_layout_writes_no_retired_kind():
+    for k in K.KINDS:
+        if k.until is not None:
+            with pytest.raises(K.NotInLayout, match=f"not written since MEEGqc {re.escape(k.until)}") as caught:
+                layout_bids.relpath(k.name, _REC, _values(k.name))
+            assert not isinstance(caught.value, NotDecided)
 
 
 def test_the_bids_layout_reads_its_own_names_back(tmp_path):

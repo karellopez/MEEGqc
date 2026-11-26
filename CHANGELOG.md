@@ -101,6 +101,26 @@ Updates page.
 - The subject list of a dataset (Scan... in the per-dataset table) no longer freezes the
   window while it reads a large dataset: the list opens at once and shows that it is reading,
   and a folder that cannot be read is said in a sentence.
+- `globalqualityindex` (and the GUI's Global Quality Index) with a settings file that cannot
+  be read stops before it makes anything, with the message the calculation gives (it names
+  the file and says why). It stopped with a Python error (`KeyError: 'ch_types'`), or said
+  nothing for a file naming no channel type MEEGqc analyzes, after making the first dataset's
+  MEEGqc folder and a log.
+- The QC Viewer loads the annotations of a recording even when one of its result files
+  cannot be read (a SimpleMetrics file cut short by a crash): that file's annotations are left
+  out and the line under the annotations' heading names it. One unreadable SimpleMetrics file
+  used to leave every annotation of the recording out.
+- Clicking QC Viewer in the main window while the viewer is open brings that window to the
+  front with its recording and annotations. It opened a new window and dropped the open one
+  without closing it, so the local server that shows a large report kept running. Closing
+  the viewer now also frees that server's port.
+- The QC Viewer recognizes a CTF recording (a `.ds` folder) opened after another recording;
+  it looked at the name of the recording opened before.
+- The scripts `meg_qc/create_plots.py`, `create_dataset_plots.py` and
+  `create_dataset_qc_plots.py` name the MEEGqc folder they read (the dataset's own when the
+  output folder holds no calculation) and make no folder before the report starts; they
+  named `<output>/<dataset>/derivatives` and made it, and its `dataset_description.json`,
+  first.
 
 ### Changed
 
@@ -136,6 +156,10 @@ Updates page.
   names keep their names.
 - `make_derivative_meg_qc` and `run_calculation_dispatch` return the analyses they wrote
   into (`Analysis.root` is where the results are).
+- The example scripts `meg_qc/miscellaneous/examples/run_calculation_module.py` and
+  `run_plotting_module.py` take the dataset, the output folder and the other choices on their
+  command line (`python run_calculation_module.py <dataset> --output <folder>`); they held the
+  paths of one developer's computer.
 
 ### Removed
 
@@ -144,8 +168,11 @@ Updates page.
   `run-meegqc` (or `python -m meg_qc`).
 - The `prompt_toolkit` dependency, and with it the subject report's interactive selector
   that nothing called. The per-metric HTML reports of `universal_html_report`
-  (`make_joined_report`, `make_joined_report_mne`, `make_summary_qc_report`) and four
+  (`make_joined_report`, `make_joined_report_mne`, `make_summary_qc_report`) and eight
   figure functions of `universal_plots` that nothing called were removed too.
+- `.readthedocs.yaml`: the documentation is the site at
+  https://ancplaboldenburg.github.io/megqc_documentation/, and the Read the Docs build it
+  described could not run any more (its Sphinx sources were removed earlier).
 
 ### Added
 

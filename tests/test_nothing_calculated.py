@@ -80,12 +80,17 @@ def test_plotting_skips_only_the_dataset_without_results(tmp_path, monkeypatch):
 
 
 def test_an_empty_calculation_folder_is_not_a_result(tmp_path):
+    """Nor is a file no version of MEEGqc names as a recording's result: a
+    result is what the scan finds as one (step 10: it was any file below a
+    folder named calculation)."""
     root = tmp_path / "MEEGqc"
     analysis = Analysis(root=root, source=root, dataset=tmp_path)
     (root / "calculation").mkdir(parents=True)
     assert not _has_calculation_results(analysis)
-    (root / "calculation" / "sub-01").mkdir()
-    (root / "calculation" / "sub-01" / "a.tsv").write_text("")
+    (root / "calculation" / "meg" / "sub-01").mkdir(parents=True)
+    (root / "calculation" / "meg" / "sub-01" / "a.tsv").write_text("")
+    assert not _has_calculation_results(analysis)
+    (root / "calculation" / "meg" / "sub-01" / "sub-01_task-rest_desc-STDs_meg.tsv").write_text("")
     assert _has_calculation_results(analysis)
 
 

@@ -122,6 +122,19 @@ skipped without them. `tests/fixtures/golden_output_names.tsv` lists the name
 of every file of the reference (made by `tests/fixtures/make_golden_names.py`),
 so the layout tests check every name without the outputs.
 
+## A third layout: does a caller depend on where a file lives?
+
+`tests/fixtures/third_layout.py` is a layout for the tests only: every output
+at another place than the MEEGqc layout puts it, under names a reader could
+not parse by mistake. `tests/test_outputs_third_layout.py` writes every kind
+through it and checks that the package and its callers find, order and read
+them as in the MEEGqc layout (no data). `tests/realdata/test_third_layout.py`
+runs the calculation, the Global Quality Index and the subject and dataset
+reports of G1 and G4 in both layouts, pairs every file with its counterpart
+(kind, recording, values) and compares the two with `compare_outputs.py
+--strict-order`: any difference is a caller that still builds or parses a
+path. A new caller that reads or writes outputs should keep both passing.
+
 ## What is covered
 
 CLI: `get-meegqc-config`; `run-meegqc` on **every** dataset/format (BIDS-valid

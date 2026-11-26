@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from .kinds import CALCULATION, DESCRIPTION_FILE
+from .kinds import DESCRIPTION_FILE
 
 OUTPUT_LAYOUTS = ("bids", "literal")
 
@@ -31,6 +31,13 @@ OLD_MEEGQC_FOLDER = "Meg_QC"
 PROFILES_FOLDER = "profiles"
 #: The derivatives folder of a BIDS dataset.
 DERIVATIVES_FOLDER = "derivatives"
+
+#: The layout every analysis writes (:attr:`Analysis.layout`, a name in
+#: :data:`meg_qc.outputs.files.LAYOUTS`): the MEEGqc layout. Roadmap 2.5 makes
+#: it the ``output_format`` setting. Read when an analysis is made, so the
+#: test that proves no caller depends on where a file lives
+#: (tests/test_outputs_third_layout.py) can make every analysis write another.
+WRITTEN_LAYOUT = "meegqc"
 
 #: The analysis mode without profiles: write straight to derivatives/MEEGqc,
 #: no versioning. The default of every function that takes a mode.
@@ -434,9 +441,8 @@ class Analysis:
     source: Path
     #: The raw dataset.
     dataset: Path
-    #: The file layout ``write`` uses ("meegqc"; the output_format setting of
-    #: roadmap 2.5 will choose it).
-    layout: str = "meegqc"
+    #: The file layout ``write`` uses (:data:`WRITTEN_LAYOUT`).
+    layout: str = WRITTEN_LAYOUT
     #: The MEEGqc folder above a profile's folder; None in non-profile mode.
     holder: Optional[Path] = None
     #: ``<out>/<dataset>`` of an external BIDS-style output folder.
@@ -468,16 +474,32 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
         output_layout=output_layout,
     )
     root = Path(megqc_root)
+    layout = WRITTEN_LAYOUT
     source = root
-    if not calculation and derivatives_output is not None and not (root / CALCULATION).is_dir():
+    if not calculation and derivatives_output is not None and not holds_calculation(root):
         source = Path(dataset_path, DERIVATIVES_FOLDER, MEEGQC_FOLDER, *segments)
     holder = holding_meegqc_folder(megqc_root)
     external = None
     if derivatives_output is not None and normalize_output_layout(output_layout) == "bids":
         external = Path(output_root)
-    return Analysis(root=root, source=source, dataset=Path(dataset_path),
+    return Analysis(root=root, source=source, dataset=Path(dataset_path), layout=layout,
                     holder=Path(holder) if holder else None, external_root=external,
                     profile=resolved_id)
+
+
+def results_folders() -> Tuple[str, ...]:
+    """The names of the folders the layouts put every recording's results in
+    (each layout's ``RESULTS_FOLDER``: ``calculation`` in the MEEGqc and the
+    BIDS layout), each once."""
+    from .files import LAYOUTS  # files imports this module
+
+    return tuple(dict.fromkeys(layout.RESULTS_FOLDER for layout in LAYOUTS.values()))
+
+
+def holds_calculation(folder) -> bool:
+    """True when the analysis folder ``folder`` holds a calculation, in any
+    layout (:func:`results_folders`). Names only: nothing below is listed."""
+    return any((Path(folder) / name).is_dir() for name in results_folders())
 
 
 # --------------------------------------------------------------------------- #
@@ -525,8 +547,8 @@ def _analysis_at(root: Path, dataset: Optional[Path]) -> Analysis:
     external = None
     if in_derivatives and not _same_folder(outside.parent, dataset):
         external = outside.parent
-    return Analysis(root=root, source=root, dataset=Path(dataset), holder=holder,
-                    external_root=external, profile=profile)
+    return Analysis(root=root, source=root, dataset=Path(dataset), layout=WRITTEN_LAYOUT,
+                    holder=holder, external_root=external, profile=profile)
 
 
 def _profiles_in(holder: Path, dataset: Optional[Path]) -> List[Analysis]:
@@ -535,7 +557,7 @@ def _profiles_in(holder: Path, dataset: Optional[Path]) -> List[Analysis]:
     profiles = holder / PROFILES_FOLDER
     out = []
     for name, _mtime in _scan_profile_dir(os.fspath(profiles)):
-        if (profiles / name / CALCULATION).is_dir():
+        if holds_calculation(profiles / name):
             out.append(_analysis_at(profiles / name, dataset))
     return out
 
@@ -543,7 +565,7 @@ def _profiles_in(holder: Path, dataset: Optional[Path]) -> List[Analysis]:
 def _held_by(holder: Path, dataset: Optional[Path]) -> List[Analysis]:
     """The analyses of a MEEGqc folder: itself when it holds a calculation
     (non-profile), then its profiles."""
-    own = [_analysis_at(holder, dataset)] if (holder / CALCULATION).is_dir() else []
+    own = [_analysis_at(holder, dataset)] if holds_calculation(holder) else []
     return own + _profiles_in(holder, dataset)
 
 
@@ -557,8 +579,9 @@ def _analyses_at(folder: Path, dataset: Optional[Path]) -> List[Analysis]:
     external BIDS-style one (``<folder>/<dataset>/derivatives/MEEGqc``) or a
     literal one (``<folder>/MEEGqc``, ``<folder>/<dataset>/MEEGqc`` for
     several datasets)."""
+    names = results_folders()
     for above in [folder, *folder.parents][:_CALCULATION_DEPTH + 1]:
-        if above.name == CALCULATION and above.parent != above:
+        if above.name in names and above.parent != above:
             return [_analysis_at(above.parent, dataset)]
     if folder.name == PROFILES_FOLDER:
         return _profiles_in(folder.parent, dataset)

@@ -246,6 +246,34 @@ def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path,
         and names[3].startswith("desc-multiDatasetQcReport")
 
 
+@pytest.mark.parametrize("module, function, report", [
+    ("meg_qc.create_plots", "get_plots", "make_plots_meg_qc"),
+    ("meg_qc.create_dataset_plots", "get_dataset_plots", "make_dataset_plots_meg_qc"),
+    ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_qc_plots_meg_qc"),
+], ids=["subject", "dataset QA", "dataset QC"])
+def test_the_report_scripts_name_the_analysis_they_read_and_create_nothing(tmp_path, monkeypatch, capsys,
+                                                                           module, function, report):
+    """With an output folder that holds no calculation the scripts named
+    ``<output>/<dataset>/derivatives`` as where they read, and had made it
+    (and the external folder's description) before the report decided
+    anything; the report reads the dataset's own calculation."""
+    import importlib
+    import sys
+    script = importlib.import_module(module)
+    dataset = _calculated_dataset(tmp_path / "ds")
+    out = tmp_path / "out"
+    out.mkdir()
+    seen = []
+    monkeypatch.setattr(script, report, lambda *a, **k: seen.append(sorted(out.rglob("*"))) or {})
+    monkeypatch.setattr(sys, "argv", [module, "--inputdata", str(dataset), "--derivatives_output", str(out)])
+    getattr(script, function)()
+    assert seen == [[]], "nothing is made in the output folder before the report is called"
+    printed = capsys.readouterr().out
+    assert str(out) not in printed
+    if report != "make_plots_meg_qc":  # the subject report says it itself
+        assert f"Reading derivatives from: {dataset / 'derivatives' / 'MEEGqc'}\n" in printed
+
+
 def test_a_muscle_table_without_its_type_takes_the_recordings_modality(tmp_path, found_file):
     """Tables written before the ch_type column: the type came from the
     absolute path ("/eeg/" anywhere in it), so the MEG recordings of a

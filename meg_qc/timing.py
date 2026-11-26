@@ -293,12 +293,13 @@ def end_log_with_timings(analysis, log_file, rows: Sequence[Dict], *, wall_secon
                          unit: str = "recording") -> Optional[Path]:
     """Write ``rows`` as the timings of the run whose log is ``log_file`` (a
     :class:`meg_qc.logs.LogFile` of ``analysis``, an
-    :class:`meg_qc.outputs.Analysis`): beside the log, ``<log name>_timings.tsv``.
+    :class:`meg_qc.outputs.Analysis`), named by the run (``log_file.run``;
+    the MEEGqc layout puts it beside the log, ``<log name>_timings.tsv``).
     Then end the log with :func:`timing_table`. Returns the timings file, or
     ``None`` when nothing was timed."""
     if not rows:
         return None
-    path = write(analysis, "timings", rows, run_log=Path(log_file.path).stem)
+    path = write(analysis, "timings", rows, run_log=log_file.run)
     print(f"___MEGqc___: Timings by {unit} and stage written to {path}")
     log_file.write_raw("")
     for line in timing_table(rows, wall_seconds=wall_seconds, workers=workers, phases=phases,

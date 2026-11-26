@@ -133,9 +133,10 @@ class _SearchThread(QThread):
 
 
 #: Every search still running, whichever viewer started it: a viewer can be
-#: deleted while its search runs (a new QC Viewer window replaces the old
-#: one), and a QThread object destroyed while its thread runs ends the
-#: application. A search leaves the set once its thread has ended.
+#: deleted while its search runs without being closed first (when nothing
+#: refers to its window any more, or the application quits), and a QThread
+#: object destroyed while its thread runs ends the application. A search
+#: leaves the set once its thread has ended.
 _RUNNING_SEARCHES: Set[_SearchThread] = set()
 
 
@@ -2095,6 +2096,11 @@ class TimeSeriesWidget(QWidget):
         else:
             text = (f"The MEEGqc results of {results.recording.stem} in {source} hold no "
                     "annotations the viewer can show.")
+        if annot_set.unreadable:
+            names = ", ".join(f.relpath for f in annot_set.unreadable)
+            text += (f" {'This file' if len(annot_set.unreadable) == 1 else 'These files'} could not be "
+                     f"read, so {'its' if len(annot_set.unreadable) == 1 else 'their'} annotations are "
+                     f"left out: {names}.")
         self._set_annotation_status(text)
         self.statusMessage.emit(text)
         if self._raw is not None and any(self._enabled_annotations.values()):

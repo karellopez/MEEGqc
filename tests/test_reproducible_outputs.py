@@ -489,7 +489,8 @@ def test_the_manifest_is_read_in_both_forms(tmp_path, config_file_path):
     (root / "profile_manifest.json").write_text(json.dumps({
         "analysis_mode": "non-profile", "timestamp": "2026-01-01T10:00:00",
         "config_file_path": config_file_path, "meg_qc_version": "1.2.0"}))
-    dd.write_description(root, raw, "calculation")
+    from meg_qc.outputs import Analysis
+    dd.write_description(Analysis(root=root, source=root, dataset=raw), "calculation")
     versions = [e["Version"] for e in json.loads((root / "dataset_description.json").read_text())["GeneratedBy"]]
     assert versions[0] == "1.2.0"
 

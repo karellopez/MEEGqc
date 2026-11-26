@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from meg_qc import logs
-from meg_qc.outputs import Analysis, path_for, recording_from_raw
+from meg_qc.outputs import Analysis, found_for, recording_from_raw
 
 
 def _analysis(root):
@@ -109,13 +109,14 @@ def test_a_progress_bar_is_logged_once_as_it_ends(tmp_path):
 def test_recordings_logs_carry_their_name_and_join_the_run_log(tmp_path):
     with logs.run_log(_analysis(tmp_path), "calculation") as run_file:
         # As a worker process would write it (another process: appended later).
-        rec_path = path_for(_analysis(tmp_path), "recording_log", recording_from_raw("/d/sub-01_task-rest_meg.fif"),
-                            run_log=run_file.path.stem)
+        rec_log = found_for(_analysis(tmp_path), "recording_log", recording_from_raw("/d/sub-01_task-rest_meg.fif"),
+                            run_log=run_file.run)
+        rec_path = rec_log.path
         assert rec_path == run_file.path.with_suffix("") / "sub-01_task-rest_meg.log"
         with logs.recording_log(rec_path, "sub-01_task-rest_meg"):
             print("___MEGqc___: Starting ECG...")
             print("___MEGqc___: MEGnet gave no EOG reference: no component")
-        logs.append_recording_logs(run_file, [rec_path])
+        logs.append_recording_logs(run_file, [rec_log])
     rec_text = rec_path.read_text(encoding="utf-8")
     assert re.search(r" INFO     sub-01_task-rest_meg  Starting ECG", rec_text)
     run_text = run_file.path.read_text(encoding="utf-8")

@@ -51,7 +51,9 @@ from meg_qc.plotting.meg_qc_plots import (
 )
 
 import meg_qc
-from meg_qc.outputs import Analysis, Found, Inventory, analysis_for, gqi_of, path_for, read, scan, select, write
+from meg_qc.outputs import (
+    Analysis, Found, Inventory, analysis_for, gqi_of, listed_name, path_for, read, scan, select, write,
+)
 from meg_qc.outputs.kinds import CURRENT, STAMP_FORMAT
 from meg_qc.outputs.location import (
     NON_PROFILE,
@@ -297,7 +299,7 @@ def _attempt_tables(tables: Sequence[Found], attempt: Optional[int] = None) -> L
         chosen = [f for f in tables if (_attempt_of(f) or 0) == attempt]
     else:
         chosen = [f for f in tables if _attempt_of(f) == attempt]
-    return sorted(chosen, key=lambda f: f.path.name)
+    return sorted(chosen, key=listed_name)
 
 
 def _resolve_inputs(

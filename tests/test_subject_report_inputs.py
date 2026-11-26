@@ -328,9 +328,11 @@ def test_the_subject_report_runs_with_its_defaults(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", ["create_plots.py", "--inputdata", str(dataset)])
     script.get_plots()
     assert [task["sub"] for task in tasks] == ["01", "02", "03"]
-    # The example script, its dataset replaced by this one.
-    real = plots.make_plots_meg_qc
-    monkeypatch.setattr(plots, "make_plots_meg_qc", lambda path, *a, **k: real(str(dataset), *a, **k))
+    # The example script, given the dataset on its command line (it held one
+    # machine's path).
     tasks.clear()
-    runpy.run_path(str(REPO / "meg_qc" / "miscellaneous" / "examples" / "run_plotting_module.py"))
+    script = REPO / "meg_qc" / "miscellaneous" / "examples" / "run_plotting_module.py"
+    monkeypatch.setattr(sys, "argv", [script.name, str(dataset), "--jobs", "1"])
+    runpy.run_path(str(script), run_name="__main__")
     assert [task["sub"] for task in tasks] == ["01", "02", "03"]
+    assert all(task["analysis"].root == analysis.root for task in tasks)

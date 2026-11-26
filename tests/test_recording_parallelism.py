@@ -153,7 +153,7 @@ def test_a_recording_no_output_can_be_named_after_fails_before_it_is_computed(mo
         all_qc_params={}, internal_qc_params={})
     assert out["status"] == "failed" and not computed
     assert "'foo' is not a BIDS entity" in out["errors"][0]["error_message"]
-    assert "log_path" not in out, "no recording log can be named for it either"
+    assert "log" not in out, "no recording log can be named for it either"
     assert RecordingProgress(_analysis(tmp_path), "01").completed() == set()
     assert len(RecordingProgress(_analysis(tmp_path), "01").errors()) == 1
 
@@ -165,8 +165,8 @@ def test_a_recording_s_log_is_named_by_its_kind(monkeypatch, tmp_path):
         run_log="2026-11-25_193347_calculation", sub="01",
         data_file="/d/sub-01_ses-2_task-rest_run-01_meg.fif", analysis=_analysis(tmp_path),
         all_qc_params={}, internal_qc_params={})
-    assert out["log_path"] == str(tmp_path / "logs" / "2026-11-25_193347_calculation"
-                                  / "sub-01_ses-2_task-rest_run-01_meg.log")
+    assert out["log"].path == (tmp_path / "logs" / "2026-11-25_193347_calculation"
+                               / "sub-01_ses-2_task-rest_run-01_meg.log")
 
 
 def test_safe_wrapper_contains_a_crash(monkeypatch, tmp_path):

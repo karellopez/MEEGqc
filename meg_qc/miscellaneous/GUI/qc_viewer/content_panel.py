@@ -68,12 +68,7 @@ class _LocalHTTPServer:
         filename = p.name
 
         # Shut down any previous server instance
-        if cls._instance is not None:
-            try:
-                cls._instance.shutdown()
-            except Exception:
-                pass
-            cls._instance = None
+        cls.shutdown()
 
         def handler(*args, **kw):
             return SimpleHTTPRequestHandler(*args, directory=directory, **kw)
@@ -89,10 +84,12 @@ class _LocalHTTPServer:
 
     @classmethod
     def shutdown(cls):
-        """Shut down the background server if running."""
+        """Shut down the background server if running, and close its socket
+        (``shutdown`` alone ends the serving loop and leaves the port open)."""
         if cls._instance is not None:
             try:
                 cls._instance.shutdown()
+                cls._instance.server_close()
             except Exception:
                 pass
             cls._instance = None
@@ -460,9 +457,10 @@ class ContentPanel(QWidget):
             import mne
             raw = mne.io.read_raw(filepath, preload=True, verbose=False)
             self._loading_overlay.hide()
+            # The path first: the widget's CTF check (a ``.ds`` folder) reads
+            # it while it takes the data, and would read the previous file's.
+            self._ts_widget.set_current_filepath(filepath)
             self._ts_widget.load_raw(raw)
-            if self._current_file:
-                self._ts_widget.set_current_filepath(self._current_file)
             self._stack.setCurrentIndex(3)
             self._try_auto_load_annotations()
         except Exception as exc:

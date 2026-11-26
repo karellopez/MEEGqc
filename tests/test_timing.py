@@ -124,7 +124,8 @@ def test_the_timings_file_is_tab_separated_with_its_columns(tmp_path):
 
 
 def test_the_timings_file_sits_beside_the_log(tmp_path):
-    log_file = logs.LogFile(tmp_path / "logs" / "2026-11-25_101500_calculation.log")
+    log_file = logs.LogFile(tmp_path / "logs" / "2026-11-25_101500_calculation.log",
+                            run="2026-11-25_101500_calculation")
     path = timing.end_log_with_timings(_analysis(tmp_path), log_file, timing.rows_from_results(_results()),
                                        wall_seconds=1.0)
     log_file.close()

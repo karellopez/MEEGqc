@@ -3,7 +3,6 @@ import contextlib
 import os
 import sys
 import time
-from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from meg_qc.calculation.resource_budget import (
@@ -39,8 +38,8 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
 from meg_qc.timing import Laps, end_log_with_timings, format_duration
 from meg_qc.derivative_description import write_description
 from meg_qc.logs import utf8_console
-from meg_qc.outputs import Analysis, analysis_for, find
-from meg_qc.outputs.kinds import CALCULATION
+from meg_qc.outputs import Analysis, analysis_for, find, scan
+from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
 from meg_qc.outputs.location import (
     NON_PROFILE,
     dataset_derivatives_output,
@@ -86,17 +85,6 @@ def _plotting_invocation(calc_name: str) -> str:
     if calc_name.endswith("-plotting"):
         return calc_name
     return f"{calc_name}-plotting"
-
-
-def hello_world():
-    """
-    Simple example function that prints the --subs argument from the command line.
-    Not directly related to MEG QC, but provided as an example.
-    """
-    dataset_path_parser = argparse.ArgumentParser(description="parser for string to print")
-    dataset_path_parser.add_argument("--subs", nargs="+", type=str, required=False, help="path to config file")
-    args = dataset_path_parser.parse_args()
-    print(args.subs)
 
 
 PROFILE_MODE_HELP = (
@@ -431,11 +419,11 @@ def validate_plot_request(
 
 
 def _has_calculation_results(analysis: Analysis) -> bool:
-    """True when the calculation wrote at least one file for this analysis,
-    where the reports read it (``analysis.source``: the dataset's own
-    calculation when reports go to an output folder that holds none)."""
-    calc = Path(analysis.source) / CALCULATION
-    return calc.is_dir() and any(p.is_file() for p in calc.rglob("*"))
+    """True when the calculation wrote at least one recording's results for
+    this analysis, where the reports read them (``analysis.source``: the
+    dataset's own calculation when reports go to an output folder that holds
+    none), in whatever layout they are."""
+    return any(f.kind in IN_RECORDING_FOLDER for f in scan(analysis).found)
 
 
 def _why_nothing_was_calculated(analysis: Analysis) -> str:
@@ -615,7 +603,7 @@ def run_plotting_dispatch(
                   f"{format_duration(clock.elapsed())}.")
             if not kind.endswith("multi"):
                 label = _REPORT_KINDS.get(kind, kind)
-                write_description(roots[ds].root, ds, label[:1].lower() + label[1:])
+                write_description(roots[ds], label[:1].lower() + label[1:])
 
     if modes["qa_subject"]:
         for ds in ds_list:
@@ -1329,14 +1317,26 @@ def run_gqi_dispatch(
                 "Use analysis_mode='reuse-profile'|'latest-profile'|'non-profile'."
             )
 
-    total_start = time.time()
-    for idx, dataset_path in enumerate(ds_list, start=1):
-        cfg_path = _resolve_dataset_config_path(
-            dataset_path=dataset_path,
+    cfg_paths = {
+        ds: _resolve_dataset_config_path(
+            dataset_path=ds,
             default_config_file_path=default_config_file_path,
             global_config_file_path=global_config_file_path,
             config_per_dataset=config_per_dataset,
         )
+        for ds in ds_list
+    }
+    # Every settings file first, with the reader the calculation uses: one
+    # that cannot be read stops the run with a sentence that says why,
+    # before any folder or log is made (it used to stop with KeyError
+    # 'ch_types' after making the first dataset's MEEGqc folder and log).
+    from meg_qc.calculation.meg_qc_pipeline import _read_settings
+    for cfg_path in dict.fromkeys(cfg_paths.values()):
+        _read_settings(cfg_path)
+
+    total_start = time.time()
+    for idx, dataset_path in enumerate(ds_list, start=1):
+        cfg_path = cfg_paths[dataset_path]
         analysis = analysis_for(dataset_path, dataset_outputs[dataset_path], output_layout,
                                 effective_mode, effective_id, create=True)
         logger(

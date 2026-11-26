@@ -40,7 +40,7 @@ import os
 import threading
 from typing import Dict, Iterable, List, Optional, Set
 
-from meg_qc.outputs import Analysis, path_for
+from meg_qc.outputs import Analysis, found_for, read
 
 #: Statuses that mean "derivatives for this recording are on disk".
 WRITTEN_STATUSES = frozenset({"ok", "partial"})
@@ -73,7 +73,8 @@ class RecordingProgress:
 
     def __init__(self, analysis: Analysis, sub: str):
         self.sub = str(sub)
-        self.path = path_for(analysis, "progress", subject=self.sub)
+        self.found = found_for(analysis, "progress", subject=self.sub)
+        self.path = self.found.path
         self._lock = threading.Lock()
         self._entries: Optional[List[Dict]] = None
 
@@ -81,22 +82,13 @@ class RecordingProgress:
     def _load(self) -> List[Dict]:
         if self._entries is not None:
             return self._entries
-        entries: List[Dict] = []
+        # A line torn by a kill mid-write is skipped (``appended``):
+        # everything before it is still good, so only that one is dropped
+        # rather than the whole record.
         try:
-            with open(self.path, "r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        entries.append(json.loads(line))
-                    except ValueError:
-                        # A line torn by a kill mid-write. Everything before it
-                        # is still good, so drop just this one rather than
-                        # discarding the whole record.
-                        continue
+            entries: List[Dict] = read(self.found, appended=True)
         except FileNotFoundError:
-            pass
+            entries = []
         self._entries = entries
         return entries
 

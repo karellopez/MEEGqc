@@ -2,7 +2,6 @@
 
 import argparse
 
-from meg_qc.outputs.location import resolve_output_roots
 from meg_qc.plotting.meg_qc_plots import make_plots_meg_qc
 
 
@@ -29,15 +28,9 @@ def get_plots() -> None:
     )
     args = parser.parse_args()
 
-    data_directory = args.inputdata
-    derivatives_base = args.derivatives_output
-
-    # Mirror the calculation pipeline: resolve the concrete derivatives root and
-    # log it so users can verify exactly where plotting reads results from.
-    _, derivatives_root = resolve_output_roots(data_directory, derivatives_base)
-    print(f"___MEGqc___: Reading derivatives from: {derivatives_root}")
-
-    make_plots_meg_qc(data_directory, derivatives_base=derivatives_base)
+    # The report says which analysis it reads (the dataset's own when the
+    # output folder holds no calculation).
+    make_plots_meg_qc(args.inputdata, derivatives_base=args.derivatives_output)
 
 
 if __name__ == "__main__":

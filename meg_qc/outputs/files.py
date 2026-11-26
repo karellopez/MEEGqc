@@ -34,10 +34,11 @@ from . import layout_bids, layout_meegqc
 from .location import MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, DERIVATIVES_FOLDER, Analysis
 from .names import Matched, Recording
 
-#: The layouts, by name: each a module with ``relpath`` and ``match``.
+#: The layouts, by name: each a module with ``relpath``, ``match``,
+#: ``LAYOUT``, ``VARIANT`` and ``RESULTS_FOLDER`` (see
+#: :mod:`meg_qc.outputs.layout_meegqc`). A path is offered to their ``match``
+#: in this order.
 LAYOUTS = {layout_meegqc.LAYOUT: layout_meegqc, layout_bids.LAYOUT: layout_bids}
-#: The order a path is offered to the layouts' ``match``.
-_MATCH_ORDER = (layout_meegqc, layout_bids)
 
 #: Files the operating system leaves in folders.
 _OS_FILES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
@@ -78,7 +79,8 @@ class Found:
 class Inventory:
     """What a scan found."""
 
-    #: Sorted by relpath; for each (kind, recording, values) the newest file.
+    #: Sorted by :func:`listed_as` (in the MEEGqc layout: by relpath); for
+    #: each (kind, recording, values) the newest file.
     found: Tuple[Found, ...]
     #: Older copies of one (kind, recording, values), left by an older version.
     duplicates: Tuple[Found, ...] = ()
@@ -117,24 +119,41 @@ def found_for(analysis: Analysis, kind, recording: Optional[Recording] = None, *
     """The :class:`Found` of the file :func:`path_for` names, without looking
     at the disk: what :func:`read` takes for a file this run has written."""
     k = K.kind(kind)
-    rel = LAYOUTS[analysis.layout].relpath(k, recording, params)
     layout = LAYOUTS[analysis.layout]
-    variant = K.CURRENT if layout is layout_meegqc else layout_bids.VARIANT
+    rel = layout.relpath(k, recording, params)
     return Found(k.name, _base_of(analysis, k.name).joinpath(*rel.split("/")), rel, recording,
-                 _values(k, params), layout.LAYOUT, variant)
+                 _values(k, params), layout.LAYOUT, layout.VARIANT)
+
+
+def _layout_relpath(layout, found: Found) -> Optional[str]:
+    """Where ``layout`` puts the file ``found`` is (None when it has no
+    place for it: a retired kind, an undecided one)."""
+    try:
+        return layout.relpath(found.kind, found.recording, dict(found.params))
+    except (K.NotInLayout, KeyError, ValueError):
+        return None
 
 
 def beside(found: Found, kind, **params) -> Optional[Found]:
     """The file of ``kind`` (a kind of a recording's calculation folder) of
-    the recording ``found`` is an output of, in the same folder: a per-channel
-    table's reference table, for example. None when ``found`` is not a
-    recording's output. No I/O: the file may not exist."""
+    the recording ``found`` is an output of, where ``found``'s layout puts
+    it: a per-channel table's reference table, for example. A file of a
+    released form (an older MEEGqc layout) gets today's name in its own
+    folder, where that version wrote its other files. None when ``found`` is
+    not a recording's output. No I/O: the file may not exist."""
     k = K.kind(kind)
     if k.name not in K.IN_RECORDING_FOLDER:
         raise ValueError(f"{k.name} is not written into a recording's calculation folder")
     if found.recording is None:
         return None
-    # Every layout names the files of a recording's folder alike.
+    layout = LAYOUTS.get(found.layout, layout_meegqc)
+    if _layout_relpath(layout, found) == found.relpath:
+        # Today's form of its layout: the layout names the other file.
+        rel = layout.relpath(k, found.recording, params)
+        depth = len(found.relpath.split("/"))
+        base = Path(found.path).parents[depth - 1]
+        return Found(k.name, base.joinpath(*rel.split("/")), rel, found.recording, _values(k, params),
+                     found.layout, found.variant)
     name = layout_meegqc.relpath(k, found.recording, params).rsplit("/", 1)[-1]
     folder, _, _ = found.relpath.rpartition("/")
     rel = f"{folder}/{name}" if folder else name
@@ -144,6 +163,33 @@ def beside(found: Found, kind, **params) -> Optional[Found]:
     variant = m.variant if m is not None and m.kind == k.name else found.variant
     return Found(k.name, Path(found.path).with_name(name), rel, found.recording, _values(k, params),
                  found.layout, variant)
+
+
+def listed_as(found: Found) -> str:
+    """The path ``found`` is listed and sorted by: its own relpath in the
+    MEEGqc layout (today's or a released form), else the path today's MEEGqc
+    layout gives its kind, recording and values. Reports and the GQI order
+    files by it, so every layout lists the same files in the same order,
+    the order MEEGqc has always listed them in."""
+    if found.layout == layout_meegqc.LAYOUT:
+        return found.relpath
+    rel = _layout_relpath(layout_meegqc, found)
+    if rel is None:
+        return found.relpath
+    # The descriptions of the folders around the analysis are listed from
+    # the analysis folder (``../../``), as a scan spells their relpath.
+    up = 0
+    for part in found.relpath.split("/"):
+        if part != "..":
+            break
+        up += 1
+    return "/".join([".."] * up + [rel])
+
+
+def listed_name(found: Found) -> str:
+    """The file name of :func:`listed_as`: what files sorted by name are
+    sorted by."""
+    return listed_as(found).rpartition("/")[2]
 
 
 # --------------------------------------------------------------------------- #
@@ -181,7 +227,7 @@ def _walk(base: Path, skip_profiles: bool) -> Iterator[Tuple[str, Path, os.DirEn
 
 
 def _match(rel: str) -> Optional[Matched]:
-    for layout in _MATCH_ORDER:
+    for layout in LAYOUTS.values():
         found = layout.match(rel)
         if found is not None:
             return found
@@ -236,13 +282,13 @@ def scan(analysis: Analysis) -> Inventory:
             candidates.append((index, _found(m, path, rel, old)))
     for kind_name in _BASE:
         try:
-            base = _base_of(analysis, kind_name)
-        except ValueError:
-            continue
-        path = base / K.DESCRIPTION_FILE
-        if path.is_file():
-            rel = Path(os.path.relpath(path, analysis.root)).as_posix()
-            candidates.append((0, Found(kind_name, path, rel, None, (), layout_meegqc.LAYOUT, K.CURRENT)))
+            outside = found_for(analysis, kind_name)
+        except (ValueError, K.NotInLayout):
+            continue  # not a profile, no external folder, or a layout without that file
+        if outside.path.is_file():
+            rel = Path(os.path.relpath(outside.path, analysis.root)).as_posix()
+            candidates.append((0, Found(kind_name, outside.path, rel, None, (), outside.layout,
+                                        outside.variant)))
 
     groups: Dict[tuple, List[Found]] = {}
     for index, f in candidates:
@@ -253,8 +299,8 @@ def scan(analysis: Analysis) -> Inventory:
             group.sort(key=lambda f: _mtime(f, entries), reverse=True)
             duplicates.extend(group[1:])
         found.append(group[0])
-    found.sort(key=lambda f: (f.relpath, str(f.path)))
-    duplicates.sort(key=lambda f: (f.relpath, str(f.path)))
+    found.sort(key=lambda f: (listed_as(f), str(f.path)))
+    duplicates.sort(key=lambda f: (listed_as(f), str(f.path)))
     layouts = frozenset((f.layout, f.variant) for f in found + duplicates)
     return Inventory(tuple(found), tuple(duplicates), tuple(sorted(unknown)), layouts)
 
@@ -344,7 +390,8 @@ _ANALYSIS_ENTRIES = (K.CALCULATION, K.SUMMARY_REPORTS, K.REPORTS, K.CONFIG, K.LO
 def _is_analysis_folder(folder: Path) -> bool:
     if folder.name in (MEEGQC_FOLDER, OLD_MEEGQC_FOLDER) or folder.parent.name == PROFILES_FOLDER:
         return True
-    return any((folder / name).exists() for name in _ANALYSIS_ENTRIES)
+    results = tuple(layout.RESULTS_FOLDER for layout in LAYOUTS.values())
+    return any((folder / name).exists() for name in _ANALYSIS_ENTRIES + results)
 
 
 def _analysis_folders(folder: Path) -> List[Path]:
@@ -394,12 +441,21 @@ def _text(path: Path) -> str:
     return data.decode("latin-1")
 
 
-def read(found: Found, *, columns=None, rows=None, dtype=None, verbatim: bool = False):
+def read(found: Found, *, columns=None, rows=None, dtype=None, verbatim: bool = False,
+         appended: bool = False):
     """``found``'s content as today's readers hold it: a table as
     ``pd.read_csv(path, sep="\\t")`` (``columns``, ``rows`` and ``dtype`` are
     its ``usecols``, ``nrows`` and ``dtype``), JSON as ``json.load``, JSON
     Lines as a list, a recording's Info as ``mne.io.read_info``, the rest as
     text.
+
+    ``appended``: a file that processes append to as they go and that a
+    killed process can leave torn (a subject's progress record, a
+    recording's log). JSON Lines then skip a line that does not parse (every
+    line before and after it is good), and text is read as UTF-8 with a
+    character a kill cut in half replaced by U+FFFD (``errors="replace"``).
+    Without it the torn line raises, and a torn character makes the whole
+    text be decoded in another encoding.
 
     A table is parsed whole (pandas' ``low_memory=False``), so a column's type
     never depends on where the parser cut a long file. ``verbatim`` gives
@@ -418,13 +474,22 @@ def read(found: Found, *, columns=None, rows=None, dtype=None, verbatim: bool = 
         with open(path, "r", encoding="utf-8") as fh:
             return json.load(fh)
     if form == "jsonl":
-        with open(path, "r", encoding="utf-8") as fh:
-            return [json.loads(line) for line in fh if line.strip()]
+        entries = []
+        with open(path, "r", encoding="utf-8", errors="replace" if appended else "strict") as fh:
+            for line in fh:
+                if not line.strip():
+                    continue
+                try:
+                    entries.append(json.loads(line))
+                except ValueError:
+                    if not appended:
+                        raise
+        return entries
     if form == "info":
         import mne
         return mne.io.read_info(path, verbose="ERROR")
     if form in ("ini", "text", "html", "log"):
-        return _text(path)
+        return path.read_bytes().decode("utf-8", errors="replace") if appended else _text(path)
     raise ValueError(f"{found.kind} ({form}) has no content to read: {found.relpath}")
 
 
@@ -560,26 +625,28 @@ def write(analysis: Analysis, kind, content, *, recording: Optional[Recording] =
     return path
 
 
-def next_attempt(analysis: Analysis) -> int:
-    """The number of the next GQI attempt: one more than the highest
-    ``global_quality_index_<N>`` in ``summary_reports`` or the highest
-    attempt whose settings are in ``summary_reports/config`` (an attempt
-    that found no recording writes only its settings); 1 when none."""
-    folder = Path(analysis.root) / K.SUMMARY_REPORTS
+#: The kinds of a GQI attempt (their ``attempt`` value numbers it).
+_ATTEMPT_KINDS = ("gqi_recording", "gqi_table", "gqi_settings")
+
+
+def next_attempt(analysis: Analysis, inventory: Optional[Inventory] = None) -> int:
+    """The number of the next GQI attempt: one more than the highest attempt
+    the analysis folder holds a file of (a recording's summary, a group
+    table, or the settings, which an attempt that found no recording writes
+    alone), in any layout; 1 when none. ``inventory``: a scan of the
+    analysis made already (:func:`scan`); only files in ``analysis.root``
+    count. MEEGqc 1.2.0 made an empty ``summary_reports/global_quality_index_<N>``
+    folder when an attempt found no recording: such a folder counts too."""
+    inventory = scan(analysis) if inventory is None else inventory
+    root = Path(analysis.root)
+    numbers = [int(f.param("attempt")) for f in inventory.found + inventory.duplicates
+               if f.kind in _ATTEMPT_KINDS and f.param("attempt") and _listed_from(f, root)]
     prefix = K.GQI_ATTEMPT_FOLDER.split("{", 1)[0]
-    numbers = []
     try:
-        for entry in os.scandir(folder):
+        for entry in os.scandir(root / K.SUMMARY_REPORTS):
             tail = entry.name[len(prefix):] if entry.name.startswith(prefix) else ""
-            if tail.isdigit():
+            if tail.isdigit() and entry.is_dir():
                 numbers.append(int(tail))
-    except (FileNotFoundError, NotADirectoryError):
-        pass
-    try:
-        for entry in os.scandir(folder / K.CONFIG):
-            m = _match(f"{K.SUMMARY_REPORTS}/{K.CONFIG}/{entry.name}")
-            if m is not None and m.kind == "gqi_settings":
-                numbers.append(int(dict(m.params)["attempt"]))
     except (FileNotFoundError, NotADirectoryError):
         pass
     return max(numbers) + 1 if numbers else 1

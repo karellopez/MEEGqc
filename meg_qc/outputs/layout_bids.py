@@ -1,6 +1,6 @@
 """The BIDS layout, as far as it is decided: a skeleton.
 
-The same two functions as :mod:`meg_qc.outputs.layout_meegqc`. What is
+The same two functions and three names as :mod:`meg_qc.outputs.layout_meegqc`. What is
 decided (MEEGQC_NEXT_ROUND_PLAN, sections 14, 14b, 14c): a recording's results
 in ``calculation/sub-X/[ses-Y/]<mod>/`` under today's names and content; the
 analysis's description, README and ``.bidsignore`` in ``calculation/``,
@@ -22,6 +22,9 @@ from .names import Matched, Recording, UnknownEntity, ordered, parse_name
 LAYOUT = "bids"
 #: Its only form: not released.
 VARIANT = "unreleased"
+#: The folder every recording's results are in (the profile's derivative
+#: dataset, section 14).
+RESULTS_FOLDER = K.CALCULATION
 
 
 class NotDecided(NotInLayout):

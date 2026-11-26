@@ -7,9 +7,9 @@ from typing import Optional, Dict
 
 import pandas as pd
 
-from meg_qc.calculation.initial_meg_qc import get_all_config_params
 from meg_qc.outputs import (
-    Analysis, Found, Recording, beside, found_for, next_attempt, path_for, read, scan, select, write,
+    Analysis, Found, Recording, beside, found_for, listed_as, listed_name, next_attempt, path_for, read, scan,
+    select, write,
 )
 from meg_qc.outputs.kinds import MODALITIES
 
@@ -600,19 +600,23 @@ def generate_gqi_summary(analysis: Analysis, config_file: str) -> None:
         written into ``analysis.root``.
     config_file
         Settings INI path used to read ``[GlobalQualityIndex]`` parameters.
+        One that cannot be read raises the calculation's ``ValueError``
+        ("The settings file ... could not be read: ...") before anything is
+        written.
     """
-    # Load user configuration to retrieve GQI settings
-    qc_params = get_all_config_params(config_file)
-    if qc_params is None:
-        return
+    # Load user configuration to retrieve GQI settings: a file that cannot
+    # be read stops here, with a sentence, before anything is written.
+    from meg_qc.calculation.meg_qc_pipeline import _read_settings, flatten_summary_metrics
+    qc_params = _read_settings(config_file)
     gqi_params = qc_params.get("GlobalQualityIndex")
-    from meg_qc.calculation.meg_qc_pipeline import flatten_summary_metrics
 
-    attempt = next_attempt(analysis)
+    inventory = scan(analysis)
+    attempt = next_attempt(analysis, inventory)
     # Recordings in sorted order (by file name: subject, session, task, run),
     # so the group tables' rows do not follow the order the file system
-    # happens to list them in.
-    metrics = sorted(select(scan(analysis), "simple_metrics"), key=lambda f: (f.path.name, f.relpath))
+    # happens to list them in; by the names MEEGqc lists them under, so every
+    # layout gives the same order.
+    metrics = sorted(select(inventory, "simple_metrics"), key=lambda f: (listed_name(f), listed_as(f)))
     rows: Dict[str, list] = {}
     for found in metrics:
         recording = found.recording
@@ -648,5 +652,5 @@ def generate_gqi_summary(analysis: Analysis, config_file: str) -> None:
     write(analysis, "gqi_settings", cfg, attempt=attempt)
 
     from meg_qc.derivative_description import write_description
-    write_description(analysis.root, analysis.dataset, "Global Quality Index")
+    write_description(analysis, "Global Quality Index")
     print(f"Attempt {attempt} completed: {len(metrics)} recording(s) summarized in {analysis.root}")

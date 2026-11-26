@@ -2,7 +2,7 @@
 
 import argparse
 
-from meg_qc.outputs.location import resolve_output_roots
+from meg_qc.outputs import analysis_for
 from meg_qc.plotting.meg_qc_dataset_plots import make_dataset_plots_meg_qc
 
 
@@ -41,8 +41,9 @@ def get_dataset_plots() -> None:
     data_directory = args.inputdata
     derivatives_base = args.derivatives_output
 
-    _, derivatives_root = resolve_output_roots(data_directory, derivatives_base)
-    print(f"___MEGqc___: Reading derivatives from: {derivatives_root}")
+    # The analysis the report reads, named without creating anything (the
+    # dataset's own when the output folder holds no calculation).
+    print(f"___MEGqc___: Reading derivatives from: {analysis_for(data_directory, derivatives_base).source}")
 
     out = make_dataset_plots_meg_qc(
         data_directory,

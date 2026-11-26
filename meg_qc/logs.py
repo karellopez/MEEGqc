@@ -38,8 +38,8 @@ import threading
 from pathlib import Path
 from typing import Callable, Iterator, List, Optional
 
-from meg_qc.outputs import path_for
-from meg_qc.outputs.kinds import STARTED_FORMAT
+from meg_qc.outputs import Found, found_for, read
+from meg_qc.outputs.kinds import RUN_NAME, STARTED_FORMAT, fill
 
 #: Levels, in the order the GUI offers them.
 LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
@@ -141,10 +141,13 @@ def recording_context(label: str) -> Iterator[None]:
 
 
 class LogFile:
-    """One log file: timestamped, levelled lines, with counts by level."""
+    """One log file: timestamped, levelled lines, with counts by level.
+    ``run``: for a run's log, the run's name (``kinds.RUN_NAME``), by which
+    its recordings' logs and its timings are named."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, run: Optional[str] = None):
         self.path = Path(path)
+        self.run = run
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fh = open(self.path, "a", encoding="utf-8", errors="replace")
         self._lock = threading.Lock()
@@ -337,17 +340,18 @@ def _versions() -> List[str]:
     return lines
 
 
-def new_log_path(analysis, kind: str) -> Path:
+def new_log(analysis, kind: str) -> Found:
     """A new run log of ``kind`` for ``analysis`` (an
-    :class:`meg_qc.outputs.Analysis`): named by the time it starts, with
-    ``-2``, ``-3``... when a log of that second exists already."""
+    :class:`meg_qc.outputs.Analysis`), as the file it will be: named by the
+    time it starts, with ``-2``, ``-3``... when a log of that second exists
+    already."""
     started = dt.datetime.now().strftime(STARTED_FORMAT)
-    path = path_for(analysis, "run_log", started=started, run=kind)
+    found = found_for(analysis, "run_log", started=started, run=kind)
     n = 1
-    while path.exists():
+    while found.path.exists():
         n += 1
-        path = path_for(analysis, "run_log", started=started, run=kind, n=n)
-    return path
+        found = found_for(analysis, "run_log", started=started, run=kind, n=n)
+    return found
 
 
 def _summary(log_file: LogFile) -> str:
@@ -362,8 +366,9 @@ def run_log(analysis, kind: str, details: Optional[dict] = None) -> Iterator[Log
     ``analysis`` (an :class:`meg_qc.outputs.Analysis`), in its logs folder.
     Everything printed inside the block is in it; the run's details
     (datasets, settings, jobs) head it."""
-    path = new_log_path(analysis, kind)
-    log_file = LogFile(path)
+    found = new_log(analysis, kind)
+    path = found.path
+    log_file = LogFile(path, run=fill(RUN_NAME, dict(found.params)))
     log_file.write_raw(f"MEEGqc {kind} log, started {dt.datetime.now().isoformat(timespec='seconds')}")
     for line in _versions():
         log_file.write_raw(f"  {line}")
@@ -411,16 +416,17 @@ def recording_log(path, label: str) -> Iterator[LogFile]:
         log_file.close()
 
 
-def append_recording_logs(run_file: LogFile, paths) -> None:
-    """Copy recordings' logs (written by other processes) into the run's
-    log, one after the other, and count their warnings and errors there."""
-    for path in paths:
-        path = Path(path)
-        if not path.is_file():
+def append_recording_logs(run_file: LogFile, logs) -> None:
+    """Copy recordings' logs (``logs``: their :class:`meg_qc.outputs.Found`,
+    written by other processes) into the run's log, one after the other, and
+    count their warnings and errors there. A log a killed process left torn
+    is read as far as it goes (``appended``)."""
+    for found in logs:
+        if not found.path.is_file():
             continue
         run_file.write_raw("")
-        run_file.write_raw(f"----- {path.name} -----")
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        run_file.write_raw(f"----- {found.path.name} -----")
+        for line in read(found, appended=True).splitlines():
             parts = line.split(None, 3)
             if len(parts) >= 3 and parts[2] in LEVELS:
                 run_file.counts[parts[2]] = run_file.counts.get(parts[2], 0) + 1

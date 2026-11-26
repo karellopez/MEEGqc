@@ -22,14 +22,14 @@ REPO = Path(__file__).resolve().parents[1]
 SEGMENTS = ("calculation", "summary_reports", "group_metrics", "reports", ".progress", ".tmp")
 ANYWHERE = ("global_quality_index_", "_desc-")
 
-#: (file, name) -> how many strings of that file name it. Shrinks as each
-#: step of roadmap 2.2 moves a caller onto meg_qc.outputs.
+#: (file, name) -> how many strings of that file name it. Since roadmap 2.2
+#: (step 10) only words that are not folder names, each with why.
 ALLOWED = {
-    # Not output folders: the run log's kind and the description's step
-    # ("calculation").
+    # The WORD calculation, not the folder: the kind of the run whose log
+    # it starts (``run_log(analysis, "calculation")``, the log's ``run``
+    # value, as "gqi" and "plotting-subject" are) and the step the
+    # description records ("Written by this version: calculation.").
     ("meg_qc/calculation/meg_qc_pipeline.py", "calculation"): 3,
-    # Not a path: the subject report's text saying where its GQI rows come from.
-    ("meg_qc/plotting/meg_qc_plots.py", "group_metrics"): 1,
 }
 
 

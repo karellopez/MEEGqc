@@ -3871,19 +3871,31 @@ class MainWindow(QMainWindow):
             )
 
     def _open_qc_viewer(self):
-        """Open the integrated QC Viewer window."""
+        """Open the integrated QC Viewer window, or bring the open one to the
+        front (as the Live Output window is): it keeps the recording and the
+        annotations it shows. A new window is made only when none is open; a
+        closed one has cleaned up in its close event (web view, the local
+        HTTP server of large reports, its searches) and is deleted. Replacing
+        an open window deleted it without that close event."""
         try:
             from .qc_viewer import QCViewerWindow
             initial_dir = self.derivatives_dir.text() if self.derivatives_dir.text() else None
-            self._qc_viewer_window = QCViewerWindow(
-                parent=None,
-                initial_dir=initial_dir,
-            )
+            viewer = getattr(self, "_qc_viewer_window", None)
+            if viewer is not None and not viewer.isVisible():
+                viewer.deleteLater()
+                viewer = None
+            if viewer is None:
+                viewer = QCViewerWindow(parent=None, initial_dir=initial_dir)
+                self._qc_viewer_window = viewer
             # The output folder given to the calculation holds results the
             # viewer looks for when a recording opens.
             if initial_dir:
-                self._qc_viewer_window.set_results_folders([initial_dir])
-            self._qc_viewer_window.show()
+                viewer.set_results_folders([initial_dir])
+            if viewer.isMinimized():
+                viewer.showNormal()
+            viewer.show()
+            viewer.raise_()
+            viewer.activateWindow()
         except Exception as e:
             QMessageBox.warning(
                 self,

@@ -123,6 +123,43 @@ def test_the_command_line_stops_on_unreadable_settings_too(tmp_path, monkeypatch
     assert not (first / "derivatives").exists() and not (second / "derivatives").exists()
 
 
+@pytest.mark.parametrize("content, why", [
+    (None, "there is no such file"),
+    ("[GENERAL]\nch_types = fnirs\n", "its ch_types names none of the channel types MEEGqc analyzes"),
+    ("[GENERAL]\nch_types = mag\n", "it lacks the section or setting"),
+], ids=["missing", "no channel type", "a section missing"])
+def test_the_gqi_stops_on_unreadable_settings_before_anything_is_made(tmp_path, monkeypatch, content, why):
+    """``globalqualityindex`` with such a file stopped with ``KeyError:
+    'ch_types'`` (or, for a file naming no channel type, silently) after it
+    had made the first dataset's MEEGqc folder and a log."""
+    import meg_qc.test as cli
+    settings = tmp_path / "gqi settings.ini"
+    if content is not None:
+        settings.write_text(content)
+    first, second = _dataset(tmp_path / "a"), _dataset(tmp_path / "b")
+    monkeypatch.setattr(sys, "argv", ["globalqualityindex", "--inputdata", str(first), str(second),
+                                      "--config", str(settings)])
+    with pytest.raises(ValueError) as caught:
+        cli.run_gqi()
+    assert str(caught.value).startswith(f"The settings file {settings} could not be read: {why}")
+    assert not (first / "derivatives").exists() and not (second / "derivatives").exists()
+
+
+def test_the_gqi_reads_settings_as_the_calculation_does(tmp_path):
+    """Called directly, the GQI says why it cannot read its settings and
+    writes nothing (it returned silently for a file naming no channel type)."""
+    from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
+    from meg_qc.outputs import analysis_for
+    settings = tmp_path / "s.ini"
+    settings.write_text("[GENERAL]\nch_types = fnirs\n")
+    dataset = _dataset(tmp_path / "a")
+    analysis = analysis_for(dataset, create=True)
+    before = sorted(p for p in analysis.root.rglob("*"))
+    with pytest.raises(ValueError, match="names none of the channel types"):
+        generate_gqi_summary(analysis, str(settings))
+    assert sorted(p for p in analysis.root.rglob("*")) == before
+
+
 # --------------------------------------------------------------------------- #
 # The calculation is an entry point; importing changes nothing
 # --------------------------------------------------------------------------- #
@@ -195,10 +232,12 @@ def test_prompt_toolkit_is_neither_imported_nor_required():
     assert "prompt_toolkit" not in (REPO / "pyproject.toml").read_text(encoding="utf-8")
 
 
-def test_the_example_calculation_script_calls_the_api_as_it_is(monkeypatch):
+def test_the_example_calculation_script_calls_the_api_as_it_is(monkeypatch, tmp_path):
     """meg_qc/miscellaneous/examples/run_calculation_module.py, with the
-    function it calls standing in: its arguments bind to the real signature
-    and the defaults it leaves are valid."""
+    function it calls standing in: its arguments bind to the real signature,
+    the defaults it leaves are valid, and the dataset, output folder and
+    settings are the ones given on its command line (it held one machine's
+    paths)."""
     import inspect
     import runpy
     from meg_qc.outputs.location import ANALYSIS_MODES
@@ -206,7 +245,21 @@ def test_the_example_calculation_script_calls_the_api_as_it_is(monkeypatch):
     bound = []
     monkeypatch.setattr(pipe, "make_derivative_meg_qc",
                         lambda *a, **k: bound.append(real.bind(*a, **k)))
-    runpy.run_path(str(REPO / "meg_qc" / "miscellaneous" / "examples" / "run_calculation_module.py"))
-    (call,) = bound
-    call.apply_defaults()
-    assert call.arguments["analysis_mode"] in ANALYSIS_MODES
+    script = REPO / "meg_qc" / "miscellaneous" / "examples" / "run_calculation_module.py"
+    for argv in ([str(tmp_path / "ds")],
+                 [str(tmp_path / "ds"), "--output", str(tmp_path / "out"), "--subjects", "009", "012",
+                  "--jobs", "2", "--config", str(tmp_path / "mine.ini")]):
+        monkeypatch.setattr(sys, "argv", [script.name, *argv])
+        runpy.run_path(str(script), run_name="__main__")
+    plain, given = bound
+    for call in bound:
+        call.apply_defaults()
+        assert call.arguments["analysis_mode"] in ANALYSIS_MODES
+        assert call.arguments["ds_paths"] == str(tmp_path / "ds")
+    assert Path(plain.arguments["default_config_file_path"]) == SETTINGS
+    assert Path(plain.arguments["internal_config_file_path"]) == INTERNAL
+    assert (plain.arguments["sub_list"], plain.arguments["n_jobs"], plain.arguments["derivatives_base"]) == \
+        ("all", 1, None)
+    assert (given.arguments["default_config_file_path"], given.arguments["sub_list"], given.arguments["n_jobs"],
+            given.arguments["derivatives_base"]) == (str(tmp_path / "mine.ini"), ["009", "012"], 2,
+                                                      str(tmp_path / "out"))

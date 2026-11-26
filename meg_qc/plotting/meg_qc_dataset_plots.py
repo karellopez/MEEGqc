@@ -52,7 +52,7 @@ except Exception:
     delayed = None
 
 import meg_qc
-from meg_qc.outputs import Analysis, Found, Inventory, Recording, analysis_for, path_for, read, scan, write
+from meg_qc.outputs import Analysis, Found, Inventory, Recording, analysis_for, listed_as, path_for, read, scan, write
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, fill
 from meg_qc.outputs.kinds import kind as output_kind
 from meg_qc.outputs.location import NON_PROFILE
@@ -285,7 +285,9 @@ class ChTypeAccumulator:
     ecg_topomap_count_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
     eog_topomap_count_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
 
-    source_paths: set = field(default_factory=set)
+    #: The recordings' files read (:class:`meg_qc.outputs.Found`), listed by
+    #: the Settings tab.
+    sources: set = field(default_factory=set)
 
 
 def _run_meta(recording: Recording) -> RunMeta:
@@ -2583,10 +2585,10 @@ def _machine_readable_rows(tab_accumulators: Dict[str, "ChTypeAccumulator"]) -> 
     """Union of machine-readable derivative paths consumed across all tabs:
     each relative to the analysis folder and POSIX (``Found.relpath``), never
     a native absolute path (CROSS_PLATFORM_RULES 1.1, 1.6)."""
-    paths: set = set()
+    sources: set = set()
     for acc in tab_accumulators.values():
-        paths |= set(getattr(acc, "source_paths", set()) or set())
-    return sorted(paths)
+        sources |= set(getattr(acc, "sources", set()) or set())
+    return list(dict.fromkeys(f.relpath for f in sorted(sources, key=listed_as)))
 
 
 def _plot_summary_distribution_recordings(
@@ -4680,7 +4682,7 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
         combined.subjects.update(acc.subjects)
         combined.module_present.update(acc.module_present)
         combined.module_missing.update(acc.module_missing)
-        combined.source_paths.update(acc.source_paths)
+        combined.sources.update(acc.sources)
 
         for cond, vals in acc.std_dist_by_condition.items():
             combined.std_dist_by_condition[cond].extend(_finite_array(vals).tolist())
@@ -7639,9 +7641,6 @@ def _update_accumulator_for_loaded_run(
 ) -> None:
     """Update accumulators for a run using preloaded derivative arrays."""
     files = record.found
-    # How the report names each table it read: relative to the analysis
-    # folder, POSIX.
-    shown = {desc: found.relpath for desc, found in record.found.items()}
     condition_label = _condition_label(record.meta)
 
     std_data = loaded.std_data
@@ -7781,7 +7780,7 @@ def _update_accumulator_for_loaded_run(
                 _layout_by_desc("STDs").get(ch_type),
                 ch_summary_default_all,
             )
-            acc.source_paths.add(shown["STDs"])
+            acc.sources.add(files["STDs"])
             module_seen["STD"] = True
 
         if ch_type in ptp_data:
@@ -7850,7 +7849,7 @@ def _update_accumulator_for_loaded_run(
                     ch_summary_default_all,
                 )
             if "PtPsManual" in files:
-                acc.source_paths.add(shown["PtPsManual"])
+                acc.sources.add(files["PtPsManual"])
             module_seen["PTP"] = True
 
         if ch_type in psd_data:
@@ -7875,7 +7874,7 @@ def _update_accumulator_for_loaded_run(
                 _layout_by_desc("PSDs").get(ch_type),
                 ratios_all,
             )
-            acc.source_paths.add(shown["PSDs"])
+            acc.sources.add(files["PSDs"])
             module_seen["PSD"] = True
 
         if ch_type in ecg_raw_data:
@@ -7892,7 +7891,7 @@ def _update_accumulator_for_loaded_run(
                 _layout_by_desc("ECGs").get(ch_type),
                 vals_all,
             )
-            acc.source_paths.add(shown["ECGs"])
+            acc.sources.add(files["ECGs"])
             module_seen["ECG"] = True
 
         if ch_type in eog_raw_data:
@@ -7909,7 +7908,7 @@ def _update_accumulator_for_loaded_run(
                 _layout_by_desc("EOGs").get(ch_type),
                 vals_all,
             )
-            acc.source_paths.add(shown["EOGs"])
+            acc.sources.add(files["EOGs"])
             module_seen["EOG"] = True
 
         if ch_type in muscle_data:
@@ -7924,7 +7923,7 @@ def _update_accumulator_for_loaded_run(
                 row.muscle_mean = _as_float(np.nanmean(scores))
                 row.muscle_median = _as_float(np.nanmedian(scores))
                 row.muscle_p95 = _as_float(np.nanquantile(scores, 0.95))
-            acc.source_paths.add(shown["Muscle"])
+            acc.sources.add(files["Muscle"])
             module_seen["Muscle"] = True
 
         acc.run_rows.append(row)

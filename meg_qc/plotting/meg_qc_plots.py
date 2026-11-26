@@ -24,10 +24,10 @@ from plotly.utils import PlotlyJSONEncoder
 from plotly.offline import get_plotlyjs
 from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc.outputs import (
-    Analysis, Found, Inventory, Recording, analysis_for, gqi_of, newest_first, path_for, read, scan, select,
-    write,
+    Analysis, Found, Inventory, Recording, analysis_for, gqi_of, listed_as, listed_name, newest_first, path_for,
+    read, scan, select, write,
 )
-from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
+from meg_qc.outputs.kinds import GROUP_METRICS, IN_RECORDING_FOLDER, SUMMARY_REPORTS
 from meg_qc.outputs.location import NON_PROFILE
 from meg_qc.calculation.objects import QC_derivative
 from meg_qc.plotting.universal_plots import (
@@ -57,7 +57,6 @@ from meg_qc.plotting.universal_plots import (
 METRIC_ORDER = [
     "STDs",
     "PtPsManual",
-    "PtPsAuto",
     "PSDs",
     "ECGs",
     "EOGs",
@@ -240,7 +239,9 @@ def _safe_load_raw_info_html(raw_info: Optional[Found]) -> str:
         return ""
     try:
         info = read(raw_info)
-        return stable_element_ids(str(info._repr_html_() or ""), raw_info.path.name)
+        # The ids follow the name MEEGqc lists the file under, the same in
+        # every layout.
+        return stable_element_ids(str(info._repr_html_() or ""), listed_name(raw_info))
     except Exception:
         return ""
 
@@ -334,7 +335,7 @@ def _collect_run_sensor_derivatives(derivs_for_this_raw: Sequence["Deriv_to_plot
     We intentionally generate these figures only once per run and place them in
     the Overview tab to avoid repeating the same geometry under every metric.
     """
-    priority_metrics = ("STDs", "PtPsManual", "PtPsAuto", "PSDs", "ECGs", "EOGs")
+    priority_metrics = ("STDs", "PtPsManual", "PSDs", "ECGs", "EOGs")
     for metric in priority_metrics:
         for deriv in (d for d in derivs_for_this_raw if d.metric == metric):
             try:
@@ -930,7 +931,7 @@ def _build_metric_run_panel(
     if sources:
         src_items = "".join(
             f"<li><code>{html.escape(name)}</code></li>"
-            for name in sorted(set(f.relpath for f in sources))
+            for name in dict.fromkeys(f.relpath for f in sorted(sources, key=listed_as))
         )
         blocks.append(f"<details><summary>Machine-readable inputs</summary><ul>{src_items}</ul></details>")
 
@@ -1124,7 +1125,7 @@ def _build_subject_overview_section(
         if sources:
             src_items = "".join(
                 f"<li><code>{html.escape(name)}</code></li>"
-                for name in sorted(set(f.relpath for f in sources))
+                for name in dict.fromkeys(f.relpath for f in sorted(sources, key=listed_as))
             )
             src_html = f"<details><summary>Sources</summary><ul>{src_items}</ul></details>"
 
@@ -1318,8 +1319,10 @@ def _collect_subject_gqi_task_rows(
                     "EOG_grad_high_corr_percentage": str(record.get("EOG_grad_high_corr_percentage", "")).strip(),
                     "EOG_eeg_high_corr_num": str(record.get("EOG_eeg_high_corr_num", "")).strip(),
                     "EOG_eeg_high_corr_percentage": str(record.get("EOG_eeg_high_corr_percentage", "")).strip(),
-                    # Shown in the report: relative to the analysis folder.
+                    # Shown in the report: relative to the analysis folder,
+                    # listed in the order MEEGqc lists files in.
                     "tsv_path": table.relpath,
+                    "tsv_listed": listed_as(table),
                 }
             )
 
@@ -1338,12 +1341,12 @@ def _build_subject_gqi_metric_panel(rows: List[Dict[str, Any]]) -> str:
         )
 
     body_rows = []
-    source_paths = []
+    source_paths = set()
     for row in rows:
         source_path = str(row.get("tsv_path", "") or "")
         source_name = os.path.basename(source_path) if source_path else "-"
         if source_path:
-            source_paths.append(source_path)
+            source_paths.add((row["tsv_listed"], source_path))
         modality_label = row.get('modality', '') or '-'
         body_rows.append(
             "<tr>"
@@ -1364,7 +1367,7 @@ def _build_subject_gqi_metric_panel(rows: List[Dict[str, Any]]) -> str:
         "</table>"
     )
     sources_details = ""
-    unique_sources = sorted(set(source_paths))
+    unique_sources = [path for _, path in sorted(source_paths)]
     if unique_sources:
         src_items = "".join(
             f"<li><code>{html.escape(p)}</code></li>" for p in unique_sources
@@ -1377,7 +1380,7 @@ def _build_subject_gqi_metric_panel(rows: List[Dict[str, Any]]) -> str:
         "<div class='overview-card'>"
         "<h3>Global Quality Index (GQI)</h3>"
         "<p>Task-level rows discovered from "
-        "<code>summary_reports/group_metrics/{meg,eeg}/desc-GlobalQualityIndexAttempt&lt;n&gt;_{meg,eeg}.tsv</code>. "
+        f"<code>{SUMMARY_REPORTS}/{GROUP_METRICS}/{{meg,eeg}}/desc-GlobalQualityIndexAttempt&lt;n&gt;_{{meg,eeg}}.tsv</code>. "
         "Values shown are filtered for this subject.</p>"
         f"{table_html}"
         f"{sources_details}"
@@ -1665,12 +1668,8 @@ def _build_subject_qc_metric_run_panel(
         blocks.append("<h4>SimpleMetrics details</h4>")
         blocks.append(_build_detailed_metric_table(metric, metric_data))
 
-    all_sources = sorted(
-        set(
-            [f.relpath for f in (sources or [])]
-            + [f.relpath for f in (report_texts, simple_metrics) if f is not None]
-        )
-    )
+    all_sources = list(dict.fromkeys(f.relpath for f in sorted(
+        list(sources or []) + [f for f in (report_texts, simple_metrics) if f is not None], key=listed_as)))
     if all_sources:
         src_items = "".join(
             f"<li><code>{html.escape(name)}</code></li>" for name in all_sources
@@ -3215,7 +3214,7 @@ def report_inputs(inventory: Inventory, metrics: Sequence[str]) -> Dict[str, Lis
     by_subject: Dict[str, List[Deriv_to_plot]] = defaultdict(list)
     for metric in dict.fromkeys(metrics):
         files = [f for kind, values in REPORT_INPUTS[metric] for f in select(inventory, kind, **values)]
-        for found in sorted(files, key=lambda f: f.path.name):
+        for found in sorted(files, key=listed_name):
             by_subject[found.recording.subject].append(Deriv_to_plot(found=found, metric=metric))
     return dict(by_subject)
 
@@ -3290,7 +3289,7 @@ def make_plots_meg_qc(
         inputs = report_inputs(inventory, metrics)
         # One folder's GQI, as the QC report shows it (the analysis folder's
         # own, else beside the calculation it reads).
-        gqi_tables = sorted(gqi_of(analysis, inventory)[1], key=lambda f: f.relpath)
+        gqi_tables = sorted(gqi_of(analysis, inventory)[1], key=listed_as)
         settings_snapshot = latest_settings_snapshot(inventory)
 
         # Parallel execution per subject
@@ -3314,23 +3313,3 @@ def make_plots_meg_qc(
         print(f"___MEGqc___: ERROR in plotting module: {e}")
         raise
     return rows_from_results(results)
-
-
-# ____________________________
-# RUN IT:
-
-# make_plots_meg_qc(dataset_path='/data/areer/MEG_QC_stuff/data/openneuro/ds003483')
-
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/MEG_data/openneuro/ds003483')
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/MEG_data/openneuro/ds000117')
-# make_plots_meg_qc(dataset_path='/Users/jenya/Local Storage/Job Uni Rieger lab/data/ds83')
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/MEG_data/openneuro/ds004330')
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/camcan')
-
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/MEG_data/CTF/ds000246')
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/MEG_data/CTF/ds000247')
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/MEG_data/CTF/ds002761')
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/MEG_data/CTF/ds004398')
-
-
-# make_plots_meg_qc(dataset_path='/Volumes/SSD_DATA/MEG_data/BIDS/ceegridCut')

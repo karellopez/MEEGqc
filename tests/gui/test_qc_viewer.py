@@ -4,9 +4,11 @@ sessions (F5, F9), a session recording, a profile, the literal layout, an
 external folder, an old Meg_QC folder; the recording opened is the one whose
 annotations load (F10); "Load Annotations" with each kind of folder; nothing
 found said in a sentence; the search off the GUI thread."""
+import gc
 import os
 import threading
 import time
+import warnings
 
 import pytest
 
@@ -163,6 +165,25 @@ def test_a_split_recording_with_acq_and_proc_in_a_session_is_found(qapp, viewer,
     assert viewer._annot_status_label.text().startswith(f"Annotations of {SPLIT} from the MEEGqc folder ")
 
 
+def test_an_unreadable_simple_metrics_file_is_skipped_and_said(qapp, viewer, tmp_path):
+    """One SimpleMetrics file that cannot be read failed the whole load
+    (every other file of the recording was skipped with it), while each
+    other loader skipped only its own file."""
+    from meg_qc.outputs import path_for, recording_from_raw
+    ds = tmp_path / "ds"
+    raw = raw_file(ds, SPLIT)
+    a = write_results(analysis(ds), SPLIT)
+    broken = path_for(a, "simple_metrics", recording_from_raw(f"{SPLIT}_meg.fif"))
+    broken.write_text('{"STD": {"STD_all_time_ser')  # a file cut short
+    viewer.find_annotations(str(raw))
+    searched(qapp, viewer)
+    assert viewer._annot_checkboxes["muscle"].isEnabled(), "the other files are read"
+    assert not viewer._annot_checkboxes["std_noisy"].isEnabled()
+    relpath = broken.relative_to(a.root).as_posix()
+    assert viewer._annot_status_label.text().endswith(
+        f"This file could not be read, so its annotations are left out: {relpath}.")
+
+
 def test_a_recording_in_a_session_folder_is_found(qapp, viewer, tmp_path):
     ds = tmp_path / "ds"
     raw = raw_file(ds, SESSION_2)
@@ -286,6 +307,38 @@ def test_opening_a_recording_loads_its_own_annotations(qapp, widgets, tmp_path):
     assert panel._stack.currentIndex() == 3
     assert flagged(ts) == {CHANNEL[SESSION_2]}
     assert ts._annot_status_label.text().startswith(f"Annotations of {SESSION_2} ")
+
+
+def test_the_ctf_check_reads_the_recording_opened_not_the_one_before(qapp, widgets, tmp_path, monkeypatch):
+    """The panel told the viewer which file it opened only after giving it
+    the data, so the viewer's CTF check (a ``.ds`` folder) read the previous
+    recording's path: a CTF recording opened after a FIF one was not taken
+    for CTF, and a FIF one opened after a CTF one was."""
+    import mne
+    import numpy as np
+    from meg_qc.miscellaneous.GUI.qc_viewer.content_panel import ContentPanel
+
+    class Raw(mne.io.RawArray):
+        # Magnetometers only, no reference channels, no compensation grade:
+        # only the path can say CTF.
+        compensation_grade = None
+
+    def read_raw(path, **kwargs):
+        info = mne.create_info(["MEG0111", "MEG0121"], 100.0, ["mag", "mag"])
+        return Raw(np.zeros((2, 200)), info, verbose="ERROR")
+
+    monkeypatch.setattr(mne.io, "read_raw", read_raw)
+    panel = ContentPanel()
+    widgets(panel)
+    ts = panel.get_timeseries_widget()
+    fif, ctf = tmp_path / "sub-01_task-rest_meg.fif", tmp_path / "sub-01_task-rest_meg.ds"
+    seen = []
+    for path in (fif, ctf, fif):
+        panel._current_file = str(path)
+        panel._do_open_in_timeseries(str(path))
+        seen.append(ts._is_ctf)
+        wait_until(qapp, lambda: not ts._find_threads)
+    assert seen == [False, True, False]
 
 
 # --------------------------------------------------------------------------- #
@@ -453,11 +506,84 @@ def test_the_main_window_hands_its_output_folder_to_the_viewer(qapp, widgets, tm
     assert ts._external_annot_paths == [str(tmp_path)]
 
 
+def _port_free(port: int) -> bool:
+    """Nothing listens on ``port`` (connections just closed may still wait
+    on it, hence SO_REUSEADDR, which no listening socket gives way to)."""
+    import socket
+    with socket.socket() as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def _answers(port: int) -> bool:
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/report.html", timeout=2) as reply:
+            return reply.status == 200
+    except OSError:
+        return False
+
+
+def test_the_main_window_brings_its_viewer_back_and_a_closed_one_has_stopped_its_server(
+        qapp, widgets, tmp_path):
+    """Each click made a new QC Viewer window and dropped the open one, which
+    was then deleted without its close event: its web view and the local
+    HTTP server of a large report were left running. The open window is now
+    brought to the front; a window that goes has closed, and its server has
+    stopped and let go of its port."""
+    from PyQt6 import sip
+    from meg_qc.miscellaneous.GUI.megqcGUI import MainWindow
+    from meg_qc.miscellaneous.GUI.qc_viewer import content_panel as cp
+    win = MainWindow()
+    widgets(win)
+    win._open_qc_viewer()
+    first = win._qc_viewer_window
+    try:
+        flush(qapp)
+        report = tmp_path / "report.html"
+        report.write_text("<html><body>report</body></html>")
+        url = cp._LocalHTTPServer.serve(str(report))
+        port = int(url.rsplit(":", 1)[1].split("/")[0])
+        assert _answers(port)
+        win._open_qc_viewer()
+        flush(qapp)
+        assert win._qc_viewer_window is first and not sip.isdeleted(first) and first.isVisible()
+        assert _answers(port), "the open viewer still shows its report"
+        served = cp._LocalHTTPServer._thread
+        with warnings.catch_warnings(record=True) as warned:
+            warnings.simplefilter("always", ResourceWarning)
+            first.close()
+            flush(qapp)
+            served.join(5)
+            del served
+            gc.collect()
+        assert cp._LocalHTTPServer._instance is None and not _answers(port)
+        assert _port_free(port), "the server let go of its port"
+        # Closed, not left for the garbage collector to close (which says so).
+        assert not [w for w in warned if "socket" in str(w.message)], [str(w.message) for w in warned]
+        win._open_qc_viewer()
+        second = win._qc_viewer_window
+        widgets(second)
+        flush(qapp)
+        assert second is not first and sip.isdeleted(first)
+    finally:
+        if not sip.isdeleted(first):
+            first.close()
+            first.deleteLater()
+            flush(qapp)
+        cp._LocalHTTPServer.shutdown()
+
+
 def test_a_viewer_deleted_while_it_searches_keeps_the_search_until_it_ends(qapp, tmp_path, monkeypatch):
-    """The main window replaces its QC Viewer window on each click, and the old
-    one is deleted, perhaps while its search runs. A QThread object destroyed
-    while its thread runs aborts the process, so the search's thread is held
-    apart from the viewer until it has ended, then let go."""
+    """A viewer window can be deleted without being closed first (when
+    nothing refers to it any more, or the application quits), perhaps while
+    its search runs. A QThread object destroyed while its thread runs aborts
+    the process, so the search's thread is held apart from the viewer until
+    it has ended, then let go."""
     from PyQt6 import sip
     from meg_qc.miscellaneous.GUI.qc_viewer import timeseries_widget as tw
     from meg_qc.miscellaneous.GUI.qc_viewer.viewer_window import QCViewerWindow

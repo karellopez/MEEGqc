@@ -1,11 +1,14 @@
 """The MEEGqc layout: where today's version puts every kind, and how every
 released version's files are read back.
 
-Two functions, the same in every layout (:data:`meg_qc.outputs.files.LAYOUTS`):
-:func:`relpath` names the file of a kind (POSIX, relative to the analysis
-folder ``<M>``), :func:`match` says which kind a relative path is, for today's
-names and for every form a released version wrote (``Matched.variant``: the
-generation, :data:`meg_qc.outputs.kinds.GENERATIONS`).
+Two functions and three names, the same in every layout
+(:data:`meg_qc.outputs.files.LAYOUTS`): :func:`relpath` names the file of a
+kind (POSIX, relative to the analysis folder ``<M>``), :func:`match` says
+which kind a relative path is, for today's names and for every form a
+released version wrote (``Matched.variant``: the generation,
+:data:`meg_qc.outputs.kinds.GENERATIONS`); :data:`LAYOUT` is its name,
+:data:`VARIANT` the form :func:`relpath` names, :data:`RESULTS_FOLDER` the
+folder that holds the recordings' results.
 
 Today's form, relative to ``<M>``:
 
@@ -34,6 +37,11 @@ from .kinds import NotInLayout, compiled, fill, generation_of, kind_for_desc, ki
 from .names import Matched, Recording, UnknownEntity, ordered, parse_name
 
 LAYOUT = "meegqc"
+#: The form :func:`relpath` names: today's generation.
+VARIANT = K.CURRENT
+#: The folder every recording's results are in.
+RESULTS_FOLDER = K.CALCULATION
+
 
 def _join(*parts: str) -> str:
     return "/".join(parts)
@@ -66,7 +74,7 @@ PATHS: Dict[str, object] = {
     "used_settings": _join(K.CONFIG, "desc-{DESC}_settings.ini"),
     "used_settings_recordings": _join(K.CONFIG, "desc-{DESC}_settings.json"),
     "profile_manifest": K.PROFILE_MANIFEST_FILE,
-    "run_log": _join(K.LOGS, "{started}_{run}[-{n}].log"),
+    "run_log": _join(K.LOGS, K.RUN_NAME + ".log"),
     "timings": _join(K.LOGS, "{run_log}_timings.tsv"),
     "excluded_subjects": K.EXCLUDED_SUBJECTS_FILE,
     "subject_errors": K.SUBJECT_ERRORS_FILE,

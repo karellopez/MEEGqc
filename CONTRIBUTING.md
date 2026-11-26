@@ -37,6 +37,15 @@ shows the total and each file in its summary.
 
 - Engine code (`meg_qc/calculation`, `meg_qc/plotting`, `meg_qc/timing.py`,
   `meg_qc/logs.py`) imports no Qt; only `meg_qc/miscellaneous/GUI` does.
+- Output paths are named, found, read and written only through
+  `meg_qc.outputs`: ask it for a kind (`path_for`, `scan` and `select`,
+  `read`, `write`), never build, glob or parse a path of an analysis folder
+  yourself, and tell files apart by their kind and values, not by their
+  names. `tests/test_output_literals.py` fails on a folder or file name of
+  an analysis folder written anywhere else, and
+  `tests/test_outputs_third_layout.py` on a caller that depends on where a
+  file lives. ancpbids reads only the raw dataset, through
+  `meg_qc/raw_dataset.py`.
 - A new behavior comes with a test that fails without it.
 - A renamed setting, function or file is renamed everywhere; old names are not
   kept as aliases. An old setting value is refused with a sentence that names

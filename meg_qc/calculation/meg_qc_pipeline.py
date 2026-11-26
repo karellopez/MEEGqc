@@ -52,6 +52,7 @@ from meg_qc.outputs import (
     UnknownEntity,
     analysis_for,
     find,
+    found_for,
     kind,
     kind_for_desc,
     newest_first,
@@ -1175,34 +1176,35 @@ def process_one_recording(
             'status': 'partial' if errors else 'ok', 'errors': errors}
 
 
-def _recording_log_path(analysis: Optional[Analysis], run_log: Optional[str], data_file):
-    """Where a recording's own log goes (the kind ``recording_log``:
-    ``logs/<run log>/<recording>.log``), None without a run log, or when the
-    raw name names no output (the recording then fails, which the run's log
-    says)."""
+def _recording_log(analysis: Optional[Analysis], run_log: Optional[str], data_file):
+    """A recording's own log, as the file it will be (the kind
+    ``recording_log``: ``logs/<run log>/<recording>.log``), None without a
+    run log, or when the raw name names no output (the recording then fails,
+    which the run's log says)."""
     if not run_log or analysis is None:
         return None
     try:
         recording = recording_from_raw(data_file)
     except (UnknownEntity, ValueError):
         return None
-    return path_for(analysis, "recording_log", recording, run_log=run_log)
+    return found_for(analysis, "recording_log", recording, run_log=run_log)
 
 
 def process_one_recording_safe(run_log: Optional[str] = None, **kwargs):
     """:func:`process_one_recording` with a catch-all, so one bad recording
     cannot take down the pool, and with its own log written by the process
-    that computes it (``run_log``: the name of the run's log without
-    ``.log``). The result says where the log is and which process wrote it,
-    so the run's log can take in the logs other processes wrote."""
+    that computes it (``run_log``: the run's name, ``kinds.RUN_NAME``). The
+    result holds the log (``log``, its :class:`meg_qc.outputs.Found`) and
+    the process that wrote it, so the run's log can take in the logs other
+    processes wrote."""
     data_file = kwargs.get('data_file')
-    log_path = _recording_log_path(kwargs.get('analysis'), run_log, data_file)
-    if log_path is None:
+    log = _recording_log(kwargs.get('analysis'), run_log, data_file)
+    if log is None:
         return _process_one_recording_caught(**kwargs)
-    with meegqc_logs.recording_log(log_path, meegqc_logs.recording_label(data_file or '')):
+    with meegqc_logs.recording_log(log.path, meegqc_logs.recording_label(data_file or '')):
         result = _process_one_recording_caught(**kwargs)
     result = dict(result or {})
-    result['log_path'] = str(log_path)
+    result['log'] = log
     result['log_pid'] = os.getpid()
     return result
 
@@ -1475,7 +1477,7 @@ def make_derivative_meg_qc(
         analysis = analysis_for(dataset_path, dataset_derivatives_base, output_layout,
                                 analysis_mode, analysis_id, create=True, calculation=True)
         analyses.append(analysis)
-        write_description(analysis.root, dataset_path, 'calculation')
+        write_description(analysis, 'calculation')
 
         # The run's log, beside its results (logs/<time>_calculation.log).
         # Entered here and closed in the ``finally`` below, with the exception
@@ -1595,7 +1597,7 @@ def make_derivative_meg_qc(
                 # memory in its own worker and gives it back on recycle.
                 results = Parallel(n_jobs=_eff_jobs)(
                     delayed(process_one_recording_safe)(
-                        run_log=run_file.path.stem,
+                        run_log=run_file.run,
                         sub=_s,
                         data_file=_f,
                         analysis=analysis,
@@ -1609,8 +1611,8 @@ def make_derivative_meg_qc(
             # the run's log takes them in, in the order they were queued
             # (the ones computed here are in it already).
             meegqc_logs.append_recording_logs(run_file, [
-                _r['log_path'] for _r in results
-                if _r and _r.get('log_path') and _r.get('log_pid') != os.getpid()])
+                _r['log'] for _r in results
+                if _r and _r.get('log') and _r.get('log_pid') != os.getpid()])
             laps.lap('Computing the recordings')
 
             # ---------------------------------------------------------------
@@ -1739,7 +1741,7 @@ def make_derivative_meg_qc(
             except Exception as e:
                 print("___MEGqc___: Failed to create global quality reports", e)
             laps.lap('Global Quality Index tables')
-            write_description(analysis.root, dataset_path, 'calculation')
+            write_description(analysis, 'calculation')
 
             dataset_succeeded = True
         finally:

@@ -107,6 +107,11 @@ def generation_of(release: str) -> str:
 STAMP_FORMAT = "Date%Y%m%dTime%H%M%S"
 #: The clock in a run log's name (``started``): ``2026-11-25_193347``.
 STARTED_FORMAT = "%Y-%m-%d_%H%M%S"
+#: The name of a run (``2026-11-25_193347_calculation``, ``-2`` for a second
+#: run of that second): the values of its log (kind ``run_log``), by which
+#: its recordings' logs and its timings are named (their value ``run_log``).
+#: The MEEGqc layout names the log itself so.
+RUN_NAME = "{started}_{run}[-{n}]"
 
 #: What each value in a template may be. ``source`` and ``plugin`` follow
 #: meg_qc.plugins.api.NAME_PATTERN (a test keeps the two equal); ``stamp`` is

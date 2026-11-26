@@ -2,7 +2,6 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import numpy as np
 import pandas as pd
-import mne
 import random
 import copy
 import re
@@ -12,18 +11,10 @@ import io
 import configparser
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple, Dict, Any
-from mne.preprocessing import compute_average_dev_head_t
 from meg_qc.calculation.objects import QC_derivative, MEG_channel
 from meg_qc.outputs import Found, read
-from meg_qc.plotting.reference_sources import plugin_source_of_name, source_label as reference_source_label
+from meg_qc.plotting.reference_sources import source_label as reference_source_label
 from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, make_flat_sensor_figure, BLUE_RED_COLORSCALE, COLORMAP_OPTIONS
-import matplotlib #this is in case we will need to suppress mne matplotlib plots
-
-
-# mne.viz.set_browser_backend('matplotlib')
-# matplotlib.use('Agg') 
-#this command will suppress showing matplotlib figures produced by mne. They will still be saved for use in report but not shown when running the pipeline
-
 
 
 def seeded_random(*parts) -> random.Random:
@@ -1365,10 +1356,9 @@ def plot_sensors_3d_csv(found: Found):
         A list of QC_derivative objects containing the plotly figures with the sensor locations.
 
     """
-    file_name = found.path.name
-    if 'ecgchannel' in file_name.lower() or 'eogchannel' in file_name.lower():
-        return []
     # We can receive ECG/EOG channel files here; skip those.
+    if found.kind in ('ecg_reference', 'eog_reference'):
+        return []
 
     df = read(found)
 
@@ -2360,8 +2350,7 @@ def _psd_mains_ratio_df(found: Found, ch_type: str):
     scalar (mains-band PSD divided by a low-frequency baseline). Returns
     ``(None, None)`` when the file/columns are unsuitable.
     """
-    base_name = found.path.name.lower()
-    if 'desc-psds' not in base_name:
+    if found.kind != 'psd_per_channel':
         return None, None
 
     df = read(found)
@@ -2422,11 +2411,8 @@ def plot_3d_topomap_psd_csv(found: Found, ch_type: str):
 
 def plot_3d_topomap_ecg_eog_csv(found: Found, ch_type: str, ecg_or_eog: str):
     """Create 3D topomap for ECG/EOG correlation magnitude per channel."""
-    base_name = found.path.name.lower()
     metric = ecg_or_eog.strip().lower()
-    if metric == 'ecg' and 'desc-ecgs' not in base_name:
-        return []
-    if metric == 'eog' and 'desc-eogs' not in base_name:
+    if found.kind != f'{metric}_per_channel':
         return []
 
     corr_col = f'{metric}_corr_coeff'
@@ -2537,11 +2523,8 @@ def plot_2d_topomap_psd_csv(found: Found, ch_type: str):
 
 def plot_2d_topomap_ecg_eog_csv(found: Found, ch_type: str, ecg_or_eog: str):
     """Create flattened 2D topomap for ECG/EOG correlation magnitude per channel."""
-    base_name = found.path.name.lower()
     metric = ecg_or_eog.strip().lower()
-    if metric == 'ecg' and 'desc-ecgs' not in base_name:
-        return []
-    if metric == 'eog' and 'desc-eogs' not in base_name:
+    if found.kind != f'{metric}_per_channel':
         return []
 
     corr_col = f'{metric}_corr_coeff'
@@ -2571,8 +2554,7 @@ def plot_sensors_2d_csv(found: Found):
     brain area, with one legend entry per lobe. Returns an empty list when the
     file is unsuitable (e.g. ECG/EOG channel files or missing locations).
     """
-    file_name = found.path.name
-    if 'ecgchannel' in file_name.lower() or 'eogchannel' in file_name.lower():
+    if found.kind in ('ecg_reference', 'eog_reference'):
         return []
 
     df = read(found)
@@ -2833,15 +2815,13 @@ def plot_pie_chart_freq_csv(found: Found, m_or_g: str, noise_or_waves: str):
     """
 
     #if it s not the right ch kind in the file
-    base_name = found.path.name #name of the final file
-
-    if m_or_g not in base_name.lower():
+    if (found.param('ch') or '').lower() != m_or_g:
         return []
 
     # Read the data from the TSV file into a DataFrame
     df = read(found)
 
-    if noise_or_waves == 'noise' and 'PSDnoise' in base_name:
+    if noise_or_waves == 'noise' and found.kind == 'psd_noise':
         #check that we input tsv file with the right data
 
         fig_tit = "Ratio of signal and noise in the data: "
@@ -2856,7 +2836,7 @@ def plot_pie_chart_freq_csv(found: Found, m_or_g: str, noise_or_waves: str):
 
         amplitudes_abs, amplitudes_relative, bands_names = edit_legend_pie_SNR(noisy_freqs, noise_ampl, total_amplitude, amplitudes_relative)
 
-    elif noise_or_waves == 'waves' and 'PSDwaves' in base_name:
+    elif noise_or_waves == 'waves' and found.kind == 'psd_waves':
 
         fig_tit = "Relative area under the amplitude spectrum: "
         fig_name = 'PSD_Relative_band_amplitude_all_channels_'
@@ -3142,31 +3122,6 @@ def plot_muscle_csv(found: Found):
 
 
 
-def plot_muscle_annotations_mne(raw: mne.io.Raw, m_or_g: str, annot_muscle: mne.Annotations = None, interactive_matplot:bool = False):
-
-    '''
-    Currently not used since can't be added into HTML report
-
-    '''
-    # View the annotations (interactive_matplot)
-
-    tit, _ = get_tit_and_unit(m_or_g)
-    fig_derivs = []
-    if interactive_matplot is True:
-        order = np.arange(144, 164)
-        raw.set_annotations(annot_muscle)
-        fig2=raw.plot(start=5, duration=20, order=order)
-        #Change settings to show all channels!
-
-        # No suppressing of plots should be done here. This one is matplotlib interactive plot, so it ll only work with %matplotlib qt.
-        # Makes no sense to suppress it. Also, adding to QC_derivative is just formal, cos when extracting to html it s not interactive any more.
-        # Should not be added to report. Kept here in case mne will allow to extract interactive later.
-
-        fig_derivs += [QC_derivative(fig2, 'muscle_annotations_'+tit, 'matplotlib')]
-
-    return fig_derivs
-
-
 def _first_value(df: pd.DataFrame, column: str, default=None):
     """A one-value column (written in the first row only)."""
     if column not in df.columns:
@@ -3179,7 +3134,7 @@ def plot_head_motion_csv(found: Found) -> List[QC_derivative]:
     """Head motion from the ``desc-HeadMotion`` table (one row per second):
     displacement from the start and framewise displacement with their
     thresholds, then translations and rotations relative to the start."""
-    if 'desc-headmotion' not in found.path.name.lower():
+    if found.kind != 'head_motion':
         return []
     df = read(found)
     if df.empty or 'displacement' not in df.columns:
@@ -3247,8 +3202,7 @@ def plot_head_motion_csv(found: Found) -> List[QC_derivative]:
 def plot_head_fit_csv(found: Found) -> List[QC_derivative]:
     """How well the coils were fitted (``desc-Head``: MNE's positions with
     their goodness of fit and fit error)."""
-    base = found.path.name.lower()
-    if 'desc-head_' not in base and 'desc-head.' not in base:
+    if found.kind != 'head_positions':
         return []
     df = read(found)
     first = df.columns[0]
@@ -3279,8 +3233,7 @@ def plot_reference_components_csv(found: Found) -> List[QC_derivative]:
     """What a reference plugin found, component by component
     (``desc-ECGcomponents<plugin>``): MEGnet's probability of each class for
     every ICA component, the components used marked."""
-    base = found.path.name.lower()
-    if 'components' not in base:
+    if found.kind != 'reference_components':
         return []
     df = read(found)
     prob_cols = [c for c in df.columns if c.startswith('p_')]
@@ -3307,40 +3260,6 @@ def plot_reference_components_csv(found: Found) -> List[QC_derivative]:
             f'{label} gives every ICA component a probability for each class; a component '
             'belongs to its most probable class. The components used as the ECG and EOG '
             'references are marked under the axis.'))]
-
-
-def make_head_pos_plot_mne(raw: mne.io.Raw, head_pos: np.ndarray):
-
-    """
-    Currently not used if we wanna plot solely from csv.
-    This function requires also raw as input and can't be only from csv.
-
-    TODO: but we can calculate these inputs earlier and add them to csv as well.
-
-    """
-
-    original_head_dev_t = mne.transforms.invert_transform(
-        raw.info['dev_head_t'])
-    average_head_dev_t = mne.transforms.invert_transform(
-        compute_average_dev_head_t(raw, head_pos))
-
-    matplotlib.use('Agg') #this command will suppress showing matplotlib figures produced by mne. They will still be saved for use in report but not shown when running the pipeline
-
-    #plot using MNE:
-    fig1 = mne.viz.plot_head_positions(head_pos, mode='traces')
-    #fig1 = mne.viz.plot_head_positions(head_pos_degrees)
-    for ax, val, val_ori in zip(fig1.axes[::2], average_head_dev_t['trans'][:3, 3],
-                        original_head_dev_t['trans'][:3, 3]):
-        ax.axhline(1000*val, color='r')
-        ax.axhline(1000*val_ori, color='g')
-        #print('___MEGqc___: ', 'val', val, 'val_ori', val_ori)
-    # The green horizontal lines represent the original head position, whereas the
-    # Red lines are the new head position averaged over all the time points.
-
-
-    head_derivs = [QC_derivative(fig1, 'Head_position_rotation_average_mne', 'matplotlib', description_for_user = 'The green horizontal lines - original head position. Red lines - the new head position averaged over all the time points.')]
-
-    return head_derivs
 
 
 def plot_ECG_EOG_channel_csv(found: Found):
@@ -3370,9 +3289,7 @@ def plot_ECG_EOG_channel_csv(found: Found):
     """
 
     #if its not the right file, skip:
-    base_name = found.path.name #name of the fimal file
-
-    if 'ecgchannel' not in base_name.lower() and 'eogchannel' not in base_name.lower():
+    if found.kind not in ('ecg_reference', 'eog_reference'):
         return []
 
     # Read with explicit string dtype for the text column only.
@@ -3415,7 +3332,7 @@ def plot_ECG_EOG_channel_csv(found: Found):
             events_rate = float(rate_vals.iloc[0])
 
     # Determine whether this is ECG or EOG from the channel name / filename
-    is_ecg = 'ecg' in ch_name.lower() or 'ecgchannel' in base_name.lower()
+    is_ecg = 'ecg' in ch_name.lower() or found.kind == 'ecg_reference'
     event_kind = 'heartbeat' if is_ecg else 'blink'
 
     time = np.arange(len(ch_data))/fs
@@ -3432,7 +3349,7 @@ def plot_ECG_EOG_channel_csv(found: Found):
     if events_rate is not None:
         title_parts.append(f"{events_rate} per min")
 
-    from_plugin = plugin_source_of_name(base_name) is not None or (
+    from_plugin = bool(found.param('source')) or (
         'signal_source' in df.columns and str(df['signal_source'].dropna().iloc[0]
                                               if df['signal_source'].notna().any() else '')
         not in ('', 'recorded', 'mne_reconstructed', 'nan'))
@@ -3682,8 +3599,7 @@ def plot_mean_rwave_csv(found: Found, ecg_or_eog: str):
     """
 
     #if it s not the right ch kind in the file
-    base_name = found.path.name #name of the final file
-    if ecg_or_eog.lower() + 'channel' not in base_name.lower():
+    if found.kind != ecg_or_eog.lower() + '_reference':
         return []
 
     # Load the data from the .tsv file into a DataFrame
@@ -3829,9 +3745,7 @@ def plot_artif_per_ch_3_groups(found: Found, m_or_g: str, ecg_or_eog: str, flip_
     """
 
     #if its not the right file, skip:
-    base_name = found.path.name #name of the fimal file
-    
-    if 'desc-ecgs' not in base_name.lower() and 'desc-eogs' not in base_name.lower():
+    if found.kind not in ('ecg_per_channel', 'eog_per_channel'):
         return []
 
 
@@ -3889,98 +3803,6 @@ def plot_artif_per_ch_3_groups(found: Found, m_or_g: str, ecg_or_eog: str, flip_
     return affected_derivs
 
 
-def plot_mean_rwave_shifted(mean_rwave_shifted: np.ndarray, mean_rwave: np.ndarray, ecg_or_eog: str, tmin: float, tmax: float):
-    
-    """
-    Only for demonstartion while running the pipeline. Dpesnt go into final report.
-
-    Plots the mean ECG wave and the mean ECG wave shifted to align with the ECG artifacts found on meg channels.
-    Probably will not be included into the report. Just for algorithm demosntration.
-    The already shifted mean ECG wave is plotted in the report.
-
-    Parameters
-    ----------
-    mean_rwave_shifted : np.ndarray
-        The mean ECG wave shifted to align with the ECG artifacts found on meg channels.
-    mean_rwave : np.ndarray
-        The mean ECG wave, not shifted, original.
-    ecg_or_eog : str
-        'ECG' or 'EOG'
-    tmin : float
-        The start time of the epoch.
-    tmax : float
-        The end time of the epoch.
-
-    Returns
-    -------
-    fig_derivs : List
-        list with one QC_derivative object, which contains the plot. (in case want to input into he report)
-    
-    """
-
-    t = np.linspace(tmin, tmax, len(mean_rwave_shifted))
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=t, y=mean_rwave_shifted, mode='lines', name='mean_rwave_shifted'))
-    fig.add_trace(go.Scatter(x=t, y=mean_rwave, mode='lines', name='mean_rwave'))
-
-    fig.show()
-
-    #fig_derivs = [QC_derivative(fig, 'Mean_artifact_'+ecg_or_eog+'_shifted', 'plotly')] 
-    # #activate is you want to output the shift demonstration to the report, normally don't
-    
-    fig_derivs = []
-
-    return fig_derivs
-
-
-def plot_ecg_eog_mne(channels: dict, ecg_epochs: mne.Epochs, m_or_g: str, tmin: float, tmax: float):
-
-    """
-    Plot ECG/EOG artifact with topomap and average over epochs (MNE plots based on matplotlib)
-
-    NOT USED NOW
-
-    Parameters
-    ----------
-    channels : dict
-        Dictionary  with ch names divided by mag/grad
-    ecg_epochs : mne.Epochs
-        ECG/EOG epochs.
-    m_or_g : str
-        String 'mag' or 'grad' depending on the channel type.
-    tmin : float
-        Start time of the epoch.
-    tmax : float
-        End time of the epoch.
-    
-    Returns
-    -------
-    mne_ecg_derivs : List
-        List of QC_derivative objects with MNE plots.
-    
-    
-    """
-
-    mne_ecg_derivs = []
-    fig_ecg = ecg_epochs.plot_image(combine='mean', picks = channels[m_or_g])[0] #plot averageg over ecg epochs artifact
-    # [0] is to plot only 1 figure. the function by default is trying to plot both mag and grad, but here we want 
-    # to do them saparetely depending on what was chosen for analysis
-    mne_ecg_derivs += [QC_derivative(fig_ecg, 'mean_ECG_epoch_'+m_or_g, 'matplotlib')]
-
-    #averaging the ECG epochs together:
-    avg_ecg_epochs = ecg_epochs.average() #.apply_baseline((-0.5, -0.2))
-    # about baseline see here: https://mne.tools/stable/auto_tutorials/preprocessing/10_preprocessing_overview.html#sphx-glr-auto-tutorials-preprocessing-10-preprocessing-overview-py
-
-    #plot average artifact with topomap
-    fig_ecg_sensors = avg_ecg_epochs.plot_joint(times=[tmin-tmin/100, tmin/2, 0, tmax/2, tmax-tmax/100], picks = channels[m_or_g])
-    # tmin+tmin/10 and tmax-tmax/10 is done because mne sometimes has a plotting issue, probably connected tosamplig rate: 
-    # for example tmin is  set to -0.05 to 0.02, but it  can only plot between -0.0496 and 0.02.
-
-    mne_ecg_derivs += [QC_derivative(fig_ecg_sensors, 'ECG_field_pattern_sensors_'+m_or_g, 'matplotlib')]
-
-    return mne_ecg_derivs
-
-
 def channel_types_in(found: Found, wanted: List[str]) -> List[str]:
     """The channel types among ``wanted`` that a per-channel table holds (its
     ``Type`` column), in ``wanted``'s order, so no figure is asked for a type
@@ -4009,7 +3831,7 @@ def build_metric_derivatives_from_tsv(metric: str, files: Sequence[Found], m_or_
         basename = found.path.name
         # A plugin's reference (e.g. desc-ECGsmegnet): its figures carry the
         # plugin's name, so the report can tab them apart from MEGqc's own.
-        plugin_source = plugin_source_of_name(basename)
+        plugin_source = found.param('source') or None
 
         def _extend_safe(target: list, func, *args, **kwargs) -> None:
             """Run one plotting builder safely; keep other figures on failure."""
@@ -4028,10 +3850,10 @@ def build_metric_derivatives_from_tsv(metric: str, files: Sequence[Found], m_or_
                         d.reference_label = label
                 target += out
 
-        if 'desc-stimulus' in basename:
+        if found.kind == 'stimulus':
             _extend_safe(stim_derivs, plot_stim_csv, found)
 
-        if 'desc-EventSummary' in basename:
+        if found.kind == 'event_summary':
             _extend_safe(stim_derivs, plot_stim_events_comparison_table, found)
             _extend_safe(stim_derivs, plot_event_timeline, found)
             _extend_safe(stim_derivs, plot_event_count_bar, found)
@@ -4068,7 +3890,7 @@ def build_metric_derivatives_from_tsv(metric: str, files: Sequence[Found], m_or_
                 _extend_safe(psd_derivs, plot_3d_topomap_psd_csv, found, ch_type=m_or_g)
                 _extend_safe(psd_derivs, plot_2d_topomap_psd_csv, found, ch_type=m_or_g)
 
-        elif 'ECG' in metric.upper() and 'components' in basename.lower():
+        elif 'ECG' in metric.upper() and found.kind == 'reference_components':
             _extend_safe(ecg_derivs, plot_reference_components_csv, found)
 
         elif 'ECG' in metric.upper():
@@ -4082,7 +3904,7 @@ def build_metric_derivatives_from_tsv(metric: str, files: Sequence[Found], m_or_
                 _extend_safe(ecg_derivs, plot_3d_topomap_ecg_eog_csv, found, m_or_g, 'ECG')
                 _extend_safe(ecg_derivs, plot_2d_topomap_ecg_eog_csv, found, m_or_g, 'ECG')
 
-        elif 'EOG' in metric.upper() and 'components' in basename.lower():
+        elif 'EOG' in metric.upper() and found.kind == 'reference_components':
             _extend_safe(eog_derivs, plot_reference_components_csv, found)
 
         elif 'EOG' in metric.upper():

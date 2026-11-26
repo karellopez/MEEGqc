@@ -103,6 +103,10 @@ class AnnotationSet:
     eog_event_times: List[float] = field(default_factory=list)
     eog_event_rate: float = 0.0
 
+    # The recording's files that could not be read: their annotations are
+    # left out, the others loaded.
+    unreadable: List[Found] = field(default_factory=list)
+
     # Recording metadata
     sfreq: float = 0.0
     duration: float = 0.0
@@ -337,12 +341,23 @@ class AnnotationManager:
         params = tuple((p, str(values.get(p, ""))) for p in kind(kind_name).params)
         return self._files.get((kind_name, params))
 
+    def _read(self, found: Found):
+        """``found``'s content; None when it cannot be read, so the load goes
+        on without it (:attr:`AnnotationSet.unreadable` names it)."""
+        try:
+            return read(found)
+        except Exception:
+            self.annotations.unreadable.append(found)
+            return None
+
     def _load_simple_metrics(self):
         """Parse SimpleMetrics JSON for channel-level flags."""
         p = self._file("simple_metrics")
         if not p:
             return
-        data = read(p)
+        data = self._read(p)
+        if not isinstance(data, dict):
+            return
 
         self._extract_channel_flags(data, "STD", "STD_all_time_series",
                                     self.annotations.std_noisy_channels,
@@ -405,9 +420,9 @@ class AnnotationManager:
 
         for ch_type, ch in [("grad", "Grad"), ("mag", "Mag"), ("eeg", "Eeg")]:
             p = self._file("psd_noise", ch=ch)
-            if p:
+            df = self._read(p) if p else None
+            if df is not None:
                 try:
-                    df = read(p)
                     df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
                     if "Name" in df.columns:
                         names = df["Name"].dropna().tolist()
@@ -487,11 +502,10 @@ class AnnotationManager:
         p = self._file("channel_table")
         if not p:
             return
-        try:
-            df = read(p)
-            df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
-        except Exception:
+        df = self._read(p)
+        if df is None:
             return
+        df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
 
         self._merge_ecg_eog_from_sensors(
             df, metric="ecg",
@@ -581,11 +595,10 @@ class AnnotationManager:
             p = self._file(kind_name, source="")
             if not p:
                 continue
-            try:
-                df = read(p)
-                df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
-            except Exception:
+            df = self._read(p)
+            if df is None:
                 continue
+            df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
 
             if "event_indexes" not in df.columns:
                 continue
@@ -629,7 +642,9 @@ class AnnotationManager:
             try:
                 # Try old format first: channel names as row index (the first
                 # column, as index_col=0 read it)
-                table = read(p)
+                table = self._read(p)
+                if table is None:
+                    continue
                 df = table.set_index(table.columns[0])
                 ch_names = df.index.tolist()
                 epoch_cols = [c for c in df.columns if str(c).isdigit()]
@@ -670,11 +685,10 @@ class AnnotationManager:
         p = self._file("muscle")
         if not p:
             return
-        try:
-            df = read(p)
-            df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
-        except Exception:
+        df = self._read(p)
+        if df is None:
             return
+        df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
 
         if "data_times" in df.columns and "scores_muscle" in df.columns:
             times = pd.to_numeric(df["data_times"], errors="coerce").dropna().values
@@ -697,12 +711,11 @@ class AnnotationManager:
         p = self._file("stimulus")
         if not p:
             return
-        try:
-            df = read(p)
-            # Drop stale index column from old derivatives saved with index=True
-            df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
-        except Exception:
+        df = self._read(p)
+        if df is None:
             return
+        # Drop stale index column from old derivatives saved with index=True
+        df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
 
         if "time" not in df.columns:
             return
@@ -752,9 +765,8 @@ class AnnotationManager:
         p = self._file("event_summary")
         if not p:
             return
-        try:
-            data = read(p)
-        except Exception:
+        data = self._read(p)
+        if data is None:
             return
 
         # Extract sfreq

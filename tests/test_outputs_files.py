@@ -169,7 +169,7 @@ def test_the_manifest_and_the_descriptions_are_today_s_bytes(tmp_path):
     dataset.mkdir()
     (dataset / "dataset_description.json").write_text('{"Name": "Ünïcode", "BIDSVersion": "1.8.0"}',
                                                       encoding="utf-8")
-    write_description(theirs, str(dataset), "calculation")
+    write_description(_analysis(theirs), "calculation")
     mine = _analysis(tmp_path / "mine")
     for kind, name in (("profile_manifest", "profile_manifest.json"), ("description", "dataset_description.json")):
         content = json.loads((theirs / name).read_text(encoding="utf-8"))
@@ -639,3 +639,24 @@ def test_a_table_is_read_whole_and_verbatim_when_asked(tmp_path):
     assert first_row(ref) == {"ECG": "0.1", "signal_source": "None", "signal_source_label": "",
                               "n_events": "16.0"}
     assert first_row(Found("ecg_reference", tmp_path / "gone.tsv", "gone.tsv", None, (), "meegqc", "1.1.1")) == {}
+
+
+def test_an_appended_file_a_kill_tore_is_read_as_far_as_it_goes(tmp_path, found_file):
+    """The progress records and the recordings' logs are appended to by
+    processes that can be killed mid-line. Read as ``appended``, a torn
+    JSON line is skipped and a torn character replaced; read as any other
+    output, the torn line is an error and the text another encoding."""
+    progress = tmp_path / ".progress" / "sub-01.jsonl"
+    progress.parent.mkdir()
+    progress.write_text('{"recording": "a", "status": "ok"}\n{"recording": "b", "sta\n'
+                        '{"recording": "c", "status": "ok"}\n', encoding="utf-8")
+    found = found_file(progress, "progress", subject="01")
+    assert [e["recording"] for e in read(found, appended=True)] == ["a", "c"]
+    with pytest.raises(ValueError):
+        read(found)
+    log = tmp_path / "logs" / "run" / "sub-01_task-rest_meg.log"
+    log.parent.mkdir(parents=True)
+    log.write_bytes("Gemessen: 5 µV\n".encode("utf-8") + "Fehler: ü".encode("utf-8")[:-1])
+    found = found_file(log, "recording_log", run_log="run")
+    assert read(found, appended=True) == "Gemessen: 5 µV\nFehler: �"
+    assert "Gemessen: 5 µV" not in read(found), "without appended the file is not read as UTF-8"
