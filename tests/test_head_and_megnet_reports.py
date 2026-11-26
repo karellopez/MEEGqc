@@ -25,10 +25,10 @@ def _motion_table(path, *, displacement, fd, origin_z=-60.0):
     return path
 
 
-def test_the_head_tab_shows_motion_with_its_thresholds(tmp_path):
+def test_the_head_tab_shows_motion_with_its_thresholds(tmp_path, found_file):
     path = _motion_table(tmp_path / "sub-01_task-rest_desc-HeadMotion_meg.tsv",
                          displacement=[0, 1, 2, 6, 6], fd=[0, 1, 1, 4, 0])
-    derivs = up.plot_head_motion_csv(str(path))
+    derivs = up.plot_head_motion_csv(found_file(path))
     assert [d.name for d in derivs] == ["Head_motion_displacement", "Head_motion_translation_rotation"]
     fig = derivs[0].content
     shapes = [s for s in fig.layout.shapes]
@@ -37,30 +37,30 @@ def test_the_head_tab_shows_motion_with_its_thresholds(tmp_path):
     assert len(derivs[1].content.data) == 6                           # x, y, z and 3 rotations
 
 
-def test_other_tables_give_no_head_motion_figure(tmp_path):
+def test_other_tables_give_no_head_motion_figure(tmp_path, found_file):
     other = tmp_path / "sub-01_task-rest_desc-STDs_meg.tsv"
     pd.DataFrame({"a": [1]}).to_csv(other, sep="\t", index=False)
-    assert up.plot_head_motion_csv(str(other)) == []
-    assert up.plot_head_fit_csv(str(other)) == []
+    assert up.plot_head_motion_csv(found_file(other)) == []
+    assert up.plot_head_fit_csv(found_file(other)) == []
 
 
-def test_the_localisation_quality_is_plotted_in_millimetres(tmp_path):
+def test_the_localisation_quality_is_plotted_in_millimetres(tmp_path, found_file):
     path = tmp_path / "sub-01_task-rest_desc-Head_meg.tsv"
     pd.DataFrame({"t": [0, 1, 2], "q1": 0, "q2": 0, "q3": 0, "x": 0, "y": 0, "z": 0.04,
                   "gof": [0.99, 0.995, 0.999], "err": [0.001, 0.0005, 0.0007], "v": 0}).to_csv(
         path, sep="\t")                                  # with a pandas index column
-    (deriv,) = up.plot_head_fit_csv(str(path))
+    (deriv,) = up.plot_head_fit_csv(found_file(path))
     assert list(deriv.content.data[1].y) == pytest.approx([1.0, 0.5, 0.7])
 
 
-def test_the_component_table_is_a_heatmap_with_the_used_components_marked(tmp_path):
+def test_the_component_table_is_a_heatmap_with_the_used_components_marked(tmp_path, found_file):
     path = tmp_path / "sub-01_task-rest_desc-ECGcomponentsmegnet_meg.tsv"
     pd.DataFrame({"source": "megnet", "source_label": "MEGnet", "component": [0, 1, 2],
                   "class": ["cardiac", "brain or other", "blink"],
                   "p_brain": [0.05, 0.9, 0.2], "p_blink": [0.02, 0.05, 0.7],
                   "p_cardiac": [0.9, 0.03, 0.05], "p_saccade": [0.03, 0.02, 0.05],
                   "used_for": ["ECG", None, "EOG"]}).to_csv(path, sep="\t", index=False)
-    (deriv,) = up.plot_reference_components_csv(str(path))
+    (deriv,) = up.plot_reference_components_csv(found_file(path))
     heat = deriv.content.data[0]
     assert list(heat.y) == ["brain", "blink", "cardiac", "saccade"]
     assert list(heat.x) == ["0  (ECG)", "1", "2  (EOG)"]
@@ -73,11 +73,11 @@ def test_the_component_table_belongs_to_its_plugin():
     assert plugin_source_of_name("sub-01_task-rest_desc-ECGchannel_meg.tsv") is None
 
 
-def test_the_dataset_report_reads_each_recordings_head_motion(tmp_path):
+def test_the_dataset_report_reads_each_recordings_head_motion(tmp_path, found_file):
     from meg_qc.plotting import meg_qc_dataset_plots as dp
     path = _motion_table(tmp_path / "sub-01_task-a_desc-HeadMotion_meg.tsv",
                          displacement=[0, 2, 3], fd=[0, 2, 0.5])
-    out = dp._head_motion_summary(str(path))
+    out = dp._head_motion_summary(found_file(path))
     assert out["head_max_displacement"] == 3
     assert out["head_fd_mean"] == pytest.approx(1.25)
     assert out["head_fd_percent"] == pytest.approx(50.0)
@@ -100,14 +100,14 @@ def test_runs_far_from_their_subjects_usual_position_stand_out():
     assert np.isnan(from_usual["d"])                               # a subject's only recording
 
 
-def test_the_dataset_report_says_how_far_a_plugin_agreed_with_the_recordings(tmp_path):
+def test_the_dataset_report_says_how_far_a_plugin_agreed_with_the_recordings(tmp_path, found_file):
     from meg_qc.plotting import meg_qc_dataset_plots as dp
     paths = {}
     for i, (prec, rec) in enumerate(((0.98, 0.95), (0.90, 0.85))):
         path = tmp_path / f"sub-0{i}_desc-ECGchannelmegnet_meg.tsv"
         pd.DataFrame({"MEGnet_ECG": [1.0, 2.0], "agreement_precision": [prec, None],
                       "agreement_recall": [rec, None]}).to_csv(path, sep="\t", index=False)
-        paths[i] = path
+        paths[i] = found_file(path)
     rows = pd.DataFrame({
         "run_key": ["a", "a", "b"],
         "plugin_agreement": [dp._plugin_agreement({"ECGchannelmegnet": paths[0], "ECGs": paths[0]}),

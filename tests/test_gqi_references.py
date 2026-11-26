@@ -6,6 +6,7 @@ import pytest
 
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc.calculation.meg_qc_pipeline import flatten_summary_metrics
+from meg_qc.outputs import Found, recording_from_raw
 
 
 def _ranked(kind, coefs):
@@ -29,11 +30,13 @@ def _metrics(tmp_path, ecg_source=None, eog_source="recorded"):
         data["EOG"]["reference_source"] = eog_source
     path = tmp_path / "sub-01_task-rest_desc-SimpleMetrics_meg.json"
     path.write_text(json.dumps(data))
-    return path
+    # As a scan of the folder finds it: what the GQI reads through.
+    return Found("simple_metrics", path, path.name, recording_from_raw("sub-01_task-rest_meg.fif"), (),
+                 "meegqc", "1.1.1")
 
 
 def _summary(tmp_path, path, exclude):
-    return gqi.create_summary_report(str(path), f"summary_{exclude}.json",
+    return gqi.create_summary_report(path, f"summary_{exclude}.json",
                                      {"compute_gqi": True, "include_ecg_eog": True,
                                       "exclude_synthetic_references": exclude,
                                       "ch": {"start": 0, "end": 100, "weight": 0.35},
@@ -44,7 +47,7 @@ def _summary(tmp_path, path, exclude):
 
 def test_the_source_the_metric_recorded_is_used(tmp_path):
     path = _metrics(tmp_path, ecg_source="megnet")
-    data = json.loads(path.read_text())
+    data = json.loads(path.path.read_text())
     assert gqi.reference_source(path, "ECG", data) == "megnet"
     assert gqi.reference_source(path, "EOG", data) == "recorded"
 
@@ -53,12 +56,12 @@ def test_older_outputs_take_the_source_from_the_reference_table(tmp_path):
     path = _metrics(tmp_path, ecg_source=None)
     (tmp_path / "sub-01_task-rest_desc-ECGchannel_meg.tsv").write_text(
         "ECG063\tsignal_source\n0.1\tmne_reconstructed\n0.2\t\n")
-    assert gqi.reference_source(path, "ECG", json.loads(path.read_text())) == "mne_reconstructed"
+    assert gqi.reference_source(path, "ECG", json.loads(path.path.read_text())) == "mne_reconstructed"
 
 
 def test_a_source_nobody_recorded_is_unknown(tmp_path):
     path = _metrics(tmp_path, ecg_source=None)
-    assert gqi.reference_source(path, "ECG", json.loads(path.read_text())) == "unknown"
+    assert gqi.reference_source(path, "ECG", json.loads(path.path.read_text())) == "unknown"
 
 
 @pytest.mark.parametrize("source, synthetic", [("recorded", False), ("mne_reconstructed", True),

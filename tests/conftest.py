@@ -302,3 +302,35 @@ def _ecg_eog_config(folder: Path, megnet_use) -> Path:
 @pytest.fixture
 def cli():
     return run_cli
+
+
+@pytest.fixture
+def found_file():
+    """The :class:`meg_qc.outputs.Found` of a file a test wrote by hand, as a
+    scan would describe it: the readers of the reports read through
+    ``meg_qc.outputs.read``, which takes a Found. ``found_file(path)`` takes
+    the kind, the recording and the values from a recording output's name
+    (``sub-01_task-rest_desc-STDs_meg.tsv``); ``found_file(path, kind)``
+    names the kind of a file with any name."""
+    from meg_qc.outputs import Found, kind_for_desc, parse_name
+    from meg_qc.outputs import kinds as K
+    from meg_qc.outputs.names import UnknownEntity, ordered
+
+    def _found(path, kind=None, **params) -> Found:
+        path = Path(path)
+        parts = parse_name(path.name)
+        recording, values = None, {}
+        if parts is not None and parts.desc is not None and parts.suffix in K.MODALITIES:
+            hit = kind_for_desc(parts.desc)
+            if hit is not None:
+                kind = kind or hit[0].name
+                values = hit[1]
+            try:
+                recording = ordered(parts.entities, parts.suffix)
+            except UnknownEntity:
+                pass
+        k = K.kind(kind)
+        values.update(params)
+        return Found(k.name, path, path.name, recording,
+                     tuple((p, str(values.get(p, ""))) for p in k.params), "meegqc", K.CURRENT)
+    return _found

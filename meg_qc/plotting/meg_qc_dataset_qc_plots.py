@@ -28,6 +28,7 @@ import plotly.graph_objects as go
 from meg_qc.plotting.reference_sources import (
     contribution_html,
     describe_source,
+    first_row,
     format_plugin_references,
     label_for,
     remember_label,
@@ -50,9 +51,10 @@ from meg_qc.plotting.meg_qc_plots import (
 )
 
 import meg_qc
-from meg_qc.outputs import Analysis, Found, Inventory, analysis_for, path_for, scan, select, write
-from meg_qc.outputs.kinds import STAMP_FORMAT
+from meg_qc.outputs import Analysis, Found, Inventory, analysis_for, gqi_of, path_for, read, scan, select, write
+from meg_qc.outputs.kinds import CURRENT, STAMP_FORMAT
 from meg_qc.outputs.location import (
+    NON_PROFILE,
     dataset_derivatives_output,
     stored_path,
     validate_literal_dataset_names,
@@ -271,23 +273,12 @@ def _attempt_of(found: Found) -> Optional[int]:
     return int(value) if value else None
 
 
-def _in_folder(found: Found, folder: Path) -> bool:
-    """True when ``found`` was listed from ``folder`` (a scan spells each
-    path from the folder it walked)."""
-    return found.path == folder.joinpath(*found.relpath.split("/"))
-
-
-def _summary_files(analysis: Analysis, inventory: Inventory) -> Tuple[Path, List[Found], List[Found]]:
-    """The folder whose GQI the report reads, with its tables and settings:
-    the analysis folder's own; when it has none and the calculation is read
-    elsewhere (reports apart from the calculation, decision D4), the GQI
-    beside that calculation. One folder, so two folders' attempts are never
-    mixed."""
-    tables = select(inventory, "gqi_table")
-    root = Path(analysis.root)
-    folder = root if any(_in_folder(f, root) for f in tables) else Path(analysis.source)
-    return (folder, [f for f in tables if _in_folder(f, folder)],
-            [f for f in select(inventory, "gqi_settings") if _in_folder(f, folder)])
+def _user_table(path: Path, attempt: Optional[int]) -> Found:
+    """The GQI table the user names (``--input_tsv``), read as the analysis's
+    own tables are although no scan found it: the attempt its name says, the
+    modality from its column, name or folder (:func:`_load_one_dataset_bundle`)."""
+    return Found("gqi_table", path, path.name, None,
+                 (("attempt", "" if attempt is None else str(attempt)), ("modality", "")), "meegqc", CURRENT)
 
 
 def _latest_attempt_table(tables: Sequence[Found]) -> Optional[Found]:
@@ -317,9 +308,10 @@ def _resolve_inputs(
 ):
     """The table the report is made from (the user's, else the latest or the
     requested attempt's), how the report names it, the attempt's settings,
-    the attempt, and the tables to load: every modality's of that attempt,
-    each with its modality (None for the user's own file)."""
-    folder, tables, settings = _summary_files(analysis, inventory)
+    the attempt, and the tables to load, each with its modality: the user's
+    file alone (modality None: from its column, name or folder), else every
+    modality's table of that attempt."""
+    folder, tables, settings = gqi_of(analysis, inventory)
     if folder != Path(analysis.root) and tables:
         print("___MEGqc___: QC dataset report: Scenario C: "
               f"reading GQI from original dataset: {folder}")
@@ -329,6 +321,9 @@ def _resolve_inputs(
             raise FileNotFoundError(f"Input TSV does not exist: {tsv_path}")
         tsv_shown = stored_path(tsv_path, folder)
         resolved_attempt = _attempt_from_name(tsv_path)
+        # The table the user names is the one the report draws, whatever
+        # the analysis holds of the attempt its name says.
+        to_load = [(_user_table(tsv_path, resolved_attempt), None)]
     else:
         if attempt is not None:
             candidates = _attempt_tables(tables, attempt)
@@ -340,34 +335,24 @@ def _resolve_inputs(
             if chosen is None:
                 raise FileNotFoundError(f"No desc-GlobalQualityIndexAttempt*_*.tsv found in {folder}")
         tsv_path, tsv_shown, resolved_attempt = chosen.path, chosen.relpath, _attempt_of(chosen)
+        to_load = [(f, f.param("modality")) for f in _attempt_tables(tables, resolved_attempt)]
     cfg = None
     if resolved_attempt is not None:
         cfg = next((f for f in settings if _attempt_of(f) == resolved_attempt), None)
-    to_load = [(f.path, f.param("modality")) for f in _attempt_tables(tables, resolved_attempt)]
-    return tsv_path, tsv_shown, cfg, resolved_attempt, to_load or [(tsv_path, None)]
+    return tsv_path, tsv_shown, cfg, resolved_attempt, to_load
 
 
-def _read_first_signal_source(path: Path) -> str:
+def _read_first_signal_source(found: Found) -> str:
     """First-row ``signal_source`` from a desc-ECGchannel/EOGchannel TSV."""
-    try:
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
-            header = fh.readline().rstrip("\n").split("\t")
-            first = fh.readline().rstrip("\n").split("\t")
-        value = "n/a"
-        for col in ("signal_source", "recorded_or_reconstructed"):
-            if col in header:
-                i = header.index(col)
-                if i < len(first) and first[i].strip():
-                    value = first[i].strip()
-                    break
-        if "signal_source_label" in header:  # a plugin's display name (MEGnet)
-            i = header.index("signal_source_label")
-            if i < len(first):
-                remember_label(source_key(value), first[i].strip())
-        return value
-    except Exception:
-        pass
-    return "n/a"
+    row = first_row(found)
+    value = "n/a"
+    for col in ("signal_source", "recorded_or_reconstructed"):
+        if row.get(col, "").strip():
+            value = row[col].strip()
+            break
+    if "signal_source_label" in row:  # a plugin's display name (MEGnet)
+        remember_label(source_key(value), row["signal_source_label"].strip())
+    return value
 
 
 def _attach_signal_provenance(df: pd.DataFrame, inventory: Inventory) -> pd.DataFrame:
@@ -399,7 +384,7 @@ def _attach_signal_provenance(df: pd.DataFrame, inventory: Inventory) -> pd.Data
         # The recording's own reference only (source ""): a plugin's
         # (desc-ECGchannelmegnet) must not overwrite the primary one's source.
         for table in select(inventory, kind, source=""):
-            found.setdefault(_recording_key(table), {})[col] = _read_first_signal_source(table.path)
+            found.setdefault(_recording_key(table), {})[col] = _read_first_signal_source(table)
     # A plugin's own reference (desc-ECGchannelmegnet): analyzed for the
     # recording whether or not it replaced the recorded one.
     for kind in ("ecg_reference", "eog_reference"):
@@ -407,7 +392,7 @@ def _attach_signal_provenance(df: pd.DataFrame, inventory: Inventory) -> pd.Data
             source = table.param("source")
             if not source:
                 continue
-            _read_first_signal_source(table.path)                # notes its display name
+            _read_first_signal_source(table)                     # notes its display name
             found.setdefault(_recording_key(table), {}).setdefault("plugin_references", {})[source] = \
                 label_for(source)
     if not found:
@@ -459,7 +444,7 @@ def _load_one_dataset_bundle(
     input_tsv: Optional[str],
     attempt: Optional[int],
     output_layout: str = "bids",
-    analysis_mode: str = "legacy",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
 ) -> QCDatasetBundle:
     # Where the reports go (root) and where the calculation is read (source:
@@ -472,17 +457,15 @@ def _load_one_dataset_bundle(
 
     # Every modality's table of this attempt, concatenated.
     dfs = []
-    for tp, modality in to_load:
+    for table, modality in to_load:
         # Keep BIDS entity labels as strings so leading zeros survive
         # (e.g. session "01" must not be parsed to the integer 1 -> "ses-1").
-        df_part = pd.read_csv(
-            tp, sep="\t", low_memory=False, dtype={"session": str, "subject": str, "run": str}
-        )
+        df_part = read(table, dtype={"session": str, "subject": str, "run": str})
         # Tag modality from the table's kind (or, for the user's own file,
         # from its name or folder)
         if "modality" not in df_part.columns:
-            tname = tp.name.lower()
-            tparent = tp.parent.name.lower()
+            tname = table.path.name.lower()
+            tparent = table.path.parent.name.lower()
             if modality:
                 df_part["modality"] = modality
             elif "_eeg" in tname or tparent == "eeg":
@@ -517,7 +500,7 @@ def _load_one_dataset_bundle(
         attempt=resolved_attempt,
         df=df,
         general_settings_snapshot=_general_settings_snapshot(inventory),
-        gqi_settings_snapshot=_config_snapshot(cfg_path),
+        gqi_settings_snapshot=_config_snapshot(cfg),
     )
 
 
@@ -2394,14 +2377,14 @@ def _build_subtabs_html(group_id: str, tabs: Sequence[Tuple[str, str]], *, level
     return f"<div class='subtab-group level-{lvl}'><div class='subtab-row'>{''.join(btns)}</div>{''.join(panels)}</div>"
 
 
-def _config_snapshot(cfg_path: Optional[Path]) -> dict:
+def _config_snapshot(cfg: Optional[Found]) -> dict:
     """Structured snapshot of the attempt-matched GQI config (full QC view).
 
     Uses the shared parser so the QC report renders the same elegant card view
     as every other report, parsing whatever sections exist in the file.
     """
     from meg_qc.plotting.universal_plots import parse_ini_settings_to_sections
-    return parse_ini_settings_to_sections(cfg_path)
+    return parse_ini_settings_to_sections(cfg)
 
 
 def _general_settings_snapshot(inventory: Inventory) -> dict:
@@ -2418,8 +2401,8 @@ def _general_settings_snapshot(inventory: Inventory) -> dict:
         QA_DISALLOWED_TOKENS,
     )
     snapshot = latest_settings_snapshot(inventory)
-    settings_path = snapshot.path if snapshot is not None else default_settings_path()
-    return parse_ini_settings_to_sections(settings_path, disallowed_tokens=QA_DISALLOWED_TOKENS)
+    return parse_ini_settings_to_sections(snapshot if snapshot is not None else default_settings_path(),
+                                          disallowed_tokens=QA_DISALLOWED_TOKENS)
 
 
 # ---------------------------------------------------------------------------
@@ -3650,7 +3633,7 @@ def make_dataset_qc_plots_meg_qc(
     output_html: Optional[str] = None,
     attempt: Optional[int] = None,
     derivatives_base: Optional[str] = None,
-    analysis_mode: str = "legacy",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
 ) -> Optional[Path]:
@@ -3775,7 +3758,7 @@ def make_dataset_qc_plots_multi_meg_qc(
     output_html: Optional[str] = None,
     attempt: Optional[int] = None,
     derivatives_base: Optional[str] = None,
-    analysis_mode: str = "legacy",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
 ) -> Optional[Path]:

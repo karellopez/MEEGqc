@@ -95,16 +95,29 @@ def _snapshot_in(ds: Path, stamp: str) -> Path:
     return path
 
 
+class _Snapshot(Exception):
+    pass
+
+
 def test_a_calculation_with_latest_saved_reads_the_snapshot(tmp_path, monkeypatch, given):
-    """Through the calculation itself: the settings it reads are the
-    snapshot's (the run stops right after, at the settings)."""
+    """Through the calculation itself: the file given is read before any
+    dataset starts, then the dataset's snapshot (the run stops right there:
+    its settings cannot be read)."""
     ds = _dataset(tmp_path)
     snapshot = _snapshot_in(ds, NEWER)
     read = []
-    monkeypatch.setattr(pipe, "get_all_config_params", lambda path: read.append(path))
+
+    def settings(path):
+        read.append(Path(path))
+        if Path(path) == snapshot:
+            raise _Snapshot("stopped at the snapshot")
+        return {"default": {}}
+
+    monkeypatch.setattr(pipe, "get_all_config_params", settings)
     monkeypatch.setattr(pipe, "get_internal_config_params", lambda path: {})
-    pipe.make_derivative_meg_qc(given, "internal.ini", str(ds), existing_config_policy="latest_saved")
-    assert [Path(p) for p in read] == [snapshot]
+    with pytest.raises(ValueError, match="stopped at the snapshot"):
+        pipe.make_derivative_meg_qc(given, "internal.ini", str(ds), existing_config_policy="latest_saved")
+    assert read == [Path(given), snapshot]
 
 
 def test_a_calculation_with_stop_stops(tmp_path, monkeypatch, given):
@@ -112,6 +125,7 @@ def test_a_calculation_with_stop_stops(tmp_path, monkeypatch, given):
     _snapshot_in(ds, NEWER)
     monkeypatch.setattr(pipe, "get_internal_config_params", lambda path: {})
     monkeypatch.setattr(pipe, "get_all_config_params",
-                        lambda path: pytest.fail("the run went on to read its settings"))
+                        lambda path: {"default": {}} if Path(path) == Path(given)
+                        else pytest.fail("the run went on to read its settings"))
     with pytest.raises(RuntimeError, match="Existing config snapshots were found"):
         pipe.make_derivative_meg_qc(given, "internal.ini", str(ds), existing_config_policy="stop")

@@ -32,10 +32,13 @@ PROFILES_FOLDER = "profiles"
 #: The derivatives folder of a BIDS dataset.
 DERIVATIVES_FOLDER = "derivatives"
 
-#: Analysis-mode names. The top-level choice is "non-profile" (write straight
-#: to derivatives/MEEGqc, no versioning) vs a "profile" run (versioned under
-#: derivatives/MEEGqc/profiles/<id>) with one of three profile actions.
-ANALYSIS_MODES = {"non-profile", "new-profile", "reuse-profile", "latest-profile"}
+#: The analysis mode without profiles: write straight to derivatives/MEEGqc,
+#: no versioning. The default of every function that takes a mode.
+NON_PROFILE = "non-profile"
+#: Analysis-mode names. The top-level choice is non-profile vs a "profile" run
+#: (versioned under derivatives/MEEGqc/profiles/<id>) with one of three
+#: profile actions.
+ANALYSIS_MODES = {NON_PROFILE, "new-profile", "reuse-profile", "latest-profile"}
 
 
 def profiles_folder(meegqc_folder: str) -> str:
@@ -228,8 +231,10 @@ def ensure_root_description(output_root: str, dataset_path: str) -> None:
 # --------------------------------------------------------------------------- #
 # Profiles and the analysis folder
 # --------------------------------------------------------------------------- #
-def _timestamp_analysis_id() -> str:
-    """Return a compact profile identifier suitable for filesystem paths."""
+def timestamp_analysis_id() -> str:
+    """A new profile identifier, the time now (``20261126_031500``): the one a
+    "new-profile" run without an identifier gets (one for every dataset of a
+    run)."""
     return dt.datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
@@ -342,7 +347,7 @@ def has_only_legacy_derivatives(
 def resolve_analysis_root(
     dataset_path: str,
     external_derivatives_root: Optional[str] = None,
-    analysis_mode: str = "non-profile",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     create_if_missing: bool = False,
     output_layout: str = "bids",
@@ -360,7 +365,7 @@ def resolve_analysis_root(
         where ``analysis_segments`` is ``[]`` in non-profile mode and
         ``["profiles", resolved_analysis_id]`` otherwise.
     """
-    mode = str(analysis_mode or "non-profile").strip().lower()
+    mode = str(analysis_mode or NON_PROFILE).strip().lower()
     if mode not in ANALYSIS_MODES:
         raise ValueError(
             f"Invalid analysis_mode '{analysis_mode}'. Supported modes: "
@@ -374,7 +379,7 @@ def resolve_analysis_root(
         output_layout=output_layout,
     )
     non_profile_root = os.path.join(derivatives_root, MEEGQC_FOLDER)
-    if mode == "non-profile":
+    if mode == NON_PROFILE:
         if create_if_missing:
             os.makedirs(non_profile_root, exist_ok=True)
         return output_root, derivatives_root, non_profile_root, None, []
@@ -391,7 +396,7 @@ def resolve_analysis_root(
     )
 
     if mode == "new-profile":
-        resolved_id = resolved_id or _timestamp_analysis_id()
+        resolved_id = resolved_id or timestamp_analysis_id()
     elif mode == "reuse-profile":
         if not resolved_id:
             raise ValueError("analysis_mode='reuse-profile' requires analysis_id.")
@@ -441,7 +446,7 @@ class Analysis:
 
 
 def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bids",
-                 analysis_mode: str = "non-profile", analysis_id: Optional[str] = None,
+                 analysis_mode: str = NON_PROFILE, analysis_id: Optional[str] = None,
                  *, create: bool = False, calculation: bool = False) -> Analysis:
     """The analysis of one dataset, by the rule of :func:`resolve_analysis_root`
     (``create`` is its ``create_if_missing``, and the folders and the external

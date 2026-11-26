@@ -30,7 +30,7 @@ import plotly.graph_objects as go
 import meg_qc
 from meg_qc.outputs import Analysis, analysis_for, scan, write
 from meg_qc.outputs.kinds import STAMP_FORMAT
-from meg_qc.outputs.location import holding_meegqc_folder, stored_path
+from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_path
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.meg_qc_dataset_plots import (
     ChTypeAccumulator,
@@ -155,7 +155,7 @@ def _collect_sample_bundle(
     derivatives_base: Optional[str] = None,
     n_jobs: int = 1,
     output_layout: str = "bids",
-    analysis_mode: str = "legacy",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
 ) -> Optional[SampleBundle]:
     """Load one dataset into MAG/GRAD/combined accumulators."""
@@ -2694,7 +2694,7 @@ def make_multi_dataset_plots_meg_qc(
     derivatives_bases: Optional[Sequence[Optional[str]]] = None,
     output_report_path: Optional[str] = None,
     n_jobs: int = 1,
-    analysis_mode: str = "legacy",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
 ) -> Dict[str, Path]:

@@ -3,7 +3,6 @@ import contextlib
 import os
 import sys
 import time
-import datetime as dt
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
@@ -43,8 +42,10 @@ from meg_qc.logs import utf8_console
 from meg_qc.outputs import Analysis, analysis_for, find
 from meg_qc.outputs.kinds import CALCULATION
 from meg_qc.outputs.location import (
+    NON_PROFILE,
     dataset_derivatives_output,
     normalize_output_layout,
+    timestamp_analysis_id,
     validate_literal_dataset_names,
 )
 
@@ -98,15 +99,11 @@ def hello_world():
     print(args.subs)
 
 
-def _timestamp_analysis_id() -> str:
-    """Create a compact profile ID shared across multi-dataset runs."""
-    return dt.datetime.now().strftime("%Y%m%d_%H%M%S")
-
-
 PROFILE_MODE_HELP = (
     "Analysis routing mode.\n"
-    "  non-profile: classic path derivatives/MEEGqc (single run, no versioning).\n"
-    "  new-profile: create/use a profile under derivatives/MEEGqc/profiles/<analysis_id>.\n"
+    "  non-profile: the MEEGqc folder itself, derivatives/MEEGqc (<output>/MEEGqc\n"
+    "       with --output_layout literal): one analysis, no versions.\n"
+    "  new-profile: create/use a profile in that folder, MEEGqc/profiles/<analysis_id>.\n"
     "       If --analysis_id is omitted during calculation, one is auto-generated.\n"
     "       For plotting/GQI, 'new-profile' is read-only only when --analysis_id is\n"
     "       provided (internally mapped to reuse-profile).\n"
@@ -249,7 +246,7 @@ def run_calculation_dispatch(
     dataset_subs: Optional[Dict[str, Union[str, List[str]]]] = None,
     global_config_file_path: Optional[str] = None,
     config_per_dataset: Optional[Dict[str, str]] = None,
-    analysis_mode: str = "non-profile",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     existing_config_policy: str = "provided",
     processed_subjects_policy: str = "skip",
@@ -261,7 +258,7 @@ def run_calculation_dispatch(
     assume_expansion: float = DEFAULT_EXPANSION,
     logger: Callable[[str], None] = print,
     output_layout: str = "bids",
-) -> None:
+) -> List[Analysis]:
     """
     Shared MEGqc calculation dispatcher used by CLI and GUI.
 
@@ -270,6 +267,9 @@ def run_calculation_dispatch(
     lowered by the memory guard when they would not fit in RAM unless
     ``memory_guard`` is False. ``mem_reserve_gb=None`` means the default
     level's reserve on this machine.
+
+    Returns the analyses written into, one per dataset: where the results
+    are (``Analysis.root``: the MEEGqc folder, or its profile's folder).
     """
     from meg_qc.calculation.meg_qc_pipeline import make_derivative_meg_qc
 
@@ -278,21 +278,22 @@ def run_calculation_dispatch(
         raise ValueError("No dataset paths provided for calculation.")
     output_layout = normalize_output_layout(output_layout)
     validate_literal_dataset_names(ds_list, output_layout)
-    analysis_mode = str(analysis_mode or "non-profile").strip().lower()
-    if analysis_mode == "non-profile":
+    analysis_mode = str(analysis_mode or NON_PROFILE).strip().lower()
+    if analysis_mode == NON_PROFILE:
         logger(
-            "[Calculation] analysis_mode='non-profile' writes into derivatives/MEEGqc. "
+            "[Calculation] analysis_mode='non-profile' writes into the MEEGqc folder itself. "
             "Use a profile mode (new-profile/reuse-profile/latest-profile) for "
-            "sensitivity-analysis runs."
+            "sensitivity-analysis runs, each in MEEGqc/profiles/<analysis_id>."
         )
 
     # Share one generated profile ID across datasets for analysis_mode='new-profile'.
     calc_analysis_id = analysis_id
     if analysis_mode == "new-profile" and not calc_analysis_id:
-        calc_analysis_id = _timestamp_analysis_id()
+        calc_analysis_id = timestamp_analysis_id()
         logger(f"[Calculation] Generated shared analysis_id: {calc_analysis_id}")
 
     total_start = time.time()
+    analyses: List[Analysis] = []
     for idx, dataset_path in enumerate(ds_list, start=1):
         dataset_output = dataset_derivatives_output(
             derivatives_output,
@@ -314,7 +315,7 @@ def run_calculation_dispatch(
             f"(n_jobs={used_njobs}, subs={subs_label}, config={used_config})"
         )
         ds_start = time.time()
-        make_derivative_meg_qc(
+        written = make_derivative_meg_qc(
             default_config_file_path=used_config,
             internal_config_file_path=internal_config_file_path,
             ds_paths=dataset_path,
@@ -333,12 +334,14 @@ def run_calculation_dispatch(
             keep_temp_on_error=keep_temp_on_error,
             output_layout=output_layout,
         )
+        analyses.extend(written or [])
         logger(
             f"[Calculation] Dataset {idx}/{len(ds_list)} finished in "
             f"{format_duration(time.time() - ds_start)}: {dataset_path}"
         )
 
     logger(f"[Calculation] All datasets finished in {format_duration(time.time() - total_start)}.")
+    return analyses
 
 
 def _normalize_plot_modes(
@@ -457,7 +460,7 @@ def run_plotting_dispatch(
     qa_all: bool = False,
     qc_all: bool = False,
     all_modes: bool = False,
-    analysis_mode: str = "non-profile",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     logger: Callable[[str], None] = print,
     output_layout: str = "bids",
@@ -509,9 +512,9 @@ def run_plotting_dispatch(
             logger(f"___MEGqc___:   legacy 'Meg_QC' derivatives found, re-run calculation for: {d}")
         return {}
 
-    effective_mode = str(analysis_mode or "non-profile").strip().lower()
+    effective_mode = str(analysis_mode or NON_PROFILE).strip().lower()
     effective_id = analysis_id
-    if effective_mode == "non-profile":
+    if effective_mode == NON_PROFILE:
         logger(
             "[Plotting] analysis_mode='non-profile' selected. "
             "Profile mode is recommended for reproducible comparative runs."
@@ -578,7 +581,7 @@ def run_plotting_dispatch(
         logger(
             "Using derivatives from: "
             f"{derivatives_root} (analysis_root={analysis.root}, "
-            f"analysis_id={analysis.profile or 'legacy'})"
+            f"analysis_id={analysis.profile or 'none, non-profile'})"
         )
         if _has_calculation_results(analysis):
             calculated.append(ds)
@@ -726,7 +729,10 @@ def run_megqc():
             "--subs (optional): list of subject IDs (defaults to all).\n"
             "--n_jobs (optional): recordings processed in parallel.\n"
             "--derivatives_output (optional): external derivatives parent folder.\n"
-            "Each run writes its log to <output>/MEEGqc/logs/<date>_<time>_calculation.log."
+            "Results go into the MEEGqc folder: <dataset>/derivatives/MEEGqc, or the one\n"
+            "under --derivatives_output (see --output_layout); with a profile mode into\n"
+            "MEEGqc/profiles/<analysis_id>. Each run writes its log there:\n"
+            "logs/<date>_<time>_calculation.log."
         ),
         formatter_class=argparse.RawTextHelpFormatter,
     )
@@ -828,7 +834,7 @@ def run_megqc():
         type=str,
         choices=["non-profile", "new-profile", "reuse-profile", "latest-profile"],
         metavar="MODE",
-        default="non-profile",
+        default=NON_PROFILE,
         help=PROFILE_MODE_HELP,
     )
     dataset_path_parser.add_argument(
@@ -1014,7 +1020,7 @@ def run_megqc():
         return
 
     print(f"Running MEEGqc calculation with n_jobs={args.n_jobs}")
-    run_calculation_dispatch(
+    analyses = run_calculation_dispatch(
         dataset_paths=args.inputdata,
         config_file_path=config_file_path,
         internal_config_file_path=cfg_paths["internal"],
@@ -1034,24 +1040,9 @@ def run_megqc():
         keep_temp_on_error=args.keep_temp_on_error,
         logger=print,
     )
-
-    from meg_qc.outputs.location import output_roots
-
-    dataset_paths = _normalize_dataset_paths(args.inputdata)
-    for dataset_path in dataset_paths:
-        dataset_output = dataset_derivatives_output(
-            args.derivatives_output,
-            dataset_path,
-            args.output_layout,
-            multiple_datasets=len(dataset_paths) > 1,
-        )
-        # Only computed: saying where the results are must not create folders.
-        _, derivatives_root = output_roots(
-            dataset_path,
-            dataset_output,
-            output_layout=args.output_layout,
-        )
-        print(f"Results are available under: {os.path.join(derivatives_root, 'MEEGqc')}")
+    # Where the calculation wrote: the MEEGqc folder, or its profile's folder.
+    for analysis in analyses or []:
+        print(f"Results are available under: {analysis.root}")
 
 
 def get_config():
@@ -1162,7 +1153,7 @@ def get_plots():
         type=str,
         choices=["non-profile", "new-profile", "reuse-profile", "latest-profile"],
         metavar="MODE",
-        default="non-profile",
+        default=NON_PROFILE,
         help=PROFILE_MODE_HELP,
     )
     dataset_path_parser.add_argument(
@@ -1195,7 +1186,8 @@ def get_plots():
         type=str,
         required=False,
         help=(
-            "QC only: explicit desc-GlobalQualityIndexAttempt*_*.tsv path. "
+            "QC only: a GQI table (desc-GlobalQualityIndexAttempt<n>_<meg|eeg>.tsv) to draw "
+            "the report from, instead of the analysis's latest or --attempt one. "
             "Allowed only with --qc-dataset and a single dataset."
         ),
     )
@@ -1283,7 +1275,7 @@ def run_gqi_dispatch(
     derivatives_output: Optional[str] = None,
     global_config_file_path: Optional[str] = None,
     config_per_dataset: Optional[Dict[str, str]] = None,
-    analysis_mode: str = "non-profile",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     logger: Callable[[str], None] = print,
     output_layout: str = "bids",
@@ -1325,7 +1317,7 @@ def run_gqi_dispatch(
             logger(f"___MEGqc___:   legacy 'Meg_QC' derivatives found, re-run calculation for: {d}")
         return
 
-    effective_mode = str(analysis_mode or "non-profile").strip().lower()
+    effective_mode = str(analysis_mode or NON_PROFILE).strip().lower()
     effective_id = analysis_id
     if effective_mode == "new-profile":
         if effective_id:
@@ -1349,7 +1341,7 @@ def run_gqi_dispatch(
                                 effective_mode, effective_id, create=True)
         logger(
             f"[GQI] Dataset {idx}/{len(ds_list)} started: {dataset_path} "
-            f"(config={cfg_path}, analysis_id={analysis.profile or 'legacy'})"
+            f"(config={cfg_path}, analysis_id={analysis.profile or 'none, non-profile'})"
         )
         ds_start = time.time()
         from meg_qc import logs as meegqc_logs
@@ -1374,7 +1366,7 @@ def run_all_dispatch(
     dataset_subs: Optional[Dict[str, Union[str, List[str]]]] = None,
     global_config_file_path: Optional[str] = None,
     config_per_dataset: Optional[Dict[str, str]] = None,
-    analysis_mode: str = "non-profile",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     existing_config_policy: str = "provided",
     processed_subjects_policy: str = "skip",
@@ -1400,11 +1392,11 @@ def run_all_dispatch(
     This helper is shared by CLI and GUI so that "run all" behavior is
     consistent and auditable from one entry point.
     """
-    analysis_mode = str(analysis_mode or "non-profile").strip().lower()
+    analysis_mode = str(analysis_mode or NON_PROFILE).strip().lower()
     effective_analysis_id = analysis_id
     if analysis_mode == "new-profile" and not effective_analysis_id:
         # Run-all needs one shared profile ID for both calculation and plotting.
-        effective_analysis_id = _timestamp_analysis_id()
+        effective_analysis_id = timestamp_analysis_id()
         logger(f"[Run ALL] Generated shared analysis_id: {effective_analysis_id}")
     plotting_mode = "reuse-profile" if analysis_mode == "new-profile" else analysis_mode
 
@@ -1500,7 +1492,7 @@ def run_gqi():
         type=str,
         choices=["non-profile", "new-profile", "reuse-profile", "latest-profile"],
         metavar="MODE",
-        default="non-profile",
+        default=NON_PROFILE,
         help=PROFILE_MODE_HELP,
     )
     parser.add_argument(

@@ -16,6 +16,8 @@ from .files import (
     detect,
     find,
     find_one,
+    found_for,
+    gqi_of,
     newest_first,
     next_attempt,
     path_for,
@@ -32,6 +34,6 @@ from .names import ENTITY_ORDER, NameParts, Recording, UnknownEntity, parse_name
 __all__ = [
     "Analysis", "ENTITY_ORDER", "Found", "Inventory", "KINDS", "Kind", "LAYOUTS", "NameParts",
     "NotDecided", "NotInLayout", "Recording", "UnknownEntity", "analysis_for", "beside", "detect", "find",
-    "find_one", "kind", "kind_for_desc", "kind_for_old_desc", "newest_first", "next_attempt", "parse_name",
+    "find_one", "found_for", "gqi_of", "kind", "kind_for_desc", "kind_for_old_desc", "newest_first", "next_attempt", "parse_name",
     "path_for", "read", "recording_from_raw", "scan", "select", "write",
 ]

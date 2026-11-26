@@ -329,19 +329,19 @@ def _channel_table(tmp_path: Path) -> Path:
     return path
 
 
-def test_the_same_figure_is_drawn_the_same_way_twice(tmp_path):
+def test_the_same_figure_is_drawn_the_same_way_twice(tmp_path, found_file):
     """The dots' jitter and the traces' shuffle come from a generator seeded
     by the figure, not from the global one."""
-    path = _channel_table(tmp_path)
+    path = found_file(_channel_table(tmp_path))
 
     def dots(seed):
         random.seed(seed)
-        (deriv,) = up.boxplot_all_time_csv(str(path), ch_type="mag", what_data="stds")
+        (deriv,) = up.boxplot_all_time_csv(path, ch_type="mag", what_data="stds")
         return [(t.name, tuple(t.y)) for t in deriv.content.data if t.type == "scatter"]
 
     def traces(seed):
         random.seed(seed)
-        fig = up.plot_ch_df_as_lines_by_lobe_csv(str(path), "psd", [1.0, 2.0, 3.0], "mag")
+        fig = up.plot_ch_df_as_lines_by_lobe_csv(path, "psd", [1.0, 2.0, 3.0], "mag")
         return [t.name for t in fig.data]
 
     assert dots(1) == dots(2)
@@ -350,15 +350,15 @@ def test_the_same_figure_is_drawn_the_same_way_twice(tmp_path):
     assert traces(1) != sorted(traces(1)), "the traces are still mixed"
 
 
-def test_the_recordings_info_table_is_the_same_html_every_time(tmp_path):
+def test_the_recordings_info_table_is_the_same_html_every_time(tmp_path, found_file):
     """MNE gives the sections of its Info table random ids; the subject report
     replaces them by ids derived from the recording, the same in every run."""
     from meg_qc.plotting import meg_qc_plots
     info = mne.create_info(["MEG0111", "MEG0112"], 1000.0, ["mag", "grad"])
     path = tmp_path / "sub-01_task-rest_desc-RawInfo_meg.fif"
     mne.io.write_info(path, info)
-    first = meg_qc_plots._safe_load_raw_info_html(str(path))
-    assert first and first == meg_qc_plots._safe_load_raw_info_html(str(path))
+    first = meg_qc_plots._safe_load_raw_info_html(found_file(path))
+    assert first and first == meg_qc_plots._safe_load_raw_info_html(found_file(path))
     ids = set(meg_qc_plots._UUID.findall(first))
     assert ids, "MNE's table still names its sections"
     other = meg_qc_plots.stable_element_ids(info._repr_html_(), "sub-02_task-rest_desc-RawInfo_meg.fif")
@@ -444,13 +444,13 @@ def _event_summary(folder: Path, tsv_path: str) -> Path:
     "C:\\Users\\someone\\ds\\sub-01\\meg\\sub-01_task-rest_events.tsv",  # 1.2.0, Windows
     "sub-01/meg/sub-01_task-rest_events.tsv",  # 1.14 on
 ])
-def test_every_reader_of_the_event_summary_reads_both_forms(tmp_path, tsv_path):
+def test_every_reader_of_the_event_summary_reads_both_forms(tmp_path, tsv_path, found_file):
     from meg_qc.miscellaneous.GUI.qc_viewer.annotation_manager import AnnotationManager
     path = _event_summary(tmp_path / "calc", tsv_path)
     manager = AnnotationManager()
     found = manager.load_for_recording(str(path.parent), "sub-01_task-rest")
     assert found.bids_event_onsets == [1.0, 2.5] and found.bids_event_ids == [2, 3]
-    derivs = up.plot_stim_events_comparison_table(str(path))
+    derivs = up.plot_stim_events_comparison_table(found_file(path))
     assert any("BIDS events.tsv summary" in str(d.content.layout.title.text) for d in derivs)
 
 

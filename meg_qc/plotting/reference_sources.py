@@ -13,13 +13,12 @@ not the plugin is installed where the report is made.
 """
 from __future__ import annotations
 
-import csv
 import os
 import re
 from functools import lru_cache
 from typing import Dict, Optional
 
-from meg_qc.outputs import beside
+from meg_qc.outputs import Found, beside, read
 
 #: Sources the calculation itself provides.
 CORE_SOURCES = ("recorded", "mne_reconstructed")
@@ -59,33 +58,40 @@ def is_plugin_source(source) -> bool:
     return plugin_source_of_value(source) is not None
 
 
-@lru_cache(maxsize=512)
-def _label_in_file(path: str) -> str:
+def first_row(found: Found) -> Dict[str, str]:
+    """The first row of a table, every cell as the file holds it ("" for an
+    empty one), by column: where a reference table records its source, its
+    name, its events and its agreement with the recording's own reference.
+    ``{}`` when the table has no row or cannot be read."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            row = next(csv.DictReader(f, delimiter="\t"), None) or {}
-    except (OSError, UnicodeDecodeError, csv.Error):
-        return ""
-    return str(row.get("signal_source_label") or "").strip()
+        table = read(found, rows=1, verbatim=True)
+    except (OSError, ValueError):
+        return {}
+    return {str(column): str(value) for column, value in table.iloc[0].items()} if len(table) else {}
 
 
-def _label_beside(path: str, source: str) -> str:
-    """The name recorded by the plugin's reference table next to ``path``
+@lru_cache(maxsize=512)
+def _label_in_file(found: Found) -> str:
+    return first_row(found).get("signal_source_label", "").strip()
+
+
+def _label_beside(found: Found, source: str) -> str:
+    """The name recorded by the plugin's reference table next to ``found``
     (a per-channel table, desc-ECGs<source>, has no name column)."""
     for kind in ("ecg_reference", "eog_reference"):
-        reference = beside(path, kind, source=source)
-        label = _label_in_file(str(reference)) if reference is not None else ""
+        reference = beside(found, kind, source=source)
+        label = _label_in_file(reference) if reference is not None else ""
         if label:
             return label
     return ""
 
 
-def source_label(source: str, sample_file=None) -> str:
+def source_label(source: str, sample: Optional[Found] = None) -> str:
     """How to name a plugin source in a report: the name its reference table
-    recorded (or the one beside it), else the installed plugin's label, else
-    the source itself."""
-    if sample_file:
-        label = _label_in_file(str(sample_file)) or _label_beside(str(sample_file), source)
+    recorded (``sample``, a file of the plugin's, or the reference table
+    beside it), else the installed plugin's label, else the source itself."""
+    if sample is not None:
+        label = _label_in_file(sample) or _label_beside(sample, source)
         if label:
             return label
     if source in _KNOWN_LABELS:

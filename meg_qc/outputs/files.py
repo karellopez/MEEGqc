@@ -32,7 +32,7 @@ from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 from . import kinds as K
 from . import layout_bids, layout_meegqc
 from .location import MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, DERIVATIVES_FOLDER, Analysis
-from .names import Matched, Recording, UnknownEntity, ordered, parse_name
+from .names import Matched, Recording
 
 #: The layouts, by name: each a module with ``relpath`` and ``match``.
 LAYOUTS = {layout_meegqc.LAYOUT: layout_meegqc, layout_bids.LAYOUT: layout_bids}
@@ -108,24 +108,42 @@ def path_for(analysis: Analysis, kind, recording: Optional[Recording] = None, **
     return _base_of(analysis, k.name).joinpath(*rel.split("/"))
 
 
-def beside(path, kind, **params) -> Optional[Path]:
+def _values(k: K.Kind, params) -> Tuple[Tuple[str, str], ...]:
+    """A kind's values as a :class:`Found` holds them (strings, in its order)."""
+    return tuple((p, "" if params.get(p) is None else str(params[p])) for p in k.params)
+
+
+def found_for(analysis: Analysis, kind, recording: Optional[Recording] = None, **params) -> Found:
+    """The :class:`Found` of the file :func:`path_for` names, without looking
+    at the disk: what :func:`read` takes for a file this run has written."""
+    k = K.kind(kind)
+    rel = LAYOUTS[analysis.layout].relpath(k, recording, params)
+    layout = LAYOUTS[analysis.layout]
+    variant = K.CURRENT if layout is layout_meegqc else layout_bids.VARIANT
+    return Found(k.name, _base_of(analysis, k.name).joinpath(*rel.split("/")), rel, recording,
+                 _values(k, params), layout.LAYOUT, variant)
+
+
+def beside(found: Found, kind, **params) -> Optional[Found]:
     """The file of ``kind`` (a kind of a recording's calculation folder) of
-    the recording whose output ``path`` is, in the same folder: a per-channel
-    table's reference table, for example. None when ``path`` is not named as
-    a recording's output. No I/O: the file may not exist."""
+    the recording ``found`` is an output of, in the same folder: a per-channel
+    table's reference table, for example. None when ``found`` is not a
+    recording's output. No I/O: the file may not exist."""
     k = K.kind(kind)
     if k.name not in K.IN_RECORDING_FOLDER:
         raise ValueError(f"{k.name} is not written into a recording's calculation folder")
-    path = Path(path)
-    parts = parse_name(path.name)
-    if parts is None or parts.desc is None or parts.suffix not in K.MODALITIES:
-        return None
-    try:
-        recording = ordered(parts.entities, parts.suffix)
-    except UnknownEntity:
+    if found.recording is None:
         return None
     # Every layout names the files of a recording's folder alike.
-    return path.with_name(layout_meegqc.relpath(k, recording, params).rsplit("/", 1)[-1])
+    name = layout_meegqc.relpath(k, found.recording, params).rsplit("/", 1)[-1]
+    folder, _, _ = found.relpath.rpartition("/")
+    rel = f"{folder}/{name}" if folder else name
+    # The form of that name in that folder (another than ``found``'s when
+    # ``found`` has a released version's name).
+    m = _match(rel)
+    variant = m.variant if m is not None and m.kind == k.name else found.variant
+    return Found(k.name, Path(found.path).with_name(name), rel, found.recording, _values(k, params),
+                 found.layout, variant)
 
 
 # --------------------------------------------------------------------------- #
@@ -286,6 +304,27 @@ def find(analysis: Analysis, kind=None, **filters) -> List[Found]:
     return select(scan(analysis), kind, **filters)
 
 
+def _listed_from(found: Found, folder: Path) -> bool:
+    """True when ``found`` was listed from ``folder`` (a scan spells each
+    path from the folder it walked)."""
+    return found.path == Path(folder).joinpath(*found.relpath.split("/"))
+
+
+def gqi_of(analysis: Analysis, inventory: Inventory) -> Tuple[Path, List[Found], List[Found]]:
+    """The Global Quality Index an analysis's reports show: the folder whose
+    attempts they are, its tables (``gqi_table``) and the settings of its
+    attempts (``gqi_settings``). The analysis folder's own when it holds a
+    table; else, with the reports apart from the calculation (decision D4),
+    the GQI beside the calculation it reads. One folder, so two folders'
+    attempts are never shown together, and the subject and QC reports show
+    the same attempts."""
+    tables = select(inventory, "gqi_table")
+    root = Path(analysis.root)
+    folder = root if any(_listed_from(f, root) for f in tables) else Path(analysis.source)
+    return (folder, [f for f in tables if _listed_from(f, folder)],
+            [f for f in select(inventory, "gqi_settings") if _listed_from(f, folder)])
+
+
 def find_one(analysis: Analysis, kind, **filters) -> Optional[Found]:
     """The one file of ``kind`` with ``filters``; None when there is none, an
     error when there are several (give more filters)."""
@@ -355,17 +394,26 @@ def _text(path: Path) -> str:
     return data.decode("latin-1")
 
 
-def read(found: Found, *, columns=None, rows=None, dtype=None):
+def read(found: Found, *, columns=None, rows=None, dtype=None, verbatim: bool = False):
     """``found``'s content as today's readers hold it: a table as
     ``pd.read_csv(path, sep="\\t")`` (``columns``, ``rows`` and ``dtype`` are
     its ``usecols``, ``nrows`` and ``dtype``), JSON as ``json.load``, JSON
     Lines as a list, a recording's Info as ``mne.io.read_info``, the rest as
-    text."""
+    text.
+
+    A table is parsed whole (pandas' ``low_memory=False``), so a column's type
+    never depends on where the parser cut a long file. ``verbatim`` gives
+    every cell as the text the file holds, an empty one as ``""`` (what
+    ``csv.DictReader`` gives): for the first row of a reference table, whose
+    "n/a" or "None" must not become a missing value."""
     form = K.kind(found.kind).form
     path = Path(found.path)
     if form == "table":
         import pandas as pd
-        return pd.read_csv(path, sep="\t", usecols=columns, nrows=rows, dtype=dtype)
+        if verbatim:
+            return pd.read_csv(path, sep="\t", usecols=columns, nrows=rows, dtype=str, na_filter=False,
+                               low_memory=False)
+        return pd.read_csv(path, sep="\t", usecols=columns, nrows=rows, dtype=dtype, low_memory=False)
     if form == "json":
         with open(path, "r", encoding="utf-8") as fh:
             return json.load(fh)

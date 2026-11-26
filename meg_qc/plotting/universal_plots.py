@@ -5,15 +5,16 @@ import pandas as pd
 import mne
 import random
 import copy
-import os
 import re
 import zlib
 import html
+import io
 import configparser
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple, Dict, Any
 from mne.preprocessing import compute_average_dev_head_t
 from meg_qc.calculation.objects import QC_derivative, MEG_channel
+from meg_qc.outputs import Found, read
 from meg_qc.plotting.reference_sources import plugin_source_of_name, source_label as reference_source_label
 from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, make_flat_sensor_figure, BLUE_RED_COLORSCALE, COLORMAP_OPTIONS
 import matplotlib #this is in case we will need to suppress mne matplotlib plots
@@ -251,12 +252,17 @@ def default_settings_path() -> Optional[Path]:
 
 
 def parse_ini_settings_to_sections(
-    ini_path,
+    settings,
     *,
     disallowed_tokens: Optional[Sequence[str]] = None,
     sections: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
     """Parse an .ini settings file into a structured, render-ready snapshot.
+
+    ``settings`` is an output (a settings snapshot or a GQI attempt's
+    settings, a :class:`meg_qc.outputs.Found`, read through
+    :func:`meg_qc.outputs.read`) or the path of the package's own settings
+    file (:func:`default_settings_path`), or None.
 
     Returns ``{"source": <file name or None>, "sections": [...]}`` where each
     section is either ``{"name": str, "items": [(key, value), ...]}`` or, when a
@@ -268,14 +274,17 @@ def parse_ini_settings_to_sections(
     file's own order). Parsing via ``configparser`` keeps values containing
     commas/equals intact, unlike re-splitting a flattened text snapshot.
     """
-    if ini_path is None:
+    if settings is None:
         return {"source": None, "sections": []}
-    p = Path(ini_path)
+    p = Path(settings.path) if isinstance(settings, Found) else Path(settings)
     if not p.exists():
         return {"source": None, "sections": []}
     parser = configparser.ConfigParser(inline_comment_prefixes=("#", ";"))
     try:
-        parser.read(p, encoding="utf-8")
+        if isinstance(settings, Found):
+            parser.read_file(io.StringIO(read(settings), newline=None), source=p.name)
+        else:
+            parser.read(p, encoding="utf-8")
     except Exception:
         return {"source": p.name, "sections": []}
 
@@ -537,18 +546,16 @@ def amplitude_scale_unit(ch_type, system=None):
 # ── Stimulus / Event Summary Plotting ──────────────────────────────────────
 
 
-def _safe_load_event_summary_json(f_path: str) -> dict:
+def _safe_load_event_summary_json(found: Found) -> dict:
     """Load an EventSummary JSON file, returning empty dict on failure."""
-    import json
     try:
-        with open(f_path, 'r', encoding='utf-8') as fh:
-            return json.load(fh)
+        return read(found)
     except Exception as exc:
-        print(f"___MEGqc___: Could not load EventSummary JSON '{f_path}': {exc}")
+        print(f"___MEGqc___: Could not load EventSummary JSON '{found.path}': {exc}")
         return {}
 
 
-def plot_stim_events_comparison_table(f_path: str) -> List[QC_derivative]:
+def plot_stim_events_comparison_table(found: Found) -> List[QC_derivative]:
     """Build a Plotly Table comparing stim-channel events vs BIDS events.tsv.
 
     The table shows:
@@ -561,14 +568,14 @@ def plot_stim_events_comparison_table(f_path: str) -> List[QC_derivative]:
 
     Parameters
     ----------
-    f_path : str
-        Path to the ``desc-EventSummary_meg.json`` file.
+    found : Found
+        The ``desc-EventSummary_meg.json`` file.
 
     Returns
     -------
     List[QC_derivative]
     """
-    data = _safe_load_event_summary_json(f_path)
+    data = _safe_load_event_summary_json(found)
     if not data:
         return []
 
@@ -722,7 +729,7 @@ def plot_stim_events_comparison_table(f_path: str) -> List[QC_derivative]:
     return derivs
 
 
-def plot_event_timeline(f_path: str) -> List[QC_derivative]:
+def plot_event_timeline(found: Found) -> List[QC_derivative]:
     """Build an interactive event timeline that overlays BIDS events.tsv events
     with stim-channel events for easy visual comparison.
 
@@ -732,14 +739,14 @@ def plot_event_timeline(f_path: str) -> List[QC_derivative]:
 
     Parameters
     ----------
-    f_path : str
-        Path to the ``desc-EventSummary_meg.json`` file.
+    found : Found
+        The ``desc-EventSummary_meg.json`` file.
 
     Returns
     -------
     List[QC_derivative]
     """
-    data = _safe_load_event_summary_json(f_path)
+    data = _safe_load_event_summary_json(found)
     if not data:
         return []
 
@@ -856,20 +863,20 @@ def plot_event_timeline(f_path: str) -> List[QC_derivative]:
     )]
 
 
-def plot_event_count_bar(f_path: str) -> List[QC_derivative]:
+def plot_event_count_bar(found: Found) -> List[QC_derivative]:
     """Build a grouped bar chart showing event counts per ID, with
     'before merge' and 'after merge (epochs used)' side-by-side bars.
 
     Parameters
     ----------
-    f_path : str
-        Path to the ``desc-EventSummary_meg.json`` file.
+    found : Found
+        The ``desc-EventSummary_meg.json`` file.
 
     Returns
     -------
     List[QC_derivative]
     """
-    data = _safe_load_event_summary_json(f_path)
+    data = _safe_load_event_summary_json(found)
     if not data:
         return []
 
@@ -925,14 +932,14 @@ def plot_event_count_bar(f_path: str) -> List[QC_derivative]:
     )]
 
 
-def plot_stim_csv_simple(f_path: str) -> List[QC_derivative]:
+def plot_stim_csv(found: Found) -> List[QC_derivative]:
     """
     Plot stimulus channels.
 
     Parameters
     ----------
-    f_path : str
-        Path to the tsv file with PSD data.
+    found : Found
+        The stimulus channels' table (``desc-stimulus``).
 
     Returns
     -------
@@ -940,135 +947,7 @@ def plot_stim_csv_simple(f_path: str) -> List[QC_derivative]:
         List of QC_derivative objects with plotly figures as content
     """
 
-    df = pd.read_csv(f_path, sep='\t')
-
-    # Check if the first column is just indexes and remove it if necessary
-    if df.columns[0] == df.index.name or df.iloc[:, 0].equals(pd.Series(df.index)):
-        df = df.drop(df.columns[0], axis=1)
-
-    # Extract the 'time' column for the x-axis
-    time = df['time']
-
-    qc_derivatives = []
-
-    # Loop over each column (excluding 'time') and create a separate figure for each
-    for i, col in enumerate(df.columns):
-        if col != 'time':
-            fig = go.Figure()
-            fig.add_trace(go.Scatter(x=time, y=df[col], mode='lines', name=col))
-            fig.update_layout(
-                title=col,
-                title_x=0.5,  # Center the title
-                xaxis_title='Time (s)',
-                yaxis_title=col,
-                showlegend=False
-            )
-
-            # Apply description only to the last figure
-            qc_derivative = QC_derivative(content=fig, name=f'Stimulus - {col}', content_type='plotly')
-            qc_derivatives.append(qc_derivative)
-
-    return qc_derivatives
-
-
-def plot_stim_csv_colored_leveled(f_path: str) -> List[QC_derivative]:
-    """
-    Plot stimulus channels.
-
-    Parameters
-    ----------
-    f_path : str
-        Path to the tsv file with PSD data.
-
-    Returns
-    -------
-    List[QC_derivative]
-        List of QC_derivative objects with plotly figures as content
-    """
-
-    df = pd.read_csv(f_path, sep='\t')
-
-    # Check if the first column is just indexes and remove it if necessary
-    if df.columns[0] == df.index.name or df.iloc[:, 0].equals(pd.Series(df.index)):
-        df = df.drop(df.columns[0], axis=1)
-
-    # Extract the 'time' column for the x-axis
-    time = df['time']
-
-    qc_derivatives = []
-
-    # Loop over each column (excluding 'time') and create a separate figure for each
-    for i, col in enumerate(df.columns):
-        if col != 'time':
-            y_data = df[col]
-
-            # Check if there are repeating values and exclude 0 values
-            unique_values = y_data[y_data > 0].unique()
-            if 1 < len(unique_values) <= 30:
-                fig = go.Figure()
-
-                # Plot the entire line first
-                fig.add_trace(go.Scatter(
-                    x=time, y=y_data, mode='lines', name=col,
-                    line=dict(color='gray'),  # Default color for the entire line
-                    hoverinfo='text',
-                    text=[f'Value-{y}, time-{t}s' for y, t in zip(y_data, time)]
-                ))
-
-                # Group repeated values and assign colors
-                group_ids = {value: idx for idx, value in enumerate(unique_values)}
-                for value, group_id in group_ids.items():
-                    indices = y_data == value
-                    fig.add_trace(go.Scatter(
-                        x=time[indices], y=y_data[indices], mode='markers', name=f'ID-{int(value)}',
-                        marker=dict(color=f'rgba({group_id * 50 % 255}, {group_id * 100 % 255}, {group_id * 150 % 255}, 1)'),
-                        hoverinfo='text',
-                        text=[f'ID-{int(value)}, time-{t}s' for t in time[indices]]
-                    ))
-
-                fig.update_layout(
-                    title=col,
-                    title_x=0.5,  # Center the title
-                    xaxis_title='Time (s)',
-                    yaxis_title='Stimulus ID',
-                    showlegend=True,
-                    legend=dict(title='Groups', x=1, y=1)
-                )
-            else:
-                # Create the figure as originally
-                fig = go.Figure()
-                fig.add_trace(go.Scatter(x=time, y=y_data, mode='lines', name=col))
-                fig.update_layout(
-                    title=col,
-                    title_x=0.5,  # Center the title
-                    xaxis_title='Time (s)',
-                    yaxis_title='Stimulus ID',
-                    showlegend=False
-                )
-
-            # Apply description only to the last figure
-            qc_derivative = QC_derivative(content=fig, name=f'Stimulus - {col}', content_type='plotly')
-            qc_derivatives.append(qc_derivative)
-
-    return qc_derivatives
-
-
-def plot_stim_csv(f_path: str) -> List[QC_derivative]:
-    """
-    Plot stimulus channels.
-
-    Parameters
-    ----------
-    f_path : str
-        Path to the tsv file with PSD data.
-
-    Returns
-    -------
-    List[QC_derivative]
-        List of QC_derivative objects with plotly figures as content
-    """
-
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
 
     # Check if the first column is just indexes and remove it if necessary
     if df.columns[0] == df.index.name or df.iloc[:, 0].equals(pd.Series(df.index)):
@@ -1168,7 +1047,7 @@ def plot_stim_csv(f_path: str) -> List[QC_derivative]:
 
     return qc_derivatives
 
-def plot_ch_df_as_lines_by_lobe_csv(f_path: str, metric: str, x_values, m_or_g, df=None):
+def plot_ch_df_as_lines_by_lobe_csv(found: Found, metric: str, x_values, m_or_g, df=None):
 
     """
     Plots data from a data frame as lines, each lobe has own color.
@@ -1176,8 +1055,8 @@ def plot_ch_df_as_lines_by_lobe_csv(f_path: str, metric: str, x_values, m_or_g, 
 
     Parameters
     ----------
-    f_path : str
-        Path to the csv file with the data to plot.
+    found : Found
+        The table with the data to plot; None to draw ``df``.
     metric : str
         The metric of the data to plot: 'psd', 'ecg', 'eog', 'smoothed_ecg', 'smoothed_eog'.
     x_values : List
@@ -1191,8 +1070,8 @@ def plot_ch_df_as_lines_by_lobe_csv(f_path: str, metric: str, x_values, m_or_g, 
         Plotly figure.
 
     """
-    if f_path is not None:
-        df = pd.read_csv(f_path, sep='\t') #TODO: maybe remove reading csv and pass directly the df here?
+    if found is not None:
+        df = read(found)
     else:
         df = df
 
@@ -1464,7 +1343,7 @@ def get_meg_system(sensors_df):
 
     return result
 
-def plot_sensors_3d_csv(sensors_csv_path: str):
+def plot_sensors_3d_csv(found: Found):
 
     """
     Plots the 3D locations of the sensors in the raw file. 
@@ -1477,8 +1356,8 @@ def plot_sensors_3d_csv(sensors_csv_path: str):
 
     Parameters
     ----------
-    sensors_csv_path : str
-        Path to the tsv file with the sensors locations.
+    found : Found
+        The tsv file with the sensors locations.
     
     Returns
     -------
@@ -1486,12 +1365,12 @@ def plot_sensors_3d_csv(sensors_csv_path: str):
         A list of QC_derivative objects containing the plotly figures with the sensor locations.
 
     """
-    file_name = os.path.basename(sensors_csv_path)
+    file_name = found.path.name
     if 'ecgchannel' in file_name.lower() or 'eogchannel' in file_name.lower():
         return []
     # We can receive ECG/EOG channel files here; skip those.
 
-    df = pd.read_csv(sensors_csv_path, sep='\t')
+    df = read(found)
 
     if 'Lobe' not in df.columns or 'System' not in df.columns:
         return []
@@ -1710,7 +1589,7 @@ def boxplot_epochs(df_mg: pd.DataFrame, ch_type: str, what_data: str, x_axis_box
     return fig_deriv
 
 
-def boxplot_epoched_xaxis_channels_csv(std_csv_path: str, ch_type: str, what_data: str):
+def boxplot_epoched_xaxis_channels_csv(found: Found, ch_type: str, what_data: str):
 
     """
     Creates representation of calculated data as multiple boxplots. Used in STD and PtP_manual measurements. 
@@ -1721,8 +1600,8 @@ def boxplot_epoched_xaxis_channels_csv(std_csv_path: str, ch_type: str, what_dat
     
     Parameters
     ----------
-    std_csv_path: str
-        Path to the tsv file with std data
+    found: Found
+        The tsv file with std data
     ch_type : str
         Type of the channel: 'mag', 'grad'
     what_data : str
@@ -1734,7 +1613,7 @@ def boxplot_epoched_xaxis_channels_csv(std_csv_path: str, ch_type: str, what_dat
         derivative containing plotly figure
     
     """
-    df = pd.read_csv(std_csv_path, sep='\t')
+    df = read(found)
 
     ch_tit, _ = get_tit_and_unit(ch_type)
     scale, unit = amplitude_scale_unit(ch_type, get_meg_system(df) if 'System' in df.columns else None)
@@ -2157,7 +2036,7 @@ def boxplot_epoched_xaxis_channels_csv(std_csv_path: str, ch_type: str, what_dat
     return fig_deriv
 
 
-def plot_2d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: str):
+def plot_2d_topomap_std_ptp_csv(found: Found, ch_type: str, what_data: str):
 
     """
     Interactive 2D flattened topomap of STD/PtP values (taken over all time).
@@ -2168,8 +2047,8 @@ def plot_2d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: 
 
     Parameters
     ----------
-    sensors_csv_path : str
-        Path to the tsv file with the sensors locations and metric values.
+    found : Found
+        The tsv file with the sensors locations and metric values.
     ch_type : str
         Type of the channels: mag or grad
     what_data : str
@@ -2181,7 +2060,7 @@ def plot_2d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: 
         A list with one QC_derivative wrapping the plotly figure (or empty).
     """
 
-    df = pd.read_csv(sensors_csv_path, sep='\t')
+    df = read(found)
     if 'Type' not in df.columns:
         return []
     df = df[df['Type'] == ch_type].copy()
@@ -2248,7 +2127,7 @@ def plot_2d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: 
     return [QC_derivative(content=fig, name=fig_name, content_type='plotly')]
 
 
-def plot_3d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: str):
+def plot_3d_topomap_std_ptp_csv(found: Found, ch_type: str, what_data: str):
 
     """
     Plot the topomap of STP/PtP values (values take over all time, not epoched).
@@ -2259,8 +2138,8 @@ def plot_3d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: 
 
     Parameters
     ----------
-    sensors_csv_path : str
-        Path to the tsv file with the sensors locations.
+    found : Found
+        The tsv file with the sensors locations.
     ch_type : str
         Type of the channels: mag or grad
     what_data : str
@@ -2273,7 +2152,7 @@ def plot_3d_topomap_std_ptp_csv(sensors_csv_path: str, ch_type: str, what_data: 
 
     """
     
-    df = pd.read_csv(sensors_csv_path, sep='\t')
+    df = read(found)
     if 'Type' not in df.columns:
         return []
     # take only those channels that are of right type
@@ -2474,18 +2353,18 @@ def _plot_3d_channel_metric_csv(
     ]
 
 
-def _psd_mains_ratio_df(psd_csv_path: str, ch_type: str):
+def _psd_mains_ratio_df(found: Found, ch_type: str):
     """Return ``(df_ch, ch_tit)`` with a ``__psd_mains_ratio__`` column.
 
     Shared by the 3D and 2D PSD topomaps so both use the identical per-channel
     scalar (mains-band PSD divided by a low-frequency baseline). Returns
     ``(None, None)`` when the file/columns are unsuitable.
     """
-    base_name = os.path.basename(psd_csv_path).lower()
+    base_name = found.path.name.lower()
     if 'desc-psds' not in base_name:
         return None, None
 
-    df = pd.read_csv(psd_csv_path, sep='\t')
+    df = read(found)
     freq_cols = [col for col in df.columns if col.startswith('PSD_Hz_')]
     if not freq_cols:
         return None, None
@@ -2525,9 +2404,9 @@ def _psd_mains_ratio_df(psd_csv_path: str, ch_type: str):
     return df_ch, ch_tit
 
 
-def plot_3d_topomap_psd_csv(psd_csv_path: str, ch_type: str):
+def plot_3d_topomap_psd_csv(found: Found, ch_type: str):
     """Create 3D topomap for PSD mains relative power per channel."""
-    df_ch, ch_tit = _psd_mains_ratio_df(psd_csv_path, ch_type)
+    df_ch, ch_tit = _psd_mains_ratio_df(found, ch_type)
     if df_ch is None:
         return []
     return _plot_3d_channel_metric_csv(
@@ -2541,9 +2420,9 @@ def plot_3d_topomap_psd_csv(psd_csv_path: str, ch_type: str):
     )
 
 
-def plot_3d_topomap_ecg_eog_csv(f_path: str, ch_type: str, ecg_or_eog: str):
+def plot_3d_topomap_ecg_eog_csv(found: Found, ch_type: str, ecg_or_eog: str):
     """Create 3D topomap for ECG/EOG correlation magnitude per channel."""
-    base_name = os.path.basename(f_path).lower()
+    base_name = found.path.name.lower()
     metric = ecg_or_eog.strip().lower()
     if metric == 'ecg' and 'desc-ecgs' not in base_name:
         return []
@@ -2551,7 +2430,7 @@ def plot_3d_topomap_ecg_eog_csv(f_path: str, ch_type: str, ecg_or_eog: str):
         return []
 
     corr_col = f'{metric}_corr_coeff'
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
     if corr_col not in df.columns:
         return []
 
@@ -2639,9 +2518,9 @@ def _plot_2d_channel_metric_csv(
     ]
 
 
-def plot_2d_topomap_psd_csv(psd_csv_path: str, ch_type: str):
+def plot_2d_topomap_psd_csv(found: Found, ch_type: str):
     """Create flattened 2D topomap for PSD mains relative power per channel."""
-    df_ch, ch_tit = _psd_mains_ratio_df(psd_csv_path, ch_type)
+    df_ch, ch_tit = _psd_mains_ratio_df(found, ch_type)
     if df_ch is None:
         return []
     return _plot_2d_channel_metric_csv(
@@ -2656,9 +2535,9 @@ def plot_2d_topomap_psd_csv(psd_csv_path: str, ch_type: str):
     )
 
 
-def plot_2d_topomap_ecg_eog_csv(f_path: str, ch_type: str, ecg_or_eog: str):
+def plot_2d_topomap_ecg_eog_csv(found: Found, ch_type: str, ecg_or_eog: str):
     """Create flattened 2D topomap for ECG/EOG correlation magnitude per channel."""
-    base_name = os.path.basename(f_path).lower()
+    base_name = found.path.name.lower()
     metric = ecg_or_eog.strip().lower()
     if metric == 'ecg' and 'desc-ecgs' not in base_name:
         return []
@@ -2666,7 +2545,7 @@ def plot_2d_topomap_ecg_eog_csv(f_path: str, ch_type: str, ecg_or_eog: str):
         return []
 
     corr_col = f'{metric}_corr_coeff'
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
     if corr_col not in df.columns:
         return []
 
@@ -2685,18 +2564,18 @@ def plot_2d_topomap_ecg_eog_csv(f_path: str, ch_type: str, ecg_or_eog: str):
     )
 
 
-def plot_sensors_2d_csv(sensors_csv_path: str):
+def plot_sensors_2d_csv(found: Found):
     """Flattened 2D counterpart of ``plot_sensors_3d_csv`` (lobe-colored).
 
     Renders the sensor geometry on the flattened (nose-up) disc, color-coded by
     brain area, with one legend entry per lobe. Returns an empty list when the
     file is unsuitable (e.g. ECG/EOG channel files or missing locations).
     """
-    file_name = os.path.basename(sensors_csv_path)
+    file_name = found.path.name
     if 'ecgchannel' in file_name.lower() or 'eogchannel' in file_name.lower():
         return []
 
-    df = pd.read_csv(sensors_csv_path, sep='\t')
+    df = read(found)
     if 'Lobe' not in df.columns or 'System' not in df.columns:
         return []
 
@@ -2808,7 +2687,7 @@ def add_log_buttons(fig: go.Figure):
     return fig
 
 
-def Plot_psd_csv(m_or_g:str, f_path: str, method: str):
+def Plot_psd_csv(m_or_g:str, found: Found, method: str):
 
     """
     Plotting Power Spectral Density for all channels based on dtaa from tsv file.
@@ -2817,8 +2696,8 @@ def Plot_psd_csv(m_or_g:str, f_path: str, method: str):
     ----------
     m_or_g : str
         'mag' or 'grad'
-    f_path : str
-        Path to the tsv file with PSD data.
+    found : Found
+        The tsv file with PSD data.
     method : str
         'welch' or 'multitaper' or other method
 
@@ -2830,7 +2709,7 @@ def Plot_psd_csv(m_or_g:str, f_path: str, method: str):
     """
 
     # First, get the epochs from csv and convert back into object.
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
 
     if 'Name' not in df.columns:
         return []
@@ -2845,7 +2724,7 @@ def Plot_psd_csv(m_or_g:str, f_path: str, method: str):
     for index, row in df.iterrows():
         channels.append(row['Name'])
 
-    fig = plot_ch_df_as_lines_by_lobe_csv(f_path, 'psd', freqs, m_or_g)
+    fig = plot_ch_df_as_lines_by_lobe_csv(found, 'psd', freqs, m_or_g)
 
     if fig is None:
         return []
@@ -2931,7 +2810,7 @@ def edit_legend_pie_SNR(noisy_freqs: List, noise_ampl: List, total_amplitude: fl
     return  noise_and_signal_ampl, noise_ampl_relative_to_signal, bands_names
 
 
-def plot_pie_chart_freq_csv(tsv_pie_path: str, m_or_g: str, noise_or_waves: str):
+def plot_pie_chart_freq_csv(found: Found, m_or_g: str, noise_or_waves: str):
 
     """
     Plot pie chart representation of relative amplitude of each frequency band over the entire
@@ -2939,8 +2818,8 @@ def plot_pie_chart_freq_csv(tsv_pie_path: str, m_or_g: str, noise_or_waves: str)
 
     Parameters
     ----------
-    tsv_pie_path: str
-        Path to the tsv file with pie chart data
+    found: Found
+        The tsv file with pie chart data
     m_or_g : str
         'mag' or 'grad'
     noise_or_waves: str
@@ -2954,13 +2833,13 @@ def plot_pie_chart_freq_csv(tsv_pie_path: str, m_or_g: str, noise_or_waves: str)
     """
 
     #if it s not the right ch kind in the file
-    base_name = os.path.basename(tsv_pie_path) #name of the final file
+    base_name = found.path.name #name of the final file
 
     if m_or_g not in base_name.lower():
         return []
 
     # Read the data from the TSV file into a DataFrame
-    df = pd.read_csv(tsv_pie_path, sep='\t')
+    df = read(found)
 
     if noise_or_waves == 'noise' and 'PSDnoise' in base_name:
         #check that we input tsv file with the right data
@@ -3084,106 +2963,7 @@ def assign_epoched_std_ptp_to_channels(what_data, chs_by_lobe, df_std_ptp):
     return chs_by_lobe
 
 
-def boxplot_epoched_xaxis_epochs_csv(std_csv_path: str, ch_type: str, what_data: str):
-
-    """
-    Represent std of epochs for each channel as box plots, where each box on x axis is 1 epoch. Dots inside the box are channels.
-    On base of the data from tsv file
-
-    Process:
-    Each box need to be plotted as a separate trace first.
-    Each channels inside each box has to be plottted as separate trace to allow diffrenet color coding
-
-    For each box_representing_epoch:
-        box trace
-        For each color coded lobe:
-            For each dot_representing_channel in lobe:
-                dot trace
-
-    Add all traces to plotly figure
-
-
-    Parameters
-    ----------
-    std_csv_path: str
-        Path to the tsv file with std data
-    ch_type : str
-        'mag' or 'grad'
-    what_data : str
-        'peaks' for peak-to-peak amplitudes or 'stds'
-
-    Returns
-    -------
-    QC_derivative
-        QC_derivative object with plotly figure as content
-
-    """
-
-    df = pd.read_csv(std_csv_path, sep='\t')
-    filtered_df = df[df['Type'] == ch_type].copy()
-
-    ch_tit, unit = get_tit_and_unit(ch_type)
-    if what_data == 'peaks':
-        metric_title = 'Peak-to-peak amplitude'
-        fig_name = 'PP_manual_epoch_per_channel_2_' + ch_tit
-        data_prefix = 'PtP epoch_'
-    elif what_data == 'stds':
-        metric_title = 'Standard deviation'
-        fig_name = 'STD_epoch_per_channel_2_' + ch_tit
-        data_prefix = 'STD epoch_'
-    else:
-        print('what_data should be either peaks or stds')
-        return []
-
-    epoch_columns = [col for col in filtered_df.columns if col.startswith(data_prefix)]
-    if not epoch_columns:
-        return []
-
-    data_matrix = filtered_df[epoch_columns].apply(pd.to_numeric, errors='coerce').to_numpy(dtype=float)
-    if data_matrix.size == 0 or np.isnan(data_matrix).all():
-        return []
-
-    epoch_labels = [int(col.split('_')[-1]) if col.split('_')[-1].isdigit() else idx for idx, col in enumerate(epoch_columns)]
-    channel_labels = filtered_df['Name'].astype(str).tolist()
-
-    # Transposed orientation: rows are epochs, columns are channels.
-    transposed = data_matrix.T
-    fig = go.Figure(
-        data=[
-            go.Heatmap(
-                z=transposed,
-                x=channel_labels,
-                y=epoch_labels,
-                colorscale='Turbo',
-                colorbar=dict(title=f'{metric_title} ({unit})'),
-                hovertemplate='Epoch: %{y}<br>Channel: %{x}<br>Value: %{z:.3e}<extra></extra>',
-            )
-        ]
-    )
-    fig.update_layout(
-        xaxis_title=f'{ch_tit} channels',
-        yaxis_title='Epoch index',
-        title={
-            'text': metric_title + ' heatmap (channels within epochs) for ' + ch_tit,
-            'y': 0.85,
-            'x': 0.5,
-            'xanchor': 'center',
-            'yanchor': 'top',
-        },
-        xaxis=dict(automargin=True),
-        yaxis=dict(automargin=True),
-    )
-
-    description = (
-        'Heatmap view replaces dense box traces for faster rendering. '
-        'Rows are epochs, columns are channels, color encodes metric magnitude.'
-    )
-    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly', description_for_user=description)]
-
-    return qc_derivative
-
-
-def boxplot_all_time_csv(std_csv_path: str, ch_type: str, what_data: str):
+def boxplot_all_time_csv(found: Found, ch_type: str, what_data: str):
 
     """
     Create representation of calculated std data as a boxplot over the whoe time series, not epoched.
@@ -3194,8 +2974,8 @@ def boxplot_all_time_csv(std_csv_path: str, ch_type: str, what_data: str):
 
     Parameters
     ----------
-    std_csv_path: str
-        Path to the tsv file with std data.
+    found: Found
+        The tsv file with std data.
     ch_type : str
         'mag' or 'grad'
     what_data : str
@@ -3210,7 +2990,7 @@ def boxplot_all_time_csv(std_csv_path: str, ch_type: str, what_data: str):
 
     #First, convert scv back into dict with MEG_channel objects:
 
-    df = pd.read_csv(std_csv_path, sep='\t')
+    df = read(found)
     if 'Type' not in df.columns:
         return []
     df = df[df['Type'] == ch_type].copy()
@@ -3311,7 +3091,7 @@ def boxplot_all_time_csv(std_csv_path: str, ch_type: str, what_data: str):
     return qc_derivative
 
 
-def plot_muscle_csv(f_path: str):
+def plot_muscle_csv(found: Found):
 
     """
     Plot the muscle events with the z-scores and the threshold.
@@ -3319,8 +3099,8 @@ def plot_muscle_csv(f_path: str):
 
     Parameters
     ----------
-    f_path: str
-        Path to tsv file with data.
+    found: Found
+        The tsv file with data.
 
 
     Returns
@@ -3330,7 +3110,7 @@ def plot_muscle_csv(f_path: str):
 
     """
 
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
 
     if df['scores_muscle'].empty or df['scores_muscle'].isna().all():
         return []
@@ -3395,13 +3175,13 @@ def _first_value(df: pd.DataFrame, column: str, default=None):
     return values.iloc[0] if len(values) else default
 
 
-def plot_head_motion_csv(f_path: str) -> List[QC_derivative]:
+def plot_head_motion_csv(found: Found) -> List[QC_derivative]:
     """Head motion from the ``desc-HeadMotion`` table (one row per second):
     displacement from the start and framewise displacement with their
     thresholds, then translations and rotations relative to the start."""
-    if 'desc-headmotion' not in os.path.basename(f_path).lower():
+    if 'desc-headmotion' not in found.path.name.lower():
         return []
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
     if df.empty or 'displacement' not in df.columns:
         return []
     t = df['t'].to_numpy()
@@ -3464,13 +3244,13 @@ def plot_head_motion_csv(f_path: str) -> List[QC_derivative]:
     return derivs
 
 
-def plot_head_fit_csv(f_path: str) -> List[QC_derivative]:
+def plot_head_fit_csv(found: Found) -> List[QC_derivative]:
     """How well the coils were fitted (``desc-Head``: MNE's positions with
     their goodness of fit and fit error)."""
-    base = os.path.basename(f_path).lower()
+    base = found.path.name.lower()
     if 'desc-head_' not in base and 'desc-head.' not in base:
         return []
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
     first = df.columns[0]
     if str(first).startswith('Unnamed'):
         df = df.drop(columns=first)
@@ -3495,14 +3275,14 @@ def plot_head_fit_csv(f_path: str) -> List[QC_derivative]:
             'One set of coils is used for the whole recording.'))]
 
 
-def plot_reference_components_csv(f_path: str) -> List[QC_derivative]:
+def plot_reference_components_csv(found: Found) -> List[QC_derivative]:
     """What a reference plugin found, component by component
     (``desc-ECGcomponents<plugin>``): MEGnet's probability of each class for
     every ICA component, the components used marked."""
-    base = os.path.basename(f_path).lower()
+    base = found.path.name.lower()
     if 'components' not in base:
         return []
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
     prob_cols = [c for c in df.columns if c.startswith('p_')]
     if df.empty or not prob_cols:
         return []
@@ -3563,7 +3343,7 @@ def make_head_pos_plot_mne(raw: mne.io.Raw, head_pos: np.ndarray):
     return head_derivs
 
 
-def plot_ECG_EOG_channel_csv(f_path):
+def plot_ECG_EOG_channel_csv(found: Found):
 
     """
     Plot the ECG channel data and detected peaks.
@@ -3579,8 +3359,8 @@ def plot_ECG_EOG_channel_csv(f_path):
 
     Parameters
     ----------
-    f_path : str
-        Path to the tsv file with the derivs to plot
+    found : Found
+        The tsv file with the derivs to plot
 
     Returns
     -------
@@ -3590,7 +3370,7 @@ def plot_ECG_EOG_channel_csv(f_path):
     """
 
     #if its not the right file, skip:
-    base_name = os.path.basename(f_path) #name of the fimal file
+    base_name = found.path.name #name of the fimal file
 
     if 'ecgchannel' not in base_name.lower() and 'eogchannel' not in base_name.lower():
         return []
@@ -3599,7 +3379,7 @@ def plot_ECG_EOG_channel_csv(f_path):
     # Using positional dtype={6: str} breaks when columns shift after adding
     # n_events / events_rate_per_min — read everything as default types and
     # let pandas infer numerics correctly.
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
     # Ensure text column stays as string
     if 'recorded_or_reconstructed' in df.columns:
         df['recorded_or_reconstructed'] = df['recorded_or_reconstructed'].astype(str)
@@ -3873,7 +3653,7 @@ def plot_affected_channels_csv(df, artifact_lvl: float, t: np.ndarray, m_or_g: s
     return fig
 
 
-def plot_mean_rwave_csv(f_path: str, ecg_or_eog: str):
+def plot_mean_rwave_csv(found: Found, ecg_or_eog: str):
 
     """
     Plot mean R-wave (ECG) or mean blink (EOG) from data in CSV file.
@@ -3888,8 +3668,8 @@ def plot_mean_rwave_csv(f_path: str, ecg_or_eog: str):
 
     Parameters
     ----------
-    f_path: str
-        Path to csv file
+    found: Found
+        The tsv file
     ecg_or_eog: str
         plot ECG or EOG data
 
@@ -3902,12 +3682,12 @@ def plot_mean_rwave_csv(f_path: str, ecg_or_eog: str):
     """
 
     #if it s not the right ch kind in the file
-    base_name = os.path.basename(f_path) #name of the final file
+    base_name = found.path.name #name of the final file
     if ecg_or_eog.lower() + 'channel' not in base_name.lower():
         return []
 
     # Load the data from the .tsv file into a DataFrame
-    df = pd.read_csv(f_path, sep='\t')
+    df = read(found)
     if 'recorded_or_reconstructed' in df.columns:
         df['recorded_or_reconstructed'] = df['recorded_or_reconstructed'].astype(str)
 
@@ -4019,7 +3799,7 @@ def plot_mean_rwave_csv(f_path: str, ecg_or_eog: str):
     return mean_ecg_eog_ch_deriv
 
 
-def plot_artif_per_ch_3_groups(f_path: str, m_or_g: str, ecg_or_eog: str, flip_data: bool):
+def plot_artif_per_ch_3_groups(found: Found, m_or_g: str, ecg_or_eog: str, flip_data: bool):
 
     """
     This is the final function.
@@ -4029,8 +3809,8 @@ def plot_artif_per_ch_3_groups(f_path: str, m_or_g: str, ecg_or_eog: str, flip_d
 
     Parameters
     ----------
-    f_path : str
-        Path to the tsv file with data.
+    found : Found
+        The tsv file with data.
     m_or_g : str
         Type of the channel: mag or grad
     ecg_or_eog : str
@@ -4049,7 +3829,7 @@ def plot_artif_per_ch_3_groups(f_path: str, m_or_g: str, ecg_or_eog: str, flip_d
     """
 
     #if its not the right file, skip:
-    base_name = os.path.basename(f_path) #name of the fimal file
+    base_name = found.path.name #name of the fimal file
     
     if 'desc-ecgs' not in base_name.lower() and 'desc-eogs' not in base_name.lower():
         return []
@@ -4057,7 +3837,7 @@ def plot_artif_per_ch_3_groups(f_path: str, m_or_g: str, ecg_or_eog: str, flip_d
 
     ecg_or_eog = ecg_or_eog.lower()
 
-    df = pd.read_csv(f_path, sep='\t') #TODO: maybe remove reading csv and pass directly the df here?
+    df = read(found)
     
     df = df.drop(df[df['Type'] != m_or_g].index) #remove non needed channel kind
 
@@ -4107,83 +3887,6 @@ def plot_artif_per_ch_3_groups(f_path: str, m_or_g: str, ecg_or_eog: str, flip_d
 
    
     return affected_derivs
-
-
-def plot_correlation_csv(f_path: str, ecg_or_eog: str, m_or_g: str):
-
-    """
-    Plot correlation coefficient and p-value between mean R wave and each channel in artif_per_ch.
-    Based on the data from tsv file.
-
-    Parameters
-    ----------
-    f_path : str
-        Path to the tsv file with data.
-    ecg_or_eog : str
-        Either 'ECG' or 'EOG'.
-    m_or_g : str
-        Either 'mag' or 'grad'.
-
-    Returns
-    -------
-    corr_derivs : List
-        List with 1 QC_derivative instance: Figure with correlation coefficient and p-value between mean R wave and each channel in artif_per_ch.
-    
-    """
-
-    #if its not the right file, skip:
-    base_name = os.path.basename(f_path) #name of the fimal file
-    
-    if 'desc-ecgs' not in base_name.lower() and 'desc-eogs' not in base_name.lower():
-        return []
-
-    ecg_or_eog = ecg_or_eog.lower()
-
-    df = pd.read_csv(f_path, sep='\t') #TODO: maybe remove reading csv and pass directly the df here?
-    df = df.drop(df[df['Type'] != m_or_g].index) #remove non needed channel kind
-
-    _, _, _, corr_val_of_last_most_correlated, corr_val_of_last_middle_correlated, corr_val_of_last_least_correlated = split_affected_into_3_groups_csv(df, ecg_or_eog, split_by='corr_coeff')
-
-    traces = []
-
-    tit, _ = get_tit_and_unit(m_or_g)
-
-    # for index, row in df.iterrows():
-    #     traces += [go.Scatter(x=[abs(row[ecg_or_eog.lower()+'_corr_coeff'])], y=[row[ecg_or_eog.lower()+'_pval']], mode='markers', marker=dict(size=5, color=row['Lobe Color']), name=row['Name'], legendgroup=row['Lobe Color'], legendgrouptitle=dict(text=row['Lobe'].upper()), hovertemplate='Corr coeff: '+str(row[ecg_or_eog.lower()+'_corr_coeff'])+'<br>p-value: '+str(abs(row[ecg_or_eog.lower()+'_pval'])))]
-
-
-    for index, row in df.iterrows():
-        traces += [go.Scatter(x=[abs(row[ecg_or_eog.lower()+'_corr_coeff'])], y=[row[ecg_or_eog.lower()+'_pval']], mode='markers', marker=dict(size=5, color=row['Lobe Color']), name=row['Name'], legendgroup=row['Lobe Color'], legendgrouptitle=dict(text=row['Lobe'].upper()), hovertemplate='Corr coeff: '+str(row[ecg_or_eog.lower()+'_corr_coeff'])+'<br>p-value: '+str(abs(row[ecg_or_eog.lower()+'_pval'])))]
-
-    if not traces:
-        return []
-    
-    # Create the figure with the traces
-    fig = go.Figure(data=traces)
-
-    # # Reverse the x and y axes
-    # fig.update_xaxes(autorange="reversed")
-    # fig.update_yaxes(autorange="reversed")
-
-
-    fig.add_shape(type="rect", xref="x", yref="y", x0=0, y0=-0.1, x1=corr_val_of_last_least_correlated, y1=1.1, line=dict(color="Green", width=2), fillcolor="Green", opacity=0.1)
-    fig.add_shape(type="rect", xref="x", yref="y", x0=corr_val_of_last_least_correlated, y0=-0.1, x1=corr_val_of_last_middle_correlated, y1=1.1, line=dict(color="Yellow", width=2), fillcolor="Yellow", opacity=0.1)
-    fig.add_shape(type="rect", xref="x", yref="y", x0=corr_val_of_last_middle_correlated, y0=-0.1, x1=1, y1=1.1, line=dict(color="Red", width=2), fillcolor="Red", opacity=0.1)
-
-    fig.update_layout(
-        title={
-            'text': tit+': Pearson correlation between reference '+ecg_or_eog.upper()+' epoch and '+ecg_or_eog.upper()+' epoch in each channel',
-            'y':0.85,
-            'x':0.5,
-            'xanchor': 'center',
-            'yanchor': 'top'},
-        xaxis_title='Correlation coefficient',
-        yaxis_title = 'P-value')
-
-    m_or_g_order = 0.1 if m_or_g == 'mag' else 0.2
-    corr_derivs = [QC_derivative(fig, 'Corr_values_'+ecg_or_eog, 'plotly', description_for_user='Absolute value of the correlation coefficient is shown here. The sign would only represent the position of the channel towards magnetic field. <p>- Green: 33% of all channels that have the weakest correlation with mean ' +ecg_or_eog +'; </p> <p>- Yellow: 33% of all channels that have mild correlation with mean ' +ecg_or_eog +';</p> <p>- Red: 33% of all channels that have the stronges correlation with mean ' +ecg_or_eog +'. </p>', fig_order = 4+m_or_g_order)]
-
-    return corr_derivs
 
 
 def plot_mean_rwave_shifted(mean_rwave_shifted: np.ndarray, mean_rwave: np.ndarray, ecg_or_eog: str, tmin: float, tmax: float):
@@ -4278,20 +3981,22 @@ def plot_ecg_eog_mne(channels: dict, ecg_epochs: mne.Epochs, m_or_g: str, tmin: 
     return mne_ecg_derivs
 
 
-def channel_types_in(tsv_path: str, wanted: List[str]) -> List[str]:
+def channel_types_in(found: Found, wanted: List[str]) -> List[str]:
     """The channel types among ``wanted`` that a per-channel table holds (its
     ``Type`` column), in ``wanted``'s order, so no figure is asked for a type
     the recording does not have. A table without a ``Type`` column (a
     reference channel's) gets ``wanted``."""
     try:
-        present = set(pd.read_csv(tsv_path, sep='\t', usecols=['Type'])['Type'].dropna().astype(str))
+        present = set(read(found, columns=['Type'])['Type'].dropna().astype(str))
     except (ValueError, KeyError, OSError):
         return list(wanted)
     return [t for t in wanted if t in present]
 
 
-def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_chosen: List[str], include_sensor_plots: bool = True):
-    """Backend dispatcher to build QC derivatives for one metric from TSV files.
+def build_metric_derivatives_from_tsv(metric: str, files: Sequence[Found], m_or_g_chosen: List[str], include_sensor_plots: bool = True):
+    """Backend dispatcher to build QC derivatives for one metric from its
+    files (``files``: what :mod:`meg_qc.outputs` found; each is read through
+    :func:`meg_qc.outputs.read`).
 
     This function centralizes the figure-generation logic inside
     ``universal_plots.py`` so orchestration modules can stay lean and focused on
@@ -4300,8 +4005,8 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
     time_series_derivs, sensors_derivs, ptp_manual_derivs, ecg_derivs, eog_derivs, std_derivs, psd_derivs, muscle_derivs, head_derivs = [], [], [], [], [], [], [], [], []
     stim_derivs = []
 
-    for tsv_path in tsv_paths:
-        basename = os.path.basename(tsv_path)
+    for found in files:
+        basename = found.path.name
         # A plugin's reference (e.g. desc-ECGsmegnet): its figures carry the
         # plugin's name, so the report can tab them apart from MEGqc's own.
         plugin_source = plugin_source_of_name(basename)
@@ -4315,7 +4020,7 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
                 return
             if out:
                 if plugin_source:
-                    label = reference_source_label(plugin_source, tsv_path)
+                    label = reference_source_label(plugin_source, found)
                     for d in out:
                         if not d.name.endswith(f'-{plugin_source}'):
                             d.name = d.name + f'-{plugin_source}'
@@ -4324,79 +4029,79 @@ def build_metric_derivatives_from_tsv(metric: str, tsv_paths: List[str], m_or_g_
                 target += out
 
         if 'desc-stimulus' in basename:
-            _extend_safe(stim_derivs, plot_stim_csv, tsv_path)
+            _extend_safe(stim_derivs, plot_stim_csv, found)
 
         if 'desc-EventSummary' in basename:
-            _extend_safe(stim_derivs, plot_stim_events_comparison_table, tsv_path)
-            _extend_safe(stim_derivs, plot_event_timeline, tsv_path)
-            _extend_safe(stim_derivs, plot_event_count_bar, tsv_path)
+            _extend_safe(stim_derivs, plot_stim_events_comparison_table, found)
+            _extend_safe(stim_derivs, plot_event_timeline, found)
+            _extend_safe(stim_derivs, plot_event_count_bar, found)
 
         if 'STD' in metric.upper():
             if include_sensor_plots:
-                _extend_safe(std_derivs, plot_sensors_3d_csv, tsv_path)
-                _extend_safe(std_derivs, plot_sensors_2d_csv, tsv_path)
-            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
-                _extend_safe(std_derivs, plot_3d_topomap_std_ptp_csv, tsv_path, ch_type=m_or_g, what_data='stds')
-                _extend_safe(std_derivs, plot_2d_topomap_std_ptp_csv, tsv_path, ch_type=m_or_g, what_data='stds')
-                _extend_safe(std_derivs, boxplot_all_time_csv, tsv_path, ch_type=m_or_g, what_data='stds')
-                _extend_safe(std_derivs, boxplot_epoched_xaxis_channels_csv, tsv_path, ch_type=m_or_g, what_data='stds')
+                _extend_safe(std_derivs, plot_sensors_3d_csv, found)
+                _extend_safe(std_derivs, plot_sensors_2d_csv, found)
+            for m_or_g in channel_types_in(found, m_or_g_chosen):
+                _extend_safe(std_derivs, plot_3d_topomap_std_ptp_csv, found, ch_type=m_or_g, what_data='stds')
+                _extend_safe(std_derivs, plot_2d_topomap_std_ptp_csv, found, ch_type=m_or_g, what_data='stds')
+                _extend_safe(std_derivs, boxplot_all_time_csv, found, ch_type=m_or_g, what_data='stds')
+                _extend_safe(std_derivs, boxplot_epoched_xaxis_channels_csv, found, ch_type=m_or_g, what_data='stds')
 
         if 'PTP' in metric.upper():
             if include_sensor_plots:
-                _extend_safe(ptp_manual_derivs, plot_sensors_3d_csv, tsv_path)
-                _extend_safe(ptp_manual_derivs, plot_sensors_2d_csv, tsv_path)
-            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
-                _extend_safe(ptp_manual_derivs, plot_3d_topomap_std_ptp_csv, tsv_path, ch_type=m_or_g, what_data='peaks')
-                _extend_safe(ptp_manual_derivs, plot_2d_topomap_std_ptp_csv, tsv_path, ch_type=m_or_g, what_data='peaks')
-                _extend_safe(ptp_manual_derivs, boxplot_all_time_csv, tsv_path, ch_type=m_or_g, what_data='peaks')
-                _extend_safe(ptp_manual_derivs, boxplot_epoched_xaxis_channels_csv, tsv_path, ch_type=m_or_g, what_data='peaks')
+                _extend_safe(ptp_manual_derivs, plot_sensors_3d_csv, found)
+                _extend_safe(ptp_manual_derivs, plot_sensors_2d_csv, found)
+            for m_or_g in channel_types_in(found, m_or_g_chosen):
+                _extend_safe(ptp_manual_derivs, plot_3d_topomap_std_ptp_csv, found, ch_type=m_or_g, what_data='peaks')
+                _extend_safe(ptp_manual_derivs, plot_2d_topomap_std_ptp_csv, found, ch_type=m_or_g, what_data='peaks')
+                _extend_safe(ptp_manual_derivs, boxplot_all_time_csv, found, ch_type=m_or_g, what_data='peaks')
+                _extend_safe(ptp_manual_derivs, boxplot_epoched_xaxis_channels_csv, found, ch_type=m_or_g, what_data='peaks')
 
         elif 'PSD' in metric.upper():
             method = 'welch'
             if include_sensor_plots:
-                _extend_safe(psd_derivs, plot_sensors_3d_csv, tsv_path)
-                _extend_safe(psd_derivs, plot_sensors_2d_csv, tsv_path)
-            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
-                _extend_safe(psd_derivs, Plot_psd_csv, m_or_g, tsv_path, method)
-                _extend_safe(psd_derivs, plot_pie_chart_freq_csv, tsv_path, m_or_g=m_or_g, noise_or_waves='noise')
-                _extend_safe(psd_derivs, plot_pie_chart_freq_csv, tsv_path, m_or_g=m_or_g, noise_or_waves='waves')
-                _extend_safe(psd_derivs, plot_3d_topomap_psd_csv, tsv_path, ch_type=m_or_g)
-                _extend_safe(psd_derivs, plot_2d_topomap_psd_csv, tsv_path, ch_type=m_or_g)
+                _extend_safe(psd_derivs, plot_sensors_3d_csv, found)
+                _extend_safe(psd_derivs, plot_sensors_2d_csv, found)
+            for m_or_g in channel_types_in(found, m_or_g_chosen):
+                _extend_safe(psd_derivs, Plot_psd_csv, m_or_g, found, method)
+                _extend_safe(psd_derivs, plot_pie_chart_freq_csv, found, m_or_g=m_or_g, noise_or_waves='noise')
+                _extend_safe(psd_derivs, plot_pie_chart_freq_csv, found, m_or_g=m_or_g, noise_or_waves='waves')
+                _extend_safe(psd_derivs, plot_3d_topomap_psd_csv, found, ch_type=m_or_g)
+                _extend_safe(psd_derivs, plot_2d_topomap_psd_csv, found, ch_type=m_or_g)
 
         elif 'ECG' in metric.upper() and 'components' in basename.lower():
-            _extend_safe(ecg_derivs, plot_reference_components_csv, tsv_path)
+            _extend_safe(ecg_derivs, plot_reference_components_csv, found)
 
         elif 'ECG' in metric.upper():
             if include_sensor_plots:
-                _extend_safe(ecg_derivs, plot_sensors_3d_csv, tsv_path)
-                _extend_safe(ecg_derivs, plot_sensors_2d_csv, tsv_path)
-            _extend_safe(ecg_derivs, plot_ECG_EOG_channel_csv, tsv_path)
-            _extend_safe(ecg_derivs, plot_mean_rwave_csv, tsv_path, 'ECG')
-            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
-                _extend_safe(ecg_derivs, plot_artif_per_ch_3_groups, tsv_path, m_or_g, 'ECG', flip_data=False)
-                _extend_safe(ecg_derivs, plot_3d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'ECG')
-                _extend_safe(ecg_derivs, plot_2d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'ECG')
+                _extend_safe(ecg_derivs, plot_sensors_3d_csv, found)
+                _extend_safe(ecg_derivs, plot_sensors_2d_csv, found)
+            _extend_safe(ecg_derivs, plot_ECG_EOG_channel_csv, found)
+            _extend_safe(ecg_derivs, plot_mean_rwave_csv, found, 'ECG')
+            for m_or_g in channel_types_in(found, m_or_g_chosen):
+                _extend_safe(ecg_derivs, plot_artif_per_ch_3_groups, found, m_or_g, 'ECG', flip_data=False)
+                _extend_safe(ecg_derivs, plot_3d_topomap_ecg_eog_csv, found, m_or_g, 'ECG')
+                _extend_safe(ecg_derivs, plot_2d_topomap_ecg_eog_csv, found, m_or_g, 'ECG')
 
         elif 'EOG' in metric.upper() and 'components' in basename.lower():
-            _extend_safe(eog_derivs, plot_reference_components_csv, tsv_path)
+            _extend_safe(eog_derivs, plot_reference_components_csv, found)
 
         elif 'EOG' in metric.upper():
             if include_sensor_plots:
-                _extend_safe(eog_derivs, plot_sensors_3d_csv, tsv_path)
-                _extend_safe(eog_derivs, plot_sensors_2d_csv, tsv_path)
-            _extend_safe(eog_derivs, plot_ECG_EOG_channel_csv, tsv_path)
-            _extend_safe(eog_derivs, plot_mean_rwave_csv, tsv_path, 'EOG')
-            for m_or_g in channel_types_in(tsv_path, m_or_g_chosen):
-                _extend_safe(eog_derivs, plot_artif_per_ch_3_groups, tsv_path, m_or_g, 'EOG', flip_data=False)
-                _extend_safe(eog_derivs, plot_3d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'EOG')
-                _extend_safe(eog_derivs, plot_2d_topomap_ecg_eog_csv, tsv_path, m_or_g, 'EOG')
+                _extend_safe(eog_derivs, plot_sensors_3d_csv, found)
+                _extend_safe(eog_derivs, plot_sensors_2d_csv, found)
+            _extend_safe(eog_derivs, plot_ECG_EOG_channel_csv, found)
+            _extend_safe(eog_derivs, plot_mean_rwave_csv, found, 'EOG')
+            for m_or_g in channel_types_in(found, m_or_g_chosen):
+                _extend_safe(eog_derivs, plot_artif_per_ch_3_groups, found, m_or_g, 'EOG', flip_data=False)
+                _extend_safe(eog_derivs, plot_3d_topomap_ecg_eog_csv, found, m_or_g, 'EOG')
+                _extend_safe(eog_derivs, plot_2d_topomap_ecg_eog_csv, found, m_or_g, 'EOG')
 
         elif 'MUSCLE' in metric.upper():
-            _extend_safe(muscle_derivs, plot_muscle_csv, tsv_path)
+            _extend_safe(muscle_derivs, plot_muscle_csv, found)
 
         elif 'HEAD' in metric.upper():
-            _extend_safe(head_derivs, plot_head_motion_csv, tsv_path)
-            _extend_safe(head_derivs, plot_head_fit_csv, tsv_path)
+            _extend_safe(head_derivs, plot_head_motion_csv, found)
+            _extend_safe(head_derivs, plot_head_fit_csv, found)
 
     qc_derivs = {
         'TIME_SERIES': time_series_derivs,

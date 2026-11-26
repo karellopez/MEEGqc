@@ -537,20 +537,72 @@ def test_an_analysis_travels_to_a_worker():
 
 def test_beside_names_another_kind_of_the_same_recording(tmp_path):
     """A per-channel table's reference table, in the same folder, whichever
-    layout and form the folder has; nothing for a name that is no output."""
+    form the folder has (its Found as a scan would make it); nothing for a
+    file that is no recording's output."""
     from meg_qc.outputs import beside
-    folder = tmp_path / "calculation" / "meg" / "sub-01" / "ses-02"
+    root = tmp_path / "MEEGqc"
+    folder = root / "calculation" / "meg" / "sub-01" / "ses-02"
     table = folder / "sub-01_ses-02_task-rest_run-01_desc-ECGsmegnet_meg.tsv"
-    assert beside(table, "ecg_reference", source="megnet") == \
-        folder / "sub-01_ses-02_task-rest_run-01_desc-ECGchannelmegnet_meg.tsv"
-    assert beside(table, "eog_reference", source="") == \
-        folder / "sub-01_ses-02_task-rest_run-01_desc-EOGchannel_meg.tsv"
-    eeg = tmp_path / "x" / "sub-01_task-a_desc-STDs_eeg.tsv"
-    assert beside(eeg, "recording_info") == eeg.with_name("sub-01_task-a_desc-RawInfo_eeg.fif")
-    assert beside(tmp_path / "notes.txt", "ecg_reference", source="megnet") is None
-    assert beside(tmp_path / "sub-01_task-a_meg.fif", "ecg_reference", source="") is None   # a raw file
+    older = root / "calculation" / "meg" / "sub-02" / "sub-02_ses-02_task-rest_desc-STDs_meg.tsv"   # 1.0.8
+    group = root / "summary_reports" / "group_metrics" / "meg" / "desc-GlobalQualityIndexAttempt1_meg.tsv"
+    for path in (table, older, group):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("a\n1\n")
+    inventory = scan(Analysis(root=root, source=root, dataset=tmp_path))
+    found = {f.path.name: f for f in inventory.found}
+    reference = beside(found[table.name], "ecg_reference", source="megnet")
+    assert reference.path == folder / "sub-01_ses-02_task-rest_run-01_desc-ECGchannelmegnet_meg.tsv"
+    assert (reference.kind, reference.params, reference.recording) == (
+        "ecg_reference", (("source", "megnet"),), found[table.name].recording)
+    assert reference.relpath == "calculation/meg/sub-01/ses-02/" + reference.path.name
+    assert reference.variant == "1.1.1"
+    eog = beside(found[table.name], "eog_reference", source="")
+    assert eog.path == folder / "sub-01_ses-02_task-rest_run-01_desc-EOGchannel_meg.tsv"
+    info = beside(found[older.name], "recording_info")
+    assert info.path == older.with_name("sub-02_ses-02_task-rest_desc-RawInfo_meg.fif") and info.variant == "1.0.8"
+    assert beside(found[group.name], "ecg_reference", source="") is None   # no recording's output
+    # Beside a name released versions wrote (0.9.0 to 1.0.7): today's name, of today's form.
+    old = root / "calculation" / "meg" / "sub-03" / "sub-03_task-rest_desc-Noisy_epochs_on_std_base_mag_meg.tsv"
+    old.parent.mkdir(parents=True)
+    old.write_text("a\n1\n")
+    (released,) = [f for f in scan(Analysis(root=root, source=root, dataset=tmp_path)).found
+                   if f.path == old]
+    assert released.variant == "0.9.0"
+    channel = beside(released, "ecg_reference", source="")
+    assert channel.path.name == "sub-03_task-rest_desc-ECGchannel_meg.tsv" and channel.variant == "1.1.1"
     with pytest.raises(ValueError):
-        beside(table, "gqi_table", attempt=1, modality="meg")
+        beside(found[table.name], "gqi_table", attempt=1, modality="meg")
+
+
+def test_found_for_is_what_a_reader_reads_back(tmp_path):
+    """The Found of a file this run wrote, without a scan: the same as the
+    scan's afterwards, and read through it gives what was written."""
+    from meg_qc.outputs import found_for, read
+    root = tmp_path / "MEEGqc"
+    analysis = Analysis(root=root, source=root, dataset=tmp_path)
+    recording = recording_from_raw("sub-01_ses-1_task-rest_meg.fif")
+    write(analysis, "gqi_recording", {"GQI": 81.5}, recording=recording, attempt=3)
+    made = found_for(analysis, "gqi_recording", recording, attempt=3)
+    (scanned,) = select(scan(analysis), "gqi_recording")
+    assert made == scanned
+    assert read(made) == {"GQI": 81.5}
+
+
+def test_the_gqi_of_an_analysis_is_one_folders(tmp_path):
+    """Reports apart from the calculation: the analysis folder's own GQI when
+    it holds one, else the one beside the calculation, never both."""
+    from meg_qc.outputs import gqi_of
+    root, source = tmp_path / "out" / "MEEGqc", tmp_path / "ds" / "derivatives" / "MEEGqc"
+    analysis = Analysis(root=root, source=source, dataset=tmp_path / "ds")
+    for base in (source, root):
+        table = base / "summary_reports" / "group_metrics" / "meg" / "desc-GlobalQualityIndexAttempt1_meg.tsv"
+        settings = base / "summary_reports" / "config" / "desc-GlobalQualityIndexAttempt1_settings.ini"
+        for path in (table, settings):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x\n")
+        folder, tables, configs = gqi_of(analysis, scan(analysis))
+        assert folder == base
+        assert [f.path for f in tables] == [table] and [f.path for f in configs] == [settings]
 
 
 def test_newest_first_by_the_stamp_not_the_clock(tmp_path):
@@ -564,3 +616,26 @@ def test_newest_first_by_the_stamp_not_the_clock(tmp_path):
         os.utime(path, (10 - i, 10 - i))   # the newest name modified first
     found = newest_first(find(_analysis(tmp_path), "used_settings"))
     assert [f.param("stamp") for f in found] == sorted(stamps, reverse=True)
+
+
+def test_a_table_is_read_whole_and_verbatim_when_asked(tmp_path):
+    """A column's type does not depend on where pandas cuts a long file
+    (low_memory parses it in pieces: numbers in one, text in another), and
+    verbatim gives every cell as written, the way csv.DictReader did."""
+    from meg_qc.outputs import Found
+    path = tmp_path / "sub-01_task-rest_desc-STDs_meg.tsv"
+    columns = {f"c{i}": np.arange(20000) for i in range(64)}
+    columns["c0"] = [str(i) for i in range(19999)] + ["text"]
+    pd.DataFrame(columns).to_csv(path, sep="\t", index=False)
+    found = Found("std_per_channel", path, path.name, None, (), "meegqc", "1.1.1")
+    assert {type(v) for v in read(found)["c0"]} == {str}
+    small = tmp_path / "sub-01_task-rest_desc-ECGchannel_meg.tsv"
+    small.write_text("ECG\tsignal_source\tsignal_source_label\tn_events\n0.1\tNone\t\t16.0\n0.2\tn/a\t\t\n")
+    ref = Found("ecg_reference", small, small.name, None, (("source", ""),), "meegqc", "1.1.1")
+    assert read(ref, verbatim=True).to_dict("records") == [
+        {"ECG": "0.1", "signal_source": "None", "signal_source_label": "", "n_events": "16.0"},
+        {"ECG": "0.2", "signal_source": "n/a", "signal_source_label": "", "n_events": ""}]
+    from meg_qc.plotting.reference_sources import first_row
+    assert first_row(ref) == {"ECG": "0.1", "signal_source": "None", "signal_source_label": "",
+                              "n_events": "16.0"}
+    assert first_row(Found("ecg_reference", tmp_path / "gone.tsv", "gone.tsv", None, (), "meegqc", "1.1.1")) == {}

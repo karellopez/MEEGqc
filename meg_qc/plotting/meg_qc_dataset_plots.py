@@ -31,6 +31,7 @@ import plotly.graph_objects as go
 from meg_qc.plotting.reference_sources import (
     contribution_html,
     describe_source,
+    first_row,
     format_plugin_references,
     parse_plugin_references,
     plugin_references_in,
@@ -44,7 +45,6 @@ from meg_qc.plotting.style_controls import (
 )
 from plotly.utils import PlotlyJSONEncoder
 from plotly.subplots import make_subplots
-from pandas.errors import DtypeWarning
 try:
     from joblib import Parallel, delayed
 except Exception:
@@ -52,9 +52,10 @@ except Exception:
     delayed = None
 
 import meg_qc
-from meg_qc.outputs import Analysis, Found, Inventory, Recording, analysis_for, path_for, scan, write
+from meg_qc.outputs import Analysis, Found, Inventory, Recording, analysis_for, path_for, read, scan, write
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, fill
 from meg_qc.outputs.kinds import kind as output_kind
+from meg_qc.outputs.location import NON_PROFILE
 from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, BLUE_RED_COLORSCALE
 from meg_qc.plotting.universal_plots import amplitude_scale_unit, _add_colormap_menu_3d
 # Shared "Plot settings" panel (issue #136): one source of truth for the panel
@@ -107,11 +108,6 @@ class RunRecord:
     #: The recording's tables (:class:`meg_qc.outputs.Found`), by today's desc
     #: ("STDs", "NoisyEpochsOnSTDBaseMag", "ECGchannelmegnet").
     found: Dict[str, Found] = field(default_factory=dict)
-
-    @property
-    def files(self) -> Dict[str, Path]:
-        """Where each table is, by desc (to read it)."""
-        return {desc: Path(f.path) for desc, f in self.found.items()}
 
 
 @dataclass
@@ -336,7 +332,7 @@ def run_records(inventory: Inventory) -> Dict[str, RunRecord]:
     return records
 
 
-def _read_tsv(path: Path) -> Optional[pd.DataFrame]:
+def _read_tsv(found: Found) -> Optional[pd.DataFrame]:
     """Read TSV robustly for heterogeneous derivatives.
 
     We intentionally load everything as strings and convert per-column later.
@@ -344,9 +340,7 @@ def _read_tsv(path: Path) -> Optional[pd.DataFrame]:
     parsing behavior deterministic across modules.
     """
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DtypeWarning)
-            df = pd.read_csv(path, sep="\t", low_memory=False, dtype=str)
+        df = read(found, dtype=str)
         # Drop stale index column from old derivatives saved with index=True
         df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
         return df
@@ -432,8 +426,8 @@ def _channel_names(df_ch: pd.DataFrame, ch_type: str) -> List[str]:
     return [f"{ch_type}_{idx}" for idx in range(len(df_ch))]
 
 
-def _load_sensor_layout(path: Path) -> Dict[str, SensorLayout]:
-    df = _read_tsv(path)
+def _load_sensor_layout(found: Found) -> Dict[str, SensorLayout]:
+    df = _read_tsv(found)
     if df is None:
         return {}
 
@@ -637,11 +631,11 @@ def _coverage_notes(payload: TopomapPayload, n: int) -> List[str]:
 
 
 def _load_std_or_ptp_matrix(
-    path: Path, epoch_prefix: str, overall_column: str,
+    found: Found, epoch_prefix: str, overall_column: str,
 ) -> Tuple[Dict[str, np.ndarray], Dict[str, List[str]]]:
     """Per channel type, the channels x epochs matrix and the channel of each
     of its rows."""
-    df = _read_tsv(path)
+    df = _read_tsv(found)
     if df is None:
         return {}, {}
 
@@ -670,8 +664,8 @@ def _load_std_or_ptp_matrix(
     return out, names
 
 
-def _load_psd_matrix(path: Path) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
-    df = _read_tsv(path)
+def _load_psd_matrix(found: Found) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
+    df = _read_tsv(found)
     if df is None:
         return {}
 
@@ -709,18 +703,8 @@ def _find_column(df: pd.DataFrame, candidates: Iterable[str]) -> Optional[str]:
     return None
 
 
-def _load_correlation_scalar(path: Path, metric: str) -> Dict[str, np.ndarray]:
-    corr_values = _load_correlation_values(path, metric)
-    out: Dict[str, np.ndarray] = {}
-    for ch_type, values in corr_values.items():
-        vals = _finite_array(values)
-        if vals.size:
-            out[ch_type] = vals
-    return out
-
-
-def _load_correlation_values(path: Path, metric: str) -> Dict[str, np.ndarray]:
-    df = _read_tsv(path)
+def _load_correlation_values(found: Found, metric: str) -> Dict[str, np.ndarray]:
+    df = _read_tsv(found)
     if df is None:
         return {}
 
@@ -750,8 +734,8 @@ def _parse_muscle_ch_type(value: str) -> Optional[str]:
     return None
 
 
-def _load_muscle_scores(path: Path) -> Dict[str, np.ndarray]:
-    df = _read_tsv(path)
+def _load_muscle_scores(found: Found) -> Dict[str, np.ndarray]:
+    df = _read_tsv(found)
     if df is None or "scores_muscle" not in df.columns:
         return {}
 
@@ -766,12 +750,10 @@ def _load_muscle_scores(path: Path) -> Dict[str, np.ndarray]:
         if not ch_non_na.empty:
             ch_type = _parse_muscle_ch_type(str(ch_non_na.iloc[0]))
     if ch_type is None:
-        # Infer from file path: check if file is under an eeg/ subfolder
-        path_str = str(path).replace("\\", "/").lower()
-        if "/eeg/" in path_str or "_eeg." in path_str or "_eeg_" in path_str:
-            ch_type = "eeg"
-        else:
-            ch_type = "mag"  # Default to mag for MEG data
+        # The recording's modality (its name's suffix, never a folder's):
+        # EEG, else magnetometers for MEG data.
+        recording = found.recording
+        ch_type = "eeg" if recording is not None and recording.modality == "eeg" else "mag"
 
     return {ch_type: scores}
 
@@ -2834,7 +2816,7 @@ _SIGNAL_SOURCE_CACHE: Dict[str, str] = {}
 _SIGNAL_SOURCE_LABELS: Dict[str, str] = {}
 
 
-def _read_signal_source(tsv_path) -> str:
+def _read_signal_source(found: Optional[Found]) -> str:
     """Read the ECG/EOG provenance label from a desc-*channel TSV.
 
     The calculation module writes ``signal_source`` on the first data row of
@@ -2845,38 +2827,35 @@ def _read_signal_source(tsv_path) -> str:
     Returns "n/a" when the file is missing or does not carry the column, which
     is the case for outputs produced before provenance was recorded.
     """
-    if tsv_path is None:
+    if found is None:
         return "n/a"
-    key = str(tsv_path)
+    key = str(found.path)
     cached = _SIGNAL_SOURCE_CACHE.get(key)
     if cached is not None:
         return cached
     value = "n/a"
-    try:
-        with open(key, "r", encoding="utf-8", errors="replace") as fh:
-            header = fh.readline().rstrip("\n").split("\t")
-            first = fh.readline().rstrip("\n").split("\t")
-        for col in ("signal_source", "recorded_or_reconstructed"):
-            if col in header:
-                idx = header.index(col)
-                if idx < len(first) and first[idx].strip():
-                    value = first[idx].strip()
-                    break
-        if "signal_source_label" in header:
-            idx = header.index("signal_source_label")
-            if idx < len(first) and first[idx].strip():
-                _SIGNAL_SOURCE_LABELS[key] = first[idx].strip()
-                remember_label(source_key(value), first[idx].strip())
-    except Exception:
-        value = "n/a"
+    row = first_row(found)
+    for col in ("signal_source", "recorded_or_reconstructed"):
+        if row.get(col, "").strip():
+            value = row[col].strip()
+            break
+    if row.get("signal_source_label", "").strip():
+        _SIGNAL_SOURCE_LABELS[key] = row["signal_source_label"].strip()
+        remember_label(source_key(value), row["signal_source_label"].strip())
     _SIGNAL_SOURCE_CACHE[key] = value
     return value
 
 
-def _plugin_label(tsv_path) -> str:
+def _signal_source_label(found: Optional[Found]) -> str:
+    """The display name ``found`` (a reference table) records, once read by
+    :func:`_read_signal_source`; "" for none."""
+    return _SIGNAL_SOURCE_LABELS.get(str(found.path), "") if found is not None else ""
+
+
+def _plugin_label(found: Found) -> str:
     """The display name a plugin's reference table records ("MEGnet")."""
-    _read_signal_source(tsv_path)          # reads (and caches) the name too
-    return _SIGNAL_SOURCE_LABELS.get(str(tsv_path), "")
+    _read_signal_source(found)          # reads (and caches) the name too
+    return _SIGNAL_SOURCE_LABELS.get(str(found.path), "")
 
 
 def reference_provenance_summary(df: pd.DataFrame) -> Dict[str, Dict[str, int]]:
@@ -7584,16 +7563,16 @@ def _build_report_html(
 _AGREEMENT_DESC = re.compile(r"^(ECG|EOG)channel([a-z][a-z0-9]*)$")
 
 
-def _plugin_agreement(files: Dict[str, Path]) -> str:
+def _plugin_agreement(files: Dict[str, Found]) -> str:
     """Each plugin reference's agreement with the recording's own reference,
     from the first row of its ``desc-<kind>channel<plugin>`` table."""
     parts = []
-    for desc, path in sorted(files.items()):
+    for desc, found in sorted(files.items()):
         match = _AGREEMENT_DESC.match(str(desc))
         if not match:
             continue
         try:
-            row = pd.read_csv(path, sep="\t", nrows=1)
+            row = read(found, rows=1)
         except Exception:
             continue
         if {"agreement_precision", "agreement_recall"} <= set(row.columns):
@@ -7627,13 +7606,13 @@ def plugin_agreement_summary(df: pd.DataFrame) -> List[Tuple[str, str, int, floa
 
 
 @lru_cache(maxsize=4096)
-def _head_motion_summary(path: str) -> Dict[str, float]:
+def _head_motion_summary(found: Found) -> Dict[str, float]:
     """A recording's head motion in a few numbers, from its ``desc-HeadMotion``
     table (one row per second): largest displacement from the start, mean
     framewise displacement, share of seconds above the FD threshold, largest
     rotation, and the mean position of the head origin in the device."""
     try:
-        df = pd.read_csv(path, sep="\t")
+        df = read(found)
     except Exception:
         return {}
     if df.empty or "displacement" not in df.columns:
@@ -7659,7 +7638,7 @@ def _update_accumulator_for_loaded_run(
     loaded: LoadedRunData,
 ) -> None:
     """Update accumulators for a run using preloaded derivative arrays."""
-    files = record.files
+    files = record.found
     # How the report names each table it read: relative to the analysis
     # folder, POSIX.
     shown = {desc: found.relpath for desc, found in record.found.items()}
@@ -7726,11 +7705,11 @@ def _update_accumulator_for_loaded_run(
             channel_type=ch_type,
             ecg_signal_source=_read_signal_source(files.get("ECGchannel")),
             eog_signal_source=_read_signal_source(files.get("EOGchannel")),
-            ecg_signal_source_label=_SIGNAL_SOURCE_LABELS.get(str(files.get("ECGchannel")), ""),
-            eog_signal_source_label=_SIGNAL_SOURCE_LABELS.get(str(files.get("EOGchannel")), ""),
+            ecg_signal_source_label=_signal_source_label(files.get("ECGchannel")),
+            eog_signal_source_label=_signal_source_label(files.get("EOGchannel")),
             plugin_references=format_plugin_references(plugin_references_in(
                 files, lambda desc: _plugin_label(files[desc]))),
-            **(_head_motion_summary(str(files["HeadMotion"])) if "HeadMotion" in files else {}),
+            **(_head_motion_summary(files["HeadMotion"]) if "HeadMotion" in files else {}),
             plugin_agreement=_plugin_agreement(files),
         )
 
@@ -7872,8 +7851,6 @@ def _update_accumulator_for_loaded_run(
                 )
             if "PtPsManual" in files:
                 acc.source_paths.add(shown["PtPsManual"])
-            elif "PtPsAuto" in files:
-                acc.source_paths.add(shown["PtPsAuto"])
             module_seen["PTP"] = True
 
         if ch_type in psd_data:
@@ -7961,7 +7938,7 @@ def _update_accumulator_for_loaded_run(
 
 def _load_run_data(record: RunRecord) -> LoadedRunData:
     """Load per-run machine-readable arrays once for optional parallel prefetch."""
-    files = record.files
+    files = record.found
 
     std_data: Dict[str, np.ndarray] = {}
     ptp_data: Dict[str, np.ndarray] = {}
@@ -7978,9 +7955,6 @@ def _load_run_data(record: RunRecord) -> LoadedRunData:
     if "PtPsManual" in files:
         ptp_desc = "PtPsManual"
         ptp_data, ptp_names = _load_std_or_ptp_matrix(files["PtPsManual"], "PtP epoch_", "PtP all")
-    elif "PtPsAuto" in files:
-        ptp_desc = "PtPsAuto"
-        ptp_data, ptp_names = _load_std_or_ptp_matrix(files["PtPsAuto"], "PtP epoch_", "PtP all")
     if "PSDs" in files:
         psd_data = _load_psd_matrix(files["PSDs"])
     if "ECGs" in files:
@@ -8139,7 +8113,7 @@ def make_dataset_plots_meg_qc(
     dataset_path: str,
     derivatives_base: Optional[str] = None,
     n_jobs: int = 1,
-    analysis_mode: str = "legacy",
+    analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     output_report_path: Optional[str] = None,
     output_layout: str = "bids",

@@ -41,7 +41,6 @@ classifiers = [
 # the version range AND that Python's compatibility.
 dependencies = [
     "ancpbids>=0.3,<=0.3.0",
-    "prompt_toolkit>=3.0,<=3.0.52",
     # Python 3.11+ need MNE 1.13.1 or newer: older MNE cannot read EEGLAB files
     # that hold MATLAB objects once SciPy 1.18 (Python 3.12+) is installed.
     # MNE 1.13 needs Python 3.11, and Python 3.10 cannot install that SciPy.
@@ -132,14 +131,9 @@ extend-exclude = ["notebooks", "external", "docker", "dist"]
 # unused names, comparison and statement mistakes. Checked in CI on every
 # push; style (line length, quotes) is not enforced.
 select = ["E4", "E7", "E9", "F"]
-# Style, not errors: imports after setting up the environment (the Qt preload,
-# the plotting backend) are deliberate, and short loop names are allowed.
+# Style, not errors: imports after setting up the environment (the Qt preload)
+# are deliberate, and short loop names are allowed.
 ignore = ["E402", "E741"]
-
-[tool.ruff.lint.per-file-ignores]
-# The plotting backend (universal_plots, universal_html_report) is put into
-# this module's globals at run time by _load_plotting_backend().
-"meg_qc/plotting/meg_qc_plots.py" = ["F821"]
 
 [tool.codespell]
 # US spelling everywhere ("artifact", "analyze", "color"): en-GB_to_en-US

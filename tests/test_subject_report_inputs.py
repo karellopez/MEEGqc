@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -268,3 +269,68 @@ def test_only_the_raw_dataset_module_imports_ancpbids():
                    for folder in ("meg_qc", "plugins") for p in (REPO / folder).rglob("*.py")
                    if _imports_ancpbids(p))
     assert users == ["meg_qc/raw_dataset.py"]
+
+
+# --------------------------------------------------------------------------- #
+# The GQI rows a report shows, and the report with its defaults
+# --------------------------------------------------------------------------- #
+def _collect_tasks(monkeypatch):
+    """Replace the report's Parallel: record what each subject's task gets."""
+    tasks = []
+
+    class Collect:
+        def __init__(self, n_jobs=None, **kwargs):
+            pass
+
+        def __call__(self, items):
+            for _func, _args, kwargs in items:
+                tasks.append(kwargs)
+            return []
+
+    monkeypatch.setattr(plots, "Parallel", Collect)
+    return tasks
+
+
+def test_reports_apart_from_the_calculation_show_one_folders_gqi(tmp_path, monkeypatch):
+    """With the reports in an output folder and the calculation in the
+    dataset, the subject report listed the GQI rows of both folders (two
+    attempts 1); it shows the output folder's own, else the dataset's, as
+    the QC report does."""
+    dataset, out = tmp_path / "ds", tmp_path / "out"
+    _analysis_folder(dataset)
+    tasks = _collect_tasks(monkeypatch)
+    plots.make_plots_meg_qc(str(dataset), derivatives_base=str(out), analysis_mode="non-profile")
+    beside_calculation = dataset / "derivatives" / "MEEGqc" / "summary_reports"
+    assert tasks and all([f.path.parent.parent.parent for f in task["gqi_tables"]] == [beside_calculation]
+                         for task in tasks)
+    own = out / "ds" / "derivatives" / "MEEGqc" / "summary_reports" / "group_metrics" / "meg"
+    own.mkdir(parents=True)
+    (own / "desc-GlobalQualityIndexAttempt1_meg.tsv").write_text("subject\ttask\tGQI\nsub-01\trest\t70.0\n")
+    tasks.clear()
+    plots.make_plots_meg_qc(str(dataset), derivatives_base=str(out), analysis_mode="non-profile")
+    assert tasks and all([f.path for f in task["gqi_tables"]] == [own / "desc-GlobalQualityIndexAttempt1_meg.tsv"]
+                         for task in tasks)
+
+
+def test_the_subject_report_runs_with_its_defaults(tmp_path, monkeypatch):
+    """make_plots_meg_qc's default analysis mode was "legacy", which is no
+    mode: called without one (as create_plots.py and the example script do)
+    it stopped with "Invalid analysis_mode 'legacy'"."""
+    import runpy
+    import meg_qc.create_plots as script
+    dataset = tmp_path / "ds"
+    analysis = _analysis_folder(dataset)
+    tasks = _collect_tasks(monkeypatch)
+    plots.make_plots_meg_qc(str(dataset))
+    assert [task["sub"] for task in tasks] == ["01", "02", "03"]
+    assert all(task["analysis"].root == analysis.root for task in tasks)
+    tasks.clear()
+    monkeypatch.setattr(sys, "argv", ["create_plots.py", "--inputdata", str(dataset)])
+    script.get_plots()
+    assert [task["sub"] for task in tasks] == ["01", "02", "03"]
+    # The example script, its dataset replaced by this one.
+    real = plots.make_plots_meg_qc
+    monkeypatch.setattr(plots, "make_plots_meg_qc", lambda path, *a, **k: real(str(dataset), *a, **k))
+    tasks.clear()
+    runpy.run_path(str(REPO / "meg_qc" / "miscellaneous" / "examples" / "run_plotting_module.py"))
+    assert [task["sub"] for task in tasks] == ["01", "02", "03"]

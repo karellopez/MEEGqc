@@ -158,9 +158,10 @@ def _std_table(path, n_channels=6, n_epochs=12):
     return path
 
 
-def test_heatmap_band_edges_stay_hidden_through_every_button(tmp_path):
+def test_heatmap_band_edges_stay_hidden_through_every_button(tmp_path, found_file):
     from meg_qc.plotting.universal_plots import boxplot_epoched_xaxis_channels_csv
-    derivs = boxplot_epoched_xaxis_channels_csv(str(_std_table(tmp_path / "std.tsv")), "mag", "stds")
+    table = found_file(_std_table(tmp_path / "std.tsv"), "std_per_channel")
+    derivs = boxplot_epoched_xaxis_channels_csv(table, "mag", "stds")
     fig = derivs[0].content
     edges = [i for i, tr in enumerate(fig.data)
              if getattr(tr, "line", None) is not None and tr.line.width == 0]
@@ -173,10 +174,11 @@ def test_heatmap_band_edges_stay_hidden_through_every_button(tmp_path):
         assert all(after.data[i].line.width == 0 for i in edges)
 
 
-def test_heatmap_legend_shows_the_bands_themselves(tmp_path):
+def test_heatmap_legend_shows_the_bands_themselves(tmp_path, found_file):
     """The band entries belong to the filled traces, grouped with their edge."""
     from meg_qc.plotting.universal_plots import boxplot_epoched_xaxis_channels_csv
-    fig = boxplot_epoched_xaxis_channels_csv(str(_std_table(tmp_path / "std.tsv")), "mag", "stds")[0].content
+    table = found_file(_std_table(tmp_path / "std.tsv"), "std_per_channel")
+    fig = boxplot_epoched_xaxis_channels_csv(table, "mag", "stds")[0].content
     entries = {tr.name: tr for tr in fig.data
                if tr.showlegend is not False and str(tr.name).startswith("Middle")}
     assert set(entries) == {"Middle 90% of channels", "Middle 50% of channels"}
@@ -269,13 +271,14 @@ def test_every_shared_bar_takes_part_in_the_plot_settings():
         assert "__psRegisterSharedBar(panel)" in bind, module.__name__
 
 
-def test_figures_are_asked_only_for_the_channel_types_a_table_holds(tmp_path):
+def test_figures_are_asked_only_for_the_channel_types_a_table_holds(tmp_path, found_file):
     from meg_qc.plotting.universal_plots import channel_types_in
     table = tmp_path / "sub-01_desc-EOGs_meg.tsv"
     table.write_text("\tName\tType\tLobe\n0\tMEG0111\tmag\tLeft\n1\tMEG0112\tgrad\tLeft\n")
-    assert channel_types_in(str(table), ["mag", "grad", "eeg"]) == ["mag", "grad"]
+    assert channel_types_in(found_file(table), ["mag", "grad", "eeg"]) == ["mag", "grad"]
     # A reference channel's table has no Type column: nothing is left out.
     reference = tmp_path / "sub-01_desc-EOGchannel_meg.tsv"
     reference.write_text("EOG062\tevent_indexes\n0.1\t5\n")
-    assert channel_types_in(str(reference), ["mag", "grad", "eeg"]) == ["mag", "grad", "eeg"]
-    assert channel_types_in(str(tmp_path / "missing.tsv"), ["mag"]) == ["mag"]
+    assert channel_types_in(found_file(reference), ["mag", "grad", "eeg"]) == ["mag", "grad", "eeg"]
+    missing = found_file(tmp_path / "sub-01_desc-EOGs_eeg.tsv")
+    assert channel_types_in(missing, ["mag"]) == ["mag"]

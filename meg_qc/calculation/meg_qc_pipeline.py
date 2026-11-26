@@ -14,28 +14,14 @@ from joblib import Parallel, delayed
 
 import datetime as dt
 
-
-# Needed to import the modules without specifying the full path, for command line and jupyter notebook
-sys.path.append(os.path.join('.'))
-sys.path.append(os.path.join('.', 'meg_qc', 'calculation'))
-
-# relative path for `make html` (docs)
-sys.path.append(os.path.join('..', 'meg_qc', 'calculation'))
-
-# relative path for `make html` (docs) run from https://readthedocs.org/
-# every time rst file is nested inside of another, need to add one more path level here:
-sys.path.append(os.path.join('..', '..', 'meg_qc', 'calculation'))
-sys.path.append(os.path.join('..', '..', '..', 'meg_qc', 'calculation'))
-sys.path.append(os.path.join('..', '..', '..', '..', 'meg_qc', 'calculation'))
-
 from meg_qc.calculation.initial_meg_qc import (
+    SUPPORTED_CH_TYPES,
     delete_temp_folder,
     get_all_config_params,
     get_internal_config_params,
     initial_processing,
     remove_fif_and_splits,
 )
-# from meg_qc.plotting.universal_html_report import make_joined_report, make_joined_report_mne
 from meg_qc.plotting.universal_plots import QC_derivative
 
 from meg_qc.calculation.metrics.STD_meg_qc import STD_meg_qc
@@ -57,7 +43,6 @@ from meg_qc.timing import Laps, StageTimer, end_log_with_timings, format_duratio
 from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
 from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
 
-import os
 from typing import Optional
 
 from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
@@ -78,6 +63,7 @@ from meg_qc.outputs import (
 )
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, STAMP_FORMAT, TEMPORARY, fill
 from meg_qc.outputs.location import (
+    NON_PROFILE,
     dataset_derivatives_output,
     normalize_output_layout,
     stored_path,
@@ -1381,6 +1367,28 @@ def flatten_summary_metrics(js: dict) -> dict:
     return row
 
 
+def _read_settings(config_file_path: str) -> dict:
+    """The settings in ``config_file_path``, or a ValueError that names the
+    file and says why it cannot be read (a run cannot do what it was asked
+    without them)."""
+    reason = None
+    if not os.path.isfile(config_file_path):
+        reason = "there is no such file"
+    else:
+        try:
+            params = get_all_config_params(config_file_path)
+        except KeyError as exc:
+            reason = f"it lacks the section or setting {exc}"
+        except Exception as exc:
+            reason = f"{type(exc).__name__}: {exc}"
+        else:
+            if params is not None:
+                return params
+            reason = ("its ch_types names none of the channel types MEEGqc analyzes ("
+                      + ", ".join(sorted(SUPPORTED_CH_TYPES)) + ")")
+    raise ValueError(f"The settings file {config_file_path} could not be read: {reason}.")
+
+
 def make_derivative_meg_qc(
         default_config_file_path: str,
         internal_config_file_path: str,
@@ -1388,7 +1396,7 @@ def make_derivative_meg_qc(
         sub_list: Union[List[str], str] = 'all',
         n_jobs: int = 5,  # Number of parallel jobs
         derivatives_base: Optional[str] = None,
-        analysis_mode: str = "non-profile",
+        analysis_mode: str = NON_PROFILE,
         analysis_id: Optional[str] = None,
         existing_config_policy: str = "provided",
         processed_subjects_policy: str = "skip",
@@ -1431,16 +1439,27 @@ def make_derivative_meg_qc(
         How permissive the guard is: the share of available RAM a run may use,
         the RAM always left free (``None``: the default level's reserve on this
         machine) and the RAM per recording as a multiple of its file size.
+
+    A settings file that cannot be read stops the run with a ValueError that
+    names it and says why: the file given before any dataset starts (it is
+    the same for every dataset), a settings snapshot chosen by
+    ``existing_config_policy="latest_saved"`` when its dataset comes.
+
+    Returns the analyses it wrote into, one per dataset: where the results
+    are (``Analysis.root``).
     """
+    meegqc_logs.utf8_console()
     run_clock = Laps()
 
     ds_paths = check_ds_paths(ds_paths)
     output_layout = normalize_output_layout(output_layout)
     validate_literal_dataset_names(ds_paths, output_layout)
     internal_qc_params = get_internal_config_params(internal_config_file_path)
+    given_qc_params = _read_settings(default_config_file_path)
 
     requested_sub_list = sub_list
     multiple_datasets = len(ds_paths) > 1
+    analyses: List[Analysis] = []
 
     for dataset_path in ds_paths:
         dataset_derivatives_base = dataset_derivatives_output(
@@ -1455,6 +1474,7 @@ def make_derivative_meg_qc(
         # handed to every worker with its recording.
         analysis = analysis_for(dataset_path, dataset_derivatives_base, output_layout,
                                 analysis_mode, analysis_id, create=True, calculation=True)
+        analyses.append(analysis)
         write_description(analysis.root, dataset_path, 'calculation')
 
         # The run's log, beside its results (logs/<time>_calculation.log).
@@ -1488,9 +1508,8 @@ def make_derivative_meg_qc(
             )
             print('___MEGqc___: ', 'Using config file: ', config_file_path)
 
-            all_qc_params = get_all_config_params(config_file_path)
-            if all_qc_params is None:
-                return
+            all_qc_params = (given_qc_params if config_file_path == default_config_file_path
+                             else _read_settings(config_file_path))
 
             # Determine which subjects to run
             dataset_sub_list = check_sub_list(requested_sub_list, dataset)
@@ -1744,4 +1763,4 @@ def make_derivative_meg_qc(
     print("---------------------------------------------------------------")
     print(f"CALCULATION MODULE FINISHED in {format_duration(run_clock.elapsed())}.")
 
-    return
+    return analyses

@@ -184,3 +184,86 @@ def test_the_qc_report_reads_the_gqi_tables_released_versions_wrote(tmp_path, na
                                           analysis_mode="non-profile")
     assert bundle.tsv_shown == f"summary_reports/{name}" and bundle.attempt == 1
     assert list(bundle.df["modality"]) == [modality] and list(bundle.df["GQI"]) == [81.5]
+
+
+# --------------------------------------------------------------------------- #
+# The user's GQI table, and the reports with their defaults
+# --------------------------------------------------------------------------- #
+def _user_table(dataset: Path, folder: Path, name: str, gqi: float) -> Path:
+    """A copy of the dataset's attempt-1 GQI table, every GQI set to ``gqi``."""
+    own = dataset / "derivatives" / "MEEGqc" / "summary_reports" / "group_metrics" / "meg"
+    table = pd.read_csv(own / "desc-GlobalQualityIndexAttempt1_meg.tsv", sep="\t")
+    table["GQI"] = gqi
+    folder.mkdir(parents=True, exist_ok=True)
+    table.to_csv(folder / name, sep="\t", index=False)
+    return folder / name
+
+
+@pytest.mark.parametrize("name", ["desc-GlobalQualityIndexAttempt1_meg.tsv", "my_gqi.tsv"],
+                         ids=["the attempt the analysis holds", "no attempt in its name"])
+def test_the_table_the_user_names_is_the_one_drawn(tmp_path, name):
+    """--input_tsv was used only when the analysis held no GQI table of the
+    attempt its name says (or, without one, of the latest): the report was
+    drawn from the analysis's tables while its tsv= line named the user's."""
+    dataset = _calculated_dataset(tmp_path / "ds1")
+    user = _user_table(dataset, tmp_path / "elsewhere", name, 12.5)
+    bundle = qcp._load_one_dataset_bundle(str(dataset), derivatives_base=None, input_tsv=str(user),
+                                          attempt=None)
+    assert bundle.tsv_path == user and bundle.tsv_shown == name
+    assert list(bundle.df["GQI"]) == [12.5] * len(RECORDINGS)
+    assert set(bundle.df["modality"]) == {"meg"}
+    report = qcp.make_dataset_qc_plots_meg_qc(str(dataset), input_tsv=str(user))
+    assert f"ds1: tsv={name}" in set(_LISTED.findall(report.read_text(encoding="utf-8")))
+
+
+def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path, monkeypatch):
+    """The dataset QA, dataset QC and multi-dataset functions defaulted to
+    analysis_mode="legacy", which is no mode, so the scripts that pass none
+    (create_dataset_plots.py, create_dataset_qc_plots.py,
+    create_multi_dataset_plots.py) stopped with "Invalid analysis_mode
+    'legacy'"."""
+    import sys
+    import meg_qc.create_dataset_plots as qa_script
+    import meg_qc.create_dataset_qc_plots as qc_script
+    import meg_qc.create_multi_dataset_plots as multi_script
+    first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
+    reports = first / "derivatives" / "MEEGqc" / "reports" / "meg"
+    assert dsp.make_dataset_plots_meg_qc(str(first))["report"] == reports / "desc-datasetQaReport_meg.html"
+    assert qcp.make_dataset_qc_plots_meg_qc(str(first)) == reports / "desc-datasetQcReportAttempt1_meg.html"
+    assert qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)]).parent == reports
+    assert multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])["meg_report"].parent == reports
+    for path in reports.iterdir():
+        path.unlink()
+    for script, function, datasets in ((qa_script, "get_dataset_plots", [first]),
+                                       (qc_script, "get_dataset_qc_plots", [first]),
+                                       (qc_script, "get_dataset_qc_plots", [first, second]),
+                                       (multi_script, "get_multi_dataset_plots", [first, second])):
+        monkeypatch.setattr(sys, "argv", [script.__name__, "--inputdata", *map(str, datasets)])
+        getattr(script, function)()
+    names = sorted(p.name for p in reports.iterdir())
+    assert names[:2] == ["desc-datasetQaReport_meg.html", "desc-datasetQcReportAttempt1_meg.html"]
+    assert len(names) == 4 and names[2].startswith("desc-multiDatasetQaReport") \
+        and names[3].startswith("desc-multiDatasetQcReport")
+
+
+def test_a_muscle_table_without_its_type_takes_the_recordings_modality(tmp_path, found_file):
+    """Tables written before the ch_type column: the type came from the
+    absolute path ("/eeg/" anywhere in it), so the MEG recordings of a
+    dataset kept in a folder named eeg were counted as EEG."""
+    for name, expected in (("sub-01_task-rest_desc-Muscle_meg.tsv", "mag"),
+                           ("sub-01_task-rest_desc-Muscle_eeg.tsv", "eeg")):
+        path = tmp_path / "eeg" / "ds" / "derivatives" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("data_times\tscores_muscle\n0.0\t1.5\n1.0\t2.5\n")
+        assert list(dsp._load_muscle_scores(found_file(path))) == [expected]
+
+
+def test_a_settings_snapshot_in_another_encoding_is_shown(tmp_path, found_file):
+    """A snapshot is the user's file copied byte for byte: on Windows it can
+    be ANSI. Read through meg_qc.outputs.read, as its writer encodes it; the
+    Settings tab came out empty for it."""
+    from meg_qc.plotting.universal_plots import parse_ini_settings_to_sections
+    path = tmp_path / "desc-UsedSettingsDate20261126Time100000_settings.ini"
+    path.write_bytes("[GENERAL]\r\n# M\u00fcller's settings\r\nch_types = mag\r\n".encode("cp1252"))
+    snapshot = parse_ini_settings_to_sections(found_file(path, "used_settings"))
+    assert snapshot == {"source": path.name, "sections": [{"name": "GENERAL", "items": [("ch_types", "mag")]}]}

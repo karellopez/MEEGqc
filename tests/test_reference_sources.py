@@ -20,11 +20,11 @@ def test_the_plugin_source_of_a_file(name, source):
     assert rs.plugin_source_of_name(f"/some/folder/{name}") == source
 
 
-def test_a_plugins_name_comes_from_its_table(tmp_path):
+def test_a_plugins_name_comes_from_its_table(tmp_path, found_file):
     f = tmp_path / "sub-01_desc-ECGchannelzz_meg.tsv"
     pd.DataFrame({"ECG": [1.0, 2.0], "signal_source": ["zz", None],
                   "signal_source_label": ["ZedZed", None]}).to_csv(f, sep="\t", index=False)
-    assert rs.source_label("zz", f) == "ZedZed"
+    assert rs.source_label("zz", found_file(f)) == "ZedZed"
     assert rs.source_label("unknownplugin") == "unknownplugin"
 
 
@@ -79,7 +79,7 @@ def test_a_recordings_plugin_references_come_from_its_descs():
     assert rs.parse_plugin_references(rs.format_plugin_references(refs)) == refs
 
 
-def test_a_per_channel_table_takes_the_name_of_its_reference(tmp_path):
+def test_a_per_channel_table_takes_the_name_of_its_reference(tmp_path, found_file):
     """desc-ECGs<plugin> has no name column: without the plugin installed its
     figures went to a second tab named after the plugin's id."""
     ref = tmp_path / "sub-01_task-x_desc-ECGchannelzq_meg.tsv"
@@ -87,7 +87,7 @@ def test_a_per_channel_table_takes_the_name_of_its_reference(tmp_path):
                   "signal_source_label": ["ZedQ"]}).to_csv(ref, sep="\t", index=False)
     per_channel = tmp_path / "sub-01_task-x_desc-ECGszq_meg.tsv"
     per_channel.write_text("name\tcorr\nA\t0.5\n")
-    assert rs.source_label("zq", per_channel) == "ZedQ"
+    assert rs.source_label("zq", found_file(per_channel)) == "ZedQ"
 
 
 @pytest.mark.parametrize("value, key", [

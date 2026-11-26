@@ -60,6 +60,33 @@ Updates page.
   `stop` never stopped. `latest_saved` now runs with the newest settings copy the analysis
   holds (the one whose name carries the latest date and time) and `stop` stops when there is
   one.
+- The scripts `meg_qc/create_plots.py`, `create_dataset_plots.py`,
+  `create_dataset_qc_plots.py`, `create_multi_dataset_plots.py`, the example
+  `run_plotting_module.py` and the Python functions behind them work again when no analysis
+  mode is given: they stopped with "Invalid analysis_mode 'legacy'". Their default is now
+  `non-profile`, as on the command line.
+- `python -m meg_qc` runs the calculation's command line, the same as `run-meegqc`. It
+  stopped with "No module named 'meg_qc.calculating'".
+- The dataset QC report draws the table given with `--input_tsv`. When the analysis held a
+  Global Quality Index table of the same attempt (or, for a name without an attempt, any
+  table), the report showed the analysis's table while naming the given one.
+- A settings file that cannot be read stops the calculation before any dataset starts, with a
+  message that names the file and says why (no such file, a missing section or setting, no
+  channel type MEEGqc analyzes). A file naming no channel type MEEGqc analyzes used to set up
+  the first dataset's folders and silently skip every other dataset; a missing file or setting
+  stopped with a Python error (`KeyError: 'ch_types'`) after the first dataset's folders were
+  made.
+- `run-meegqc` says where the results are: the profile's folder in a profile mode
+  (`derivatives/MEEGqc/profiles/<analysis_id>`). It always named `derivatives/MEEGqc`.
+- With the reports apart from the calculation, a subject report shows the Global Quality
+  Index rows of one folder, as the QC report does (the output folder's own, else the
+  dataset's): after a Global Quality Index computed into the output folder it listed both
+  folders' attempts.
+- Importing MEEGqc no longer adds the current folder and folders around it to Python's
+  import path, and `make_derivative_meg_qc` called from a script makes a Windows console
+  print UTF-8 as the command line does.
+- A Settings tab shows a settings copy saved in a Windows encoding (it came out empty when
+  the file was not UTF-8).
 
 ### Changed
 
@@ -93,6 +120,18 @@ Updates page.
 - US spelling throughout texts, figure titles and controls. The "Color map" control was
   renamed with it, so its saved plot setting resets once. Settings keys and output column
   names keep their names.
+- `make_derivative_meg_qc` and `run_calculation_dispatch` return the analyses they wrote
+  into (`Analysis.root` is where the results are).
+
+### Removed
+
+- `meg_qc/run_megqc.py`, an older copy of `run-meegqc` that no command or document used: it
+  named a folder that does not exist and waited for an answer at the keyboard. Use
+  `run-meegqc` (or `python -m meg_qc`).
+- The `prompt_toolkit` dependency, and with it the subject report's interactive selector
+  that nothing called. The per-metric HTML reports of `universal_html_report`
+  (`make_joined_report`, `make_joined_report_mne`, `make_summary_qc_report`) and four
+  figure functions of `universal_plots` that nothing called were removed too.
 
 ### Added
 

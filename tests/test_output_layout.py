@@ -168,8 +168,9 @@ def test_unknown_output_layout_is_rejected(tmp_path):
 
 
 def test_computing_the_output_path_creates_nothing(tmp_path):
-    """The CLI's closing "Results are available under" message only computes
-    the path; resolve_output_roots, which creates folders, is for writing."""
+    """Naming where the outputs go creates nothing (the reports' checks name
+    an analysis before they decide to write); resolve_output_roots, which
+    creates folders, is for writing."""
     from meg_qc.outputs.location import output_roots, resolve_output_roots
     ds, out = tmp_path / "ds", tmp_path / "out"
     for layout in ("bids", "literal"):
