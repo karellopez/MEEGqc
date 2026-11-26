@@ -36,10 +36,17 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, pyqtSignal, QTimer, QThread, pyqtSlot
 from PyQt6.QtGui import QColor, QCursor, QPalette
 
+from meg_qc.outputs import Recording, analyses_near, recording_from_raw
+
 from ..settings_store import settings_store
 from .annotation_manager import (
-    AnnotationManager, AnnotationSet, EpochAnnotation, EventMarker,
+    AnnotationManager, AnnotationSet, EpochAnnotation, EventMarker, Results, describe,
+    results_in,
 )
+
+#: The folders "Load Annotations" takes, in the user's words.
+RESULTS_FOLDERS = ("a subject folder (sub-...), a session folder (ses-...), the calculation folder "
+                   "or the MEEGqc folder")
 
 
 # Color scheme for annotation overlays
@@ -92,6 +99,67 @@ class _LoadWorker(QThread):
             self.finished.emit(result)
         except Exception as exc:
             self.errored.emit(f"{exc}\n{traceback.format_exc()}")
+
+
+def _sentence(exc: BaseException) -> str:
+    """An exception as the end of a sentence (no traceback, one period)."""
+    text = str(exc).strip() or type(exc).__name__
+    return text if text.endswith((".", "!", "?")) else text + "."
+
+
+class _SearchThread(QThread):
+    """Looks for and reads MEEGqc results off the GUI thread: a scan of every
+    analysis folder near a recording and the reading of its tables. A QThread,
+    never the thread pool (CLAUDE.md guard 8b). Each search has a number; the
+    viewer drops the result of one that is no longer the newest."""
+
+    succeeded = pyqtSignal(int, object)
+    failed = pyqtSignal(int, str)
+
+    def __init__(self, job, number: int):
+        super().__init__()
+        self._job = job
+        self.number = number
+        #: What the viewer does with the result, on the GUI thread.
+        self.on_done = None
+
+    def run(self):
+        try:
+            value = self._job()
+        except Exception as exc:
+            self.failed.emit(self.number, f"The MEEGqc results could not be read: {_sentence(exc)}")
+            return
+        self.succeeded.emit(self.number, value)
+
+
+#: Every search still running, whichever viewer started it: a viewer can be
+#: deleted while its search runs (a new QC Viewer window replaces the old
+#: one), and a QThread object destroyed while its thread runs ends the
+#: application. A search leaves the set once its thread has ended.
+_RUNNING_SEARCHES: Set[_SearchThread] = set()
+
+
+def _sweep_searches() -> None:
+    """Forget the searches whose thread has ended. Holds no search itself
+    (a slot that held its thread would keep the thread forever)."""
+    for thread in list(_RUNNING_SEARCHES):
+        if thread.isFinished():
+            _RUNNING_SEARCHES.discard(thread)
+
+
+def _recording_of(raw_file) -> Optional[Recording]:
+    """The recording a raw file is, by its name; None when the name is not a
+    BIDS recording's. A name without a ``_meg``/``_eeg`` suffix is matched by
+    its entities alone."""
+    try:
+        return recording_from_raw(raw_file)
+    except ValueError:
+        try:
+            return recording_from_raw(raw_file, "meg")
+        except (KeyError, ValueError):
+            return None
+    except KeyError:
+        return None
 
 
 class _LoadingOverlay(QWidget):
@@ -193,6 +261,14 @@ class TimeSeriesWidget(QWidget):
         self._current_filepath: Optional[str] = None
         self._external_annot_paths: List[str] = []
 
+        # Searches for MEEGqc results running on their threads (kept until
+        # each thread has finished), and the number of the newest.
+        self._find_threads: List[_SearchThread] = []
+        self._find_number = 0
+        # The analysis folder whose results were shown last: where "Load
+        # Annotations" opens.
+        self._last_results_root: Optional[Path] = None
+
         # Worker thread reference
         self._active_worker: Optional[_LoadWorker] = None
 
@@ -271,6 +347,7 @@ class TimeSeriesWidget(QWidget):
             "MEEGqc Annotation Overlays", self._annot_panel, expanded=False
         )
         main_layout.addWidget(self._annot_toggle_btn)
+        main_layout.addWidget(self._build_annotation_status())
         main_layout.addWidget(self._annot_panel)
 
         # Loading overlay (must be last to stay on top)
@@ -477,6 +554,30 @@ class TimeSeriesWidget(QWidget):
         lay.addWidget(self.btn_end)
         lay.addWidget(self.lbl_time_pos)
         return nav
+
+    def _build_annotation_status(self) -> QWidget:
+        """The line under the annotations' heading that says what is being
+        looked for (with a busy bar) and what was found: where the annotations
+        appear, shown also when the panel is folded (GUI_LOOK_AND_FEEL 4.14)."""
+        row = QWidget(self)
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(8, 0, 8, 2)
+        lay.setSpacing(8)
+        metrics = self.fontMetrics()
+        self._annot_busy = QProgressBar(row)
+        self._annot_busy.setRange(0, 0)  # busy, no end known
+        self._annot_busy.setTextVisible(False)
+        self._annot_busy.setFixedWidth(metrics.averageCharWidth() * 12)
+        self._annot_busy.setMaximumHeight(metrics.height())
+        self._annot_busy.setVisible(False)
+        self._annot_status_label = QLabel("", row)
+        self._annot_status_label.setWordWrap(True)
+        self._annot_status_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(self._annot_busy, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self._annot_status_label, 1)
+        row.setVisible(False)
+        self._annot_status_row = row
+        return row
 
     def _build_annotation_panel(self) -> QGroupBox:
         box = QGroupBox("MEEGqc Annotation Overlays")
@@ -687,7 +788,10 @@ class TimeSeriesWidget(QWidget):
         actions_lay.addWidget(self.chk_overlay_borders)
 
         self.btn_scan_annot = QPushButton("Scan for Annotations")
-        self.btn_scan_annot.setToolTip("Automatically scan BIDS derivatives for annotations matching the loaded file")
+        self.btn_scan_annot.setToolTip(
+            "Look for the MEEGqc results of the open recording: in its dataset's MEEGqc folder and "
+            "profiles, and in the folders added with Set External Path. They are also looked for "
+            "when a recording opens.")
         self.btn_scan_annot.setStyleSheet(
             "QPushButton { background-color: #4CAF50; color: white; padding: 4px 8px; border-radius: 3px; } "
             "QPushButton:hover { background-color: #388E3C; }")
@@ -695,11 +799,14 @@ class TimeSeriesWidget(QWidget):
         actions_lay.addWidget(self.btn_scan_annot)
 
         self.btn_load_annot = QPushButton("Load Annotations...")
+        self.btn_load_annot.setToolTip(f"Pick a folder of MEEGqc results: {RESULTS_FOLDERS}.")
         self.btn_load_annot.clicked.connect(self._load_annotations_dialog)
         actions_lay.addWidget(self.btn_load_annot)
 
         self.btn_ext_path = QPushButton("Set External Path...")
-        self.btn_ext_path.setToolTip("Set an external output directory where MEEGqc derivatives may reside")
+        self.btn_ext_path.setToolTip(
+            "Add a folder MEEGqc wrote its results to apart from the dataset (the output folder "
+            "given to the calculation). It is searched for the results of the recordings you open.")
         self.btn_ext_path.clicked.connect(self._set_external_path_dialog)
         actions_lay.addWidget(self.btn_ext_path)
 
@@ -1762,116 +1869,236 @@ class TimeSeriesWidget(QWidget):
     # ================================================================ #
     # Annotations                                                      #
     # ================================================================ #
-    def _load_annotations_dialog(self):
-        from PyQt6.QtWidgets import QFileDialog, QInputDialog
-        calc_dir = QFileDialog.getExistingDirectory(self, "Select MEEGqc calculation directory (sub-XXX/)")
-        if not calc_dir:
+    # The searches run on a QThread; their result comes back here.
+    def _set_annotation_status(self, text: str, busy: bool = False) -> None:
+        """Say, where the annotations appear, what is being looked for or
+        what was found; the search buttons wait while a search runs."""
+        self._annot_status_label.setText(text)
+        self._annot_busy.setVisible(busy)
+        self._annot_status_row.setVisible(bool(text) or busy)
+        for btn in (self.btn_scan_annot, self.btn_load_annot):
+            btn.setEnabled(not busy)
+
+    def _start_search(self, job, on_done, busy_text: str) -> None:
+        """Run ``job`` on its own thread and hand its result to ``on_done``
+        on the GUI thread, unless another search has started since."""
+        self._find_number = self._find_number % 1_000_000 + 1
+        thread = _SearchThread(job, self._find_number)
+        thread.on_done = on_done
+        thread.succeeded.connect(self._on_search_succeeded)
+        thread.failed.connect(self._on_search_failed)
+        thread.finished.connect(self._on_search_thread_finished)
+        thread.finished.connect(_sweep_searches)
+        self._find_threads.append(thread)
+        _sweep_searches()
+        _RUNNING_SEARCHES.add(thread)
+        self._set_annotation_status(busy_text, busy=True)
+        self.statusMessage.emit(busy_text)
+        thread.start()
+
+    @pyqtSlot(int, object)
+    def _on_search_succeeded(self, number: int, value) -> None:
+        thread = self.sender()
+        if number != self._find_number or thread is None:
+            return  # a newer search, or another recording, replaced it
+        self._set_annotation_status("", busy=False)
+        thread.on_done(value)
+
+    @pyqtSlot(int, str)
+    def _on_search_failed(self, number: int, message: str) -> None:
+        if number != self._find_number:
             return
-        self._show_loading("Loading annotations…")
+        self._set_annotation_status(message)
+        self.statusMessage.emit(message)
 
-        def _do_load():
-            prefixes = self._annotation_mgr.auto_detect_recordings(calc_dir)
-            return prefixes
+    @pyqtSlot()
+    def _on_search_thread_finished(self) -> None:
+        thread = self.sender()
+        if thread in self._find_threads:
+            thread.wait()  # finished is sent just before the thread ends
+            self._find_threads.remove(thread)
 
-        worker = _LoadWorker(_do_load)
+    def stop_searches(self) -> None:
+        """Forget every search and wait for their threads (the viewer is closing)."""
+        self._find_number = self._find_number % 1_000_000 + 1
+        for thread in list(self._find_threads):
+            thread.wait()
 
-        def _on_done(prefixes):
-            self._hide_loading()
-            self._active_worker = None
-            if not prefixes:
-                QMessageBox.warning(self, "No annotations found",
-                                    "Could not find MEEGqc derivative files in this directory.")
+    def _say_nothing_found(self, text: str, asked: bool) -> None:
+        """No annotations to load: said where they appear, and in a message
+        when the user asked for them."""
+        self._set_annotation_status(text)
+        self.statusMessage.emit(text)
+        if asked:
+            QMessageBox.information(self, "MEEGqc annotations", text)
+
+    def find_annotations(self, raw_file: Optional[str] = None, asked: bool = False) -> None:
+        """Look for the MEEGqc results of the open recording, off the GUI
+        thread, and show them: in its dataset's MEEGqc folder and profiles, an
+        old Meg_QC folder, and the folders added with Set External Path
+        (:func:`meg_qc.outputs.analyses_near`), the recording matched by its
+        name's entities (a split part, ``acq``, sessions included). When
+        several analyses hold it, the user chooses, newest first. ``asked``:
+        the user clicked, so finding nothing is also said in a message."""
+        raw_file = raw_file or self._current_filepath
+        if not raw_file:
+            self._say_nothing_found(
+                "Open a recording first: its MEEGqc results are found by its name.", asked)
+            return
+        recording = _recording_of(raw_file)
+        if recording is None:
+            self._say_nothing_found(
+                f"{Path(raw_file).name} is not named as a BIDS recording, so its MEEGqc results "
+                f"cannot be matched to it. Pick them with Load Annotations.", asked)
+            return
+        extra = tuple(self._external_annot_paths)
+
+        def job():
+            analyses = analyses_near(raw_file, extra)
+            results = results_in(analyses, recording=recording)
+            loaded = AnnotationManager().load(results[0].found) if len(results) == 1 else None
+            return analyses, results, loaded
+
+        def done(value):
+            analyses, results, loaded = value
+            if analyses:
+                self._last_results_root = analyses[0].root
+            if results:
+                self._show_results(results, loaded, with_recording=False)
                 return
-            if len(prefixes) == 1:
-                prefix = prefixes[0]
+            if not analyses:
+                text = (f"No MEEGqc results were found for {recording.stem}: its dataset has no "
+                        "MEEGqc folder with a calculation, and no folder added with Set External "
+                        "Path holds one.")
             else:
-                prefix, ok = QInputDialog.getItem(self, "Select recording",
-                                                  "Multiple recordings found:", prefixes, 0, False)
-                if not ok:
-                    return
-            self._do_load_annotations(calc_dir, prefix)
+                searched = ("the MEEGqc analysis folder searched" if len(analyses) == 1
+                            else f"the {len(analyses)} MEEGqc analysis folders searched")
+                text = f"No MEEGqc results were found for {recording.stem} in {searched}."
+            self._say_nothing_found(text, asked)
 
-        def _on_err(msg):
-            self._hide_loading()
-            self._active_worker = None
-            QMessageBox.warning(self, "Annotation Error", msg)
+        self._start_search(job, done, f"Looking for the MEEGqc results of {recording.stem}...")
 
-        worker.finished.connect(_on_done)
-        worker.errored.connect(_on_err)
-        self._active_worker = worker
-        worker.start()
+    def _results_folder_dialog_start(self) -> str:
+        """Where "Load Annotations" opens: the analysis whose results were
+        found last, else the open recording's folder."""
+        if self._last_results_root is not None:
+            return str(self._last_results_root)
+        if self._current_filepath:
+            return str(Path(self._current_filepath).parent)
+        return ""
 
-    def _do_load_annotations(self, calc_dir: str, prefix: str):
-        """Load annotations in a background thread."""
-        self._show_loading(f"Loading annotations for {prefix}…")
+    def _load_annotations_dialog(self):
+        """Load the annotations of a folder of MEEGqc results the user picks:
+        a subject or session folder, the calculation folder or the MEEGqc
+        folder. The recordings in it are found by a scan; the open recording
+        is taken when it is among them, else the user chooses."""
+        from PyQt6.QtWidgets import QFileDialog
+        what = f"Pick the MEEGqc results to load: {RESULTS_FOLDERS}"
+        # Said beside the dialog too: a native dialog may not show its title.
+        before = self._annot_status_label.text()
+        self._set_annotation_status(what + ".")
+        folder = QFileDialog.getExistingDirectory(self, what, self._results_folder_dialog_start())
+        if not folder:
+            self._set_annotation_status(before)
+            return
+        open_recording = _recording_of(self._current_filepath) if self._current_filepath else None
 
-        def _load():
-            return self._annotation_mgr.load_for_recording(calc_dir, prefix)
+        def job():
+            # Only the folder picked: every path is spelled from it.
+            results = results_in(analyses_near(None, (folder,)), within=folder)
+            if open_recording is not None:
+                mine = [r for r in results if r.recording.entities == open_recording.entities]
+                results = mine or results
+            loaded = AnnotationManager().load(results[0].found) if len(results) == 1 else None
+            return results, loaded
 
-        worker = _LoadWorker(_load)
+        def done(value):
+            results, loaded = value
+            if not results:
+                self._say_nothing_found(
+                    f"No MEEGqc results were found in {Path(folder).as_posix()}. "
+                    f"Pick {RESULTS_FOLDERS} of a MEEGqc analysis.", asked=True)
+                return
+            several = len({r.recording for r in results}) > 1
+            self._show_results(results, loaded, with_recording=several)
 
-        def _on_done(annot_set):
-            self._hide_loading()
-            self._active_worker = None
-            self._annotations = annot_set
-            if self._annotations.n_epochs == 0 and self._raw is not None:
-                for store in [self._annotations.noisy_epochs_std, self._annotations.flat_epochs_std]:
-                    for ea in store.values():
-                        if len(ea.epoch_indices) > 0:
-                            self._annotations.n_epochs = max(ea.epoch_indices) + 1
-                            self._annotations.epoch_duration = (
-                                self._duration / max(self._annotations.n_epochs, 1))
-                            break
-                    if self._annotations.n_epochs > 0:
+        self._start_search(job, done, f"Looking for MEEGqc results in {Path(folder).as_posix()}...")
+
+    def _choose_results(self, results: List[Results], with_recording: bool) -> Optional[int]:
+        """Which of several results to show, asked of the user (newest first);
+        None when they cancel."""
+        from PyQt6.QtWidgets import QInputDialog
+        items = [describe(r, with_recording) for r in results]
+        if with_recording:
+            label = "The folder holds MEEGqc results of several recordings. Choose the one to show:"
+        else:
+            label = ("Several MEEGqc analyses hold results of this recording. Choose the one to "
+                     "show (newest first):")
+        item, ok = QInputDialog.getItem(self, "Choose the MEEGqc results", label, items, 0, False)
+        if not ok or item not in items:
+            return None
+        return items.index(item)
+
+    def _show_results(self, results: List[Results], loaded: Optional[AnnotationSet],
+                      with_recording: bool) -> None:
+        """Show one of ``results``: the only one (read already when
+        ``loaded``), or the one the user chooses, read on a thread."""
+        if len(results) == 1 and loaded is not None:
+            self._apply_annotations(loaded, results[0])
+            return
+        if len(results) > 1:
+            text = ("The folder holds MEEGqc results of several recordings: choose the one to show."
+                    if with_recording else
+                    f"Several MEEGqc analyses hold results of {results[0].recording.stem}: "
+                    "choose the one to show.")
+            self._set_annotation_status(text)
+            self.statusMessage.emit(text)
+        index = 0 if len(results) == 1 else self._choose_results(results, with_recording)
+        if index is None:
+            self._set_annotation_status("No annotations were loaded: no results were chosen.")
+            return
+        chosen = results[index]
+        self._start_search(lambda: AnnotationManager().load(chosen.found),
+                           lambda annot: self._apply_annotations(annot, chosen),
+                           f"Reading the annotations of {chosen.recording.stem}...")
+
+    def _apply_annotations(self, annot_set: AnnotationSet, results: Results) -> None:
+        """Make ``annot_set`` (read from ``results``) the viewer's annotations."""
+        self._annotations = annot_set
+        self._annotation_mgr.annotations = annot_set
+        self._last_results_root = results.analysis.root
+        if self._raw is not None and self._annotations.n_epochs == 0:
+            for store in [self._annotations.noisy_epochs_std, self._annotations.flat_epochs_std]:
+                for ea in store.values():
+                    if len(ea.epoch_indices) > 0:
+                        self._annotations.n_epochs = max(ea.epoch_indices) + 1
+                        self._annotations.epoch_duration = (
+                            self._duration / max(self._annotations.n_epochs, 1))
                         break
-            avail = self._annotation_mgr.get_available_metrics()
-            for key, cb in self._annot_checkboxes.items():
-                if key == "epoch_windows":
-                    # Epoch windows available when we know the epoch structure
-                    cb.setEnabled(self._annotations.n_epochs > 0 and self._annotations.epoch_duration > 0)
-                else:
-                    cb.setEnabled(key in avail)
-            # Enable BIDS events checkbox if available
-            self.chk_show_bids_events.setEnabled("bids_events" in avail)
-            self._update_ecg_eog_limits()
-            self._update_events_controls()
-            self.statusMessage.emit(
-                f"Loaded annotations for '{prefix}': {len(avail)} metric categories available")
-
-        def _on_err(msg):
-            self._hide_loading()
-            self._active_worker = None
-            QMessageBox.warning(self, "Annotation Error", f"Failed to load:\n{msg}")
-
-        worker.finished.connect(_on_done)
-        worker.errored.connect(_on_err)
-        self._active_worker = worker
-        worker.start()
-
-    def load_annotations_from_dir(self, calc_dir: str, prefix: str):
-        try:
-            self._annotations = self._annotation_mgr.load_for_recording(calc_dir, prefix)
-            if self._raw is not None and self._annotations.n_epochs == 0:
-                for store in [self._annotations.noisy_epochs_std, self._annotations.flat_epochs_std]:
-                    for ea in store.values():
-                        if len(ea.epoch_indices) > 0:
-                            self._annotations.n_epochs = max(ea.epoch_indices) + 1
-                            self._annotations.epoch_duration = (
-                                self._duration / max(self._annotations.n_epochs, 1))
-                            break
-                    if self._annotations.n_epochs > 0:
-                        break
-            avail = self._annotation_mgr.get_available_metrics()
-            for key, cb in self._annot_checkboxes.items():
-                if key == "epoch_windows":
-                    cb.setEnabled(self._annotations.n_epochs > 0 and self._annotations.epoch_duration > 0)
-                else:
-                    cb.setEnabled(key in avail)
-            self.chk_show_bids_events.setEnabled("bids_events" in avail)
-            self._update_ecg_eog_limits()
-            self._update_events_controls()
-        except Exception:
-            pass
+                if self._annotations.n_epochs > 0:
+                    break
+        avail = self._annotation_mgr.get_available_metrics()
+        for key, cb in self._annot_checkboxes.items():
+            if key == "epoch_windows":
+                # Epoch windows available when we know the epoch structure
+                cb.setEnabled(self._annotations.n_epochs > 0 and self._annotations.epoch_duration > 0)
+            else:
+                cb.setEnabled(key in avail)
+        self.chk_show_bids_events.setEnabled("bids_events" in avail)
+        self._update_ecg_eog_limits()
+        self._update_events_controls()
+        source = describe(results)
+        source = source[0].lower() + source[1:]
+        if avail:
+            text = (f"Annotations of {results.recording.stem} from {source}: {len(avail)} "
+                    f"{'category' if len(avail) == 1 else 'categories'}.")
+        else:
+            text = (f"The MEEGqc results of {results.recording.stem} in {source} hold no "
+                    "annotations the viewer can show.")
+        self._set_annotation_status(text)
+        self.statusMessage.emit(text)
+        if self._raw is not None and any(self._enabled_annotations.values()):
+            self._redraw()
 
     def _update_ecg_eog_limits(self):
         if self._annotations is None:
@@ -1922,116 +2149,10 @@ class TimeSeriesWidget(QWidget):
 
     def _scan_annotations(self):
         if self._raw is None:
-            QMessageBox.information(self, "Scan", "No data loaded. Load a MEG file first.")
+            self._say_nothing_found(
+                "Open a recording first: its MEEGqc results are found by its name.", asked=True)
             return
-        filepath = self._current_filepath
-        if not filepath:
-            QMessageBox.information(self, "Scan", "No file path available for scanning.")
-            return
-
-        self._show_loading("Scanning for annotations…")
-
-        def _do_scan():
-            import re
-            p = Path(filepath)
-            fname = p.stem
-            # Handle CTF .ds directories: p is the directory, stem is e.g. "sub-009_task-X_meg"
-            if p.suffix.lower() == ".ds":
-                # Strip trailing _meg suffix from CTF directory names
-                fname = re.sub(r"_meg$", "", fname)
-            sub_match = re.search(r"(sub-[^_]+)", fname)
-            sub_entity = sub_match.group(1) if sub_match else None
-            return sub_entity
-
-        worker = _LoadWorker(_do_scan)
-
-        def _on_done(sub_entity):
-            self._hide_loading()
-            self._active_worker = None
-            if not sub_entity:
-                QMessageBox.warning(self, "Scan",
-                                    "Could not determine subject from filename.\n"
-                                    "Use 'Load Annotations...' to select manually.")
-                return
-            self._continue_scan(filepath, sub_entity)
-
-        def _on_err(msg):
-            self._hide_loading()
-            self._active_worker = None
-            QMessageBox.warning(self, "Scan Error", msg)
-
-        worker.finished.connect(_on_done)
-        worker.errored.connect(_on_err)
-        self._active_worker = worker
-        worker.start()
-
-    def _continue_scan(self, filepath: str, sub_entity: str):
-        """Second phase of scan: find dirs and load annotations."""
-        import re
-        p = Path(filepath)
-        fname = p.stem
-        if p.suffix.lower() == ".ds":
-            fname = re.sub(r"_meg$", "", fname)
-
-        found_dirs = self._collect_scan_dirs(filepath, sub_entity)
-        if not found_dirs:
-            QMessageBox.information(self, "Scan Result",
-                                    f"No MEEGqc calculation directory found for '{sub_entity}'.\n\n"
-                                    "Make sure the derivatives are in a 'derivatives/MEEGqc/calculation/' "
-                                    "directory structure.")
-            return
-
-        found_dirs = self._select_profile_if_needed(found_dirs)
-        best_dir = None
-        best_prefix = None
-        for calc_dir in found_dirs:
-            prefixes = self._annotation_mgr.auto_detect_recordings(calc_dir)
-            if not prefixes:
-                continue
-            ses_match = re.search(r"(ses-[^_]+)", fname)
-            task_match = re.search(r"(task-[^_]+)", fname)
-            run_match = re.search(r"(run-[^_]+)", fname)
-            scored = []
-            for pfx in prefixes:
-                score = 0
-                if sub_entity and sub_entity in pfx:
-                    score += 10
-                if ses_match and ses_match.group(1) in pfx:
-                    score += 5
-                if task_match and task_match.group(1) in pfx:
-                    score += 3
-                if run_match and run_match.group(1) in pfx:
-                    score += 2
-                scored.append((score, pfx))
-            scored.sort(key=lambda x: -x[0])
-            if scored and scored[0][0] > 0:
-                best_dir = calc_dir
-                best_prefix = scored[0][1]
-                break
-        if best_dir is None or best_prefix is None:
-            for calc_dir in found_dirs:
-                prefixes = self._annotation_mgr.auto_detect_recordings(calc_dir)
-                if prefixes:
-                    best_dir = calc_dir
-                    best_prefix = prefixes[0]
-                    break
-        if best_dir and best_prefix:
-            self.load_annotations_from_dir(best_dir, best_prefix)
-            avail = self._annotation_mgr.get_available_metrics()
-            self.statusMessage.emit(
-                f"Auto-loaded annotations for '{best_prefix}': "
-                f"{len(avail)} metrics from {Path(best_dir).name}")
-            if len(avail) > 0:
-                QMessageBox.information(self, "Scan Result",
-                                        f"Found and loaded {len(avail)} annotation categories\n"
-                                        f"for '{best_prefix}'.\n\nSource: {best_dir}")
-            else:
-                QMessageBox.information(self, "Scan Result",
-                                        f"Found calculation directory but no annotation data:\n{best_dir}")
-        else:
-            QMessageBox.information(self, "Scan Result",
-                                    "No matching MEEGqc annotations found.\n\n"
-                                    "Searched directories:\n" + "\n".join(found_dirs))
+        self.find_annotations(asked=True)
 
     # ================================================================ #
     # External Annotation Paths                                        #
@@ -2047,10 +2168,13 @@ class TimeSeriesWidget(QWidget):
 
     def _set_external_path_dialog(self):
         from PyQt6.QtWidgets import QFileDialog
-        d = QFileDialog.getExistingDirectory(self, "Select external MEEGqc output directory")
+        d = QFileDialog.getExistingDirectory(
+            self, "Pick a folder MEEGqc wrote its results to (the output folder given to the calculation)")
         if d:
             self.add_external_annotation_path(d)
             self.statusMessage.emit(f"External annotation path added: {d}")
+            if self._raw is not None and self._annotations is None:
+                self.find_annotations()
 
     def _refresh_ext_path_label(self):
         if self._external_annot_paths:
@@ -2061,107 +2185,6 @@ class TimeSeriesWidget(QWidget):
             self.lbl_ext_path.setToolTip("\n".join(self._external_annot_paths))
         else:
             self.lbl_ext_path.setText("")
-
-    def _collect_scan_dirs(self, filepath: str, sub_entity: str) -> list:
-        p = Path(filepath)
-        found_dirs = []
-        # For CTF .ds directories, start from the parent of the .ds dir
-        start_path = p.parent if p.suffix.lower() == ".ds" else p
-        for parent in start_path.parents:
-            for calc_root in [
-                parent / "derivatives" / "MEEGqc" / "calculation" / sub_entity,
-                parent / "derivatives" / "MEEGqc" / "calculation",
-                parent / "MEEGqc" / "calculation" / sub_entity,
-                parent / "calculation" / sub_entity,
-            ]:
-                if calc_root.is_dir():
-                    if calc_root.name == "calculation":
-                        for sub_dir in calc_root.iterdir():
-                            if sub_dir.is_dir() and sub_dir.name == sub_entity:
-                                found_dirs.append(str(sub_dir))
-                            # Check modality subfolders (meg/, eeg/)
-                            elif sub_dir.is_dir() and sub_dir.name in ("meg", "eeg"):
-                                mod_sub = sub_dir / sub_entity
-                                if mod_sub.is_dir():
-                                    found_dirs.append(str(mod_sub))
-                    else:
-                        found_dirs.append(str(calc_root))
-            profile_root = parent / "derivatives" / "MEEGqc" / "profiles"
-            if profile_root.is_dir():
-                for profile_dir in profile_root.iterdir():
-                    if profile_dir.is_dir():
-                        calc_in = profile_dir / "calculation" / sub_entity
-                        if calc_in.is_dir():
-                            found_dirs.append(str(calc_in))
-                        # Check modality subfolders inside profiles
-                        for modality in ("meg", "eeg"):
-                            mod_calc = profile_dir / "calculation" / modality / sub_entity
-                            if mod_calc.is_dir():
-                                found_dirs.append(str(mod_calc))
-        for ext_root in self._external_annot_paths:
-            ext_p = Path(ext_root)
-            if not ext_p.is_dir():
-                continue
-            for candidate in [
-                ext_p / "derivatives" / "MEEGqc" / "calculation" / sub_entity,
-                ext_p / "MEEGqc" / "calculation" / sub_entity,
-                ext_p / "calculation" / sub_entity,
-            ]:
-                if candidate.is_dir():
-                    found_dirs.append(str(candidate))
-                # Also check modality subfolders
-                for modality in ("meg", "eeg"):
-                    mod_candidate = candidate.parent / modality / sub_entity
-                    if mod_candidate.is_dir():
-                        found_dirs.append(str(mod_candidate))
-            for prof_root in [ext_p / "derivatives" / "MEEGqc" / "profiles",
-                              ext_p / "MEEGqc" / "profiles"]:
-                if prof_root.is_dir():
-                    for pd in prof_root.iterdir():
-                        if pd.is_dir():
-                            calc_in = pd / "calculation" / sub_entity
-                            if calc_in.is_dir():
-                                found_dirs.append(str(calc_in))
-                            # Check modality subfolders inside profiles
-                            for modality in ("meg", "eeg"):
-                                mod_calc = pd / "calculation" / modality / sub_entity
-                                if mod_calc.is_dir():
-                                    found_dirs.append(str(mod_calc))
-            if ext_p.name == sub_entity:
-                found_dirs.append(str(ext_p))
-            elif (ext_p / sub_entity).is_dir():
-                found_dirs.append(str(ext_p / sub_entity))
-        seen = set()
-        unique = []
-        for d in found_dirs:
-            rd = str(Path(d).resolve())
-            if rd not in seen:
-                seen.add(rd)
-                unique.append(d)
-        return unique
-
-    def _select_profile_if_needed(self, found_dirs: list) -> list:
-        import re as _re
-        profile_map: Dict[str, list] = {}
-        non_profile: list = []
-        for d in found_dirs:
-            m = _re.search(r"profiles[/\\]([^/\\]+)", d)
-            if m:
-                profile_map.setdefault(m.group(1), []).append(d)
-            else:
-                non_profile.append(d)
-        if len(profile_map) <= 1:
-            return found_dirs
-        from PyQt6.QtWidgets import QInputDialog
-        profiles = sorted(profile_map.keys())
-        chosen, ok = QInputDialog.getItem(
-            self, "Select Profile",
-            f"Multiple MEEGqc profiles found ({len(profiles)}).\n"
-            "Choose the profile to load annotations from:",
-            profiles, 0, False)
-        if not ok:
-            return found_dirs
-        return non_profile + profile_map.get(chosen, [])
 
     # ================================================================ #
     # Memory Management                                                #
@@ -2179,6 +2202,9 @@ class TimeSeriesWidget(QWidget):
         self._duration = 0.0
         self._n_samples = 0
         self._annotations = None
+        self._annotation_mgr.annotations = None
+        self._find_number = self._find_number % 1_000_000 + 1  # a running search is dropped
+        self._set_annotation_status("")
         self._current_filter = None
         self._notch_freq = None
         self._resample_freq = None

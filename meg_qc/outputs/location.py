@@ -478,3 +478,140 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
     return Analysis(root=root, source=source, dataset=Path(dataset_path),
                     holder=Path(holder) if holder else None, external_root=external,
                     profile=resolved_id)
+
+
+# --------------------------------------------------------------------------- #
+# The analyses near a recording (the QC Viewer's search)
+# --------------------------------------------------------------------------- #
+#: How deep a folder may lie below an analysis folder's calculation folder and
+#: still be taken as part of that analysis: ``calculation/<mod>/sub-X/ses-Y``.
+_CALCULATION_DEPTH = 3
+#: The names a MEEGqc folder has had: today's, and the one up to 1.0.7.
+_MEEGQC_FOLDERS = (MEEGQC_FOLDER, OLD_MEEGQC_FOLDER)
+
+
+def _dataset_of(raw_file: Path) -> Optional[Path]:
+    """The dataset of a raw recording: the nearest folder above it holding a
+    ``dataset_description.json``; else the folder above its outermost
+    ``sub-<label>`` folder; None when neither is there."""
+    above = list(raw_file.parents)
+    for folder in above:
+        if (folder / DESCRIPTION_FILE).is_file():
+            return folder
+    subjects = [i for i, folder in enumerate(above) if folder.name.startswith("sub-")]
+    if subjects and subjects[-1] + 1 < len(above):
+        return above[subjects[-1] + 1]
+    return None
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return Path(a).resolve() == Path(b).resolve()
+
+
+def _analysis_at(root: Path, dataset: Optional[Path]) -> Analysis:
+    """The :class:`Analysis` whose folder is ``root``, spelled as given: a
+    profile when ``root`` is in a ``profiles`` folder; its external output
+    folder when it sits in the ``derivatives`` of a folder other than the
+    dataset."""
+    profile = root.name if root.parent.name == PROFILES_FOLDER else None
+    holder = root.parent.parent if profile is not None else None
+    outside = (holder if holder is not None else root).parent
+    in_derivatives = outside.name == DERIVATIVES_FOLDER
+    if dataset is None:
+        dataset = outside.parent if in_derivatives else outside
+    external = None
+    if in_derivatives and not _same_folder(outside.parent, dataset):
+        external = outside.parent
+    return Analysis(root=root, source=root, dataset=Path(dataset), holder=holder,
+                    external_root=external, profile=profile)
+
+
+def _profiles_in(holder: Path, dataset: Optional[Path]) -> List[Analysis]:
+    """The profiles of a MEEGqc folder that hold a calculation, newest first
+    (the order of :func:`list_analysis_profiles`)."""
+    profiles = holder / PROFILES_FOLDER
+    out = []
+    for name, _mtime in _scan_profile_dir(os.fspath(profiles)):
+        if (profiles / name / CALCULATION).is_dir():
+            out.append(_analysis_at(profiles / name, dataset))
+    return out
+
+
+def _held_by(holder: Path, dataset: Optional[Path]) -> List[Analysis]:
+    """The analyses of a MEEGqc folder: itself when it holds a calculation
+    (non-profile), then its profiles."""
+    own = [_analysis_at(holder, dataset)] if (holder / CALCULATION).is_dir() else []
+    return own + _profiles_in(holder, dataset)
+
+
+def _analyses_at(folder: Path, dataset: Optional[Path]) -> List[Analysis]:
+    """The analyses a folder given by the user is in or holds.
+
+    In: the folder is an analysis's calculation folder or a folder below it
+    (``<mod>``, ``sub-X``, ``ses-Y``). Holds: the folder is an analysis folder
+    (``MEEGqc`` or a profile's), a ``profiles`` folder, a ``derivatives``
+    folder, a dataset, or an output folder given to the calculation: the
+    external BIDS-style one (``<folder>/<dataset>/derivatives/MEEGqc``) or a
+    literal one (``<folder>/MEEGqc``, ``<folder>/<dataset>/MEEGqc`` for
+    several datasets)."""
+    for above in [folder, *folder.parents][:_CALCULATION_DEPTH + 1]:
+        if above.name == CALCULATION and above.parent != above:
+            return [_analysis_at(above.parent, dataset)]
+    if folder.name == PROFILES_FOLDER:
+        return _profiles_in(folder.parent, dataset)
+    holders = [folder]
+    holders += [folder / name for name in _MEEGQC_FOLDERS]
+    holders += [folder / DERIVATIVES_FOLDER / name for name in _MEEGQC_FOLDERS]
+    if dataset is not None:
+        holders += [folder / dataset.name / DERIVATIVES_FOLDER / name for name in _MEEGQC_FOLDERS]
+        holders += [folder / dataset.name / name for name in _MEEGQC_FOLDERS]
+    out = []
+    for holder in holders:
+        if holder.is_dir():
+            out += _held_by(holder, dataset)
+    return out
+
+
+def _unique(analyses: List[Analysis]) -> List[Analysis]:
+    """``analyses`` without a second one of the same folder (the first kept)."""
+    seen, out = set(), []
+    for analysis in analyses:
+        try:
+            key = analysis.root.resolve()
+        except OSError:
+            key = analysis.root
+        if key not in seen:
+            seen.add(key)
+            out.append(analysis)
+    return out
+
+
+def analyses_near(raw_file, extra_roots: Sequence = ()) -> List[Analysis]:
+    """The analyses that may hold MEEGqc's results of the raw recording
+    ``raw_file``: the ONE search for them, Qt-free (the QC Viewer runs it on
+    a worker thread).
+
+    Searched, in this order: the dataset's own ``derivatives/MEEGqc`` (when
+    it holds a calculation) and its profiles, newest first; an old
+    ``derivatives/Meg_QC`` folder (up to 1.0.7) the same way; then each
+    folder in ``extra_roots``, which may be a folder given to the calculation
+    as its output (the external BIDS-style or the literal layout), a MEEGqc
+    or profile folder, or a folder inside an analysis's calculation (see
+    :func:`_analyses_at`). Only analysis folders that hold a ``calculation``
+    folder are returned, each once, spelled from the folders given (no path
+    is resolved, CROSS_PLATFORM_RULES 1.5). ``raw_file`` None: the extra
+    roots only. Which of them holds the recording is for :func:`meg_qc.outputs.scan`
+    to say; nothing here reads a file name below ``calculation``."""
+    dataset = _dataset_of(Path(raw_file)) if raw_file is not None else None
+    found: List[Analysis] = []
+    if dataset is not None:
+        for name in _MEEGQC_FOLDERS:
+            holder = dataset / DERIVATIVES_FOLDER / name
+            if holder.is_dir():
+                found += _held_by(holder, dataset)
+    for root in extra_roots:
+        found += _analyses_at(Path(root), dataset)
+    return _unique(found)

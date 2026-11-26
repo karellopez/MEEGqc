@@ -474,36 +474,11 @@ class ContentPanel(QWidget):
 
 
     def _try_auto_load_annotations(self):
-        """Try to find and auto-load MEEGqc annotations for the current file."""
+        """Look for the MEEGqc results of the recording just opened and load
+        them: off the GUI thread, shown where the annotations appear."""
         if self._current_file is None:
             return
-
-        p = Path(self._current_file)
-        for parent in p.parents:
-            calc_dir = parent / "calculation"
-            if calc_dir.is_dir():
-                # Search in direct sub-XXX children (legacy layout)
-                for sub_dir in calc_dir.iterdir():
-                    if sub_dir.is_dir() and sub_dir.name.startswith("sub-"):
-                        prefixes = self._ts_widget._annotation_mgr.auto_detect_recordings(
-                            str(sub_dir))
-                        if prefixes:
-                            self._ts_widget.load_annotations_from_dir(str(sub_dir), prefixes[0])
-                            self.statusMessage.emit(
-                                f"Auto-loaded annotations from {sub_dir.name}")
-                            return
-                    # Search inside modality subfolders (meg/, eeg/)
-                    elif sub_dir.is_dir() and sub_dir.name in ("meg", "eeg"):
-                        for mod_sub in sub_dir.iterdir():
-                            if mod_sub.is_dir() and mod_sub.name.startswith("sub-"):
-                                prefixes = self._ts_widget._annotation_mgr.auto_detect_recordings(
-                                    str(mod_sub))
-                                if prefixes:
-                                    self._ts_widget.load_annotations_from_dir(
-                                        str(mod_sub), prefixes[0])
-                                    self.statusMessage.emit(
-                                        f"Auto-loaded annotations from {sub_dir.name}/{mod_sub.name}")
-                                    return
+        self._ts_widget.find_annotations(self._current_file)
 
     def _load_tsv(self, filepath: str, sep="\t"):
         try:
@@ -569,6 +544,7 @@ class ContentPanel(QWidget):
         self._stack.setCurrentIndex(3)
 
     def cleanup(self):
+        self._ts_widget.stop_searches()
         self._release_previous_data()
         self._destroy_web_view()
         _LocalHTTPServer.shutdown()

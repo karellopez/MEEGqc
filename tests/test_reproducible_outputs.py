@@ -447,8 +447,7 @@ def _event_summary(folder: Path, tsv_path: str) -> Path:
 def test_every_reader_of_the_event_summary_reads_both_forms(tmp_path, tsv_path, found_file):
     from meg_qc.miscellaneous.GUI.qc_viewer.annotation_manager import AnnotationManager
     path = _event_summary(tmp_path / "calc", tsv_path)
-    manager = AnnotationManager()
-    found = manager.load_for_recording(str(path.parent), "sub-01_task-rest")
+    found = AnnotationManager().load([found_file(path)])
     assert found.bids_event_onsets == [1.0, 2.5] and found.bids_event_ids == [2, 3]
     derivs = up.plot_stim_events_comparison_table(found_file(path))
     assert any("BIDS events.tsv summary" in str(d.content.layout.title.text) for d in derivs)

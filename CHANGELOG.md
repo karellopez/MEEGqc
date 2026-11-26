@@ -87,6 +87,20 @@ Updates page.
   print UTF-8 as the command line does.
 - A Settings tab shows a settings copy saved in a Windows encoding (it came out empty when
   the file was not UTF-8).
+- The QC Viewer loads the annotations of the recording you open. It looked for MEEGqc's
+  results in the wrong place and, when it found some, showed the first recording of the first
+  subject. It now finds them in the dataset's MEEGqc folder and its profiles, and in the output
+  folder given to the calculation, also for split recordings (`split-01`), recordings with
+  `acq`, `proc` or other parts in their name, and recordings in session folders. When several
+  analyses hold results of the recording, the viewer asks which to show, newest first.
+- "Load Annotations..." in the QC Viewer takes a subject folder, a session folder, the
+  calculation folder or the MEEGqc folder, and says so; it loads the open recording's
+  annotations when they are in the folder. "Scan for Annotations" finds recordings in session
+  folders and split recordings. When nothing is found, the viewer says so under the
+  annotations' heading, and what it searched.
+- The subject list of a dataset (Scan... in the per-dataset table) no longer freezes the
+  window while it reads a large dataset: the list opens at once and shows that it is reading,
+  and a folder that cannot be read is said in a sentence.
 
 ### Changed
 

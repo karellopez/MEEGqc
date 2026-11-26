@@ -1,22 +1,26 @@
 """
-qc_viewer_annotation_manager.py – Parse MEEGqc derivative files and provide annotation data.
+qc_viewer_annotation_manager.py: read MEEGqc's results of a recording as annotations.
 
-Loads TSV / JSON derivative files produced by MEEGqc and exposes a uniform
-API for the time-series viewer to overlay colored highlights.
+Finds a recording's results through :mod:`meg_qc.outputs` (one scan per
+analysis, the recording matched by its entities, every released form of the
+names read) and turns them into the overlays the time-series viewer draws.
+Qt-free: the viewer runs it on a worker thread.
 
 Integrated into meg_qc package as part of the QC Viewer module.
 """
 
 from __future__ import annotations
 
-import json
-import re
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pandas as pd
+
+from meg_qc.outputs import Analysis, Found, Recording, newest_first, read, scan, select
+from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, MODALITIES, STAMP_FORMAT, kind
 
 
 # ------------------------------------------------------------------ #
@@ -107,6 +111,86 @@ class AnnotationSet:
 
 
 # ------------------------------------------------------------------ #
+# Which results there are                                            #
+# ------------------------------------------------------------------ #
+@dataclass(frozen=True)
+class Results:
+    """One analysis's results of one recording: what the viewer can load."""
+    analysis: Analysis
+    recording: Recording
+    #: The recording's files in its calculation folder.
+    found: Tuple[Found, ...]
+    #: The stamp of the analysis's newest settings snapshot (when it was
+    #: computed, ``Date20261126Time031334``); "" when it has none.
+    computed: str = ""
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    """True when ``path`` lies in ``folder``. Both are spelled from the folder
+    the user gave (a scan spells its paths from it), so no path is resolved."""
+    try:
+        Path(path).relative_to(folder)
+        return True
+    except ValueError:
+        return False
+
+
+def results_in(analyses: Sequence[Analysis], recording: Optional[Recording] = None,
+               within=None) -> List[Results]:
+    """The results of recordings that ``analyses`` hold, newest first (by the
+    analysis's newest settings snapshot; equal ones in the order given).
+
+    Each analysis is scanned once. ``recording``: only that recording's
+    results, matched by its entities in either modality (the outputs take the
+    data's modality, which a raw name's suffix may not say). ``within``: only
+    files in that folder (a folder the user picked)."""
+    out: List[Results] = []
+    for analysis in analyses:
+        inventory = scan(analysis)
+        snapshots = newest_first(select(inventory, "used_settings"))
+        computed = (snapshots[0].param("stamp") or "") if snapshots else ""
+        if recording is not None:
+            first = [recording.modality] + [m for m in MODALITIES if m != recording.modality]
+            candidates = [f for m in first for f in select(inventory, recording=replace(recording, modality=m))]
+        else:
+            candidates = [f for f in inventory.found if f.recording is not None]
+        by_recording: Dict[Recording, List[Found]] = {}
+        for f in candidates:
+            if f.kind not in IN_RECORDING_FOLDER:
+                continue
+            if within is not None and not _inside(f.path, Path(within)):
+                continue
+            by_recording.setdefault(f.recording, []).append(f)
+        out += [Results(analysis, rec, tuple(files), computed) for rec, files in by_recording.items()]
+    out.sort(key=lambda r: r.computed, reverse=True)
+    return out
+
+
+def computed_when(stamp: str) -> str:
+    """A settings snapshot's stamp as a reader writes a time: ``2026-11-26 03:13``."""
+    try:
+        return time.strftime("%Y-%m-%d %H:%M", time.strptime(stamp, STAMP_FORMAT))
+    except (TypeError, ValueError):
+        return ""
+
+
+def describe(results: Results, with_recording: bool = False) -> str:
+    """What holds ``results``, in words: the profile and its MEEGqc folder, or
+    the MEEGqc folder; when it was computed; the recording first when asked."""
+    a = results.analysis
+    if a.profile is not None and a.holder is not None:
+        what = f"profile {a.profile} in {a.holder.as_posix()}"
+    else:
+        what = f"the {a.root.name} folder {a.root.as_posix()}"
+    when = computed_when(results.computed)
+    if when:
+        what += f", computed {when}"
+    if with_recording:
+        return f"{results.recording.stem}: {what}"
+    return what[0].upper() + what[1:]
+
+
+# ------------------------------------------------------------------ #
 # Loader                                                             #
 # ------------------------------------------------------------------ #
 class AnnotationManager:
@@ -114,24 +198,15 @@ class AnnotationManager:
 
     def __init__(self):
         self.annotations: Optional[AnnotationSet] = None
-        self._calc_dir: Optional[Path] = None
-        self._prefix: str = ""
+        self._files: Dict[tuple, Found] = {}
 
     # ---- public API ------------------------------------------------ #
 
-    def load_for_recording(self, calc_dir: str, file_prefix: str) -> AnnotationSet:
-        """Load all available annotations for a recording.
-
-        Parameters
-        ----------
-        calc_dir : str
-            Path to the ``calculation/sub-XXX/`` directory.
-        file_prefix : str
-            BIDS entity prefix, e.g.
-            ``sub-009_ses-1_task-induction_run-1``
-        """
-        self._calc_dir = Path(calc_dir)
-        self._prefix = file_prefix
+    def load(self, found: Sequence[Found]) -> AnnotationSet:
+        """Read the annotations of one recording from its results (``found``:
+        the recording's files of one analysis, :attr:`Results.found`). A file
+        that is not there, or cannot be read, gives no annotation of its kind."""
+        self._files = {(f.kind, f.params): f for f in found}
         self.annotations = AnnotationSet()
 
         self._load_simple_metrics()
@@ -143,18 +218,6 @@ class AnnotationManager:
         self._load_event_summary()
 
         return self.annotations
-
-    def auto_detect_recordings(self, calc_dir: str) -> List[str]:
-        """Scan a calculation dir and return distinct recording prefixes."""
-        d = Path(calc_dir)
-        if not d.is_dir():
-            return []
-        prefixes = set()
-        for f in d.iterdir():
-            m = re.match(r"^(sub-[^_]+(?:_ses-[^_]+)?(?:_task-[^_]+)?(?:_run-[^_]+)?)_desc-", f.name)
-            if m:
-                prefixes.add(m.group(1))
-        return sorted(prefixes)
 
     def get_flagged_channels(self, metric: str, max_channels: int = 0) -> Set[str]:
         """Return the set of channel names flagged by *metric*."""
@@ -268,25 +331,18 @@ class AnnotationManager:
 
     # ---- private loaders ------------------------------------------- #
 
-    def _fpath(self, desc: str, ext: str = ".tsv") -> Optional[Path]:
-        """Build the full path for a derivative file, return None if missing.
-
-        Tries ``_meg`` suffix first, then ``_eeg`` to support both modalities.
-        """
-        for suffix in ("meg", "eeg"):
-            fname = f"{self._prefix}_desc-{desc}_{suffix}{ext}"
-            p = self._calc_dir / fname
-            if p.exists():
-                return p
-        return None
+    def _file(self, kind_name: str, **values) -> Optional[Found]:
+        """The recording's file of a kind with these values of its name
+        (``ch="Mag"``; ``source=""`` for the recording's own reference)."""
+        params = tuple((p, str(values.get(p, ""))) for p in kind(kind_name).params)
+        return self._files.get((kind_name, params))
 
     def _load_simple_metrics(self):
         """Parse SimpleMetrics JSON for channel-level flags."""
-        p = self._fpath("SimpleMetrics", ".json")
+        p = self._file("simple_metrics")
         if not p:
             return
-        with open(p) as f:
-            data = json.load(f)
+        data = read(p)
 
         self._extract_channel_flags(data, "STD", "STD_all_time_series",
                                     self.annotations.std_noisy_channels,
@@ -347,11 +403,11 @@ class AnnotationManager:
                                 existing.append(ChannelFlag(name=n))
                         self.annotations.psd_noisy_channels[ch_type] = existing
 
-        for ch_type, desc in [("grad", "PSDnoiseGrad"), ("mag", "PSDnoiseMag"), ("eeg", "PSDnoiseEeg")]:
-            p = self._fpath(desc)
+        for ch_type, ch in [("grad", "Grad"), ("mag", "Mag"), ("eeg", "Eeg")]:
+            p = self._file("psd_noise", ch=ch)
             if p:
                 try:
-                    df = pd.read_csv(p, sep="\t")
+                    df = read(p)
                     df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
                     if "Name" in df.columns:
                         names = df["Name"].dropna().tolist()
@@ -428,11 +484,11 @@ class AnnotationManager:
             self.annotations.eog_affected_channels = [cf.name for cf in unique_flags]
 
     def _load_ecg_eog_channels(self):
-        p = self._fpath("Sensors")
+        p = self._file("channel_table")
         if not p:
             return
         try:
-            df = pd.read_csv(p, sep="\t")
+            df = read(p)
             df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
         except Exception:
             return
@@ -518,15 +574,15 @@ class AnnotationManager:
         We convert sample indices to times using the sampling frequency.
         Also extracts ``events_rate_per_min`` when available.
         """
-        for metric, desc, times_attr, rate_attr in [
-            ("ecg", "ECGchannel", "ecg_event_times", "ecg_event_rate"),
-            ("eog", "EOGchannel", "eog_event_times", "eog_event_rate"),
+        for metric, kind_name, times_attr, rate_attr in [
+            ("ecg", "ecg_reference", "ecg_event_times", "ecg_event_rate"),
+            ("eog", "eog_reference", "eog_event_times", "eog_event_rate"),
         ]:
-            p = self._fpath(desc)
+            p = self._file(kind_name, source="")
             if not p:
                 continue
             try:
-                df = pd.read_csv(p, sep="\t")
+                df = read(p)
                 df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
             except Exception:
                 continue
@@ -553,40 +609,38 @@ class AnnotationManager:
                     setattr(self.annotations, rate_attr, float(rate_vals.iloc[0]))
 
     def _load_epoch_matrices(self):
-        # desc labels match the BIDS-valid names written by STD_meg_qc.py, e.g.
-        # NoisyEpochsOnSTDBaseMag / FlatEpochsOnPtPBaseGrad.
+        # The four kinds of flagged-epoch tables (STD_meg_qc.py), one per
+        # channel type: NoisyEpochsOnSTDBaseMag, FlatEpochsOnPtPBaseGrad, ...
+        a = self.annotations
         mappings = [
-            ("NoisyEpochsOnSTDBaseMag", self.annotations.noisy_epochs_std, "noisy_std", "mag"),
-            ("NoisyEpochsOnSTDBaseGrad", self.annotations.noisy_epochs_std, "noisy_std", "grad"),
-            ("NoisyEpochsOnSTDBaseEeg", self.annotations.noisy_epochs_std, "noisy_std", "eeg"),
-            ("FlatEpochsOnSTDBaseMag", self.annotations.flat_epochs_std, "flat_std", "mag"),
-            ("FlatEpochsOnSTDBaseGrad", self.annotations.flat_epochs_std, "flat_std", "grad"),
-            ("FlatEpochsOnSTDBaseEeg", self.annotations.flat_epochs_std, "flat_std", "eeg"),
-            ("NoisyEpochsOnPtPBaseMag", self.annotations.noisy_epochs_ptp, "noisy_ptp", "mag"),
-            ("NoisyEpochsOnPtPBaseGrad", self.annotations.noisy_epochs_ptp, "noisy_ptp", "grad"),
-            ("NoisyEpochsOnPtPBaseEeg", self.annotations.noisy_epochs_ptp, "noisy_ptp", "eeg"),
-            ("FlatEpochsOnPtPBaseMag", self.annotations.flat_epochs_ptp, "flat_ptp", "mag"),
-            ("FlatEpochsOnPtPBaseGrad", self.annotations.flat_epochs_ptp, "flat_ptp", "grad"),
-            ("FlatEpochsOnPtPBaseEeg", self.annotations.flat_epochs_ptp, "flat_ptp", "eeg"),
+            (kind_name, store, metric, ch_type, ch)
+            for kind_name, store, metric in (
+                ("std_noisy_epochs", a.noisy_epochs_std, "noisy_std"),
+                ("std_flat_epochs", a.flat_epochs_std, "flat_std"),
+                ("ptp_noisy_epochs", a.noisy_epochs_ptp, "noisy_ptp"),
+                ("ptp_flat_epochs", a.flat_epochs_ptp, "flat_ptp"),
+            )
+            for ch_type, ch in (("mag", "Mag"), ("grad", "Grad"), ("eeg", "Eeg"))
         ]
-        for desc, store, metric, ch_type in mappings:
-            p = self._fpath(desc)
+        for kind_name, store, metric, ch_type, ch in mappings:
+            p = self._file(kind_name, ch=ch)
             if not p:
                 continue
             try:
-                # Try old format first: channel names as row index (index_col=0)
-                df = pd.read_csv(p, sep="\t", index_col=0)
+                # Try old format first: channel names as row index (the first
+                # column, as index_col=0 read it)
+                table = read(p)
+                df = table.set_index(table.columns[0])
                 ch_names = df.index.tolist()
                 epoch_cols = [c for c in df.columns if str(c).isdigit()]
 
-                # Detect new format: if index_col=0 ate a data column and
-                # channel names look like booleans, re-read without index_col
+                # Detect new format: if the index ate a data column and
+                # channel names look like booleans, take the table as it is
                 if not epoch_cols or (
                     ch_names and str(ch_names[0]).strip().lower() in ("true", "false")
                 ):
-                    df = pd.read_csv(p, sep="\t")
-                    df = df.drop(
-                        columns=[c for c in df.columns if str(c).startswith("Unnamed:")],
+                    df = table.drop(
+                        columns=[c for c in table.columns if str(c).startswith("Unnamed:")],
                         errors="ignore",
                     )
                     epoch_cols = [c for c in df.columns if str(c).isdigit()]
@@ -613,11 +667,11 @@ class AnnotationManager:
                 pass
 
     def _load_muscle(self):
-        p = self._fpath("Muscle")
+        p = self._file("muscle")
         if not p:
             return
         try:
-            df = pd.read_csv(p, sep="\t")
+            df = read(p)
             df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
         except Exception:
             return
@@ -640,11 +694,11 @@ class AnnotationManager:
 
     def _load_stimulus(self):
         """Load stimulus / event markers from the stimulus TSV."""
-        p = self._fpath("stimulus")
+        p = self._file("stimulus")
         if not p:
             return
         try:
-            df = pd.read_csv(p, sep="\t")
+            df = read(p)
             # Drop stale index column from old derivatives saved with index=True
             df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")
         except Exception:
@@ -695,12 +749,11 @@ class AnnotationManager:
           ...
         }
         """
-        p = self._fpath("EventSummary", ".json")
+        p = self._file("event_summary")
         if not p:
             return
         try:
-            with open(p) as f:
-                data = json.load(f)
+            data = read(p)
         except Exception:
             return
 

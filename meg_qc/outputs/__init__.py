@@ -28,12 +28,12 @@ from .files import (
 )
 from .kinds import KINDS, Kind, NotInLayout, kind, kind_for_desc, kind_for_old_desc
 from .layout_bids import NotDecided
-from .location import Analysis, analysis_for
+from .location import Analysis, analyses_near, analysis_for
 from .names import ENTITY_ORDER, NameParts, Recording, UnknownEntity, parse_name, recording_from_raw
 
 __all__ = [
     "Analysis", "ENTITY_ORDER", "Found", "Inventory", "KINDS", "Kind", "LAYOUTS", "NameParts",
-    "NotDecided", "NotInLayout", "Recording", "UnknownEntity", "analysis_for", "beside", "detect", "find",
+    "NotDecided", "NotInLayout", "Recording", "UnknownEntity", "analyses_near", "analysis_for", "beside", "detect", "find",
     "find_one", "found_for", "gqi_of", "kind", "kind_for_desc", "kind_for_old_desc", "newest_first", "next_attempt", "parse_name",
     "path_for", "read", "recording_from_raw", "scan", "select", "write",
 ]

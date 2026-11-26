@@ -234,11 +234,14 @@ from PyQt6.QtWidgets import (
     QListWidget, QCheckBox, QTableWidget, QTableWidgetItem, QHeaderView,
     QDialog, QComboBox, QDoubleSpinBox, QDialogButtonBox, QGridLayout,
     QInputDialog, QTreeView, QListView, QAbstractItemView, QSizePolicy,
+    QProgressBar, QStackedWidget,
 )
 from PyQt6.QtCore import (
     QObject,
     QProcess,
+    QThread,
     pyqtSignal,
+    pyqtSlot,
     Qt,
     QCoreApplication,
     QTimer,
@@ -1294,44 +1297,113 @@ class GUISettingsDialog(QDialog):
 
 
 class SubjectSelectionDialog(QDialog):
-    """Dataset subject selector with All/Specific modes."""
+    """Dataset subject selector with All/Specific modes.
 
-    def __init__(self, dataset_label: str, subjects: List[str], current_value: Union[str, List[str]], parent=None):
+    It opens on the click, before the subjects are known: reading a dataset
+    lists every file in it, which takes seconds on a large one, so they are
+    read on a thread and the place of the list says so meanwhile
+    (GUI_LOOK_AND_FEEL 4.14, 4.22, 4.34). :meth:`set_subjects` fills the list,
+    :meth:`set_failed` says why there is none."""
+
+    def __init__(self, dataset_label: str, subjects: Optional[List[str]],
+                 current_value: Union[str, List[str]], parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Subjects: {dataset_label}")
         self.resize(520, 620)
+        self._dataset_label = dataset_label
+        self._current_value = current_value
+        #: The dataset whose subjects these are (set by whoever opens it).
+        self.dataset_path: Optional[str] = None
 
         lay = QVBoxLayout(self)
-        self.chk_all = QCheckBox("All subjects")
+        self.chk_all = QCheckBox("All subjects", self)
         self.chk_all.toggled.connect(self._on_all_toggled)
         lay.addWidget(self.chk_all)
 
-        self.list_widget = QListWidget()
+        self.pages = QStackedWidget(self)
+        reading = QWidget(self.pages)
+        reading_lay = QVBoxLayout(reading)
+        reading_lay.addStretch(1)
+        self.reading_label = QLabel(f"Reading the subjects of {dataset_label}...", reading)
+        self.reading_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.reading_label.setWordWrap(True)
+        reading_lay.addWidget(self.reading_label)
+        self.reading_bar = QProgressBar(reading)
+        self.reading_bar.setRange(0, 0)  # busy, no end known
+        self.reading_bar.setTextVisible(False)
+        self.reading_bar.setFixedWidth(self.fontMetrics().averageCharWidth() * 24)
+        reading_lay.addWidget(self.reading_bar, 0, Qt.AlignmentFlag.AlignHCenter)
+        reading_lay.addStretch(2)
+        self.pages.addWidget(reading)
+
+        self.list_widget = QListWidget(self.pages)
         self.list_widget.setSelectionMode(QListWidget.SelectionMode.MultiSelection)
-        for sub in subjects:
-            self.list_widget.addItem(sub)
-        lay.addWidget(self.list_widget)
+        self.pages.addWidget(self.list_widget)
 
-        helper = QLabel("Tip: use Ctrl/Cmd-click or Shift-click to select multiple subjects.")
-        helper.setWordWrap(True)
-        lay.addWidget(helper)
+        self.message_label = QLabel("", self.pages)
+        self.message_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.message_label.setWordWrap(True)
+        self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.pages.addWidget(self.message_label)
+        lay.addWidget(self.pages, 1)
 
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.helper = QLabel("Tip: use Ctrl/Cmd-click or Shift-click to select multiple subjects.", self)
+        self.helper.setWordWrap(True)
+        lay.addWidget(self.helper)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+                                   parent=self)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        self.ok_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
         lay.addWidget(buttons)
 
-        self._set_initial_selection(current_value)
+        if subjects is None:
+            self._set_ready(False)
+            self.pages.setCurrentIndex(0)
+        else:
+            self.set_subjects(subjects)
+
+    def _set_ready(self, ready: bool) -> None:
+        for widget in (self.chk_all, self.helper, self.ok_button):
+            widget.setEnabled(ready)
+
+    def is_reading(self) -> bool:
+        """True while the subjects are being read."""
+        return self.pages.currentIndex() == 0
+
+    @pyqtSlot(object)
+    def set_subjects(self, subjects: List[str]) -> None:
+        """Show the dataset's subjects, the current choice selected."""
+        if not subjects:
+            self.set_failed(f"No subjects were found in {self._dataset_label}.")
+            return
+        self.list_widget.clear()
+        for sub in subjects:
+            self.list_widget.addItem(sub)
+        self.pages.setCurrentIndex(1)
+        self._set_ready(True)
+        self._set_initial_selection(self._current_value)
+
+    @pyqtSlot(str)
+    def set_failed(self, sentence: str) -> None:
+        """Say, where the list would be, why there is none."""
+        self.message_label.setText(sentence)
+        self.pages.setCurrentIndex(2)
+        self._set_ready(False)
 
     def _set_initial_selection(self, current_value: Union[str, List[str]]) -> None:
         if current_value == "all":
             self.chk_all.setChecked(True)
+            self._on_all_toggled(True)
             return
         chosen = {str(s) for s in (current_value or [])}
         if not chosen:
             self.chk_all.setChecked(True)
+            self._on_all_toggled(True)
             return
         self.chk_all.setChecked(False)
+        self._on_all_toggled(False)
         for i in range(self.list_widget.count()):
             item = self.list_widget.item(i)
             item.setSelected(item.text() in chosen)
@@ -1344,6 +1416,31 @@ class SubjectSelectionDialog(QDialog):
             return "all"
         selected = [item.text() for item in self.list_widget.selectedItems()]
         return selected if selected else "all"
+
+
+class _SubjectScanThread(QThread):
+    """Reads a dataset's subjects off the GUI thread: ancpbids lists every
+    file of the dataset, seconds on a large one or a network share. A
+    QThread, never the thread pool (CLAUDE.md guard 8b)."""
+
+    found = pyqtSignal(object)   # the subject labels
+    failed = pyqtSignal(str)     # why there are none, as a sentence
+
+    def __init__(self, dataset_path: str, read_subjects):
+        super().__init__()
+        self._dataset_path = dataset_path
+        self._read_subjects = read_subjects
+
+    def run(self):
+        try:
+            subjects = self._read_subjects(self._dataset_path)
+        except Exception as exc:
+            why = str(exc).strip() or type(exc).__name__
+            if not why.endswith((".", "!", "?")):
+                why += "."
+            self.failed.emit(f"The subjects of {Path(self._dataset_path).name} could not be read: {why}")
+            return
+        self.found.emit(subjects)
 
 
 class _DetachedSectionDialog(QDialog):
@@ -1594,6 +1691,8 @@ class MainWindow(QMainWindow):
 
         self.workers: Dict[str, Worker] = {}
         self.task_started_at: Dict[str, float] = {}
+        # Subject scans running on their threads, kept until each has ended.
+        self._subject_scans: List[_SubjectScanThread] = []
 
         self.elapsed_timer = QTimer(self)
         self.elapsed_timer.setInterval(1000)
@@ -3292,14 +3391,29 @@ class MainWindow(QMainWindow):
             scan_btn.clicked.connect(self._open_subject_selector_for_row)
             self.calc_jobs_table.setCellWidget(row, 3, scan_btn)
 
-    def _scan_dataset_subjects(self, dataset_path: str) -> List[str]:
+    @staticmethod
+    def _scan_dataset_subjects(dataset_path: str) -> List[str]:
+        """The subjects of a raw dataset (run on a worker thread)."""
         from meg_qc.raw_dataset import load_raw_dataset
+        if not os.path.isdir(dataset_path):
+            raise FileNotFoundError(f"the folder {dataset_path} does not exist")
         dataset = load_raw_dataset(dataset_path)
         entities = dataset.query_entities(scope="raw")
         subjects = sorted(list(entities.get("subject", [])))
         return [str(s) for s in subjects if str(s).strip()]
 
+    def _subjects_cell(self, dataset_path: str) -> Optional[QLineEdit]:
+        """The Subjects cell of a dataset's row in the per-dataset table."""
+        for row in range(self.calc_jobs_table.rowCount()):
+            item = self.calc_jobs_table.item(row, 0)
+            if item is not None and os.path.normpath(item.text()) == dataset_path:
+                cell = self.calc_jobs_table.cellWidget(row, 2)
+                return cell if isinstance(cell, QLineEdit) else None
+        return None
+
     def _open_subject_selector_for_row(self):
+        """Open the subject selector of the clicked row at once and read the
+        dataset's subjects on a thread; the window stays responsive."""
         sender = self.sender()
         if sender is None:
             return
@@ -3307,38 +3421,52 @@ class MainWindow(QMainWindow):
         if not ds:
             return
         dataset_path = os.path.normpath(str(ds))
-        row_idx = None
-        for row in range(self.calc_jobs_table.rowCount()):
-            item = self.calc_jobs_table.item(row, 0)
-            if item is not None and os.path.normpath(item.text()) == dataset_path:
-                row_idx = row
-                break
-        if row_idx is None:
-            return
-        subs_widget = self.calc_jobs_table.cellWidget(row_idx, 2)
-        if not isinstance(subs_widget, QLineEdit):
+        subs_widget = self._subjects_cell(dataset_path)
+        if subs_widget is None:
             return
         current_raw = subs_widget.text().strip()
         if not current_raw or current_raw.lower() == "all":
             current_value: Union[str, List[str]] = "all"
         else:
             current_value = [s.strip() for s in current_raw.split(",") if s.strip()]
-        try:
-            subjects = self._scan_dataset_subjects(dataset_path)
-        except Exception as exc:
-            QMessageBox.warning(self, "Subject scan", f"Failed to scan dataset subjects:\n{exc}")
+        dialog = SubjectSelectionDialog(Path(dataset_path).name, None, current_value, self)
+        dialog.dataset_path = dataset_path
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.accepted.connect(self._apply_subject_selection)
+        scan = _SubjectScanThread(dataset_path, self._scan_dataset_subjects)
+        scan.found.connect(dialog.set_subjects)
+        scan.failed.connect(dialog.set_failed)
+        scan.finished.connect(self._on_subject_scan_finished)
+        self._subject_scans.append(scan)
+        dialog.open()
+        scan.start()
+
+    @pyqtSlot()
+    def _apply_subject_selection(self):
+        dialog = self.sender()
+        if not isinstance(dialog, SubjectSelectionDialog) or dialog.dataset_path is None:
             return
-        if not subjects:
-            QMessageBox.information(self, "Subject scan", "No subjects found in this dataset.")
-            return
-        dialog = SubjectSelectionDialog(Path(dataset_path).name, subjects, current_value, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        subs_widget = self._subjects_cell(dialog.dataset_path)
+        if subs_widget is None:
             return
         selected = dialog.selected_value()
         if selected == "all":
             subs_widget.setText("all")
         else:
             subs_widget.setText(",".join(selected))
+
+    @pyqtSlot()
+    def _on_subject_scan_finished(self):
+        scan = self.sender()
+        if scan in self._subject_scans:
+            scan.wait()  # finished is sent just before the thread ends
+            self._subject_scans.remove(scan)
+
+    def closeEvent(self, event):
+        # A subject scan still reading must end before its thread object goes.
+        for scan in list(self._subject_scans):
+            scan.wait()
+        super().closeEvent(event)
 
     def _collect_calc_njobs_overrides(self) -> Optional[Dict[str, int]]:
         if not self.chk_calc_per_dataset_jobs.isChecked():
@@ -3751,6 +3879,10 @@ class MainWindow(QMainWindow):
                 parent=None,
                 initial_dir=initial_dir,
             )
+            # The output folder given to the calculation holds results the
+            # viewer looks for when a recording opens.
+            if initial_dir:
+                self._qc_viewer_window.set_results_folders([initial_dir])
             self._qc_viewer_window.show()
         except Exception as e:
             QMessageBox.warning(

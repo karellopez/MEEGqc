@@ -239,6 +239,12 @@ class QCViewerWindow(QMainWindow):
         """Set the file explorer root directory."""
         self._file_panel.set_root_directory(path)
 
+    def set_results_folders(self, paths):
+        """Folders MEEGqc wrote results to apart from the datasets (output
+        folders given to the calculation): searched for the results of the
+        recordings opened, as those added with Set External Path."""
+        self._content_panel.get_timeseries_widget().set_external_annotation_paths(list(paths))
+
     def load_file(self, filepath: str):
         """Load a specific file in the content viewer."""
         self._content_panel.load_file(filepath)

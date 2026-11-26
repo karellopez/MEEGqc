@@ -28,9 +28,6 @@ ALLOWED = {
     # Not output folders: the run log's kind and the description's step
     # ("calculation").
     ("meg_qc/calculation/meg_qc_pipeline.py", "calculation"): 3,
-    ("meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py", "_desc-"): 2,
-    ("meg_qc/miscellaneous/GUI/qc_viewer/content_panel.py", "calculation"): 1,
-    ("meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py", "calculation"): 13,
     # Not a path: the subject report's text saying where its GQI rows come from.
     ("meg_qc/plotting/meg_qc_plots.py", "group_metrics"): 1,
 }
