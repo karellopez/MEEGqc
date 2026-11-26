@@ -35,9 +35,9 @@ From: continuumio/miniconda3
     Reference   "https://github.com/ANCPLabOldenburg/MEGqc"
 
 %post
-    # ── 1. Update conda, pin Python to 3.10 (exact version meg_qc requires) ─
+    # ── 1. Update conda, pin Python to 3.12 (the installers' default; meg_qc runs on 3.11 to 3.14) ─
     conda update -y conda
-    conda install -y python=3.10
+    conda install -y python=3.12
 
     # ── 2. OS runtime libraries needed by the MEG scientific stack ───────────
     # Required even in headless/offscreen mode (matplotlib, MNE, Qt internals).

@@ -375,4 +375,4 @@ def test_the_extra_is_read_from_the_real_metadata_of_meegqc():
     requires = distribution("meg_qc").requires or []
     if not any('extra == "megnet"' in r for r in requires):
         pytest.skip("this meg_qc was installed before the megnet extra existed")
-    assert "megnet-neuro>=0.3.6; extra == \"megnet\"" in requires
+    assert "megnet-neuro<=0.3.6,>=0.3.6; extra == \"megnet\"" in requires

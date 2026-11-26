@@ -170,6 +170,18 @@ def _formats_in(dataset_path: str) -> Tuple[bool, bool]:
     return has_fif, has_ctf
 
 
+def _subject_of(artifact) -> Optional[str]:
+    """The label of an ancpbids artifact's ``sub`` entity, or None. ancpbids
+    0.4 holds an artifact's entities as a dict, 0.3 as a list of entity
+    objects (the first ``sub`` one counts)."""
+    entities = artifact.entities or {}
+    if isinstance(entities, dict):
+        value = entities.get('sub')
+    else:
+        value = next((e.value for e in entities if e.key == 'sub'), None)
+    return None if value is None else str(value)
+
+
 def list_raw_recordings(dataset_path: str, dataset) -> RawRecordings:
     """Every subject's recording files in the raw ``dataset`` (ancpbids),
     found by their BIDS suffix: one query and one walk of the dataset for
@@ -179,9 +191,9 @@ def list_raw_recordings(dataset_path: str, dataset) -> RawRecordings:
     has_fif, has_ctf = _formats_in(dataset_path)
     meg, eeg, fif, ctf = (defaultdict(list) for _ in range(4))
     for artifact in dataset.query(suffix=['meg', 'eeg'], return_type='object', scope='raw') or []:
-        # A file belongs to the subject its first sub entity names (what a
-        # query with subj= matched); a file with none belongs to no subject.
-        subject = next((str(e.value) for e in artifact.entities if e.key == 'sub'), None)
+        # A file belongs to the subject its sub entity names (what a query
+        # with subj= matched); a file with none belongs to no subject.
+        subject = _subject_of(artifact)
         if subject is None:
             continue
         path = artifact.get_absolute_path()

@@ -6,6 +6,19 @@ puts MEEGqc on a computer, and MEEGqc then updates itself.
 installers in `installers.zip` always agree; `tests/test_installers.py`
 checks it.
 
+## 2.1.0 (2026-11-26)
+
+- Python 3.12 by default, instead of 3.10: Python 3.10 reached its end of
+  life in October 2026, and MEEGqc now needs Python 3.11 or newer.
+- Run over an existing installation on another Python (3.10 from installer
+  2.0.0 or 1.x, or 3.11), it builds the environment again on Python 3.12,
+  installs the plugins the old one held, and removes the Python nothing
+  uses any more. An installation the update button moved to a newer Python
+  than 3.12 is kept as it is.
+- Intel Macs install for real now. numba publishes no build for them since
+  0.63, and building it failed, so installer 2.0.0 stopped at step 4;
+  MEEGqc now asks there for numba 0.62.1, the last release with one.
+
 ## 2.0.0 (2026-11-16)
 
 The installers are built on uv instead of a portable Python kept in this

@@ -181,6 +181,6 @@ construction and the profile / non-profile control blocking.
 ## CI matrix
 
 `.github/workflows/tests.yml` runs the whole suite on every push and pull
-request across Python 3.10 - 3.14 and six runners: Linux x64/ARM, macOS
+request across Python 3.11 - 3.14 and six runners: Linux x64/ARM, macOS
 Intel/Apple-Silicon, Windows x64, and Windows-ARM (preview, non-blocking via
 `continue-on-error`).

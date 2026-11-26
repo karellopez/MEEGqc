@@ -8,6 +8,12 @@ Updates page.
 
 ### Fixed
 
+- MEEGqc installs on Intel Macs. numba publishes no build for them since 0.63 and failed to
+  build, so `pip install meg-qc` and installer 2.0.0 stopped there. Intel Macs now get numba
+  0.62.1, the last release with one (Python 3.11 to 3.13, with NumPy 2.3); on Python 3.14
+  they run without numba.
+- The PSD noise pie chart no longer shows an "other frequencies: 0" slice. Its parts add up
+  to 100 % by construction, and on Python 3.12 and later the sum can land 1e-14 % short.
 - The dataset report's topographies and channel-by-epoch maps now show each channel's own
   value. Recordings were averaged row by row, and every recording lists its channels in its
   own order, so a channel showed the mean of other channels' values (and a different one from
@@ -127,6 +133,37 @@ Updates page.
 
 ### Changed
 
+- MEEGqc runs on Python 3.11 to 3.14. Python 3.10 reached its end of life in October 2026,
+  and the libraries MEEGqc now uses need 3.11 or newer.
+- The installers (installer 2.1.0) install Python 3.12. Run over an installation on Python
+  3.10, installer 2.1.0 builds its environment again on Python 3.12 and installs its plugins
+  again.
+- Updating an existing installation on Python 3.10: MEEGqc 1.1.2 and earlier offer this
+  release, but pip keeps 1.1.2 (it cannot run on Python 3.10) and the offer comes back at
+  the next start. Run installer 2.1.0, or install MEEGqc into an environment with Python
+  3.11 or newer. From this release on, the update button moves an installer installation to
+  the Python a new release needs by itself.
+- Every library moves to its newest release: MNE 1.13.2, NumPy 2.5 (2.4 on Python 3.11),
+  SciPy 1.18 (1.17 on Python 3.11), pandas 3.1, plotly 7.2 (the reports carry plotly.js 4.1),
+  matplotlib 3.11, joblib 1.6, numba 0.68 and ancpbids 0.4. NumPy and SciPy are declared,
+  since MEEGqc uses them directly. PyQt6 and PyQt6-WebEngine stay at 6.11: their next
+  releases run on macOS 14 and later only.
+- Results agree with those of the earlier libraries to 1e-9 relative, most to 1e-15, and
+  no flag, count or index changes on the test datasets. The largest moves come from SciPy
+  1.18's FFT, which MNE's filters use: muscle z-scores, reconstructed ECG and EOG traces and
+  MEGnet's component time courses by up to 1e-9 relative. Values that are zero up to
+  rounding can read 0.0 or about 1e-16. MEGnet's class probabilities move by up to 0.0006,
+  because matplotlib 3.11 draws the component maps MEGnet classifies slightly differently;
+  every component keeps its class.
+- The noisy and flat epoch tables write `True` instead of `1.0` in their `mean` column:
+  pandas 3 keeps the column's true-or-false type. It holds the same thing as before (every
+  channel's mean read as true or false).
+- In CTF gradiometer topographies, two sensors whose positions differ only in the
+  seventeenth digit can be drawn in the other order: pandas 3.1 reads numbers exactly.
+- `montage = auto` tries MNE 1.13's `colin27_1005` and `colin27_1020`, the positions of
+  `standard_1005` and `standard_1020` under their new names, and the log names them so.
+- A dataset is always read from its folder: ancpbids 0.4 would load a
+  `.ancpbids-dataset.pickle` found in it instead.
 - The dataset QA, dataset QC and multi-dataset reports read the summaries the calculation
   stores instead of reading every recording's results and computing them again, so they spend
   their time drawing. The CamCAN dataset QA report (3 recordings) takes 1 min 44 s instead of

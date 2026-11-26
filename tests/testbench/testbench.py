@@ -2,7 +2,7 @@
 """MEEGqc testbench: one folder per machine to test the newest MEEGqc on every
 supported Python, through the CLI AND the GUI, with screenshots to look at.
 
-    python testbench.py setup [--root DIR] [--pythons 3.10 ... 3.14] [--bundle DIR]
+    python testbench.py setup [--root DIR] [--pythons 3.11 ... 3.14] [--bundle DIR]
     python testbench.py round [--root DIR] [--pythons ...] [--full] [--label NAME]
     python testbench.py start [round options]      (Linux/macOS: the round in tmux)
     python testbench.py status [--root DIR]
@@ -12,7 +12,7 @@ MEEGqc allows (``--upgrade``, as a new user gets) plus the libraries of the
 MEGnet plugin (the ``megnet`` extra), so its tests run:
 
     <root>/MEEGqc/                    a git clone of the repo under test
-    <root>/envs/py310 .. py314/       one uv environment per Python (no admin)
+    <root>/envs/py311 .. py314/       one uv environment per Python (no admin)
     <root>/fixtures/meegqc_test_data  the 10 s fixture bundle (MEEGQC_TEST_DATA)
     <root>/full_data.json             the light full-length recordings to run
     <root>/runs/                      one folder per round: logs, results, shots
@@ -49,7 +49,7 @@ from pathlib import Path
 
 IS_WIN = os.name == "nt"
 IS_MAC = sys.platform == "darwin"
-PYTHONS = ["3.10", "3.11", "3.12", "3.13", "3.14"]
+PYTHONS = ["3.11", "3.12", "3.13", "3.14"]
 REPO_URL = "https://github.com/karellopez/MEEGqc.git"
 BUNDLE_URL = os.environ.get("MEEGQC_FIXTURES_URL",
                             "https://cloud.uol.de/s/5JnCs6FxSnejjD6/download")
@@ -153,8 +153,8 @@ def interpreter(uv: str, py: str) -> str:
             entries = []
         def rank(e) -> int:
             # A real install lives in a folder named after its full version
-            # (cpython-3.10.21-...). Shortcuts (~/.local/bin/python3.10.exe,
-            # cpython-3.10-...) are links an SSH session on Windows may refuse.
+            # (cpython-3.12.13-...). Shortcuts (~/.local/bin/python3.12.exe,
+            # cpython-3.12-...) are links an SSH session on Windows may refuse.
             p = Path(str(e.get("path", "")))
             real = f"-{e.get('version', '')}-" in p.parent.name
             return (0 if real else 1) + (2 if ".local" in p.parts else 0)
@@ -312,7 +312,7 @@ clone: Source Control shows exactly which changes are being tested.
 | Folder | What |
 |---|---|
 | `MEEGqc/` | the code under test |
-| `envs/py310` .. `py314` | one environment per Python, MEEGqc installed editable |
+| `envs/py311` .. `py314` | one environment per Python, MEEGqc installed editable |
 | `fixtures/meegqc_test_data` | the 10 s fixture bundle (every format) |
 | `full_data.json` | the light full-length recordings (edit to change) |
 | `runs/` | one folder per test round: `summary.md`, logs, screenshots |

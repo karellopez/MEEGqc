@@ -175,6 +175,27 @@ def test_a_release_needing_a_newer_python_names_it_and_offers_the_last_that_runs
     assert latest == updater.Latest(version="1.2.0", newest="1.3.0", needs_python="3.13")
 
 
+def test_an_installation_on_python_3_10_moves_to_3_11_for_a_release_that_needs_it():
+    """The first release that needs Python 3.11 (3.10 reached its end of
+    life in October 2026), as PyPI will list it beside today's releases. An
+    installer installation on 3.10 is offered it with a move to 3.11 first;
+    any other installation on 3.10 is offered nothing at start (Check updates
+    says why), never an update pip would answer with "already satisfied"."""
+    payload = _payload("1.3.0", {
+        "1.1.2": _release("<3.15,>=3.10"),
+        "1.2.0": _release("<3.15,>=3.10"),
+        "1.3.0": _release("<3.15,>=3.11"),
+    })
+    latest = updater.latest_from(payload, "3.10.19")
+    assert latest == updater.Latest(version="1.2.0", newest="1.3.0", needs_python="3.11")
+    assert updater.plan_update(latest, "1.2.0", can_move_python=True) == (
+        updater.UpdatePlan(version="1.3.0", move_to_python="3.11"))
+    assert updater.plan_update(latest, "1.2.0", can_move_python=False) is None
+    assert updater.plan_update(latest, "1.1.2", can_move_python=False) == updater.UpdatePlan("1.2.0")
+    # On 3.11 and later nothing needs to move.
+    assert updater.latest_from(payload, "3.11.15") == updater.Latest("1.3.0", "1.3.0", "")
+
+
 def test_yanked_releases_and_prereleases_are_never_offered():
     payload = _payload("1.2.0", {
         "1.2.0": _release(">=3.13"),

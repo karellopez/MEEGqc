@@ -73,7 +73,7 @@ Two paths. Pick the one that fits.
 Download the installer bundle, unzip it and run the file for your system. It
 installs MEEGqc for the current user in `~/MEEGqc/` (`%USERPROFILE%\MEEGqc` on
 Windows), without administrator rights: a pinned copy of [uv](https://docs.astral.sh/uv/)
-checked against its published SHA-256, Python 3.10 downloaded by it, and an
+checked against its published SHA-256, Python 3.12 downloaded by it, and an
 environment with `meg-qc` from PyPI. It adds `MEEGqc.app` to `~/Applications` on
 macOS, a menu entry on Linux, and Desktop and Start-menu shortcuts on Windows.
 
@@ -112,7 +112,7 @@ To add MEGnet's libraries (PyTorch and Keras, about 1 GB) at the same time, see 
 pip install "meg-qc[megnet]"
 ```
 
-Supported Python: 3.10, 3.11, 3.12, 3.13, 3.14.
+Supported Python: 3.11, 3.12, 3.13, 3.14.
 
 ## Launch the GUI
 

@@ -265,7 +265,7 @@ def test_a_reference_nobody_asked_for_is_not_computed(installed, monkeypatch):
 
 def test_a_catalog_name_installs_its_package():
     """MEGnet is part of MEEGqc: installing it installs what it needs."""
-    assert manage.resolve_spec("megnet") == ["megnet-neuro>=0.3.6"]
+    assert manage.resolve_spec("megnet") == ["megnet-neuro>=0.3.6,<=0.3.6"]
     assert manage.resolve_spec("./my-plugin") == ["./my-plugin"]
 
 
@@ -434,7 +434,7 @@ def test_megnet_is_installed_and_removed_through_its_libraries(installed, monkey
     monkeypatch.setattr(manage, "_installation", lambda: None)
     monkeypatch.setattr(manage, "_has_pip", lambda: True)
     assert manage.installer_command("install", manage.resolve_spec("megnet")) == [
-        sys.executable, "-m", "pip", "install", "megnet-neuro>=0.3.6"]
+        sys.executable, "-m", "pip", "install", "megnet-neuro>=0.3.6,<=0.3.6"]
     installed(built_in=True)
     assert manage.package_of("megnet") == ["megnet-neuro"]
     assert manage.package_of("megnet-neuro") == ["megnet-neuro"]

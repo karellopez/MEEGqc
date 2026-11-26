@@ -388,7 +388,7 @@ apptainer exec \
 Without `--containall`, Apptainer inherits the full host environment
 automatically: `$DISPLAY`, `$XDG_RUNTIME_DIR`, `$DBUS_SESSION_BUS_ADDRESS`,
 and `$XAUTHORITY` are all passed in with no extra flags. Python isolation
-is still guaranteed by the hardcoded shebang `#!/opt/conda/bin/python3.10`.
+is still guaranteed by the hardcoded shebang `#!/opt/conda/bin/python3.12`.
 
 ---
 

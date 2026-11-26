@@ -51,8 +51,9 @@ CATALOG: Tuple[CatalogEntry, ...] = (
         homepage="https://github.com/ANCPLabOldenburg/MEEGqc/tree/main/meg_qc/plugins/megnet",
         module="meg_qc.plugins.megnet:plugin",
         # Kept equal to the "megnet" extra in pyproject.toml (a test checks).
-        # 0.3.6: older releases need TensorFlow and do not import with MNE 1.13.
-        requirements=("megnet-neuro>=0.3.6",),
+        # 0.3.6: older releases need TensorFlow and do not import with MNE 1.13;
+        # the newest release tested is the upper bound.
+        requirements=("megnet-neuro>=0.3.6,<=0.3.6",),
     ),
 )
 

@@ -219,8 +219,7 @@ def create_summary_report(
             rows.append({"Metric": "Flat Channels", sensor_type: _format_count_percent(n_flat, p_flat)})
         df = pd.DataFrame(rows)
         df = df.groupby("Metric").first().reset_index()
-        df.rename(columns=sensor_map, inplace=True)
-        return df
+        return df.rename(columns=sensor_map)
 
     def build_epoch_summary(source):
         """Return a table summarizing noisy and flat epochs."""
@@ -311,8 +310,7 @@ def create_summary_report(
         df["mag"] = df["mag"].map(_fmt_noise)
         df["grad"] = df["grad"].map(_fmt_noise)
         df["eeg"] = df["eeg"].map(_fmt_noise)
-        df.rename(columns={"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}, inplace=True)
-        return df
+        return df.rename(columns={"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"})
 
     psd_df = build_psd_summary(noisy_power_mag, noisy_power_grad, noisy_power_eeg)
 

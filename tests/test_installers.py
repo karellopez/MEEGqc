@@ -182,13 +182,12 @@ def test_an_update_keeps_an_environment_on_the_requested_python_or_newer(have, w
 
 
 @pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
-def test_every_installer_uses_python_3_10_by_default(path):
-    """As installer 1.x and BIDS Manager's installer. MEGnet installs on it:
-    megnet-neuro's ``Requires-Python: >3.10`` admits 3.10.1 and later (an
-    offline resolution for "3.10" assumes 3.10.0 and wrongly says no)."""
+def test_every_installer_uses_python_3_12_by_default(path):
+    """MEEGqc runs on Python 3.11 to 3.14 (3.10 reached its end of life in
+    October 2026); the installers default to 3.12."""
     pattern = (r"^\$PythonVersion = Setting 'MEEGQC_PYTHON' '([^']+)'" if path == WINDOWS
                else r'^PYTHON_VERSION="\$\{MEEGQC_PYTHON:-([^}]+)\}"')
-    assert re.search(pattern, _text(path), re.M).group(1) == "3.10"
+    assert re.search(pattern, _text(path), re.M).group(1) == "3.12"
 
 
 def test_the_mac_app_starts_natively_on_apple_silicon():

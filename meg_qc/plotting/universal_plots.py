@@ -2799,7 +2799,7 @@ def plot_pie_chart_freq_csv(found: Found, m_or_g: str, noise_or_waves: str):
 
 
         # Set the first column as the index
-        df.set_index(df.columns[0], inplace=True)
+        df = df.set_index(df.columns[0])
 
         # Extract total_amplitude into a separate variable
         total_amplitude = df['total_amplitude'].loc['absolute_'+m_or_g]
@@ -2828,10 +2828,12 @@ def plot_pie_chart_freq_csv(found: Found, m_or_g: str, noise_or_waves: str):
     total_amplitude = float(total_amplitude) * scale
 
     #If mean relative percentages dont sum up into 100%, add the 'unknown' part.
+    #A remainder of rounding is none: the noise chart's parts add up to 100 %
+    #by construction, and its last digits put the sum just above or below.
     all_mean_relative_values=[v * 100 for v in amplitudes_relative]  #in percentage
     relative_unknown=100-(sum(amplitudes_relative))*100
 
-    if relative_unknown>0:
+    if relative_unknown>1e-9:
         all_mean_relative_values.append(relative_unknown)
         all_bands_names.append('other frequencies')
         all_mean_abs_values.append(total_amplitude - sum(all_mean_abs_values))

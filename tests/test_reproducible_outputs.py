@@ -366,6 +366,31 @@ def test_the_same_figure_is_drawn_the_same_way_twice(tmp_path, found_file):
     assert traces(1) != sorted(traces(1)), "the traces are still mixed"
 
 
+def test_the_noise_pie_has_no_slice_for_a_rounding_remainder(tmp_path, found_file, monkeypatch):
+    """The noise pie's parts add up to 100 % by construction (the main signal
+    is the rest), but in their last digits the sum can land just above: from
+    Python 3.12 on, sum() adds floats with compensation, and these numbers of
+    ds_meg_example_2's sub-CC321025 (magnetometers, as pandas 3.1 reads them)
+    left 1.4e-14 %, drawn as a slice "other frequencies: 0 fT/√Hz". Given in
+    memory, whatever a parser makes of them; before 3.12 the rest is 0."""
+    table = pd.DataFrame({
+        "noisy_freqs_mag": [15.0, 20.0, 50.0, 100.0],
+        "noise_ampl_mag": [6.557651272715852e-13, 3.0785838329846617e-13, 4.054644487448699e-12,
+                           4.329374679628363e-13],
+        "noise_ampl_relative_to_signal_mag": [0.05447617567144697, 0.025574625232471702,
+                                              0.33683024027601466, 0.03596528174290561],
+        "total_amplitude_mag": [1.2037649838465012e-11, None, None, None]})
+    rel = table["noise_ampl_relative_to_signal_mag"].tolist()
+    if sys.version_info >= (3, 12):
+        assert 100 - sum(rel + [1 - sum(rel)]) * 100 > 0, "the numbers no longer leave a remainder"
+    path = tmp_path / "sub-01_task-rest_desc-PSDnoiseMag_meg.tsv"
+    path.write_text("")
+    monkeypatch.setattr(up, "read", lambda found: table.copy())
+    (derivative,) = up.plot_pie_chart_freq_csv(found_file(path), "mag", "noise")
+    names = [label.split(":")[0] for label in derivative.content.data[0].labels]
+    assert names == ["15.0 Hz noise", "20.0 Hz noise", "50.0 Hz noise", "100.0 Hz noise", "Main signal"]
+
+
 def test_the_recordings_info_table_is_the_same_html_every_time(tmp_path, found_file):
     """MNE gives the sections of its Info table random ids; the subject report
     replaces them by ids derived from the recording, the same in every run."""

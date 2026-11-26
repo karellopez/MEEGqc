@@ -17,7 +17,7 @@ Everything goes into `~/MEEGqc` (`%USERPROFILE%\MEEGqc` on Windows):
 ```
 MEEGqc/
   uv/                 uv, checked against its published SHA-256
-  python/             Python 3.10, downloaded by that uv
+  python/             Python 3.12, downloaded by that uv
   env/                the environment MEEGqc and its plugins run in
   cache/              uv's download cache, which makes updates quick
   installation.json   what is installed, with which versions
@@ -34,8 +34,10 @@ called, and the user's uv settings (`uv.toml`, `UV_*` variables) do not
 reach it. The Python it downloads is not added to `PATH` or to the Windows
 registry, so other programs never see it.
 
-Python 3.10, as installer 1.x and BIDS Manager's installer use; the update
-button moves the installation to a newer Python when a release needs one.
+Python 3.12 (MEEGqc runs on 3.11 to 3.14); the update button moves the
+installation to a newer Python when a release needs one. Running installer
+2.1.0 over an installation on Python 3.10 builds its environment again on
+3.12, with its plugins.
 
 ## Updating
 
@@ -65,7 +67,7 @@ For testing and for administrators. Environment variables, all optional:
 | Variable | Effect |
 |---|---|
 | `MEEGQC_INSTALL_DIR` | Install somewhere else (an absolute path to a folder of its own) |
-| `MEEGQC_PYTHON` | Another Python version (default `3.10`) |
+| `MEEGQC_PYTHON` | Another Python version (default `3.12`) |
 | `MEEGQC_PACKAGE` | What to install: `meg-qc==1.1.2`, a wheel file, ... |
 | `MEEGQC_YES=1` | Take the default answer to every question |
 | `MEEGQC_NO_SHORTCUTS=1` | No app, menu entry or shortcuts |

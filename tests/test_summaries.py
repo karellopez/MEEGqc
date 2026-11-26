@@ -231,12 +231,15 @@ def test_a_summary_holds_what_the_report_shows_even_where_a_channel_is_missing(c
 
 
 def test_a_summary_read_back_holds_the_exact_numbers_written(tmp_path):
-    """pandas' default float parser is off in the last place for about a
-    third of the numbers; :func:`numbers` reads what was written."""
+    """The default float parser of pandas 3.0 and earlier is off in the last
+    place for about a third of the numbers (3.1 reads them exactly);
+    :func:`numbers` reads what was written with any of them."""
+    from packaging.version import Version
     values = np.random.default_rng(0).standard_normal(5000) * 1e-13
     text = pd.DataFrame({"v": values}).to_csv(sep="\t", index=False)
     as_text = pd.read_csv(io.StringIO(text), sep="\t", dtype=str)
-    assert not np.array_equal(pd.to_numeric(as_text["v"]).to_numpy(), values)
+    if Version(pd.__version__) < Version("3.1"):
+        assert not np.array_equal(pd.to_numeric(as_text["v"]).to_numpy(), values)
     assert np.array_equal(S.numbers(as_text, ["v"])["v"].to_numpy(), values)
     assert np.isnan(S.numbers(pd.DataFrame({"v": ["n/a", ""]}), ["v"])["v"]).all()
 

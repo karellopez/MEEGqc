@@ -174,7 +174,10 @@ def test_a_subjects_task_carries_its_own_files_only(tmp_path, monkeypatch):
     """F12: each subject's task carried every file of the analysis, each with
     ancpbids' link to the whole output folder, so what a worker was sent grew
     with subjects times recordings before anything was drawn."""
-    from joblib.externals import cloudpickle
+    try:
+        import cloudpickle  # what joblib 1.6 and later send tasks with
+    except ImportError:
+        from joblib.externals import cloudpickle  # joblib 1.5 and earlier: its own copy
     dataset = tmp_path / "ds"
     _analysis_folder(dataset)
     tasks = []

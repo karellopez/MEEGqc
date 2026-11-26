@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "meg_qc"
 description = "Tool for automated MEG and EEG data quality control"
 readme = "README.md"
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.11,<3.15"
 version = "1.2.0"
 license = "MIT"
 authors = [
@@ -25,7 +25,6 @@ classifiers = [
     "Environment :: Console",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -34,40 +33,58 @@ classifiers = [
 ]
 
 # ── Core dependencies ───────────────────────────────────────────────
-# Bounds strategy:
-#   lower bound  = oldest version that works with any supported Python (3.10+)
-#   upper bound  = latest version tested in the reference env (Python 3.14)
-# On older Pythons pip will pick the newest release that fits both
-# the version range AND that Python's compatibility.
+# Bounds: the lower one is the oldest release MEEGqc needs on Python 3.11
+# (an environment made with uv's `--resolution lowest-direct` runs the
+# tests), the upper one the newest release tested. Within them pip and uv
+# install the newest release that fits each Python.
 dependencies = [
-    "ancpbids>=0.3,<=0.3.0",
-    # Python 3.11+ need MNE 1.13.1 or newer: older MNE cannot read EEGLAB files
-    # that hold MATLAB objects once SciPy 1.18 (Python 3.12+) is installed.
-    # MNE 1.13 needs Python 3.11, and Python 3.10 cannot install that SciPy.
-    "mne>=1.6,<=1.12.1; python_version < '3.11'",
-    "mne>=1.13.1,<=1.13.2; python_version >= '3.11'",
-    # MEGnet is part of MEEGqc (meg_qc/plugins/megnet) but its libraries are
-    # optional: the "megnet" extra below, installed with `meegqc-plugins
-    # install megnet`, the GUI's Plugins window or `pip install meg_qc[megnet]`.
-    "pandas>=2.0,<=3.0.2",
-    "plotly>=5.18,<=6.7.0",
-    "joblib>=1.3,<=1.5.3",
+    "ancpbids>=0.3,<=0.4.10",
+    # 1.13.2: older MNE cannot read EEGLAB files that hold MATLAB objects
+    # with SciPy 1.18 (1.13.1 fixed that, and was withdrawn from PyPI).
+    "mne>=1.13.2,<=1.13.2",
+    # Imported by MEEGqc itself. NumPy 2.5 and SciPy 1.18 need Python 3.12,
+    # so Python 3.11 gets NumPy 2.4 and SciPy 1.17.
+    "numpy>=2.1,<=2.5.5",
+    "scipy>=1.14,<=1.18.1",
+    # 2.2.2: the first pandas built for NumPy 2.
+    "pandas>=2.2.2,<=3.1.1",
+    "plotly>=5.18,<=7.2.0",
+    "joblib>=1.3,<=1.6.0",
     "psutil>=5.9,<=7.2.2",
-    "matplotlib>=3.7,<=3.10.8",
+    "matplotlib>=3.9,<=3.11.2",
+    # 6.11.0: PyQt6 6.12 and PyQt6-WebEngine 6.140 publish builds for
+    # macOS 14 and later only, and their source builds fail on macOS 12 and 13.
     "pyqt6>=6.5,<=6.11.0",
     "PyQt6-WebEngine>=6.5,<=6.11.0",
     "pyqtgraph>=0.13,<=0.14.0",
-    "numba>=0.58,<=0.65.0",
+    # Optional at run time: without it the peak-to-peak metric runs its plain
+    # Python version. Intel Macs: numba 0.63 and later publish no build for
+    # them and fail to build from source, so they get 0.62.1, the last with
+    # one (Python 3.11 to 3.13; it holds NumPy below 2.4 there), and no numba
+    # on Python 3.14.
+    "numba>=0.61,<=0.68.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+    "numba>=0.61,<=0.62.1; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
+    # MEGnet is part of MEEGqc (meg_qc/plugins/megnet) but its libraries are
+    # optional: the "megnet" extra below, installed with `meegqc-plugins
+    # install megnet`, the GUI's Plugins window or `pip install meg_qc[megnet]`.
 ]
 
 [project.optional-dependencies]
 # Kept equal to the MEGnet entry of meg_qc/plugins/catalog.py (a test checks).
 # megnet-neuro brings PyTorch and Keras. 0.3.6: older releases need
 # TensorFlow and do not import with MNE 1.13.
-megnet = ["megnet-neuro>=0.3.6"]
-# What the code-quality checks use (CONTRIBUTING.md, .pre-commit-config.yaml,
-# .github/workflows/quality.yml).
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.15", "codespell>=2.4.1", "pre-commit>=3"]
+megnet = ["megnet-neuro>=0.3.6,<=0.3.6"]
+# What the tests and the code-quality checks use (CONTRIBUTING.md,
+# .pre-commit-config.yaml, .github/workflows/quality.yml). MNE-BIDS only for
+# the tests that read MEEGqc's BIDS layout with it, never at run time.
+dev = [
+    "pytest>=8,<=9.2.0",
+    "pytest-cov>=5,<=7.1.0",
+    "ruff>=0.15,<=0.17.6",
+    "codespell>=2.4.1,<=2.4.3",
+    "pre-commit>=3,<=4.7.0",
+    "mne-bids>=0.17,<=0.20.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/ANCPLabOldenburg/MEEGqc"
@@ -123,7 +140,7 @@ include = ["meg_qc*"]
 tmp_path_retention_policy = "failed"
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 120
 extend-exclude = ["notebooks", "external", "docker", "dist"]
 

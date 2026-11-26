@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the checkers
-        run: python -m pip install "ruff>=0.15" "codespell>=2.4.1" tomli
+        run: python -m pip install "ruff>=0.15,<=0.17.6" "codespell>=2.4.1,<=2.4.3"
       - name: Ruff (errors that break or silently change a program)
         run: ruff check --output-format=github meg_qc tests plugins
       - name: Codespell (US spelling)

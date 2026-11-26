@@ -135,3 +135,18 @@ def test_a_copy_of_a_copy_keeps_the_steps_that_made_it(tmp_path):
     assert os.path.basename(first) == "sub-01_task-rest_meg_FILTERED.fif"
     assert os.path.basename(second) == "sub-01_task-rest_meg_FILTERED_MUSCLE_FILTERED.fif"
     assert os.path.dirname(first) == os.path.dirname(second) == str(out / ".tmp" / "sub-01")
+
+
+def test_an_eeg_recording_gets_its_montage_under_mne_s_current_names():
+    """``montage = auto`` finds the 10-05 positions by channel name under the
+    names MNE 1.13 gives them: it deprecates standard_1005 and standard_1020
+    (the same positions) and removes them in MNE 1.14."""
+    import warnings
+    names = ["Fp1", "Fp2", "F3", "F4", "C3", "C4", "P3", "P4", "O1", "O2", "Cz", "Pz"]
+    raw = mne.io.RawArray(np.zeros((len(names), 100)), mne.create_info(names, 100.0, "eeg"), verbose=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        warnings.simplefilter("error", DeprecationWarning)
+        raw, text = imq.apply_eeg_montage(raw, {"montage": "auto"})
+    assert text.startswith("Auto-detected montage: colin27_1005 (12/12 channels matched")
+    assert set(raw.get_montage().get_positions()["ch_pos"]) == set(names)

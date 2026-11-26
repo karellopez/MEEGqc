@@ -14,7 +14,7 @@ exit /b %MEEGQC_RC%
 # =======================================================================
 # MEEGqc installer for Windows 10 and 11 (x64), and Windows 11 on ARM
 # through its x64 emulation
-# Installer version 2.0.0. History: installers/CHANGELOG.md
+# Installer version 2.1.0. History: installers/CHANGELOG.md
 # License: MIT, ANCP Lab, University of Oldenburg
 # https://github.com/ANCPLabOldenburg/MEEGqc
 #
@@ -35,7 +35,7 @@ exit /b %MEEGQC_RC%
 #
 # Optional settings, for testing and for administrators:
 #   MEEGQC_INSTALL_DIR     where to install (default %USERPROFILE%\MEEGqc)
-#   MEEGQC_PYTHON          Python version (default 3.10)
+#   MEEGQC_PYTHON          Python version (default 3.12)
 #   MEEGQC_PACKAGE         what to install: "meg-qc==1.1.2", a wheel file...
 #   MEEGQC_YES=1           take the default answer to every question
 #   MEEGQC_NO_SHORTCUTS=1  no shortcuts on the Desktop or in the Start menu
@@ -45,7 +45,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$InstallerVersion = '2.0.0'
+$InstallerVersion = '2.1.0'
 $UvVersion = '0.13.1'
 $UvTarget = 'x86_64-pc-windows-msvc'
 $UvSha256 = '3b2661a463a5baea7f5076ea2b25ab71d77f36a6c0d809e5350651792f80a672'
@@ -56,11 +56,11 @@ function Setting([string]$Name, [string]$Default) {
     return $value
 }
 
-# 3.10, as installer 1.x and BIDS Manager's installer use. MEEGqc is tested
-# on 3.10 to 3.14, and a newer Python brings newer libraries (MNE 1.13 from
-# 3.11). The update button moves an installation to a newer Python when a
-# release needs one.
-$PythonVersion = Setting 'MEEGQC_PYTHON' '3.10'
+# 3.12. MEEGqc runs on Python 3.11 to 3.14 (3.10 reached its end of life in
+# October 2026). An installation on another Python is built again on this
+# one, except one the update button moved to a newer Python because a
+# release needed it.
+$PythonVersion = Setting 'MEEGQC_PYTHON' '3.12'
 $Package = Setting 'MEEGQC_PACKAGE' 'meg-qc'
 $InstallDir = Setting 'MEEGQC_INSTALL_DIR' (Join-Path $env:USERPROFILE 'MEEGqc')
 $AssumeYes = (Setting 'MEEGQC_YES' '0') -eq '1'

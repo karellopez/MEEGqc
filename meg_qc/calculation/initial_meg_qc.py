@@ -1665,6 +1665,10 @@ def _strip_eeg_reference_suffix(name):
     return re.sub(r'[-_](?:M[12]|A[12]|Ref|LE|RE|AVG|REF|ref|le|re|avg)$', '', name, flags=re.IGNORECASE)
 
 
+#: The montages ``montage = auto`` tries, in order.
+_AUTO_MONTAGES = ('colin27_1005', 'colin27_1020')
+
+
 def apply_eeg_montage(raw, eeg_settings):
     """
     Detect and apply a standard EEG montage for topomap plotting.
@@ -1695,7 +1699,11 @@ def apply_eeg_montage(raw, eeg_settings):
 
     if montage_name == 'auto':
         # --- Pass 1: try matching raw channel names directly ---
-        for candidate in ['standard_1005', 'standard_1010', 'standard_1020']:
+        # MNE 1.13 names the 10-05 and 10-20 montages colin27_1005 and
+        # colin27_1020: the positions of standard_1005 and standard_1020,
+        # names it deprecates. standard_1010, tried before as well, was never
+        # one of MNE's montages.
+        for candidate in _AUTO_MONTAGES:
             try:
                 montage = mne.channels.make_standard_montage(candidate)
                 montage_ch_names = set(montage.ch_names)
@@ -1724,7 +1732,7 @@ def apply_eeg_montage(raw, eeg_settings):
                   f'{list(stripped_map.items())[:5]}...')
             stripped_names = [stripped_map.get(ch, ch) for ch in eeg_ch_names]
 
-            for candidate in ['standard_1005', 'standard_1010', 'standard_1020']:
+            for candidate in _AUTO_MONTAGES:
                 try:
                     montage = mne.channels.make_standard_montage(candidate)
                     montage_ch_names = set(montage.ch_names)

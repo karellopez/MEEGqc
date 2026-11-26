@@ -65,10 +65,16 @@ def _patch_empty_sidecars() -> None:
 
 def load_raw_dataset(path):
     """The raw BIDS dataset at ``path`` as an ancpbids dataset, contents read
-    when used (``lazy_loading``), its ``derivatives`` folder not indexed."""
+    when used (``lazy_loading``), its ``derivatives`` folder not indexed.
+
+    Always read from the folder itself: ancpbids 0.4 would otherwise load a
+    ``.ancpbids-dataset.pickle`` found there instead, which lists the files
+    of whenever it was made and runs whatever code it holds. (ancpbids 0.3
+    never reads one, and has no such option: the attribute is then unused.)"""
     import ancpbids
     from ancpbids import DatasetOptions
 
     _patch_empty_sidecars()
-    return ancpbids.load_dataset(os.fspath(path),
-                                 DatasetOptions(lazy_loading=True, ignore=[DERIVATIVES_FOLDER]))
+    options = DatasetOptions(lazy_loading=True, ignore=[DERIVATIVES_FOLDER])
+    options.ignore_pickle_file = True
+    return ancpbids.load_dataset(os.fspath(path), options)

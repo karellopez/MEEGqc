@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =======================================================================
 # MEEGqc installer for Linux (x86_64 and ARM64, glibc)
-# Installer version 2.0.0. History: installers/CHANGELOG.md
+# Installer version 2.1.0. History: installers/CHANGELOG.md
 # License: MIT, ANCP Lab, University of Oldenburg
 # https://github.com/ANCPLabOldenburg/MEEGqc
 #
@@ -19,7 +19,7 @@
 #
 # Optional settings, for testing and for administrators:
 #   MEEGQC_INSTALL_DIR     where to install (default ~/MEEGqc)
-#   MEEGQC_PYTHON          Python version (default 3.10)
+#   MEEGQC_PYTHON          Python version (default 3.12)
 #   MEEGQC_PACKAGE         what to install: "meg-qc==1.1.2", a wheel file...
 #   MEEGQC_YES=1           take the default answer to every question
 #   MEEGQC_NO_SHORTCUTS=1  no menu entry, no Desktop files, no icon
@@ -28,16 +28,16 @@
 # =======================================================================
 set -euo pipefail
 
-INSTALLER_VERSION="2.0.0"
+INSTALLER_VERSION="2.1.0"
 UV_VERSION="0.13.1"
 UV_SHA256_x86_64_unknown_linux_gnu="eadd9d27c134ab5ac1ffd4473b97a741407f3ea238288f03121fc4deddf90220"
 UV_SHA256_aarch64_unknown_linux_gnu="9041c73c99fdc5892cf128140beb354eca9231d502068cc36e6cb53a8e59ad14"
 
-# 3.10, as installer 1.x and BIDS Manager's installer use. MEEGqc is tested
-# on 3.10 to 3.14, and a newer Python brings newer libraries (MNE 1.13 from
-# 3.11). The update button moves an installation to a newer Python when a
-# release needs one.
-PYTHON_VERSION="${MEEGQC_PYTHON:-3.10}"
+# 3.12. MEEGqc runs on Python 3.11 to 3.14 (3.10 reached its end of life in
+# October 2026). An installation on another Python is built again on this
+# one, except one the update button moved to a newer Python because a
+# release needed it.
+PYTHON_VERSION="${MEEGQC_PYTHON:-3.12}"
 PYTHON_MINOR="$(echo "$PYTHON_VERSION" | cut -d. -f1-2)"
 PACKAGE="${MEEGQC_PACKAGE:-meg-qc}"
 INSTALL_DIR="${MEEGQC_INSTALL_DIR:-$HOME/MEEGqc}"

@@ -106,6 +106,26 @@ def test_the_raw_load_does_not_index_the_outputs(tmp_path):
     assert not [f for f in raw.query(return_type="filename") if "derivatives" in Path(f).parts]
 
 
+def test_a_recordings_subject_is_read_from_either_form_of_ancpbids():
+    """ancpbids 0.4 holds an artifact's entities as a dict, 0.3 as a list of
+    entity objects, and MEEGqc's range admits both."""
+    from types import SimpleNamespace as Obj
+    assert pipe._subject_of(Obj(entities={"sub": "01", "task": "rest"})) == "01"
+    assert pipe._subject_of(Obj(entities=[Obj(key="task", value="rest"), Obj(key="sub", value="01")])) == "01"
+    assert pipe._subject_of(Obj(entities={"task": "rest"})) is None
+    assert pipe._subject_of(Obj(entities=[])) is None
+
+
+def test_a_pickle_in_the_dataset_folder_is_never_read(tmp_path):
+    """ancpbids 0.4 loads a ``.ancpbids-dataset.pickle`` found in a dataset's
+    folder in place of the folder: a stale one lists the files of when it was
+    made, and unpickling runs whatever code it holds. The raw load reads the
+    folder itself (ancpbids 0.3 never reads such a file)."""
+    path = _dataset(tmp_path / "ds")
+    (path / ".ancpbids-dataset.pickle").write_bytes(b"not a pickle")
+    assert _listing(load_raw_dataset(path), path)["subjects"] == ["01", "02", "03"]
+
+
 def test_an_empty_json_file_does_not_stop_the_load(tmp_path):
     """A dataset can ship an empty (0-byte) or ``null`` JSON file; ancpbids
     fails on it unless MEEGqc's fix is in place, which the raw load applies.

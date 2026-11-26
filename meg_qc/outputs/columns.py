@@ -127,8 +127,9 @@ def _flagged(metric: str, adjective: str, comparison: str) -> Dict[str, str]:
         f"Epoch {{n}}: True when the channel's {metric} in the epoch was {comparison} times its mean "
         f"{metric} over the epochs (the channel is {adjective} there), else False; in the summary rows "
         "the count, the percent, and True when more than the allowed percent of channels were.")
-    table["mean"] = ("1 for every channel: the column of the channel's mean read as true or false (not "
-                     "a flag; it is never zero for a channel with a signal); empty in the summary rows.")
+    table["mean"] = ("True for every channel (written 1.0 with pandas 2): the column of the channel's mean "
+                     "read as true or false (not a flag; it is never zero for a channel with a signal); empty "
+                     "in the summary rows.")
     return table
 
 

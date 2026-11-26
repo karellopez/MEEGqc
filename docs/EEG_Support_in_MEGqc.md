@@ -207,7 +207,7 @@ Only runs when `meg_system == 'EEG'` and EEG settings are provided. Assigns 3D e
 
 Two-pass approach:
 
-1. **Pass 1 — Direct match:** Try `standard_1005`, `standard_1010`, `standard_1020` montages. If ≥ 50% of EEG channel names match a montage, apply it.
+1. **Pass 1 — Direct match:** Try the `colin27_1005` and `colin27_1020` montages (MNE 1.13's names for `standard_1005` and `standard_1020`). If ≥ 50% of EEG channel names match a montage, apply it.
 
 2. **Pass 2 — Strip reference suffixes:** Many referential recordings name channels like `Fp1-M2`, `F3-A1`, `C3-Ref`. The helper `_strip_eeg_reference_suffix()` removes these suffixes using regex:
    ```python

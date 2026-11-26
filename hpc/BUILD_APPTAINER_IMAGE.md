@@ -91,7 +91,7 @@ apptainer build MEGqc.sif MEGQC.def
 | Step | Action |
 |------|--------|
 | Bootstrap | Pulls `continuumio/miniconda3` (Debian amd64) from Docker Hub |
-| Python | Installs Python 3.10 via conda |
+| Python | Installs Python 3.12 via conda |
 | OS libs | Installs all required shared libraries (OpenGL, Qt6/XCB, EGL, D-Bus ...) |
 | meg_qc | `pip install "meg_qc"` — always installs the **latest** release from PyPI |
 | Smoke tests | Runs all 4 CLI entry points with `--help` — build fails fast if broken |
@@ -170,7 +170,7 @@ apptainer exec \
 | `--containall` | Required — strict isolation | Not used — GUI needs host filesystem access |
 | `--bind $HOME:$HOME` | Not needed | Required — allows the file browser to open datasets |
 | Host env inherited | Blocked by `--containall` | `$DISPLAY`, `$XDG_RUNTIME_DIR`, `$DBUS_SESSION_BUS_ADDRESS`, `$XAUTHORITY` all passed automatically |
-| Python isolation | Via `--containall` | Via hardcoded shebang `#!/opt/conda/bin/python3.10` |
+| Python isolation | Via `--containall` | Via hardcoded shebang `#!/opt/conda/bin/python3.12` |
 
 ---
 
