@@ -1,9 +1,13 @@
 """Dataset-level QA plotting for MEGqc derivatives.
 
-This module builds dataset-level QA HTML reports from machine-readable outputs
-already produced by the MEGqc calculation step. It finds each recording's
-tables through :mod:`meg_qc.outputs` (one scan of the analysis folder) and
-writes the report there (``reports/<modality>/desc-datasetQaReport_<modality>.html``).
+This module builds dataset-level QA HTML reports from the summaries the
+MEGqc calculation stores (:mod:`meg_qc.summaries`): the dataset's, and each
+recording's where a figure draws every recording's values. It reads them
+through :mod:`meg_qc.outputs`, after making those missing or out of date
+(outputs of an earlier version: :func:`meg_qc.summaries.prepare`), and
+writes the report into the analysis folder
+(``reports/<modality>/desc-datasetQaReport_<modality>.html``). Nothing is
+computed from the recordings' metric tables here.
 
 Public entrypoint
 -----------------
@@ -41,11 +45,6 @@ from meg_qc.plotting.style_controls import (
 )
 from plotly.utils import PlotlyJSONEncoder
 from plotly.subplots import make_subplots
-try:
-    from joblib import Parallel, delayed
-except Exception:
-    Parallel = None
-    delayed = None
 
 import meg_qc
 from meg_qc.outputs import Analysis, Inventory, analysis_for, listed_as, path_for, scan, write
@@ -54,25 +53,22 @@ from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, BLUE_RED_COLORS
 from meg_qc.plotting.universal_plots import _add_colormap_menu_3d
 from meg_qc.summaries import (
     CH_TYPES,
-    RecordingTables,
+    METRICS,
+    PROFILE_FIELDS,
+    DatasetView,
     RunMetricRow,
-    RunRecord,
     SensorLayout,
     TopomapPayload,
-    add_to_topomap_mean,
-    channel_rows,
-    condition_of,
+    calculation_inventory,
     finite_values,
     mains_frequency,
-    matrix_variants,
-    muscle_quantiles,
+    muscle_profile_quantiles,
     pad_matrix,
-    read_recording_tables,
+    prepare,
+    provenance_note,
+    read_dataset,
     robust_normalize,
-    rows_at,
     run_records,
-    shared_values,
-    type_values,
 )
 # Shared "Plot settings" panel (issue #136): one source of truth for the panel
 # CSS/HTML/JS, figure-kind classification, and control-title inference, reused
@@ -133,44 +129,34 @@ class ChTypeAccumulator:
 
     muscle_scalar_by_condition: Dict[str, List[float]] = field(default_factory=lambda: defaultdict(list))
     muscle_mean_by_condition: Dict[str, List[float]] = field(default_factory=lambda: defaultdict(list))
-    muscle_profiles: List[np.ndarray] = field(default_factory=list)
-    muscle_profiles_by_condition: Dict[str, List[np.ndarray]] = field(default_factory=lambda: defaultdict(list))
+    # Each recording's highest muscle z-score in each second (its
+    # MuscleProfile), as (first second, maxima): every recording's, and by task.
+    muscle_seconds: List[Tuple[int, np.ndarray]] = field(default_factory=list)
+    muscle_seconds_by_condition: Dict[str, List[Tuple[int, np.ndarray]]] = field(
+        default_factory=lambda: defaultdict(list))
+    # The quantiles over recordings of those, second by second
+    # (meg_qc.summaries.muscle_profile_quantiles; DatasetMuscleProfile): over
+    # every recording, and by task.
+    muscle_profile: Optional[Dict[str, np.ndarray]] = None
+    muscle_profile_by_condition: Dict[str, Dict[str, np.ndarray]] = field(default_factory=dict)
 
     std_subject_profiles: Dict[str, List[Dict[str, np.ndarray]]] = field(default_factory=lambda: defaultdict(list))
     ptp_subject_profiles: Dict[str, List[Dict[str, np.ndarray]]] = field(default_factory=lambda: defaultdict(list))
     run_rows: List[RunMetricRow] = field(default_factory=list)
 
-    std_heatmap_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
-    std_heatmap_score_by_condition: Dict[str, float] = field(default_factory=dict)
-    std_heatmap_score_history: Dict[str, List[float]] = field(default_factory=lambda: defaultdict(list))
-    std_heatmap_upper_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
-    std_heatmap_upper_score_by_condition: Dict[str, float] = field(default_factory=dict)
-    std_heatmap_sum_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
-    std_heatmap_count_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
-    std_heatmap_runs_by_condition: Dict[str, List[np.ndarray]] = field(default_factory=lambda: defaultdict(list))
-    std_epoch_counts_by_condition: Dict[str, List[int]] = field(default_factory=lambda: defaultdict(list))
-
-    ptp_heatmap_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
-    ptp_heatmap_score_by_condition: Dict[str, float] = field(default_factory=dict)
-    ptp_heatmap_score_history: Dict[str, List[float]] = field(default_factory=lambda: defaultdict(list))
-    ptp_heatmap_upper_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
-    ptp_heatmap_upper_score_by_condition: Dict[str, float] = field(default_factory=dict)
-    ptp_heatmap_sum_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
-    ptp_heatmap_count_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
-    ptp_heatmap_runs_by_condition: Dict[str, List[np.ndarray]] = field(default_factory=lambda: defaultdict(list))
-    ptp_epoch_counts_by_condition: Dict[str, List[int]] = field(default_factory=lambda: defaultdict(list))
-
-    # The channel of every row of the STD / PtP matrices above, per condition:
-    # every recording's rows are put in this order BY CHANNEL NAME before they
-    # are combined (a recording lists its channels in its own order, and need
-    # not have the same ones). A channel first seen in a later recording is
-    # appended, so a matrix stored earlier stays right once padded at its end.
+    # The channels x epochs maps of each task, over its recordings (the
+    # dataset's matrices, DatasetSTDs / DatasetPtPsManual): {"Median": ...,
+    # "Mean": ..., "Upper tail": ...}, one row per channel of
+    # *_channels_by_condition.
+    std_heatmap_variants_by_condition: Dict[str, Dict[str, np.ndarray]] = field(default_factory=dict)
+    ptp_heatmap_variants_by_condition: Dict[str, Dict[str, np.ndarray]] = field(default_factory=dict)
+    # The epochs of each recording's STD / PtP table, by task and run key.
+    std_epochs_by_condition: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    ptp_epochs_by_condition: Dict[str, Dict[str, int]] = field(default_factory=dict)
+    # The channel of every row of the maps above, per task: every recording's
+    # rows were put in this order BY CHANNEL NAME before they were combined.
     std_channels_by_condition: Dict[str, List[str]] = field(default_factory=dict)
     ptp_channels_by_condition: Dict[str, List[str]] = field(default_factory=dict)
-    # The recording (run key) of each matrix in *_heatmap_runs_by_condition,
-    # so MAG and GRAD matrices of the same recording are stacked together.
-    std_heatmap_run_keys_by_condition: Dict[str, List[str]] = field(default_factory=lambda: defaultdict(list))
-    ptp_heatmap_run_keys_by_condition: Dict[str, List[str]] = field(default_factory=lambda: defaultdict(list))
 
     std_topomap_by_condition: Dict[str, TopomapPayload] = field(default_factory=dict)
     ptp_topomap_by_condition: Dict[str, TopomapPayload] = field(default_factory=dict)
@@ -183,8 +169,8 @@ class ChTypeAccumulator:
     ecg_topomap_count_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
     eog_topomap_count_by_condition: Dict[str, np.ndarray] = field(default_factory=dict)
 
-    #: The recordings' files read (:class:`meg_qc.outputs.Found`), listed by
-    #: the Settings tab.
+    #: The summary files read (:class:`meg_qc.outputs.Found`), listed by the
+    #: Settings tab.
     sources: set = field(default_factory=set)
 
 
@@ -215,14 +201,6 @@ def _normalize_profile_quantiles(profile: Dict[str, np.ndarray]) -> Dict[str, np
         else:
             out[key] = arr
     return out
-
-
-def _pad_rows(matrix: np.ndarray, n_rows: int, fill: float = np.nan) -> np.ndarray:
-    """``matrix`` with ``fill`` rows added at its end up to ``n_rows`` rows."""
-    arr = np.atleast_2d(np.asarray(matrix, dtype=float))
-    if arr.size == 0 or arr.shape[0] >= n_rows:
-        return arr
-    return np.vstack([arr, np.full((n_rows - arr.shape[0], arr.shape[1]), fill, dtype=float)])
 
 
 def _coverage_sentence(payload: Optional[TopomapPayload]) -> str:
@@ -336,105 +314,14 @@ def _aggregate_psd_profiles(profiles: List[Dict[str, np.ndarray]]) -> Optional[D
     return out
 
 
-def _update_representative_matrix(
-    matrix_by_condition: Dict[str, np.ndarray],
-    score_by_condition: Dict[str, float],
-    score_history: Dict[str, List[float]],
-    condition_label: str,
-    matrix: np.ndarray,
-    run_score: float,
-) -> None:
-    if matrix.size == 0 or not np.isfinite(run_score):
-        return
-
-    history = score_history[condition_label]
-    history.append(float(run_score))
-    finite_history = finite_values(history)
-    if finite_history.size == 0:
-        return
-    target = float(np.nanmedian(finite_history))
-
-    if condition_label not in matrix_by_condition:
-        matrix_by_condition[condition_label] = np.asarray(matrix, dtype=float)
-        score_by_condition[condition_label] = float(run_score)
-        return
-
-    prev_score = score_by_condition.get(condition_label, np.nan)
-    if (not np.isfinite(prev_score)) or abs(run_score - target) <= abs(prev_score - target):
-        matrix_by_condition[condition_label] = np.asarray(matrix, dtype=float)
-        score_by_condition[condition_label] = float(run_score)
-
-
-def _update_upper_tail_matrix(
-    matrix_by_condition: Dict[str, np.ndarray],
-    score_by_condition: Dict[str, float],
-    condition_label: str,
-    matrix: np.ndarray,
-    run_score: float,
-) -> None:
-    """Keep the matrix with the largest run-level upper-tail score per condition."""
-    if matrix.size == 0 or not np.isfinite(run_score):
-        return
-    prev = score_by_condition.get(condition_label, float("-inf"))
-    if condition_label not in matrix_by_condition or (not np.isfinite(prev)) or run_score >= prev:
-        matrix_by_condition[condition_label] = np.asarray(matrix, dtype=float)
-        score_by_condition[condition_label] = float(run_score)
-
-
-def _accumulate_matrix_mean(
-    sum_by_condition: Dict[str, np.ndarray],
-    count_by_condition: Dict[str, np.ndarray],
-    condition_label: str,
-    matrix: np.ndarray,
-) -> None:
-    """Accumulate sum/count matrices with zero padding for ragged epoch sizes.
-
-    Different recordings can have different numbers of channels/epochs. We pad
-    to the current max shape and maintain sum/count separately so downstream
-    means are unbiased and missing cells remain undefined.
-    """
-    arr = np.asarray(matrix, dtype=float)
-    if arr.ndim != 2 or arr.size == 0:
-        return
-    vals = np.nan_to_num(arr, nan=0.0)
-    cnt = np.isfinite(arr).astype(float)
-
-    if condition_label not in sum_by_condition:
-        sum_by_condition[condition_label] = vals
-        count_by_condition[condition_label] = cnt
-        return
-
-    prev_sum = sum_by_condition[condition_label]
-    prev_cnt = count_by_condition[condition_label]
-    n_rows = max(prev_sum.shape[0], vals.shape[0])
-    n_cols = max(prev_sum.shape[1], vals.shape[1])
-
-    def _pad(a: np.ndarray) -> np.ndarray:
-        if a.shape == (n_rows, n_cols):
-            return a
-        return np.pad(a, ((0, n_rows - a.shape[0]), (0, n_cols - a.shape[1])), mode="constant", constant_values=0.0)
-
-    sum_by_condition[condition_label] = _pad(prev_sum) + _pad(vals)
-    count_by_condition[condition_label] = _pad(prev_cnt) + _pad(cnt)
-
-
-def _mean_matrix_from_sum_count(sum_matrix: np.ndarray, count_matrix: np.ndarray) -> np.ndarray:
-    s = np.asarray(sum_matrix, dtype=float)
-    c = np.asarray(count_matrix, dtype=float)
-    if s.shape != c.shape or s.size == 0:
-        return np.array([], dtype=float)
-    out = np.full(s.shape, np.nan, dtype=float)
-    np.divide(s, np.maximum(c, np.finfo(float).eps), out=out, where=c > 0)
-    return out
-
-
 def _epoch_consistency_notes(
-    run_matrices_by_condition: Dict[str, List[np.ndarray]],
+    epochs_by_condition: Dict[str, Dict[str, int]],
 ) -> Dict[str, str]:
-    """Build per-condition note describing whether epoch counts are aligned."""
+    """Build per-condition note describing whether epoch counts are aligned
+    (``epochs_by_condition``: each recording's epochs, by task and run key)."""
     notes: Dict[str, str] = {}
-    for cond, matrices in run_matrices_by_condition.items():
-        counts = sorted({int(np.asarray(m).shape[1]) for m in matrices if np.asarray(m).ndim == 2 and np.asarray(m).size > 0})
+    for cond, epochs in epochs_by_condition.items():
+        counts = sorted({int(n) for n in epochs.values() if int(n) > 0})
         if not counts:
             continue
         if len(counts) == 1:
@@ -2609,81 +2496,6 @@ def _epoch_values_from_profiles(
     return dict(out)
 
 
-def _mean_matrices_by_condition(
-    sum_by_condition: Dict[str, np.ndarray],
-    count_by_condition: Dict[str, np.ndarray],
-    include_all_tasks: bool = True,
-) -> Dict[str, np.ndarray]:
-    out: Dict[str, np.ndarray] = {}
-    for cond, sum_mat in sum_by_condition.items():
-        cnt = count_by_condition.get(cond)
-        if cnt is None:
-            continue
-        mean_mat = _mean_matrix_from_sum_count(sum_mat, cnt)
-        if mean_mat.size:
-            out[cond] = mean_mat
-
-    if include_all_tasks and out:
-        sum_total = None
-        cnt_total = None
-        for cond in out.keys():
-            s = np.asarray(sum_by_condition[cond], dtype=float)
-            c = np.asarray(count_by_condition[cond], dtype=float)
-            if sum_total is None:
-                sum_total = s
-                cnt_total = c
-                continue
-
-            n_rows = max(sum_total.shape[0], s.shape[0])
-            n_cols = max(sum_total.shape[1], s.shape[1])
-
-            def _pad(a: np.ndarray) -> np.ndarray:
-                if a.shape == (n_rows, n_cols):
-                    return a
-                return np.pad(a, ((0, n_rows - a.shape[0]), (0, n_cols - a.shape[1])), mode="constant", constant_values=0.0)
-
-            sum_total = _pad(sum_total) + _pad(s)
-            cnt_total = _pad(cnt_total) + _pad(c)
-
-        if sum_total is not None and cnt_total is not None:
-            all_mean = _mean_matrix_from_sum_count(sum_total, cnt_total)
-            if all_mean.size:
-                out = {"all tasks": all_mean, **out}
-    return out
-
-
-def _heatmap_variants_by_condition_from_acc(
-    run_matrices_by_condition: Dict[str, List[np.ndarray]],
-    representative_by_condition: Dict[str, np.ndarray],
-    sum_by_condition: Dict[str, np.ndarray],
-    count_by_condition: Dict[str, np.ndarray],
-    upper_by_condition: Dict[str, np.ndarray],
-) -> Dict[str, Dict[str, np.ndarray]]:
-    """Return per-condition matrix variants without creating an all-tasks matrix."""
-    variants = matrix_variants(run_matrices_by_condition)
-    if variants:
-        return variants
-
-    mean_mats = _mean_matrices_by_condition(sum_by_condition, count_by_condition, include_all_tasks=False)
-    conditions = sorted(
-        set(representative_by_condition.keys())
-        | set(mean_mats.keys())
-        | set(upper_by_condition.keys())
-    )
-    out: Dict[str, Dict[str, np.ndarray]] = {}
-    for cond in conditions:
-        by_variant: Dict[str, np.ndarray] = {}
-        if cond in representative_by_condition:
-            by_variant["Median"] = np.asarray(representative_by_condition[cond], dtype=float)
-        if cond in mean_mats:
-            by_variant["Mean"] = np.asarray(mean_mats[cond], dtype=float)
-        if cond in upper_by_condition:
-            by_variant["Upper tail"] = np.asarray(upper_by_condition[cond], dtype=float)
-        if by_variant:
-            out[cond] = by_variant
-    return out
-
-
 def _kde_curve(values: np.ndarray, n_points: int = 220) -> Optional[Tuple[np.ndarray, np.ndarray]]:
     vals = finite_values(values)
     if vals.size < 2:
@@ -3922,6 +3734,31 @@ def _vstack_nan_padded(left: np.ndarray, right: np.ndarray) -> np.ndarray:
     return np.vstack([a, b])
 
 
+def _stacked_variants(by_type: Dict[str, Dict[str, np.ndarray]]) -> Dict[str, np.ndarray]:
+    """One task's MAG and GRAD maps (``{"Median": ..., ...}`` of each type
+    there is) as one: each variant's MAG rows, then its GRAD rows, the
+    shorter padded with NaN epochs (:func:`_vstack_nan_padded`)."""
+    out: Dict[str, np.ndarray] = {}
+    for variants in by_type.values():
+        for label, matrix in variants.items():
+            out[label] = _vstack_nan_padded(out[label], matrix) if label in out else np.asarray(matrix, dtype=float)
+    return out
+
+
+def _combined_muscle(parts: Sequence[Tuple[Optional[Dict[str, np.ndarray]], List[Tuple[int, np.ndarray]]]]):
+    """The muscle profile over the recordings of MAG and GRAD together:
+    ``parts`` holds each type's (stored profile, the recordings' per-second
+    profiles). The stored one when one type has muscle scores; computed
+    over both types' recordings (:func:`meg_qc.summaries.muscle_profile_quantiles`)
+    when both have, which the dataset summaries do not hold."""
+    present = [(profile, members) for profile, members in parts if members]
+    if not present:
+        return None
+    if len(present) == 1:
+        return present[0][0]
+    return muscle_profile_quantiles([member for _profile, members in present for member in members])
+
+
 def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAccumulator:
     """Merge MAG and GRAD accumulators into a cumulative all-channel view.
 
@@ -3932,19 +3769,18 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
     Only MEG channel types (mag, grad) are merged here. EEG is excluded
     because it has different physical units and should not be mixed into the
     MEG combined view.
+
+    The channels x epochs maps of each task are the types' maps one above the
+    other (MAG rows, then GRAD rows). Until 2.3b each recording's MAG and
+    GRAD matrices were stacked first and the maps made over those; every
+    cell is the same, as each type's matrices were first padded to the
+    type's full channel list, so GRAD rows start at the same row in every
+    recording.
     """
     MEG_ONLY_TYPES = ("mag", "grad")
     combined = ChTypeAccumulator()
-    std_runs_by_cond_by_type: Dict[str, Dict[str, List[np.ndarray]]] = {
-        ch: defaultdict(list) for ch in MEG_ONLY_TYPES
-    }
-    ptp_runs_by_cond_by_type: Dict[str, Dict[str, List[np.ndarray]]] = {
-        ch: defaultdict(list) for ch in MEG_ONLY_TYPES
-    }
-    # Each type's matrices are first padded to that type's full channel list
-    # (a recording may lack channels a later one has), so the GRAD rows start
-    # at the same row in every matrix and the combined channel list
-    # (mag_<name>..., then grad_<name>...) names every row.
+    # The combined channel list (mag_<name>..., then grad_<name>...) names
+    # every row of the stacked maps.
     for prefix in ("std", "ptp"):
         lists = getattr(combined, f"{prefix}_channels_by_condition")
         for ch_type in MEG_ONLY_TYPES:
@@ -3952,9 +3788,6 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
                 continue
             for cond, names in getattr(acc_by_type[ch_type], f"{prefix}_channels_by_condition").items():
                 lists.setdefault(cond, []).extend(f"{ch_type}_{name}" for name in names)
-
-    def _n_rows(acc: ChTypeAccumulator, prefix: str, cond: str) -> int:
-        return len(getattr(acc, f"{prefix}_channels_by_condition").get(cond, []))
 
     for ch_type in MEG_ONLY_TYPES:
         if ch_type not in acc_by_type:
@@ -3971,24 +3804,12 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
             combined.std_dist_mean_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, vals in acc.std_dist_upper_by_condition.items():
             combined.std_dist_upper_by_condition[cond].extend(finite_values(vals).tolist())
-        for cond, mats in acc.std_heatmap_runs_by_condition.items():
-            keys = acc.std_heatmap_run_keys_by_condition.get(cond, [])
-            for idx, mat in enumerate(mats):
-                key = keys[idx] if idx < len(keys) else f"#{idx}"
-                std_runs_by_cond_by_type[ch_type][cond].append(
-                    (key, _pad_rows(mat, _n_rows(acc, "std", cond))))
         for cond, vals in acc.ptp_dist_by_condition.items():
             combined.ptp_dist_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, vals in acc.ptp_dist_mean_by_condition.items():
             combined.ptp_dist_mean_by_condition[cond].extend(finite_values(vals).tolist())
         for cond, vals in acc.ptp_dist_upper_by_condition.items():
             combined.ptp_dist_upper_by_condition[cond].extend(finite_values(vals).tolist())
-        for cond, mats in acc.ptp_heatmap_runs_by_condition.items():
-            keys = acc.ptp_heatmap_run_keys_by_condition.get(cond, [])
-            for idx, mat in enumerate(mats):
-                key = keys[idx] if idx < len(keys) else f"#{idx}"
-                ptp_runs_by_cond_by_type[ch_type][cond].append(
-                    (key, _pad_rows(mat, _n_rows(acc, "ptp", cond))))
 
         for profile in acc.std_window_profiles:
             combined.std_window_profiles.append(profile)
@@ -4000,81 +3821,6 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
         for cond, profiles in acc.ptp_window_profiles_by_condition.items():
             for profile in profiles:
                 combined.ptp_window_profiles_by_condition[cond].append(profile)
-
-        for cond, matrix in acc.std_heatmap_by_condition.items():
-            matrix = _pad_rows(matrix, _n_rows(acc, "std", cond))
-            # Representative matrices are merged by concatenating channel rows.
-            # Epoch axis may differ across runs/ch-types, so we pad columns.
-            if cond in combined.std_heatmap_by_condition:
-                combined.std_heatmap_by_condition[cond] = _vstack_nan_padded(
-                    combined.std_heatmap_by_condition[cond],
-                    matrix,
-                )
-            else:
-                combined.std_heatmap_by_condition[cond] = np.asarray(matrix, dtype=float)
-        for cond, matrix in acc.std_heatmap_upper_by_condition.items():
-            matrix = _pad_rows(matrix, _n_rows(acc, "std", cond))
-            if cond in combined.std_heatmap_upper_by_condition:
-                combined.std_heatmap_upper_by_condition[cond] = _vstack_nan_padded(
-                    combined.std_heatmap_upper_by_condition[cond],
-                    matrix,
-                )
-            else:
-                combined.std_heatmap_upper_by_condition[cond] = np.asarray(matrix, dtype=float)
-        for cond, sum_matrix in acc.std_heatmap_sum_by_condition.items():
-            n_rows = _n_rows(acc, "std", cond)
-            count_matrix = _pad_rows(
-                acc.std_heatmap_count_by_condition.get(cond, np.zeros_like(sum_matrix, dtype=float)),
-                n_rows, fill=0.0)
-            sum_matrix = _pad_rows(sum_matrix, n_rows, fill=0.0)
-            if cond in combined.std_heatmap_sum_by_condition:
-                combined.std_heatmap_sum_by_condition[cond] = _vstack_nan_padded(
-                    combined.std_heatmap_sum_by_condition[cond],
-                    sum_matrix,
-                )
-                combined.std_heatmap_count_by_condition[cond] = _vstack_nan_padded(
-                    combined.std_heatmap_count_by_condition[cond],
-                    count_matrix,
-                )
-            else:
-                combined.std_heatmap_sum_by_condition[cond] = np.asarray(sum_matrix, dtype=float)
-                combined.std_heatmap_count_by_condition[cond] = np.asarray(count_matrix, dtype=float)
-        for cond, matrix in acc.ptp_heatmap_by_condition.items():
-            matrix = _pad_rows(matrix, _n_rows(acc, "ptp", cond))
-            if cond in combined.ptp_heatmap_by_condition:
-                combined.ptp_heatmap_by_condition[cond] = _vstack_nan_padded(
-                    combined.ptp_heatmap_by_condition[cond],
-                    matrix,
-                )
-            else:
-                combined.ptp_heatmap_by_condition[cond] = np.asarray(matrix, dtype=float)
-        for cond, matrix in acc.ptp_heatmap_upper_by_condition.items():
-            matrix = _pad_rows(matrix, _n_rows(acc, "ptp", cond))
-            if cond in combined.ptp_heatmap_upper_by_condition:
-                combined.ptp_heatmap_upper_by_condition[cond] = _vstack_nan_padded(
-                    combined.ptp_heatmap_upper_by_condition[cond],
-                    matrix,
-                )
-            else:
-                combined.ptp_heatmap_upper_by_condition[cond] = np.asarray(matrix, dtype=float)
-        for cond, sum_matrix in acc.ptp_heatmap_sum_by_condition.items():
-            n_rows = _n_rows(acc, "ptp", cond)
-            count_matrix = _pad_rows(
-                acc.ptp_heatmap_count_by_condition.get(cond, np.zeros_like(sum_matrix, dtype=float)),
-                n_rows, fill=0.0)
-            sum_matrix = _pad_rows(sum_matrix, n_rows, fill=0.0)
-            if cond in combined.ptp_heatmap_sum_by_condition:
-                combined.ptp_heatmap_sum_by_condition[cond] = _vstack_nan_padded(
-                    combined.ptp_heatmap_sum_by_condition[cond],
-                    sum_matrix,
-                )
-                combined.ptp_heatmap_count_by_condition[cond] = _vstack_nan_padded(
-                    combined.ptp_heatmap_count_by_condition[cond],
-                    count_matrix,
-                )
-            else:
-                combined.ptp_heatmap_sum_by_condition[cond] = np.asarray(sum_matrix, dtype=float)
-                combined.ptp_heatmap_count_by_condition[cond] = np.asarray(count_matrix, dtype=float)
 
         for cond, vals in acc.psd_ratio_by_condition.items():
             combined.psd_ratio_by_condition[cond].extend(vals)
@@ -4091,9 +3837,9 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
             combined.muscle_scalar_by_condition[cond].extend(vals)
         for cond, vals in acc.muscle_mean_by_condition.items():
             combined.muscle_mean_by_condition[cond].extend(vals)
-        combined.muscle_profiles.extend(acc.muscle_profiles)
-        for cond, profiles in acc.muscle_profiles_by_condition.items():
-            combined.muscle_profiles_by_condition[cond].extend(profiles)
+        combined.muscle_seconds.extend(acc.muscle_seconds)
+        for cond, members in acc.muscle_seconds_by_condition.items():
+            combined.muscle_seconds_by_condition[cond].extend(members)
 
         for subject, profiles in acc.std_subject_profiles.items():
             for profile in profiles:
@@ -4113,43 +3859,34 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
             for cond, payload in src.items():
                 dst[cond] = _concat_topomap_payload(dst.get(cond), payload, name_prefix=f"{ch_type}_")
 
-    def _merge_type_run_matrices(
-        by_type: Dict[str, Dict[str, List[Tuple[str, np.ndarray]]]],
-        prefix: str,
-    ) -> Tuple[Dict[str, List[np.ndarray]], Dict[str, List[str]]]:
-        """One matrix per recording: its MAG rows, then its GRAD rows, the
-        two types of the SAME recording (by run key). A recording without
-        MAG gets empty MAG rows, so its GRAD rows are where every other
-        recording's are."""
-        out: Dict[str, List[np.ndarray]] = defaultdict(list)
-        out_keys: Dict[str, List[str]] = defaultdict(list)
-        conditions = set(by_type.get("mag", {}).keys()) | set(by_type.get("grad", {}).keys())
+    present = [acc_by_type[t] for t in MEG_ONLY_TYPES if t in acc_by_type]
+    for prefix in ("std", "ptp"):
+        variants = getattr(combined, f"{prefix}_heatmap_variants_by_condition")
+        epochs = getattr(combined, f"{prefix}_epochs_by_condition")
+        conditions = set()
+        for acc in present:
+            conditions |= set(getattr(acc, f"{prefix}_heatmap_variants_by_condition"))
+            conditions |= set(getattr(acc, f"{prefix}_epochs_by_condition"))
         for cond in sorted(conditions):
-            mag_runs = dict(by_type.get("mag", {}).get(cond, []))
-            grad_runs = dict(by_type.get("grad", {}).get(cond, []))
-            n_mag = _n_rows(acc_by_type["mag"], prefix, cond) if "mag" in acc_by_type else 0
-            for key in dict.fromkeys(list(mag_runs) + list(grad_runs)):
-                mag, grad = mag_runs.get(key), grad_runs.get(key)
-                if mag is not None and grad is not None:
-                    out[cond].append(_vstack_nan_padded(mag, grad))
-                elif mag is not None:
-                    out[cond].append(np.asarray(mag, dtype=float))
-                else:
-                    grad = np.atleast_2d(np.asarray(grad, dtype=float))
-                    out[cond].append(np.vstack([np.full((n_mag, grad.shape[1]), np.nan), grad]))
-                out_keys[cond].append(key)
-        return out, out_keys
+            by_type = {t: getattr(acc_by_type[t], f"{prefix}_heatmap_variants_by_condition")[cond]
+                       for t in MEG_ONLY_TYPES
+                       if t in acc_by_type and cond in getattr(acc_by_type[t], f"{prefix}_heatmap_variants_by_condition")}
+            if by_type:
+                variants[cond] = _stacked_variants(by_type)
+            # A recording's stacked matrix has the epochs of its longer type.
+            merged: Dict[str, int] = {}
+            for acc in present:
+                for key, n in getattr(acc, f"{prefix}_epochs_by_condition").get(cond, {}).items():
+                    merged[key] = max(merged.get(key, 0), int(n))
+            if merged:
+                epochs[cond] = merged
 
-    std_runs, std_keys = _merge_type_run_matrices(std_runs_by_cond_by_type, "std")
-    ptp_runs, ptp_keys = _merge_type_run_matrices(ptp_runs_by_cond_by_type, "ptp")
-    combined.std_heatmap_runs_by_condition = defaultdict(list, std_runs)
-    combined.ptp_heatmap_runs_by_condition = defaultdict(list, ptp_runs)
-    combined.std_heatmap_run_keys_by_condition = defaultdict(list, std_keys)
-    combined.ptp_heatmap_run_keys_by_condition = defaultdict(list, ptp_keys)
-    for cond, mats in combined.std_heatmap_runs_by_condition.items():
-        combined.std_epoch_counts_by_condition[cond].extend([int(np.asarray(m).shape[1]) for m in mats if np.asarray(m).ndim == 2])
-    for cond, mats in combined.ptp_heatmap_runs_by_condition.items():
-        combined.ptp_epoch_counts_by_condition[cond].extend([int(np.asarray(m).shape[1]) for m in mats if np.asarray(m).ndim == 2])
+    combined.muscle_profile = _combined_muscle([(acc.muscle_profile, acc.muscle_seconds) for acc in present])
+    for cond in combined.muscle_seconds_by_condition:
+        profile = _combined_muscle([(acc.muscle_profile_by_condition.get(cond),
+                                     acc.muscle_seconds_by_condition.get(cond, [])) for acc in present])
+        if profile is not None:
+            combined.muscle_profile_by_condition[cond] = profile
 
     rows = []
     for ch_type in ("mag", "grad"):
@@ -4182,14 +3919,8 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
         "Global pooled epoch index",
         f"STD ({amplitude_unit})",
     )
-    std_heatmap_variants = _heatmap_variants_by_condition_from_acc(
-        acc.std_heatmap_runs_by_condition,
-        acc.std_heatmap_by_condition,
-        acc.std_heatmap_sum_by_condition,
-        acc.std_heatmap_count_by_condition,
-        acc.std_heatmap_upper_by_condition,
-    )
-    std_epoch_notes = _epoch_consistency_notes(acc.std_heatmap_runs_by_condition)
+    std_heatmap_variants = acc.std_heatmap_variants_by_condition
+    std_epoch_notes = _epoch_consistency_notes(acc.std_epochs_by_condition)
     std_heatmaps = {
         cond: plot_heatmap_sorted_channels_windows(
             variants,
@@ -4223,14 +3954,8 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
         "Global pooled epoch index",
         f"PtP amplitude ({amplitude_unit})",
     )
-    ptp_heatmap_variants = _heatmap_variants_by_condition_from_acc(
-        acc.ptp_heatmap_runs_by_condition,
-        acc.ptp_heatmap_by_condition,
-        acc.ptp_heatmap_sum_by_condition,
-        acc.ptp_heatmap_count_by_condition,
-        acc.ptp_heatmap_upper_by_condition,
-    )
-    ptp_epoch_notes = _epoch_consistency_notes(acc.ptp_heatmap_runs_by_condition)
+    ptp_heatmap_variants = acc.ptp_heatmap_variants_by_condition
+    ptp_epoch_notes = _epoch_consistency_notes(acc.ptp_epochs_by_condition)
     ptp_heatmaps = {
         cond: plot_heatmap_sorted_channels_windows(
             variants,
@@ -4285,9 +4010,9 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
         "|r| (unitless)",
     )
     muscle_profile = plot_quantile_band_timecourse(
-        muscle_quantiles(acc.muscle_profiles),
-        "Muscle score epoch profile",
-        "Global pooled epoch index",
+        acc.muscle_profile,
+        "Muscle score profile (highest z-score in each second)",
+        MUSCLE_SECOND_AXIS,
         "Muscle score (z-score, unitless)",
     )
     muscle_violin = plot_violin_channel_distribution(
@@ -5382,14 +5107,8 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
 
         return "".join(blocks)
 
-    std_heatmap_by_condition = _heatmap_variants_by_condition_from_acc(
-        acc.std_heatmap_runs_by_condition,
-        acc.std_heatmap_by_condition,
-        acc.std_heatmap_sum_by_condition,
-        acc.std_heatmap_count_by_condition,
-        acc.std_heatmap_upper_by_condition,
-    )
-    std_heatmap_epoch_notes = _epoch_consistency_notes(acc.std_heatmap_runs_by_condition)
+    std_heatmap_by_condition = acc.std_heatmap_variants_by_condition
+    std_heatmap_epoch_notes = _epoch_consistency_notes(acc.std_epochs_by_condition)
     std_panel = _metric_panel(
         metric_name="STD",
         rec_variants=_ordered_variant_specs(
@@ -5435,14 +5154,8 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
         ),
     )
 
-    ptp_heatmap_by_condition = _heatmap_variants_by_condition_from_acc(
-        acc.ptp_heatmap_runs_by_condition,
-        acc.ptp_heatmap_by_condition,
-        acc.ptp_heatmap_sum_by_condition,
-        acc.ptp_heatmap_count_by_condition,
-        acc.ptp_heatmap_upper_by_condition,
-    )
-    ptp_heatmap_epoch_notes = _epoch_consistency_notes(acc.ptp_heatmap_runs_by_condition)
+    ptp_heatmap_by_condition = acc.ptp_heatmap_variants_by_condition
+    ptp_heatmap_epoch_notes = _epoch_consistency_notes(acc.ptp_epochs_by_condition)
     ptp_panel = _metric_panel(
         metric_name="PtP",
         rec_variants=_ordered_variant_specs(
@@ -5598,10 +5311,7 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
         ),
     )
 
-    muscle_epoch_profiles = {
-        cond: [{"q50": np.asarray(v, dtype=float), "mean": np.asarray(v, dtype=float), "q95": np.asarray(v, dtype=float)} for v in vals]
-        for cond, vals in acc.muscle_profiles_by_condition.items()
-    }
+    muscle_epoch_profiles = muscle_second_profiles(acc)
     muscle_panel = _metric_panel(
         metric_name="Muscle score",
         rec_variants=_ordered_variant_specs(
@@ -5634,7 +5344,8 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
         unit_label="Muscle score (z-score)",
         formula_a="Median: median_t score[t] per run; Mean: mean_t score[t] per run; Upper tail: q95_t score[t] per run.",
         formula_b="Stored run-level summaries are reused (single channel-agnostic muscle score sequence per run).",
-        formula_c="Epoch values are score[t] per run; Median/Mean/Upper tail are computed across pooled epoch values.",
+        formula_c=("Values are each second's highest score, max over t in second s of score[t], per run; "
+                   "Median/Mean/Upper tail are computed across the pooled seconds."),
         fingerprint_spec=(
             "muscle_median",
             "muscle_p95",
@@ -5644,14 +5355,15 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
     ) + _condition_figure_blocks(
         {
             cond: plot_quantile_band_timecourse(
-                muscle_quantiles(profiles),
-                title=f"Muscle epoch envelope ({cond})",
-                x_title="Epoch index",
+                profile,
+                title=f"Muscle score envelope per second ({cond})",
+                x_title=MUSCLE_SECOND_AXIS,
                 y_title="Muscle score (z-score)",
             )
-            for cond, profiles in sorted(acc.muscle_profiles_by_condition.items())
+            for cond, profile in sorted(acc.muscle_profile_by_condition.items())
         },
-        "Muscle epoch envelope by task (median and quantile bands).",
+        ("Muscle score per second by task: median and quantile bands over recordings of each "
+         "second's highest z-score, recordings lined up by time."),
         normalized_variant=True,
         norm_mode="y",
     )
@@ -5876,8 +5588,11 @@ def _build_report_html(
     dataset_name: str,
     tab_accumulators: Dict[str, ChTypeAccumulator],
     settings_snapshot: dict,
+    provenance: str = "",
 ) -> str:
-    """Compose the self-contained HTML report (tabs + plots + client JS)."""
+    """Compose the self-contained HTML report (tabs + plots + client JS).
+    ``provenance``: the sentence saying the recordings were computed by
+    different MEEGqc versions or settings (:func:`meg_qc.summaries.provenance_note`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     _reset_lazy_figure_store()
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -5903,7 +5618,7 @@ def _build_report_html(
         [(None, settings_snapshot)],
         intro="The QA-safe parameters used to compute this report.",
         machine_readable_rows=_machine_readable_rows(tab_accumulators),
-        machine_readable_intro="Run-level TSV derivatives consumed to build this report.",
+        machine_readable_intro="The dataset's and its recordings' summaries this report was drawn from.",
     )
     tab_buttons.append(f"<button class='tab-btn' data-target='{settings_tab_id}'>Settings</button>")
     tab_divs.append(f"<div id='{settings_tab_id}' class='tab-content'>{settings_content}</div>")
@@ -6312,7 +6027,7 @@ def _build_report_html(
           <p><strong>Epoch label:</strong> epochs</p>
         </div>
       </div>
-      <p><strong>Important:</strong> Cohort QA overview combines global cohort footprints and subject-aware summaries; metric-level panels preserve recording identity in hover text.</p>
+      {_provenance_html(provenance)}<p><strong>Important:</strong> Cohort QA overview combines global cohort footprints and subject-aware summaries; metric-level panels preserve recording identity in hover text.</p>
       <div class="report-tools">
         <button id="grid-toggle-btn" class="tool-btn active" type="button">Hide grids</button>
       </div>
@@ -6866,238 +6581,20 @@ def plugin_agreement_summary(df: pd.DataFrame) -> List[Tuple[str, str, int, floa
     return out
 
 
-def _update_accumulator_for_loaded_run(
-    acc_by_type: Dict[str, ChTypeAccumulator],
-    record: RunRecord,
-    loaded: RecordingTables,
-) -> None:
-    """Add one recording to the accumulators: its values for each channel
-    type are computed by :func:`meg_qc.summaries.type_values` (what the
-    calculation stores as the recording's summaries), and gathered here by
-    the recording's task."""
-    files = record.found
-    condition = condition_of(record.meta)
-    layout_cache = loaded.layout_cache
-    shared = shared_values(record)
-
-    def _layout_by_desc(desc: str) -> Dict[str, SensorLayout]:
-        if desc not in files:
-            return {}
-        return layout_cache.get(desc, {})
-
-    run_ch_types = set()
-    run_ch_types.update(loaded.std_data.keys())
-    run_ch_types.update(loaded.ptp_data.keys())
-    run_ch_types.update(loaded.psd_data.keys())
-    run_ch_types.update(loaded.ecg_raw_data.keys())
-    run_ch_types.update(loaded.eog_raw_data.keys())
-    run_ch_types.update(loaded.muscle_data.keys())
-
-    for ch_type in run_ch_types:
-        if ch_type not in CH_TYPES:
-            continue
-
-        # ── BIDS modality guard ───────────────────────────────────────────────
-        # The BIDS suffix of the derivative file (stored in record.meta.bids_suffix)
-        # is the authoritative signal for which modality this recording belongs to.
-        # A MEG recording (_meg.tsv) may contain embedded EEG channels, but those
-        # must NOT be counted as EEG-modality data.  Conversely, an EEG recording
-        # (_eeg.tsv) should never produce mag/grad channel rows.
-        _bids_sfx = record.meta.bids_suffix
-        if _bids_sfx == "meg" and ch_type == "eeg":
-            continue  # EEG channels inside a MEG recording → skip
-        if _bids_sfx == "eeg" and ch_type in ("mag", "grad"):
-            continue  # MEG channel types inside an EEG recording → skip
-
-        acc = acc_by_type[ch_type]
-        acc.run_count += 1
-        if record.meta.subject != "n/a":
-            acc.subjects.add(record.meta.subject)
-        acc.runs_by_condition[condition] += 1
-
-        module_seen = {module: False for module in MODULES}
-        # Amplitudes in display units per channel type (mag -> fT, grad ->
-        # fT/cm (planar) or fT (axial), eeg -> µV), see amplitude_scale_unit.
-        values = type_values(record, loaded, ch_type, shared)
-        row = values.row
-
-        if values.std is not None:
-            std = values.std
-            # The same rows in the condition's channel order (by name): what
-            # is combined across recordings channel by channel.
-            std_index = acc.std_channels_by_condition.setdefault(condition, [])
-            std_rows = channel_rows(std_index, std.names)
-            aligned = rows_at(std.matrix, std_rows, len(std_index))
-            # Channel scalar summaries are used for distribution views.
-            ch_summary_default = finite_values(std.per_channel)
-            ch_summary_mean = finite_values(std.mean)
-            ch_summary_upper = finite_values(std.upper)
-            if ch_summary_default.size:
-                acc.std_dist_by_condition[condition].extend(ch_summary_default.tolist())
-                _update_representative_matrix(
-                    acc.std_heatmap_by_condition,
-                    acc.std_heatmap_score_by_condition,
-                    acc.std_heatmap_score_history,
-                    condition,
-                    aligned,
-                    std.central,
-                )
-                _update_upper_tail_matrix(
-                    acc.std_heatmap_upper_by_condition,
-                    acc.std_heatmap_upper_score_by_condition,
-                    condition,
-                    aligned,
-                    std.upper_tail,
-                )
-            if ch_summary_mean.size:
-                acc.std_dist_mean_by_condition[condition].extend(ch_summary_mean.tolist())
-            if ch_summary_upper.size:
-                acc.std_dist_upper_by_condition[condition].extend(ch_summary_upper.tolist())
-            # Profile quantiles preserve epoch structure with channel collapse.
-            acc.std_window_profiles.append(std.profile)
-            acc.std_window_profiles_by_condition[condition].append(std.profile)
-            _accumulate_matrix_mean(
-                acc.std_heatmap_sum_by_condition,
-                acc.std_heatmap_count_by_condition,
-                condition,
-                aligned,
-            )
-            acc.std_heatmap_runs_by_condition[condition].append(aligned)
-            acc.std_heatmap_run_keys_by_condition[condition].append(record.meta.run_key)
-            acc.std_epoch_counts_by_condition[condition].append(int(std.matrix.shape[1]))
-            if record.meta.subject != "n/a":
-                acc.std_subject_profiles[record.meta.subject].append(std.profile)
-            add_to_topomap_mean(
-                acc.std_topomap_by_condition,
-                acc.std_topomap_count_by_condition,
-                condition,
-                _layout_by_desc("STDs").get(ch_type),
-                std.per_channel,
-            )
-            acc.sources.add(files["STDs"])
-            module_seen["STD"] = True
-
-        if values.ptp is not None:
-            ptp = values.ptp
-            ptp_index = acc.ptp_channels_by_condition.setdefault(condition, [])
-            ptp_rows = channel_rows(ptp_index, ptp.names)
-            aligned = rows_at(ptp.matrix, ptp_rows, len(ptp_index))
-            ch_summary_default = finite_values(ptp.per_channel)
-            ch_summary_mean = finite_values(ptp.mean)
-            ch_summary_upper = finite_values(ptp.upper)
-            if ch_summary_default.size:
-                acc.ptp_dist_by_condition[condition].extend(ch_summary_default.tolist())
-                _update_representative_matrix(
-                    acc.ptp_heatmap_by_condition,
-                    acc.ptp_heatmap_score_by_condition,
-                    acc.ptp_heatmap_score_history,
-                    condition,
-                    aligned,
-                    ptp.central,
-                )
-                _update_upper_tail_matrix(
-                    acc.ptp_heatmap_upper_by_condition,
-                    acc.ptp_heatmap_upper_score_by_condition,
-                    condition,
-                    aligned,
-                    ptp.upper_tail,
-                )
-            if ch_summary_mean.size:
-                acc.ptp_dist_mean_by_condition[condition].extend(ch_summary_mean.tolist())
-            if ch_summary_upper.size:
-                acc.ptp_dist_upper_by_condition[condition].extend(ch_summary_upper.tolist())
-            acc.ptp_window_profiles.append(ptp.profile)
-            acc.ptp_window_profiles_by_condition[condition].append(ptp.profile)
-            _accumulate_matrix_mean(
-                acc.ptp_heatmap_sum_by_condition,
-                acc.ptp_heatmap_count_by_condition,
-                condition,
-                aligned,
-            )
-            acc.ptp_heatmap_runs_by_condition[condition].append(aligned)
-            acc.ptp_heatmap_run_keys_by_condition[condition].append(record.meta.run_key)
-            acc.ptp_epoch_counts_by_condition[condition].append(int(ptp.matrix.shape[1]))
-            if record.meta.subject != "n/a":
-                acc.ptp_subject_profiles[record.meta.subject].append(ptp.profile)
-            if loaded.ptp_desc is not None:
-                add_to_topomap_mean(
-                    acc.ptp_topomap_by_condition,
-                    acc.ptp_topomap_count_by_condition,
-                    condition,
-                    _layout_by_desc(loaded.ptp_desc).get(ch_type),
-                    ptp.per_channel,
-                )
-            if "PtPsManual" in files:
-                acc.sources.add(files["PtPsManual"])
-            module_seen["PTP"] = True
-
-        if values.psd is not None:
-            psd = values.psd
-            ratios = finite_values(psd.mains)
-            if ratios.size:
-                acc.psd_ratio_by_condition[condition].extend(ratios.tolist())
-            harmonics = finite_values(psd.harmonics)
-            if harmonics.size:
-                acc.psd_harmonics_ratio_by_condition[condition].extend(harmonics.tolist())
-            acc.psd_profiles.append(psd.profile)
-            acc.psd_profiles_by_condition[condition].append(psd.profile)
-            add_to_topomap_mean(
-                acc.psd_topomap_by_condition,
-                acc.psd_topomap_count_by_condition,
-                condition,
-                _layout_by_desc("PSDs").get(ch_type),
-                psd.mains,
-            )
-            acc.sources.add(files["PSDs"])
-            module_seen["PSD"] = True
-
-        if values.ecg is not None:
-            vals = finite_values(values.ecg)
-            if vals.size:
-                acc.ecg_corr_by_condition[condition].extend(vals.tolist())
-            add_to_topomap_mean(
-                acc.ecg_topomap_by_condition,
-                acc.ecg_topomap_count_by_condition,
-                condition,
-                _layout_by_desc("ECGs").get(ch_type),
-                values.ecg,
-            )
-            acc.sources.add(files["ECGs"])
-            module_seen["ECG"] = True
-
-        if values.eog is not None:
-            vals = finite_values(values.eog)
-            if vals.size:
-                acc.eog_corr_by_condition[condition].extend(vals.tolist())
-            add_to_topomap_mean(
-                acc.eog_topomap_by_condition,
-                acc.eog_topomap_count_by_condition,
-                condition,
-                _layout_by_desc("EOGs").get(ch_type),
-                values.eog,
-            )
-            acc.sources.add(files["EOGs"])
-            module_seen["EOG"] = True
-
-        if values.muscle is not None:
-            scores = values.muscle
-            if scores.size:
-                acc.muscle_profiles.append(scores)
-                acc.muscle_profiles_by_condition[condition].append(scores)
-                acc.muscle_mean_by_condition[condition].append(float(np.nanmean(scores)))
-                acc.muscle_scalar_by_condition[condition].append(
-                    float(np.nanquantile(scores, 0.95))
-                )
-            acc.sources.add(files["Muscle"])
-            module_seen["Muscle"] = True
-
-        acc.run_rows.append(row)
-
-        for module in MODULES:
-            if module_seen[module]:
-                acc.module_present[module] += 1
-            else:
-                acc.module_missing[module] += 1
+#: The report's modules (the "Missingness per module" table), by the metric
+#: a recording's Summary names (meg_qc.summaries.METRICS).
+_MODULE_OF = dict(zip(METRICS, MODULES))
+#: The x axis of the muscle profiles: the seconds of each recording's
+#: analyzed signal (the muscle scores' time 0 is its start, after any crop).
+MUSCLE_SECOND_AXIS = "Seconds from the start of the analyzed signal"
+#: The text fields of a recording's row whose empty value a summary table
+#: writes n/a (the others are n/a when not known).
+_EMPTY_WHEN_NA = ("ecg_signal_source_label", "eog_signal_source_label", "plugin_references",
+                  "plugin_agreement")
+#: Each topography's per-channel value in DatasetChannels, by the
+#: accumulator's prefix.
+_TOPOMAP_VALUES = (("std", "std_median"), ("ptp", "ptp_q95"), ("psd", "mains_ratio"),
+                   ("ecg", "ecg_abs_r"), ("eog", "eog_abs_r"))
 
 
 def _normalize_n_jobs(n_jobs: int) -> int:
@@ -7110,78 +6607,261 @@ def _normalize_n_jobs(n_jobs: int) -> int:
     return n_jobs
 
 
-def _subject_batches(records: Sequence[RunRecord]) -> List[List[RunRecord]]:
-    """``records`` (in the report's order) cut where the subject changes:
-    what one worker loads. A recording without a subject is a batch alone."""
-    batches: List[List[RunRecord]] = []
-    for record in records:
-        last = batches[-1][-1] if batches else None
-        if last is not None and record.meta.subject != "n/a" and last.meta.subject == record.meta.subject:
-            batches[-1].append(record)
-        else:
-            batches.append([record])
-    return batches
+def _condition_of_task(task) -> str:
+    """What the report groups by (``condition_label``): the task, or "all
+    recordings" for recordings without one (a summary table's task n/a, a
+    matrix's empty task)."""
+    task = str(task)
+    return task if task not in ("", "n/a") else "all recordings"
 
 
-def _load_batch(records: Sequence[RunRecord]) -> List[RecordingTables]:
-    """One worker's part: the tables of ``records``, read, in their order."""
-    return [read_recording_tables(record) for record in records]
+def _run_row(row: Dict[str, object]) -> RunMetricRow:
+    """A recording's row (:class:`meg_qc.summaries.RunMetricRow`) from its
+    DatasetRecordings row: the values as the reports computed them."""
+    values = {name: row[name] for name in RunMetricRow.__dataclass_fields__}
+    for name in _EMPTY_WHEN_NA:
+        if values[name] == "n/a":
+            values[name] = ""
+    return RunMetricRow(**values)
 
 
-def _loaded_in_order(records: Sequence[RunRecord], n_jobs: int):
-    """Each record's tables, read, in the order of ``records``: by subject
-    batches in worker processes when ``n_jobs`` allows, else one by one."""
-    if n_jobs == 1 or len(records) <= 1 or Parallel is None or delayed is None:
-        for record in records:
-            yield read_recording_tables(record)
-        return
-    batches = _subject_batches(records)
-    print(
-        "___MEGqc___: Parallel subject processing enabled: "
-        f"n_jobs={n_jobs}, subject_batches={len(batches)}."
-    )
-    loaded = Parallel(n_jobs=n_jobs, backend="loky", prefer="processes", return_as="generator")(
-        delayed(_load_batch)(batch) for batch in batches
-    )
-    for batch in loaded:
-        yield from batch
+def _add_finite(target: Dict[str, List[float]], condition: str, values) -> None:
+    """The finite numbers of ``values`` added to a condition's pooled list;
+    a list with none is not made."""
+    finite = finite_values(values)
+    if finite.size:
+        target[condition].extend(finite.tolist())
 
 
-def _accumulated(records: Sequence[RunRecord], loaded) -> Dict[str, ChTypeAccumulator]:
+def _profile(table: Optional[pd.DataFrame], ch_type: str, prefix: str, n: Optional[int] = None,
+             column: str = "") -> Dict[str, np.ndarray]:
+    """A recording's profile of one channel type from its EpochSummary (the
+    first ``n`` epochs, columns ``<prefix>_q05`` ...) or its PSDProfile
+    (columns ``q05`` ..., with the frequencies as ``freqs``)."""
+    rows = table[table["type"] == ch_type] if table is not None else pd.DataFrame()
+    if n is not None:
+        rows = rows.iloc[:n]
+    out = {name: rows[f"{prefix}{name}"].to_numpy(dtype=float) for name in PROFILE_FIELDS}
+    if column:
+        out["freqs"] = rows[column].to_numpy(dtype=float)
+    return out
+
+
+def _metrics_of(row: Dict[str, object]) -> set:
+    """The metrics of a DatasetRecordings row (its ``metrics`` text)."""
+    return set(str(row["metrics"]).split(",")) - {"", "n/a"}
+
+
+def _payloads(view: DatasetView, rows: Sequence[Dict[str, object]], ch_type: str, value: str,
+              metric: str) -> Dict[str, TopomapPayload]:
+    """One value's topography per task, as the report merged the recordings
+    (:func:`meg_qc.summaries.add_to_topomap_mean`): each channel where it
+    first appears over the task's recordings that have ``metric``'s values
+    of the type (``rows``: DatasetRecordings, the report's order), at the
+    position that recording gives it, with its mean and count of recordings
+    from DatasetChannels. The order and positions come from the recordings'
+    ChannelSummary, because the dataset table lists a channel once for all
+    its values: the first recording with STD values need not be the first
+    with ECG values."""
+    out: Dict[str, TopomapPayload] = {}
+    if view.channels is None or view.channels.empty:
+        return out
+    layouts: Dict[str, Tuple[List[str], Dict[str, Tuple[float, float, float]]]] = {}
+    for row in rows:
+        recording = view.by_recording.get(row["run_key"])
+        if row["channel_type"] != ch_type or metric not in _metrics_of(row) or recording is None \
+                or recording.channels is None:
+            continue
+        part = recording.channels[recording.channels["type"] == ch_type]
+        if len(part) < 3:  # as add_to_topomap_mean: no topography of fewer channels
+            continue
+        names, where = layouts.setdefault(row["condition_label"], ([], {}))
+        for name, x, y, z in zip(part["name"].astype(str), part["x"], part["y"], part["z"]):
+            if name not in where:
+                names.append(name)
+                where[name] = (float(x), float(y), float(z))
+    part = view.channels[(view.channels["type"] == ch_type) & view.channels[f"{value}_recordings"].notna()]
+    for condition, (names, where) in layouts.items():
+        means = part[part["task"].map(_condition_of_task) == condition].set_index("name").reindex(names)
+        # The metric tables always hold the third position (Sensor_location_2),
+        # so a topography always has z, NaN where a channel has no position.
+        out[condition] = TopomapPayload(
+            layout=SensorLayout(x=np.asarray([where[name][0] for name in names], dtype=float),
+                                y=np.asarray([where[name][1] for name in names], dtype=float),
+                                names=list(names), z=np.asarray([where[name][2] for name in names], dtype=float)),
+            values=means[f"{value}_mean"].to_numpy(dtype=float),
+            recordings=means[f"{value}_recordings"].to_numpy(dtype=float),
+        )
+    return out
+
+
+def _matrix(table: pd.DataFrame, ch_type: str, n_epochs: int) -> Tuple[Dict[str, np.ndarray], List[str]]:
+    """One channel type's channels x epochs maps of a task (DatasetSTDs or
+    DatasetPtPsManual) and the channel of each row; ``n_epochs``: the most
+    epochs a recording of the task has (the table's columns go as far as the
+    longest type's)."""
+    rows = table[table["type"] == ch_type]
+    columns = [f"epoch_{e}" for e in range(n_epochs)]
+    variants = {label: rows[rows["statistic"] == statistic][columns].to_numpy(dtype=float)
+                for statistic, label in (("median", "Median"), ("mean", "Mean"), ("q95", "Upper tail"))}
+    return variants, rows[rows["statistic"] == "median"]["name"].astype(str).tolist()
+
+
+def _muscle_rows(muscle: pd.DataFrame, ch_type: str, scope: str, condition: str = "") -> Optional[Dict[str, np.ndarray]]:
+    """A muscle profile over recordings from DatasetMuscleProfile: ``x`` the
+    seconds, ``q05`` to ``q95``, ``recordings``."""
+    rows = muscle[(muscle["type"] == ch_type) & (muscle["scope"] == scope)]
+    if scope == "task":
+        rows = rows[rows["task"].map(_condition_of_task) == condition]
+    if rows.empty:
+        return None
+    return {"x": rows["second"].to_numpy(dtype=float),
+            **{label: rows[label].to_numpy(dtype=float) for label in ("q05", "q25", "q50", "q75", "q95")},
+            "recordings": rows["recordings"].to_numpy(dtype=float)}
+
+
+def muscle_second_profiles(acc: ChTypeAccumulator) -> Dict[str, List[Dict[str, np.ndarray]]]:
+    """Each recording's highest muscle z-score of each second, by task, as
+    the epoch-value panels take a profile (``q50``, ``mean`` and ``q95`` all
+    those values): the seconds pooled over recordings."""
+    return {cond: [{"q50": maxima, "mean": maxima, "q95": maxima} for _first, maxima in members]
+            for cond, members in acc.muscle_seconds_by_condition.items()}
+
+
+def accumulators_from_summaries(view: DatasetView) -> Dict[str, ChTypeAccumulator]:
+    """One modality's accumulators, per channel type, read from its
+    summaries (:class:`meg_qc.summaries.DatasetView`): what the report draws.
+
+    Per recording, in the report's order (DatasetRecordings), the values a
+    figure draws for each recording: its channels (ChannelSummary), its
+    epoch profiles (EpochSummary), its PSD profile (PSDProfile), its
+    per-second muscle profile (MuscleProfile) and its row; over the
+    recordings, what the dataset summaries hold: the topographies' means
+    (DatasetChannels, their channels in the order and at the positions the
+    recordings' ChannelSummary give them: :func:`_payloads`), the channels x
+    epochs maps of each task (Dataset{STDs,PtPsManual}) and the muscle
+    profile per second (DatasetMuscleProfile). The numbers are the ones the
+    report computed from the metric tables until 2.3b, read back exactly
+    (the muscle profiles are per second since); nothing is computed here."""
     acc_by_type: Dict[str, ChTypeAccumulator] = {ch: ChTypeAccumulator() for ch in CH_TYPES}
-    for record, data in zip(records, loaded, strict=True):
-        _update_accumulator_for_loaded_run(acc_by_type, record, data)
+    # The tasks in the order their recordings come, per channel type and metric.
+    order: Dict[Tuple[str, str], List[str]] = defaultdict(list)
+    rows = view.recordings.to_dict("records")
+    for row in rows:
+        ch_type = row["channel_type"]
+        recording = view.by_recording.get(row["run_key"])
+        if ch_type not in acc_by_type or recording is None:
+            continue
+        acc = acc_by_type[ch_type]
+        condition = row["condition_label"]
+        subject = row["subject"]
+        metrics = _metrics_of(row)
+        for metric in metrics:
+            if condition not in order[(ch_type, metric)]:
+                order[(ch_type, metric)].append(condition)
+        acc.run_count += 1
+        if subject != "n/a":
+            acc.subjects.add(subject)
+        acc.runs_by_condition[condition] += 1
+        table = recording.channels
+        channels = table[table["type"] == ch_type] if table is not None else pd.DataFrame(
+            columns=["std_median", "std_mean", "std_q95", "ptp_q95", "ptp_mean", "ptp_q99", "mains_ratio",
+                     "mains_harmonics_ratio", "ecg_abs_r", "eog_abs_r"])
+
+        for prefix, central, mean_, upper in (("std", "std_median", "std_mean", "std_q95"),
+                                              ("ptp", "ptp_q95", "ptp_mean", "ptp_q99")):
+            if prefix not in metrics:
+                continue
+            _add_finite(getattr(acc, f"{prefix}_dist_by_condition"), condition, channels[central])
+            _add_finite(getattr(acc, f"{prefix}_dist_mean_by_condition"), condition, channels[mean_])
+            _add_finite(getattr(acc, f"{prefix}_dist_upper_by_condition"), condition, channels[upper])
+            n = int(row[f"{prefix}_n_epochs"])
+            profile = _profile(recording.epochs, ch_type, f"{prefix}_", n)
+            getattr(acc, f"{prefix}_window_profiles").append(profile)
+            getattr(acc, f"{prefix}_window_profiles_by_condition")[condition].append(profile)
+            getattr(acc, f"{prefix}_epochs_by_condition").setdefault(condition, {})[row["run_key"]] = n
+            if subject != "n/a":
+                getattr(acc, f"{prefix}_subject_profiles")[subject].append(profile)
+        if "psd" in metrics:
+            _add_finite(acc.psd_ratio_by_condition, condition, channels["mains_ratio"])
+            _add_finite(acc.psd_harmonics_ratio_by_condition, condition, channels["mains_harmonics_ratio"])
+            profile = _profile(recording.psd, ch_type, "", column="frequency")
+            acc.psd_profiles.append(profile)
+            acc.psd_profiles_by_condition[condition].append(profile)
+        if "ecg" in metrics:
+            _add_finite(acc.ecg_corr_by_condition, condition, channels["ecg_abs_r"])
+        if "eog" in metrics:
+            _add_finite(acc.eog_corr_by_condition, condition, channels["eog_abs_r"])
+        if "muscle" in metrics:
+            acc.muscle_mean_by_condition[condition].append(float(row["muscle_mean"]))
+            acc.muscle_scalar_by_condition[condition].append(float(row["muscle_p95"]))
+            # Its MuscleProfile is of the type its scores are of: this one.
+            if recording.muscle is not None:
+                member = (recording.muscle[1], recording.muscle[2])
+                acc.muscle_seconds.append(member)
+                acc.muscle_seconds_by_condition[condition].append(member)
+
+        acc.run_rows.append(_run_row(row))
+        for metric, module in _MODULE_OF.items():
+            if metric in metrics:
+                acc.module_present[module] += 1
+            else:
+                acc.module_missing[module] += 1
+
+    for ch_type, acc in acc_by_type.items():
+        if acc.run_count == 0:
+            continue
+        acc.sources.update(view.files)
+        for prefix, value in _TOPOMAP_VALUES:
+            payloads = _payloads(view, rows, ch_type, value, prefix)
+            setattr(acc, f"{prefix}_topomap_by_condition", payloads)
+            setattr(acc, f"{prefix}_topomap_count_by_condition",
+                    {cond: payload.recordings for cond, payload in payloads.items()})
+        for prefix, matrix in (("std", "STDs"), ("ptp", "PtPsManual")):
+            epochs = getattr(acc, f"{prefix}_epochs_by_condition")
+            for condition in order[(ch_type, prefix)]:
+                table = next((t for (task, name), t in view.matrices.items()
+                              if name == matrix and _condition_of_task(task) == condition), None)
+                if table is None or condition not in epochs:
+                    continue
+                variants, names = _matrix(table, ch_type, max(epochs[condition].values()))
+                if names:
+                    getattr(acc, f"{prefix}_heatmap_variants_by_condition")[condition] = variants
+                    getattr(acc, f"{prefix}_channels_by_condition")[condition] = names
+        if view.muscle is not None and acc.muscle_seconds:
+            acc.muscle_profile = _muscle_rows(view.muscle, ch_type, "dataset")
+            for condition in acc.muscle_seconds_by_condition:
+                profile = _muscle_rows(view.muscle, ch_type, "task", condition)
+                if profile is not None:
+                    acc.muscle_profile_by_condition[condition] = profile
     return acc_by_type
 
 
-def _build_accumulators_for_runs(
-    run_records: Dict[str, RunRecord],
-    n_jobs: int = 1,
-) -> Dict[str, ChTypeAccumulator]:
-    """Build channel-type accumulators, one recording at a time, in ONE order
-    (sorted by run key and modality) whatever ``n_jobs`` is.
+def accumulators_of(analysis: Analysis, dataset: str = "this dataset",
+                    ) -> Tuple[Dict[str, ChTypeAccumulator], Dict[str, str]]:
+    """The report's accumulators of an analysis, per channel type (MAG and
+    GRAD from its MEG summaries, EEG from its EEG ones), and per modality
+    the sentence saying its recordings were computed by different MEEGqc
+    versions or settings ("" when not; ``dataset``: how it names the
+    dataset). Its summaries must be ready (:func:`meg_qc.summaries.prepare`)."""
+    inventory = calculation_inventory(analysis)
+    acc_by_type: Dict[str, ChTypeAccumulator] = {ch: ChTypeAccumulator() for ch in CH_TYPES}
+    provenance: Dict[str, str] = {}
+    for modality, types in (("meg", ("mag", "grad")), ("eeg", ("eeg",))):
+        view = read_dataset(inventory, modality)
+        if view is None:
+            continue
+        accs = accumulators_from_summaries(view)
+        for ch_type in types:
+            acc_by_type[ch_type] = accs[ch_type]
+        provenance[modality] = provenance_note(view.recordings, dataset)
+    return acc_by_type, provenance
 
-    Reading the tables is most of the time (about nine tenths on the
-    fixtures), so that is what ``n_jobs`` workers do, a subject's recordings
-    each; every recording is then added to the accumulators here, in that
-    order. 1.2.0 added each subject's recordings to its own accumulators in
-    a worker and merged them, in subject order: another order than one job's
-    (``sub-10`` sorts before ``sub-1_`` by run key, after ``sub-1`` by
-    subject), other float sums, another representative heatmap; the same
-    data gave another report with another number of jobs.
-    """
-    n_jobs = _normalize_n_jobs(n_jobs)
-    records = [run_records[key] for key in sorted(run_records)]
-    if n_jobs == 1 or len(records) <= 1:
-        return _accumulated(records, _loaded_in_order(records, 1))
-    if Parallel is None or delayed is None:
-        print("___MEGqc___: joblib is unavailable; falling back to sequential run processing.")
-        return _accumulated(records, _loaded_in_order(records, 1))
-    try:
-        return _accumulated(records, _loaded_in_order(records, n_jobs))
-    except Exception as exc:
-        print(f"___MEGqc___: Parallel processing failed ({exc}); falling back to sequential processing.")
-        return _accumulated(records, _loaded_in_order(records, 1))
+
+def _provenance_html(sentence: str) -> str:
+    """The version sentence near the top of a dataset report (nothing when
+    one version and one settings snapshot computed every recording)."""
+    return f"<p><strong>Versions:</strong> {html.escape(sentence)}</p>" if sentence else ""
 
 
 def _resolve_dataset_report_path(
@@ -7243,7 +6923,8 @@ def make_dataset_plots_meg_qc(
         Optional external parent directory for derivatives, matching the
         behavior of the main MEGqc plotting pipeline.
     n_jobs : int
-        Number of parallel workers for subject-level run processing. Use ``1``
+        Number of worker processes that make the recordings' summaries the
+        report needs when outputs of an earlier version lack them. Use ``1``
         for sequential mode, or ``-1`` to use all available cores.
     analysis_mode : str
         Analysis root selection mode (``non-profile``, ``new-profile``, ``reuse-profile``, ``latest-profile``).
@@ -7269,13 +6950,14 @@ def make_dataset_plots_meg_qc(
         print(f"___MEGqc___: Group QA: Scenario C: reading calculation from original dataset: "
               f"{analysis.source}")
 
+    n_jobs = _normalize_n_jobs(n_jobs)
     inventory = scan(analysis)
-    run_records_by_key = run_records(inventory)
-    if not run_records_by_key:
+    if not run_records(inventory):
         print(f"___MEGqc___: Group QA: no run-level TSV derivatives found in {analysis.source}")
         return {}
 
-    acc_by_type = _build_accumulators_for_runs(run_records_by_key, n_jobs=n_jobs)
+    prepare(analysis, n_jobs=n_jobs, log=print, who="Group QA")
+    acc_by_type, provenance = accumulators_of(analysis)
 
     settings_snapshot = _load_settings_snapshot(inventory)
     combined_acc = _combine_accumulators(acc_by_type)
@@ -7305,6 +6987,7 @@ def make_dataset_plots_meg_qc(
             dataset_name=dataset_name,
             tab_accumulators=meg_accs,
             settings_snapshot=settings_snapshot,
+            provenance=provenance.get("meg", ""),
         )
         written["meg"] = _write_dataset_report(analysis, meg_html, "meg", output_report_path)
         print(f"___MEGqc___:   MEG report: {written['meg']}")
@@ -7316,6 +6999,7 @@ def make_dataset_plots_meg_qc(
             dataset_name=dataset_name,
             tab_accumulators={"EEG": eeg_acc},
             settings_snapshot=settings_snapshot,
+            provenance=provenance.get("eeg", ""),
         )
         written["eeg"] = _write_dataset_report(analysis, eeg_html, "eeg", output_report_path)
         print(f"___MEGqc___:   EEG report: {written['eeg']}")

@@ -331,6 +331,7 @@ KINDS: Tuple[Kind, ...] = (
     _recording("channel_summary", "ChannelSummary", since="M2.3"),
     _recording("epoch_summary", "EpochSummary", since="M2.3"),
     _recording("muscle_profile", "MuscleProfile", since="M2.3"),
+    _recording("psd_profile", "PSDProfile", since="M2.3"),
     _recording("recording_summary", "Summary", ".json", "json", always=True, since="M2.3"),
     # --- per recording, elsewhere ------------------------------------------
     _recording("gqi_recording", "GlobalSummaryReportAttempt{attempt}", ".json", "json",
@@ -408,7 +409,7 @@ IN_RECORDING_FOLDER: Tuple[str, ...] = tuple(
 #: The summaries of a recording's results (meg_qc.summaries writes them, the
 #: metrics do not), the last kinds of :data:`IN_RECORDING_FOLDER`.
 RECORDING_SUMMARIES: Tuple[str, ...] = ("channel_summary", "epoch_summary", "muscle_profile",
-                                        "recording_summary")
+                                        "psd_profile", "recording_summary")
 #: The summaries of a dataset's recordings, one set per modality, at the top
 #: of the results folder.
 DATASET_SUMMARIES: Tuple[str, ...] = ("dataset_recordings", "dataset_channels",

@@ -98,17 +98,26 @@ def test_the_dataset_reports_name_their_sources_relative_to_the_analysis(tmp_pat
     assert report == root / "reports" / "meg" / "desc-datasetQaReport_meg.html"
     assert qc == root / "reports" / "meg" / "desc-datasetQcReportAttempt1_meg.html"
     qa_text, qc_text = report.read_text(encoding="utf-8"), qc.read_text(encoding="utf-8")
+    # The QA report lists the summaries it was drawn from (made first: the
+    # calculation was written by hand), never a metric table.
     listed = set(_LISTED.findall(qa_text))
-    assert listed == {"calculation/meg/sub-01/ses-1/sub-01_ses-1_task-rest_desc-STDs_meg.tsv",
-                      "calculation/meg/sub-02/sub-02_task-rest_desc-STDs_meg.tsv"}
+    recordings = ("calculation/meg/sub-01/ses-1/sub-01_ses-1_task-rest", "calculation/meg/sub-02/sub-02_task-rest")
+    assert listed == {f"{stem}_desc-{desc}_meg.{ext}" for stem in recordings
+                      for desc, ext in (("ChannelSummary", "tsv"), ("EpochSummary", "tsv"), ("Summary", "json"))} | {
+        "calculation/desc-DatasetRecordings_meg.tsv", "calculation/desc-DatasetChannels_meg.tsv",
+        "calculation/desc-DatasetSummaryIndex_meg.json", "calculation/task-rest_desc-DatasetSTDs_meg.tsv"}
     listed = set(_LISTED.findall(qc_text))
     assert listed == {"ds1: tsv=summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv",
                       "ds1: config=summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini"}
     _assert_no_absolute_path(qa_text + qc_text, tmp_path)
     # The QC report read where the reports go; nothing was written beside the
-    # calculation when the reports go elsewhere.
+    # calculation when the reports go elsewhere but the summaries it lacked,
+    # into it, where meegqc-summarize writes them.
     if apart:
         assert not (dataset / "derivatives" / "MEEGqc" / "reports").exists()
+        assert not list((out / "ds1" / "derivatives" / "MEEGqc").rglob("*desc-Dataset*"))
+    calculation = dataset / "derivatives" / "MEEGqc" / "calculation"
+    assert (calculation / "desc-DatasetSummaryIndex_meg.json").is_file()
 
 
 def test_the_multi_dataset_reports_name_their_datasets_relative(tmp_path):
@@ -167,7 +176,9 @@ def test_the_dataset_report_reads_the_forms_released_versions_wrote(tmp_path):
                                "sub-03_ses-1_task-rest_meg", "sub-04_task-rest_meg"]
     assert records["sub-02_ses-1_task-rest_meg"].meta.session == "1"
     assert list(records["sub-04_task-rest_meg"].found) == ["NoisyEpochsOnSTDBaseMag"]
-    acc = dsp._build_accumulators_for_runs(records)["mag"]
+    analysis = Analysis(root=root, source=root, dataset=tmp_path)
+    summaries.prepare(analysis, log=lambda line: None)
+    acc = dsp.accumulators_of(analysis)[0]["mag"]
     assert acc.run_count == 3 and sorted(acc.subjects) == ["01", "02", "03"]
 
 

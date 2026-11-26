@@ -13,8 +13,11 @@ metrics, from the metric files it has just written:
   flagged;
 * ``desc-MuscleProfile``: one row per second, the highest muscle z-score in
   that second, so recordings at different sampling rates line up by time;
+* ``desc-PSDProfile``: one row per channel type and frequency, the quantiles
+  over channels the PSD profiles draw;
 * ``desc-Summary`` (JSON, :data:`SUMMARY_KEYS`): the recording's scalars, with
-  the MEEGqc version and the settings that computed it.
+  the MEEGqc version and the settings that computed it, and for each channel
+  type the metrics with values of it.
 
 A dataset's summaries, one set per modality at the top of the results folder,
 are built from its recordings' summaries (and their STD and PtP tables for
@@ -27,8 +30,13 @@ folder; the command ``meegqc-summarize`` runs it on outputs written by
 earlier versions, without computing a metric again.
 
 Every number is computed here, by the functions the dataset reports used to
-hold (they call these now): the same operations in the same order, so a
-summary equals what a report computes from the metric files. Amplitudes are
+hold: the same operations in the same order, so a summary equals what a
+report computed from the metric files. The dataset QA, dataset QC and
+multi-dataset reports read the summaries (:func:`read_dataset`, the
+recordings' where a figure draws each recording's values) and compute
+nothing from the metric tables; :func:`prepare` first makes what is missing
+or of another form (:data:`SUMMARY_FORMAT`), for outputs of earlier
+versions. Amplitudes are
 in the units the dataset reports draw (:func:`amplitude_scale_unit`: fT for
 magnetometers, fT/cm for gradiometers, µV for EEG), named in each table's
 ``units`` column; like the dataset reports, :func:`amplitude_values` scales
@@ -45,7 +53,7 @@ import math
 import re
 import warnings
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from statistics import mean
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -55,7 +63,7 @@ import pandas as pd
 
 import meg_qc
 from meg_qc.outputs import (
-    Analysis, Found, Inventory, Recording, newest_first, read, scan, select, write, write_beside,
+    Analysis, Found, Inventory, Recording, listed_as, newest_first, read, scan, select, write, write_beside,
 )
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, MODALITIES, fill
 from meg_qc.outputs.kinds import kind as output_kind
@@ -229,6 +237,49 @@ def finite_values(values: Sequence[float]) -> np.ndarray:
 
 def finite_or_nan(value: float) -> float:
     return float(value) if np.isfinite(value) else float("nan")
+
+
+def nan_quantile(values, q, axis: int = 0) -> np.ndarray:
+    """``np.nanquantile(values, q, axis=axis)``, the same numbers bit for bit,
+    without numpy's loop over every one-dimensional slice.
+
+    numpy computes a quantile that skips NaN slice by slice in Python
+    (``apply_along_axis``): 240,000 slices for the heatmaps of one long
+    recording, most of a dataset summary's time. This takes numpy's linear
+    method as it is, every operation in its order: per slice the ``n``
+    numbers sorted, the index ``(n - 1) * q``, its floor and the next index
+    (both the last number at or above ``n - 1``), the weight ``index -
+    floor``, and numpy's interpolation ``a + (b - a) * w``, ``b - (b - a) *
+    (1 - w)`` from a weight of 0.5. A slice without a number gives NaN
+    (its values are NaN; numpy warns too). numpy orders +0.0 and -0.0 as it
+    happens to, so an array holding a -0.0 is left to numpy."""
+    arr = np.moveaxis(np.asarray(values, dtype=float), axis, 0)
+    flat = arr.reshape(arr.shape[0], -1)
+    if np.any(np.signbit(flat) & (flat == 0)):
+        return np.nanquantile(values, q, axis=axis)
+    qs = np.asarray(q, dtype=float)
+    ordered = np.sort(flat, axis=0)  # NaN last
+    n = np.count_nonzero(~np.isnan(flat), axis=0)
+    index = (n - 1) * qs.reshape(-1, 1)
+    previous = np.floor(index)
+    following = previous + 1
+    above = index >= (n - 1)
+    previous[above] = -1
+    following[above] = -1
+    below = index < 0
+    previous[below] = 0
+    following[below] = 0
+    weight = index - previous
+    last = np.maximum(n - 1, 0)
+    columns = np.arange(flat.shape[1])
+    a = ordered[np.where(previous < 0, last, previous).astype(np.intp), columns]
+    b = ordered[np.where(following < 0, last, following).astype(np.intp), columns]
+    with np.errstate(invalid="ignore"):  # inf - inf: NaN, as numpy's
+        difference = b - a
+        out = a + difference * weight
+        upper = weight >= 0.5
+        out[upper] = (b - difference * (1 - weight))[upper]
+    return out.reshape(qs.shape + arr.shape[1:])
 
 
 def robust_normalize(values: np.ndarray) -> np.ndarray:
@@ -557,7 +608,7 @@ def condition_of(meta: RunMeta) -> str:
 
 
 def profile_quantiles(matrix: np.ndarray) -> Dict[str, np.ndarray]:
-    q = np.nanquantile(matrix, [0.05, 0.25, 0.50, 0.75, 0.95], axis=0)
+    q = nan_quantile(matrix, [0.05, 0.25, 0.50, 0.75, 0.95], axis=0)
     mean_ = np.nanmean(matrix, axis=0)
     top5 = np.full(matrix.shape[1], np.nan, dtype=float)
     for idx in range(matrix.shape[1]):
@@ -870,11 +921,11 @@ def amplitude_values(matrix: np.ndarray, names: Sequence[str], metric: str, ch_t
     if metric == "std":
         per_channel = np.nanmedian(scaled, axis=1)
         mean_all = np.nanmean(scaled, axis=1)
-        upper = np.nanquantile(scaled, 0.95, axis=1)
+        upper = nan_quantile(scaled, 0.95, axis=1)
     else:
-        per_channel = np.nanquantile(scaled, 0.95, axis=1)
+        per_channel = nan_quantile(scaled, 0.95, axis=1)
         mean_all = np.nanmean(scaled, axis=1)
-        upper = np.nanquantile(scaled, 0.99, axis=1)
+        upper = nan_quantile(scaled, 0.99, axis=1)
     norm = robust_normalize(per_channel)
     default = finite_values(per_channel)
     means = finite_values(mean_all)
@@ -1189,12 +1240,33 @@ def muscle_quantiles(profiles: List[np.ndarray]) -> Optional[Dict[str, np.ndarra
 
     return {
         "x": np.arange(max_len, dtype=int),
-        "q05": np.nanquantile(arr, 0.05, axis=0),
-        "q25": np.nanquantile(arr, 0.25, axis=0),
-        "q50": np.nanquantile(arr, 0.50, axis=0),
-        "q75": np.nanquantile(arr, 0.75, axis=0),
-        "q95": np.nanquantile(arr, 0.95, axis=0),
+        "q05": nan_quantile(arr, 0.05, axis=0),
+        "q25": nan_quantile(arr, 0.25, axis=0),
+        "q50": nan_quantile(arr, 0.50, axis=0),
+        "q75": nan_quantile(arr, 0.75, axis=0),
+        "q95": nan_quantile(arr, 0.95, axis=0),
     }
+
+
+def muscle_profile_quantiles(members: Sequence[Tuple[int, np.ndarray]]) -> Optional[Dict[str, np.ndarray]]:
+    """Quantiles over recordings of their per-second muscle profiles
+    (``(first second, highest z-score of each second)`` of each, in the
+    reports' order), lined up by second (:func:`muscle_quantiles`): ``x``
+    the seconds, ``q05`` to ``q95``, and ``recordings``, how many have a
+    number in each second. A second no recording has a number in is NaN."""
+    if not members:
+        return None
+    start = min(first for first, _ in members)
+    aligned = [np.concatenate([np.full(first - start, np.nan), maxima]) for first, maxima in members]
+    quantiles = muscle_quantiles(aligned)
+    if quantiles is None:
+        return None
+    stack = np.full((len(aligned), len(quantiles["x"])), np.nan)
+    for i, profile in enumerate(aligned):
+        stack[i, :len(profile)] = profile
+    quantiles["x"] = start + quantiles["x"]
+    quantiles["recordings"] = np.isfinite(stack).sum(axis=0)
+    return quantiles
 
 
 def pad_matrix(matrix: np.ndarray, n_rows: int, n_cols: int) -> np.ndarray:
@@ -1231,7 +1303,7 @@ def matrix_variants(
         out[cond] = {
             "Median": np.nanmedian(stack, axis=0),
             "Mean": np.nanmean(stack, axis=0),
-            "Upper tail": np.nanquantile(stack, 0.95, axis=0),
+            "Upper tail": nan_quantile(stack, 0.95, axis=0),
         }
     return out
 
@@ -1399,6 +1471,17 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "type": "Channel type the muscle z-scores were computed on.",
         "zscore_max": "Highest muscle z-score in that second; n/a when none was computed.",
     },
+    "psd_profile": {
+        "type": "Channel type: mag, grad or eeg.",
+        "frequency": "Frequency (Hz) of the PSDs table's column.",
+        "q05": "5th percentile over channels of the PSD at that frequency (in the PSDs table's units).",
+        "q25": "25th percentile over channels of the PSD.",
+        "q50": "Median over channels of the PSD.",
+        "q75": "75th percentile over channels of the PSD.",
+        "q95": "95th percentile over channels of the PSD.",
+        "mean": "Mean over channels of the PSD.",
+        "top5": "Mean of the five largest channel PSDs at that frequency.",
+    },
     "dataset_recordings": {
         "run_key": "The recording's name: its entities, as its outputs are named.",
         "subject": "Subject label.",
@@ -1416,6 +1499,8 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "n_channels": "Channels of this type.",
         "std_n_epochs": "Epochs of the STD table (columns of its channels x epochs matrix).",
         "ptp_n_epochs": "Epochs of the PtP table.",
+        "metrics": "The metrics with values of this channel type (std, ptp, psd, ecg, eog, muscle), "
+                   "comma separated (n/a: none).",
         "std_mean": "Mean over channels of each channel's mean STD over epochs.",
         "std_median": "Median over channels of each channel's median STD over epochs.",
         "std_upper_tail": "95th percentile over channels of each channel's 95th percentile STD over epochs.",
@@ -1520,11 +1605,12 @@ SUMMARY_KEYS: Dict[str, str] = {
     "settings_sha256": "SHA-256 of the settings snapshot (config/desc-UsedSettings...) the metrics "
                        "were computed with (null when not known).",
     "summarized_by": "MEEGqc version that wrote this summary.",
+    "summary_format": "The form of the summaries (SUMMARY_FORMAT): summaries of another form are made again.",
     "simple_metrics_sha256": "SHA-256 of the SimpleMetrics file the summary was made with: a "
                              "recording computed again gets a new one, so its summaries are made again.",
     "duration_s": "Seconds of signal the muscle z-scores cover (null: no muscle metric).",
-    "channel_types": "Per channel type: units, channels, epochs, and the values the dataset reports "
-                     "derive (the DatasetRecordings columns of that type).",
+    "channel_types": "Per channel type: units, channels, epochs, the metrics with values of it, and "
+                     "the values the dataset reports derive (the DatasetRecordings columns of that type).",
     "recording_values": "The recording's own values (ECG/EOG reference sources, plugins, head motion).",
     "ecg": "The ECG reference: channel, source, events found and their rate per minute.",
     "eog": "The EOG reference: channel, source, events found and their rate per minute.",
@@ -1532,15 +1618,25 @@ SUMMARY_KEYS: Dict[str, str] = {
     "gqi_measures": "What the Global Quality Index scores, before any threshold (GQI_metrics).",
 }
 
+#: The form of the summaries this version writes (``summary_format`` of
+#: every Summary and dataset index): summaries of another form are made
+#: again (:func:`dataset_stale`). 2: each channel type's metrics and the PSD
+#: profile; summaries without the key (MEEGqc's first) are of form 1.
+SUMMARY_FORMAT = 2
+#: The metrics a channel type can have values of, as a Summary names them,
+#: in this order (the dataset reports' modules STD, PTP, PSD, ECG, EOG, Muscle).
+METRICS = ("std", "ptp", "psd", "ecg", "eog", "muscle")
 #: The quantiles the dataset tables give, in order.
 QUANTILES = (("q05", 0.05), ("q25", 0.25), ("q50", 0.50), ("q75", 0.75), ("q95", 0.95))
 #: The epoch profile fields, in EpochSummary's order.
-_PROFILE_FIELDS = ("q05", "q25", "q50", "q75", "q95", "mean", "top5")
+PROFILE_FIELDS = ("q05", "q25", "q50", "q75", "q95", "mean", "top5")
 #: The matrices a dataset averages: the recording tables they come from.
 DATASET_MATRICES = ("STDs", "PtPsManual")
 #: The per-channel values a dataset's channel table averages (the dataset
-#: topographies), with what each comes from.
+#: topographies), with the metric each comes from.
 _CHANNEL_MEANS = ("std_median", "ptp_q95", "mains_ratio", "ecg_abs_r", "eog_abs_r")
+_METRIC_OF = {"std_median": "std", "ptp_q95": "ptp", "mains_ratio": "psd", "ecg_abs_r": "ecg",
+              "eog_abs_r": "eog"}
 
 
 @contextlib.contextmanager
@@ -1770,7 +1866,7 @@ def epoch_summary(record: RunRecord, values: Dict[str, TypeValues],
             for prefix, a in (("std", v.std), ("ptp", v.ptp)):
                 if a is None or e >= a.matrix.shape[1]:
                     continue
-                for name in _PROFILE_FIELDS:
+                for name in PROFILE_FIELDS:
                     row[f"{prefix}_{name}"] = a.profile[name][e]
             for flag, (_per_channel, per_epoch) in flags[ch_type].items():
                 if e < len(per_epoch):
@@ -1805,6 +1901,29 @@ def muscle_profile(tables: RecordingTables) -> Optional[pd.DataFrame]:
     return _table(rows, list(COLUMNS["muscle_profile"]))
 
 
+def psd_profile(values: Dict[str, TypeValues]) -> Optional[pd.DataFrame]:
+    """The PSDProfile table: per channel type and frequency, the quantiles
+    over channels the dataset reports' PSD profiles draw
+    (:func:`profile_quantiles` of the PSDs table)."""
+    rows = []
+    for ch_type, v in values.items():
+        if v.psd is None:
+            continue
+        for i, frequency in enumerate(v.psd.freqs):
+            rows.append({"type": ch_type, "frequency": frequency,
+                         **{name: v.psd.profile[name][i] for name in PROFILE_FIELDS}})
+    if not rows:
+        return None
+    return _table(rows, list(COLUMNS["psd_profile"]))
+
+
+def metrics_of(v: TypeValues) -> List[str]:
+    """The metrics (:data:`METRICS`) with values of one channel type of a
+    recording: what the dataset reports count as present for it."""
+    parts = (v.std, v.ptp, v.psd, v.ecg, v.eog, v.muscle)
+    return [name for name, part in zip(METRICS, parts) if part is not None]
+
+
 def _simple_metrics(record: RunRecord) -> dict:
     found = record.files.get("SimpleMetrics")
     if found is None:
@@ -1835,6 +1954,7 @@ def recording_summary(record: RunRecord, tables: RecordingTables, values: Dict[s
             "n_channels": n_channels,
             "std_n_epochs": int(v.std.matrix.shape[1]) if v.std is not None else None,
             "ptp_n_epochs": int(v.ptp.matrix.shape[1]) if v.ptp is not None else None,
+            "metrics": metrics_of(v),
             **{name: _na(getattr(v.row, name)) for name in TYPE_SCALARS},
         }
     seconds = tables.muscle_seconds
@@ -1846,6 +1966,7 @@ def recording_summary(record: RunRecord, tables: RecordingTables, values: Dict[s
         "meegqc_version": provenance.meegqc_version,
         "settings_sha256": provenance.settings_sha256,
         "summarized_by": meg_qc.__version__,
+        "summary_format": SUMMARY_FORMAT,
         "simple_metrics_sha256": sha256_of(record.files.get("SimpleMetrics")),
         "duration_s": _na(seconds.duration) if seconds is not None else None,
         "channel_types": per_type,
@@ -1872,7 +1993,8 @@ def recording_summaries(record: RunRecord, provenance: Provenance,
     out: Dict[str, object] = {}
     for kind, content in (("channel_summary", channel_summary(record, tables, values, flags)),
                           ("epoch_summary", epoch_summary(record, values, flags)),
-                          ("muscle_profile", muscle_profile(tables))):
+                          ("muscle_profile", muscle_profile(tables)),
+                          ("psd_profile", psd_profile(values))):
         if content is not None:
             out[kind] = content
     out["recording_summary"] = recording_summary(record, tables, values, shared, provenance)
@@ -1887,7 +2009,7 @@ def write_recording_summaries(record: RunRecord, provenance: Provenance) -> List
     with _quiet():
         summaries = recording_summaries(record, provenance)
     written = [write_beside(anchor, kind, content) for kind, content in summaries.items()]
-    for kind in ("channel_summary", "epoch_summary", "muscle_profile"):
+    for kind in ("channel_summary", "epoch_summary", "muscle_profile", "psd_profile"):
         old = record.files.get(fill(output_kind(kind).desc, {}))
         if kind not in summaries and old is not None:
             Path(old.path).unlink(missing_ok=True)
@@ -1969,21 +2091,33 @@ def dataset_recordings(summaries: List[dict]) -> pd.DataFrame:
             values = (summary.get("channel_types") or {}).get(ch_type)
             if values is None:
                 continue
-            rows.append({**base, "channel_type": ch_type, **values})
+            rows.append({**base, "channel_type": ch_type, **values,
+                         "metrics": ",".join(values.get("metrics") or [])})
     return _table(rows, list(COLUMNS["dataset_recordings"]))
 
 
-def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame]) -> Optional[pd.DataFrame]:
+def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame],
+                     metrics: Dict[str, Dict[str, Sequence[str]]]) -> Optional[pd.DataFrame]:
     """The DatasetChannels table: per task, channel type and channel, the
     mean over recordings the dataset topographies show (computed as the
-    report computes them: :func:`add_to_topomap_mean`, in the reports'
-    order), how many recordings have a value, and quantiles over them."""
+    report computed them: :func:`add_to_topomap_mean`, in the reports'
+    order), how many recordings have a value, and quantiles over them.
+
+    ``metrics``: by record key and channel type, the metrics with values of
+    it (the Summary's): a recording adds to a value's mean when it has that
+    metric's values for the channel type, as the reports had it. A
+    recording's metric tables list the same channels of a type in the same
+    order (the calculation makes them from one channel list), so the rows of
+    its ChannelSummary are each table's channels; the rows here are in the
+    order the topographies list them: each channel where it first appears
+    over the recordings, in the reports' order."""
     payloads: Dict[Tuple[str, str, str], Dict[str, TopomapPayload]] = defaultdict(dict)
     counts: Dict[Tuple[str, str, str], Dict[str, np.ndarray]] = defaultdict(dict)
     pooled: Dict[Tuple[str, str, str, str], List[float]] = defaultdict(list)
     tasks: Dict[str, str] = {}
     for record in records:
-        table = tables.get(record_key(record.recording))
+        key = record_key(record.recording)
+        table = tables.get(key)
         if table is None or table.empty:
             continue
         condition = condition_of(record.meta)
@@ -1992,11 +2126,12 @@ def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame]) 
             part = table[table["type"] == ch_type]
             if part.empty:
                 continue
+            has = set(metrics.get(key, {}).get(ch_type, ()))
             layout = SensorLayout(x=part["x"].to_numpy(dtype=float), y=part["y"].to_numpy(dtype=float),
                                   names=part["name"].astype(str).tolist(), z=part["z"].to_numpy(dtype=float))
             for value in _CHANNEL_MEANS:
                 column = part[value].to_numpy(dtype=float)
-                if np.all(np.isnan(column)) and not _has_metric(record, value):
+                if _METRIC_OF[value] not in has:
                     continue
                 add_to_topomap_mean(payloads[(condition, ch_type, value)], counts[(condition, ch_type, value)],
                                     condition, layout, column)
@@ -2041,12 +2176,6 @@ def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame]) 
     return _table(rows, list(COLUMNS["dataset_channels"]))
 
 
-def _has_metric(record: RunRecord, value: str) -> bool:
-    desc = {"std_median": "STDs", "ptp_q95": "PtPsManual", "mains_ratio": "PSDs",
-            "ecg_abs_r": "ECGs", "eog_abs_r": "EOGs"}[value]
-    return desc in record.found
-
-
 def _muscle_seconds(found: Optional[Found]) -> Optional[Tuple[str, int, np.ndarray]]:
     if found is None:
         return None
@@ -2073,19 +2202,12 @@ def dataset_muscle_profile(records: List[RunRecord],
     rows = []
     order = sorted(groups, key=lambda g: (g[0] != "task", g[1], CH_TYPES.index(g[2]) if g[2] in CH_TYPES else 9))
     for scope, task, ch_type in order:
-        members = groups[(scope, task, ch_type)]
-        start = min(first for first, _ in members)
-        aligned = [np.concatenate([np.full(first - start, np.nan), maxima]) for first, maxima in members]
-        quantiles = muscle_quantiles(aligned)
+        quantiles = muscle_profile_quantiles(groups[(scope, task, ch_type)])
         if quantiles is None:
             continue
-        stack = np.full((len(aligned), len(quantiles["x"])), np.nan)
-        for i, profile in enumerate(aligned):
-            stack[i, :len(profile)] = profile
-        present = np.isfinite(stack).sum(axis=0)
-        for i in range(len(quantiles["x"])):
-            row = {"scope": scope, "task": task or None, "type": ch_type, "second": start + i,
-                   "recordings": int(present[i])}
+        for i, second in enumerate(quantiles["x"]):
+            row = {"scope": scope, "task": task or None, "type": ch_type, "second": int(second),
+                   "recordings": int(quantiles["recordings"][i])}
             for label, _q in QUANTILES:
                 row[label] = quantiles[label][i]
             rows.append(row)
@@ -2167,9 +2289,12 @@ def dataset_summaries(inventory: Inventory, modality: str) -> Dict[Tuple[str, Tu
         index_rows.append({"recording": rec.stem, "meegqc_version": summary.get("meegqc_version"),
                            "settings_sha256": summary.get("settings_sha256"),
                            "sources": _sources(inventory, rec)})
+    metrics = {record_key(record.recording): {t: v.get("metrics") or () for t, v in
+                                              (summary.get("channel_types") or {}).items()}
+               for record, summary in zip(records, summaries)}
     out: Dict[Tuple[str, Tuple], object] = {}
     out[("dataset_recordings", ())] = dataset_recordings(summaries)
-    channels = dataset_channels(records, channel_tables)
+    channels = dataset_channels(records, channel_tables, metrics)
     if channels is not None:
         out[("dataset_channels", ())] = channels
     muscle = dataset_muscle_profile(records, profiles)
@@ -2179,6 +2304,7 @@ def dataset_summaries(inventory: Inventory, modality: str) -> Dict[Tuple[str, Tu
         out[("dataset_matrix", (("task", task), ("matrix", matrix_name)))] = table
     out[("dataset_summary_index", ())] = {
         "meegqc_version": meg_qc.__version__,
+        "summary_format": SUMMARY_FORMAT,
         "modality": modality,
         "settings_sha256": sorted({r["settings_sha256"] for r in index_rows if r["settings_sha256"]}),
         "meegqc_versions": sorted({r["meegqc_version"] for r in index_rows if r["meegqc_version"]}),
@@ -2210,6 +2336,8 @@ def dataset_stale(inventory: Inventory, modality: str) -> Optional[str]:
         return f"its index cannot be read ({type(exc).__name__})"
     if index.get("meegqc_version") != meg_qc.__version__:
         return f"built by MEEGqc {index.get('meegqc_version')}, this is {meg_qc.__version__}"
+    if index.get("summary_format", 1) != SUMMARY_FORMAT:
+        return f"of form {index.get('summary_format', 1)}, this version writes form {SUMMARY_FORMAT}"
     listed = {r.get("recording"): r for r in index.get("recordings", [])}
     added = sorted(set(current) - set(listed))
     gone = sorted(set(listed) - set(current))
@@ -2304,44 +2432,81 @@ class Summarized:
 
 
 def _fresh(record: RunRecord) -> bool:
-    """A recording's summaries are there and were made from its SimpleMetrics
-    as it is now."""
+    """A recording's summaries are there, of this version's form
+    (:data:`SUMMARY_FORMAT`), and were made from its SimpleMetrics as it is
+    now."""
     summary = record.files.get("Summary")
     if summary is None:
         return False
     try:
-        recorded = read(summary).get("simple_metrics_sha256")
+        content = read(summary)
     except Exception:
         return False
-    return recorded == sha256_of(record.files.get("SimpleMetrics"))
+    if content.get("summary_format", 1) != SUMMARY_FORMAT:
+        return False
+    return content.get("simple_metrics_sha256") == sha256_of(record.files.get("SimpleMetrics"))
+
+
+def _summarize_recording(record: RunRecord, provenance: Provenance) -> Tuple[List[Path], Optional[str]]:
+    """One recording's summaries written (:func:`write_recording_summaries`),
+    or why they could not be: what a worker of :func:`summarize` does."""
+    try:
+        return write_recording_summaries(record, provenance), None
+    except Exception as exc:
+        return [], f"{type(exc).__name__}: {exc}"
+
+
+def _summarized_in_workers(work: List[Tuple[RunRecord, Provenance]], n_jobs: int,
+                           log: Callable[[str], None]) -> List[Tuple[List[Path], Optional[str]]]:
+    """:func:`_summarize_recording` of each item, in ``n_jobs`` worker
+    processes when there is more than one item, in the items' order. Each
+    recording writes only its own files, so the files are the same whatever
+    the number of workers. When the workers fail (one that died takes the
+    pool with it, CROSS_PLATFORM_RULES 3.1), the recordings are summarized
+    here, one after the other."""
+    if n_jobs != 1 and len(work) > 1:
+        try:
+            from joblib import Parallel, delayed
+            return list(Parallel(n_jobs=n_jobs, backend="loky")(
+                delayed(_summarize_recording)(record, provenance) for record, provenance in work))
+        except Exception as exc:
+            log(f"___MEGqc___: Summarizing in {n_jobs} workers failed ({type(exc).__name__}: {exc}); "
+                "summarizing one recording after the other.")
+    return [_summarize_recording(record, provenance) for record, provenance in work]
 
 
 def summarize(analysis: Analysis, *, rebuild: bool = False,
               known: Optional[Dict[str, Provenance]] = None,
-              log: Callable[[str], None] = print) -> Summarized:
+              log: Callable[[str], None] = print, n_jobs: int = 1) -> Summarized:
     """Write what is missing or out of date of an analysis folder's
-    summaries: each recording's (those without, or computed again since;
-    ``rebuild``: every recording's), from its metric files, then each
-    modality's dataset summaries when :func:`dataset_stale` says so (or
-    ``rebuild``). No metric is computed. A recording's provenance is
-    ``known[<recording name>]`` when the caller knows it (the run that has
-    just computed it), else what the folder records (:func:`provenance_of`)."""
+    summaries: each recording's (those without, of another form or computed
+    again since; ``rebuild``: every recording's), from its metric files, in
+    ``n_jobs`` workers, then each modality's dataset summaries when
+    :func:`dataset_stale` says so (or ``rebuild``). No metric is computed.
+    A recording's provenance is ``known[<recording name>]`` when the caller
+    knows it (the run that has just computed it), else what the folder
+    records (:func:`provenance_of`)."""
     known = known or {}
     inventory = scan(analysis)
     records = run_records(inventory)
-    done, failed, files = [], [], []
+    done, failed, files, work = [], [], [], []
     for key in sorted(records):
         record = records[key]
         if not rebuild and _fresh(record):
             continue
         try:
-            provenance = known.get(record.recording.stem) or provenance_of(inventory, record.recording)
-            files += write_recording_summaries(record, provenance)
-            done.append(record.recording.stem)
+            work.append((record, known.get(record.recording.stem) or provenance_of(inventory, record.recording)))
         except Exception as exc:
             failed.append((record.recording.stem, f"{type(exc).__name__}: {exc}"))
             log(f"___MEGqc___: The summaries of {record.recording.stem} could not be made: "
                 f"{type(exc).__name__}: {exc}")
+    for (record, _provenance), (written, error) in zip(work, _summarized_in_workers(work, n_jobs, log)):
+        if error is None:
+            files += written
+            done.append(record.recording.stem)
+        else:
+            failed.append((record.recording.stem, error))
+            log(f"___MEGqc___: The summaries of {record.recording.stem} could not be made: {error}")
     if done:
         inventory = scan(analysis)
     datasets = []
@@ -2353,3 +2518,174 @@ def summarize(analysis: Analysis, *, rebuild: bool = False,
         files += write_dataset_summaries(analysis, inventory, modality)
         datasets.append((modality, reason))
     return Summarized(analysis, tuple(done), tuple(failed), tuple(datasets), tuple(files))
+
+
+def prepare(analysis: Analysis, *, n_jobs: int = 1, log: Callable[[str], None] = print,
+            who: str = "") -> Summarized:
+    """Make an analysis's summaries ready for its reports: what
+    :func:`summarize` finds missing or out of date (outputs of an earlier
+    version, a recording computed again) is written first, where the
+    calculation is (``analysis.source``: the reports may go to another
+    folder, the summaries go with the results they summarize), and said in
+    the log (``who``: the report, as its log lines start). A report calls
+    this before it reads (:func:`read_dataset`)."""
+    done = summarize(replace(analysis, root=Path(analysis.source)), log=log, n_jobs=n_jobs)
+    lead = f"___MEGqc___: {who}: " if who else "___MEGqc___: "
+    if done.recordings:
+        log(f"{lead}summarized {len(done.recordings)} recording(s) first: their summaries were missing "
+            "or out of date (outputs of an earlier version, or computed again).")
+    for modality, reason in done.datasets:
+        log(f"{lead}built the {modality.upper()} dataset summaries first ({reason}).")
+    return done
+
+
+def calculation_inventory(analysis: Analysis) -> Inventory:
+    """The files of the calculation an analysis's reports read (in
+    ``analysis.source``), with the summaries :func:`prepare` wrote."""
+    return scan(replace(analysis, root=Path(analysis.source)))
+
+
+# --------------------------------------------------------------------------- #
+# What the dataset reports read
+# --------------------------------------------------------------------------- #
+#: The text columns of DatasetRecordings (every other column is a number).
+_RECORDING_TEXTS = ("run_key", "subject", "session", "task", "run", "condition", "acquisition", "recording",
+                    "processing", "channel_type", "condition_label", "units", "metrics", "ecg_signal_source",
+                    "eog_signal_source", "ecg_signal_source_label", "eog_signal_source_label",
+                    "plugin_references", "plugin_agreement", "meegqc_version", "settings_sha256")
+
+
+@dataclass
+class RecordingView:
+    """A recording's summaries as the dataset reports read them (each
+    number exactly as written, :func:`numbers`; None: not written)."""
+
+    #: Its Summary (JSON).
+    summary: dict
+    #: ChannelSummary, EpochSummary and PSDProfile.
+    channels: Optional[pd.DataFrame] = None
+    epochs: Optional[pd.DataFrame] = None
+    psd: Optional[pd.DataFrame] = None
+    #: MuscleProfile: (channel type scored, first second, highest z-score of each second).
+    muscle: Optional[Tuple[str, int, np.ndarray]] = None
+
+
+@dataclass
+class DatasetView:
+    """A modality's summaries as the dataset reports read them: the
+    dataset's, and its recordings' where a figure draws each recording's
+    values (the channels and epochs of every recording, its PSD and
+    muscle profiles)."""
+
+    modality: str
+    #: DatasetRecordings: one row per recording and channel type, in the
+    #: reports' order; numbers as numbers, texts as written.
+    recordings: pd.DataFrame
+    #: DatasetChannels and DatasetMuscleProfile (None: not written).
+    channels: Optional[pd.DataFrame]
+    muscle: Optional[pd.DataFrame]
+    #: The task matrices, by (task, matrix): Dataset{STDs,PtPsManual}.
+    matrices: Dict[Tuple[str, str], pd.DataFrame]
+    #: DatasetSummaryIndex.
+    index: dict
+    #: Each recording's summaries, by its name (DatasetRecordings' run_key).
+    by_recording: Dict[str, RecordingView]
+    #: Every file read, in the order they are listed (:func:`meg_qc.outputs.listed_as`).
+    files: Tuple[Found, ...]
+
+
+def _numbers_except(found: Found, texts: Iterable[str]) -> pd.DataFrame:
+    table = read(found, verbatim=True)
+    return numbers(table, [c for c in table.columns if c not in set(texts)])
+
+
+def recordings_table(inventory: Inventory, modality: str) -> Optional[pd.DataFrame]:
+    """A modality's DatasetRecordings (numbers as numbers, texts as written),
+    or None when it has none."""
+    found = select(inventory, "dataset_recordings", modality=modality)
+    return _numbers_except(found[0], _RECORDING_TEXTS) if found else None
+
+
+def read_dataset(inventory: Inventory, modality: str) -> Optional[DatasetView]:
+    """A modality's summaries (:class:`DatasetView`), or None when it has no
+    dataset summaries. Reads only: the caller makes them ready first
+    (:func:`prepare`)."""
+    index = select(inventory, "dataset_summary_index", modality=modality)
+    tables = select(inventory, "dataset_recordings", modality=modality)
+    if not index or not tables:
+        return None
+    files = [index[0], tables[0]]
+    recordings = recordings_table(inventory, modality)
+    channels = select(inventory, "dataset_channels", modality=modality)
+    muscle = select(inventory, "dataset_muscle_profile", modality=modality)
+    files += channels[:1] + muscle[:1]
+    matrices = {}
+    for found in select(inventory, "dataset_matrix", modality=modality):
+        matrices[(found.param("task") or "", found.param("matrix"))] = _numbers_except(
+            found, ("type", "name", "statistic", "units"))
+        files.append(found)
+    by_recording: Dict[str, RecordingView] = {}
+    summaries_of = {f.recording.stem: f for f in select(inventory, "recording_summary")
+                    if f.recording.modality == modality}
+    of_recording: Dict[Tuple[str, Recording], Found] = {}
+    for found in inventory.found:
+        if found.kind in ("channel_summary", "epoch_summary", "psd_profile", "muscle_profile"):
+            of_recording[(found.kind, found.recording)] = found
+    for stem in dict.fromkeys(recordings["run_key"].astype(str)):
+        summary = summaries_of.get(stem)
+        if summary is None:
+            continue
+        rec = summary.recording
+        view = RecordingView(summary=read(summary))
+        files.append(summary)
+        for kind, texts, attribute in (("channel_summary", ("name", "type", "lobe", "units"), "channels"),
+                                       ("epoch_summary", ("type", "units"), "epochs"),
+                                       ("psd_profile", ("type",), "psd")):
+            found = of_recording.get((kind, rec))
+            if found is not None:
+                setattr(view, attribute, _numbers_except(found, texts))
+                files.append(found)
+        found = of_recording.get(("muscle_profile", rec))
+        if found is not None:
+            view.muscle = _muscle_seconds(found)
+            files.append(found)
+        by_recording[stem] = view
+    return DatasetView(
+        modality=modality,
+        recordings=recordings,
+        channels=_numbers_except(channels[0], ("task", "type", "name", "units")) if channels else None,
+        muscle=_numbers_except(muscle[0], ("scope", "task", "type")) if muscle else None,
+        matrices=matrices,
+        index=read(index[0]),
+        by_recording=by_recording,
+        files=tuple(sorted(files, key=lambda f: (listed_as(f), str(f.path)))),
+    )
+
+
+def provenance_note(recordings: pd.DataFrame, dataset: str = "this dataset") -> str:
+    """One sentence when a dataset's recordings were computed by different
+    MEEGqc versions or with different settings (DatasetRecordings'
+    ``meegqc_version`` and ``settings_sha256``), naming how many recordings
+    each computed; an empty string when one version and one settings
+    snapshot computed them all (``dataset``: how the sentence names the
+    dataset). Settings are named by the first 8 characters of the SHA-256
+    of their snapshot (``shasum -a 256``)."""
+    if recordings is None or recordings.empty:
+        return ""
+    by_recording = recordings.drop_duplicates(subset=["run_key"])
+
+    def text(value) -> str:
+        return "" if pd.isna(value) or str(value).strip() in ("", "n/a") else str(value)
+
+    groups: Dict[Tuple[str, str], int] = defaultdict(int)
+    for version, settings in zip(by_recording["meegqc_version"], by_recording["settings_sha256"]):
+        groups[(text(version), text(settings))] += 1
+    if len(groups) < 2:
+        return ""
+    parts = []
+    for (version, settings), n in sorted(groups.items(), key=lambda item: (-item[1], item[0])):
+        by = f"MEEGqc {version}" if version else "an unrecorded MEEGqc version"
+        with_ = f"settings {settings[:8]}" if settings else "unrecorded settings"
+        parts.append(f"{n} recording{'s' if n != 1 else ''} by {by} with {with_}")
+    return (f"The recordings of {dataset} were computed by different MEEGqc versions or settings: "
+            + "; ".join(parts) + ".")

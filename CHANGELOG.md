@@ -116,6 +116,9 @@ Updates page.
   the viewer now also frees that server's port.
 - The QC Viewer recognizes a CTF recording (a `.ds` folder) opened after another recording;
   it looked at the name of the recording opened before.
+- The QC Viewer no longer says that the stimulus file of a recording without a stimulus
+  channel "could not be read": MEEGqc up to 1.2.0 wrote an empty one, which means no stimulus
+  channel.
 - The scripts `meg_qc/create_plots.py`, `create_dataset_plots.py` and
   `create_dataset_qc_plots.py` name the MEEGqc folder they read (the dataset's own when the
   output folder holds no calculation) and make no folder before the report starts; they
@@ -124,6 +127,16 @@ Updates page.
 
 ### Changed
 
+- The dataset QA, dataset QC and multi-dataset reports read the summaries the calculation
+  stores instead of reading every recording's results and computing them again, so they spend
+  their time drawing. The CamCAN dataset QA report (3 recordings) takes 1 min 44 s instead of
+  3 min 58 s, of which computing 0.02 s instead of 2 min 9 s; a 10-recording dataset 2 min 27 s
+  instead of 12 min 49 s. A dataset report on outputs of an earlier version writes the
+  summaries it lacks first (5 s on CamCAN, 26 s on the 10 recordings) and says so in its log.
+- The dataset reports' muscle figures show the recordings second by second: for each second,
+  the spread over recordings of that second's highest muscle z-score. They lined the
+  recordings up by sample, so recordings at different sampling rates, or with a missing
+  score, were compared at different times.
 - A recording without a stimulus channel gets no stimulus file (`desc-stimulus`). Up to
   1.2.0 an empty one-byte file was written, and the subject report listed it among its
   sources.
@@ -181,14 +194,17 @@ Updates page.
 
 - The calculation stores the summaries its reports derive: for each recording, one row per
   channel (`desc-ChannelSummary`), one row per channel type and epoch (`desc-EpochSummary`),
-  the highest muscle z-score of each second (`desc-MuscleProfile`) and its scalars with the
-  MEEGqc version and the settings that computed it (`desc-Summary`, JSON); for each dataset,
+  the highest muscle z-score of each second (`desc-MuscleProfile`), the PSD over channels at
+  each frequency (`desc-PSDProfile`) and its scalars with the MEEGqc version and the settings
+  that computed it (`desc-Summary`, JSON); for each dataset,
   at the top of `calculation/`, one row per recording, per channel, per second of muscle
   score and per channel and epoch of each task (`desc-Dataset...`), with an index of what
   they were made from. They are written after each recording's metrics and at the end of
   every run, also a resumed one, and made again when a recording is added, removed or
   computed again. The muscle profile is per second, so recordings at different sampling
   rates line up by time. Every number equals what the reports compute.
+- A dataset report says near its top when its recordings were computed by different MEEGqc
+  versions or settings, naming how many recordings each version and settings computed.
 - A command, `meegqc-summarize <folder>`, writes these summaries for outputs of earlier
   versions from their metric files, without computing any metric again; nothing else in the
   folder changes. `--rebuild` writes them all again.

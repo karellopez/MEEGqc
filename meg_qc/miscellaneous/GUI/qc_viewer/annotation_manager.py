@@ -707,12 +707,19 @@ class AnnotationManager:
                 )
 
     def _load_stimulus(self):
-        """Load stimulus / event markers from the stimulus TSV."""
+        """Load stimulus / event markers from the stimulus TSV. An empty
+        table (MEEGqc up to 1.2.0 wrote a one-byte file for a recording
+        without a stimulus channel) means no stimulus channel, not a file
+        that could not be read."""
         p = self._file("stimulus")
         if not p:
             return
-        df = self._read(p)
-        if df is None:
+        try:
+            df = read(p)
+        except pd.errors.EmptyDataError:
+            return
+        except Exception:
+            self.annotations.unreadable.append(p)
             return
         # Drop stale index column from old derivatives saved with index=True
         df = df.drop(columns=[c for c in df.columns if c.startswith("Unnamed:")], errors="ignore")

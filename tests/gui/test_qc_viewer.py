@@ -639,6 +639,42 @@ def test_a_recording_without_a_stimulus_file_loads_its_annotations(qapp, viewer,
     assert "could not be read" not in viewer._annot_status_label.text()
 
 
+@pytest.mark.parametrize("content", [b"\n", b"\r\n", b""], ids=["one byte", "a Windows line end", "empty"])
+def test_the_one_byte_stimulus_file_of_1_2_0_is_no_stimulus_channel_not_an_unreadable_file(
+        qapp, viewer, tmp_path, content):
+    """MEEGqc up to 1.2.0 wrote a one-byte stimulus table (a line end) for a
+    recording without a stimulus channel (2.3a item (c)): the viewer said that
+    file "could not be read". An empty stimulus table is no stimulus channel."""
+    from meg_qc.outputs import path_for, recording_from_raw
+    ds = tmp_path / "ds"
+    raw = raw_file(ds, FIRST)
+    a = write_results(analysis(ds), FIRST)
+    stimulus = path_for(a, "stimulus", recording_from_raw(f"{FIRST}_meg.fif"))
+    stimulus.write_bytes(content)
+    viewer.find_annotations(str(raw))
+    searched(qapp, viewer)
+    annotations = viewer._annotation_mgr.annotations
+    assert annotations.unreadable == []
+    assert annotations.stim_channels == [] and annotations.events == []
+    assert flagged(viewer) == {CHANNEL[FIRST]}
+    assert "could not be read" not in viewer._annot_status_label.text()
+
+
+def test_a_stimulus_table_that_cannot_be_read_is_still_said(qapp, viewer, tmp_path):
+    """What is not an empty table and cannot be read is still named."""
+    from meg_qc.outputs import path_for, recording_from_raw
+    ds = tmp_path / "ds"
+    raw = raw_file(ds, FIRST)
+    a = write_results(analysis(ds), FIRST)
+    stimulus = path_for(a, "stimulus", recording_from_raw(f"{FIRST}_meg.fif"))
+    stimulus.write_bytes(b"\xff\xfe\x00garbage\t\"unclosed\n1\t2\t3\n")
+    viewer.find_annotations(str(raw))
+    searched(qapp, viewer)
+    assert [f.relpath for f in viewer._annotation_mgr.annotations.unreadable] == [
+        stimulus.relative_to(a.root).as_posix()]
+    assert "could not be read" in viewer._annot_status_label.text()
+
+
 def test_a_recording_with_a_stimulus_table_still_shows_its_channels(qapp, viewer, tmp_path):
     import pandas as pd
     from meg_qc.outputs import recording_from_raw, write

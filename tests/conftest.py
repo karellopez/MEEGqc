@@ -318,6 +318,14 @@ def summary_equality():
     return module
 
 
+@pytest.fixture(scope="session")
+def report_reference(summary_equality):
+    """tests/fixtures/report_reference.py: the dataset reports' computation
+    from the metric tables before they read the summaries (roadmap 2.3b),
+    the oracle their data are checked against."""
+    return summary_equality.R
+
+
 @pytest.fixture
 def found_file():
     """The :class:`meg_qc.outputs.Found` of a file a test wrote by hand, as a

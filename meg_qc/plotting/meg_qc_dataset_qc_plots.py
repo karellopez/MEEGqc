@@ -28,9 +28,9 @@ import plotly.graph_objects as go
 from meg_qc.plotting.reference_sources import (
     contribution_html,
     describe_source,
-    first_row,
     format_plugin_references,
     label_for,
+    parse_plugin_references,
     remember_label,
     source_key,
     symbols_for,
@@ -54,13 +54,14 @@ import meg_qc
 from meg_qc.outputs import (
     Analysis, Found, Inventory, analysis_for, gqi_of, listed_name, path_for, read, scan, select, write,
 )
-from meg_qc.outputs.kinds import CURRENT, STAMP_FORMAT
+from meg_qc.outputs.kinds import CURRENT, MODALITIES, STAMP_FORMAT
 from meg_qc.outputs.location import (
     NON_PROFILE,
     dataset_derivatives_output,
     stored_path,
     validate_literal_dataset_names,
 )
+from meg_qc.summaries import calculation_inventory, prepare, provenance_note, recordings_table
 
 
 METRIC_ORDER = ("GQI", "STD", "PtP", "PSD", "ECG", "EOG", "Muscle")
@@ -135,6 +136,9 @@ class QCDatasetBundle:
     df: pd.DataFrame
     general_settings_snapshot: dict
     gqi_settings_snapshot: dict
+    #: Per modality, the dataset's DatasetRecordings (meg_qc.summaries): what
+    #: says which MEEGqc versions and settings computed its recordings.
+    recordings: Dict[str, pd.DataFrame]
 
 
 COMPONENTS: Dict[str, List[ComponentSpec]] = {
@@ -344,28 +348,16 @@ def _resolve_inputs(
     return tsv_path, tsv_shown, cfg, resolved_attempt, to_load
 
 
-def _read_first_signal_source(found: Found) -> str:
-    """First-row ``signal_source`` from a desc-ECGchannel/EOGchannel TSV."""
-    row = first_row(found)
-    value = "n/a"
-    for col in ("signal_source", "recorded_or_reconstructed"):
-        if row.get(col, "").strip():
-            value = row[col].strip()
-            break
-    if "signal_source_label" in row:  # a plugin's display name (MEGnet)
-        remember_label(source_key(value), row["signal_source_label"].strip())
-    return value
-
-
 def _attach_signal_provenance(df: pd.DataFrame, inventory: Inventory) -> pd.DataFrame:
     """Add ecg_signal_source / eog_signal_source to a QC table.
 
     GQI tables written since MEEGqc 1.3 carry these columns; older ones do
-    not record where the ECG/EOG reference signal came from. The calculation
-    writes that per recording into its ECG/EOG reference tables (the kinds
-    ``ecg_reference`` and ``eog_reference`` of :mod:`meg_qc.outputs`), so
-    those are matched back on the recording's subject, session, task and run,
-    which gives the same values for new tables and fills old ones.
+    not record where the ECG/EOG reference signal came from. Each
+    recording's Summary (:mod:`meg_qc.summaries`) holds it, as its ECG/EOG
+    reference tables record it, so those are matched back on the
+    recording's subject, session, task and run, which gives the same values
+    for new tables and fills old ones. ``inventory``: the calculation's,
+    with its summaries (:func:`meg_qc.summaries.calculation_inventory`).
     Recordings with no match keep "n/a" - the column is additive and never
     removes rows.
     """
@@ -377,26 +369,31 @@ def _attach_signal_provenance(df: pd.DataFrame, inventory: Inventory) -> pd.Data
     if "plugin_references" not in df.columns:
         df["plugin_references"] = ""
 
-    def _recording_key(found: Found) -> Tuple[str, str, str, str]:
-        rec = found.recording
-        return (rec.subject or "n/a", rec.session or "", rec.entity("task") or "", rec.entity("run") or "")
-
-    found: Dict[Tuple[str, str, str, str], Dict[str, str]] = {}
-    for kind, col in (("ecg_reference", "ecg_signal_source"), ("eog_reference", "eog_signal_source")):
-        # The recording's own reference only (source ""): a plugin's
-        # (desc-ECGchannelmegnet) must not overwrite the primary one's source.
-        for table in select(inventory, kind, source=""):
-            found.setdefault(_recording_key(table), {})[col] = _read_first_signal_source(table)
+    summaries = []
+    for summary_file in select(inventory, "recording_summary"):
+        try:
+            summary = read(summary_file)
+        except Exception:
+            continue
+        entities = summary.get("entities") or {}
+        key = (entities.get("sub") or "n/a", entities.get("ses") or "", entities.get("task") or "",
+               entities.get("run") or "")
+        summaries.append((key, summary, summary.get("recording_values") or {}))
+    found: Dict[Tuple[str, str, str, str], Dict[str, object]] = {}
+    for metric, col in (("ecg", "ecg_signal_source"), ("eog", "eog_signal_source")):
+        # The recording's own reference (a plugin's, desc-ECGchannelmegnet,
+        # must not overwrite the primary one's source), when it has one.
+        for key, summary, values in summaries:
+            if summary.get(metric):
+                source = values.get(col) or "n/a"
+                remember_label(source_key(source), values.get(f"{col}_label") or "")
+                found.setdefault(key, {})[col] = source
     # A plugin's own reference (desc-ECGchannelmegnet): analyzed for the
     # recording whether or not it replaced the recorded one.
-    for kind in ("ecg_reference", "eog_reference"):
-        for table in select(inventory, kind):
-            source = table.param("source")
-            if not source:
-                continue
-            _read_first_signal_source(table)                     # notes its display name
-            found.setdefault(_recording_key(table), {}).setdefault("plugin_references", {})[source] = \
-                label_for(source)
+    for key, _summary, values in summaries:
+        for source, label in parse_plugin_references(values.get("plugin_references")).items():
+            remember_label(source, label)
+            found.setdefault(key, {}).setdefault("plugin_references", {})[source] = label_for(source)
     if not found:
         return df
 
@@ -484,10 +481,13 @@ def _load_one_dataset_bundle(
     df["dataset"] = dataset_name
     df["dataset_path"] = dataset_path
     # The QC table is built from the GQI summaries, which do not carry the
-    # ECG/EOG provenance. Join it in from the calculation derivatives so the QC
+    # ECG/EOG provenance. Join it in from the recordings' summaries so the QC
     # report can show whether a metric rests on a recorded channel, an MNE
     # reconstruction, or a plugin's synthetic component (e.g. MEGnet's).
-    df = _attach_signal_provenance(df, inventory)
+    prepare(analysis, log=print, who="QC dataset report")
+    calculation = calculation_inventory(analysis)
+    df = _attach_signal_provenance(df, calculation)
+    recordings = {m: t for m in MODALITIES if (t := recordings_table(calculation, m)) is not None}
 
     cfg_path = cfg.path if cfg is not None else None
     return QCDatasetBundle(
@@ -503,6 +503,7 @@ def _load_one_dataset_bundle(
         df=df,
         general_settings_snapshot=_general_settings_snapshot(inventory),
         gqi_settings_snapshot=_config_snapshot(cfg),
+        recordings=recordings,
     )
 
 
@@ -2831,7 +2832,11 @@ def _build_report_html(
     general_settings_snapshots: Dict[str, dict],
     gqi_settings_snapshots: Dict[str, dict],
     allowed_tabs: Optional[Sequence[str]] = None,
+    provenance: Sequence[str] = (),
 ) -> str:
+    """``provenance``: the sentences saying a dataset's recordings were
+    computed by different MEEGqc versions or settings
+    (:func:`meg_qc.summaries.provenance_note`), shown near the top."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     _reset_lazy_figure_store()
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -3149,7 +3154,7 @@ def _build_report_html(
           <p><strong>Generated:</strong> {generated}</p>
           <p><strong>MEEGqc version:</strong> {version}</p>
           <p><strong>Attempt selection:</strong> {html.escape(attempt_text)}</p>
-          <p><strong>Important:</strong> this QC report complements QA views with burden percentages and ranking summaries per metric.</p>
+          {"".join(f"<p><strong>Versions:</strong> {html.escape(text)}</p>" for text in provenance if text)}<p><strong>Important:</strong> this QC report complements QA views with burden percentages and ranking summaries per metric.</p>
         </div>
       </div>
       <div class="report-tools">
@@ -3730,6 +3735,7 @@ def make_dataset_qc_plots_meg_qc(
         meg_html = _build_report_html(
             report_name=bundle.dataset_name, df=meg_df, source_rows=_common_src,
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"], **_common_kw,
+            provenance=[provenance_note(bundle.recordings.get("meg"))],
         )
         meg_path = _write_qc_report(bundle, meg_html, "meg", output_html)
         print(f"___MEGqc___:   MEG QC report: {meg_path}")
@@ -3741,6 +3747,7 @@ def make_dataset_qc_plots_meg_qc(
         eeg_html = _build_report_html(
             report_name=bundle.dataset_name, df=eeg_df, source_rows=_common_src,
             allowed_tabs=["EEG"], **_common_kw,
+            provenance=[provenance_note(bundle.recordings.get("eeg"))],
         )
         eeg_path = _write_qc_report(bundle, eeg_html, "eeg", output_html)
         print(f"___MEGqc___:   EEG QC report: {eeg_path}")
@@ -3889,6 +3896,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             source_rows=meg_src, attempt_text=attempt_text,
             general_settings_snapshots=meg_gen, gqi_settings_snapshots=meg_gqi,
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"],
+            provenance=[provenance_note(b.recordings.get("meg"), b.dataset_name) for b in bundles],
         )
         meg_path = _write_multi(meg_html, "meg")
         print(f"___MEGqc___:   MEG QC multi report: {meg_path}")
@@ -3904,6 +3912,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             source_rows=eeg_src, attempt_text=attempt_text,
             general_settings_snapshots=eeg_gen, gqi_settings_snapshots=eeg_gqi,
             allowed_tabs=["EEG"],
+            provenance=[provenance_note(b.recordings.get("eeg"), b.dataset_name) for b in bundles],
         )
         eeg_path = _write_multi(eeg_html, "eeg")
         print(f"___MEGqc___:   EEG QC multi report: {eeg_path}")

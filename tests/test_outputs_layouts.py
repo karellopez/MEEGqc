@@ -43,7 +43,7 @@ def test_the_fixture_lists_every_golden_file():
     # The design's counts (MEEGQC_NEXT_ROUND_PLAN M2.2 section 6), with the
     # summaries of 2.3a (G1 +14, G2 +10, G3 +20, G4 +14, G5 +28) and no
     # stimulus file for G4's two EEG recordings without a stimulus channel.
-    assert per_variant == {"G1": 117, "G2": 77, "G3": 184, "G4": 88, "G5": 244}
+    assert per_variant == {"G1": 119, "G2": 78, "G3": 188, "G4": 90, "G5": 248}
     assert {r[1] for r in rows} == {"in-dataset", "external", "literal"}
     assert not any(r[4].startswith("/") or ":" in r[4] for r in rows)
 
@@ -65,7 +65,7 @@ def test_every_golden_file_is_a_kind_and_its_path_is_built_back(tmp_path):
         rebuilt = path_for(analysis, found.kind, found.recording, **dict(found.params))
         assert rebuilt == analysis.root.joinpath(*rel.split("/")), rel
         kinds_seen.add(found.kind)
-    assert len(kinds_seen) == 57  # 48 and the nine summary kinds
+    assert len(kinds_seen) == 58  # 48 and the ten summary kinds
 
 
 def test_a_scan_of_the_golden_trees_finds_every_file_and_nothing_unknown(tmp_path):

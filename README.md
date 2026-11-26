@@ -144,7 +144,8 @@ run-meegqc-plotting --inputdata /path/to/bids_dataset
 # 4. (optional) Recompute the Global Quality Index summaries
 globalqualityindex --inputdata /path/to/bids_dataset
 
-# 5. (outputs of earlier versions) Write the per-recording and dataset summaries
+# 5. (optional) Write the per-recording and dataset summaries of outputs of earlier
+#    versions ahead of the reports (the dataset reports write those they lack)
 meegqc-summarize /path/to/bids_dataset
 
 # Pipeline in one command (calculation + plotting)

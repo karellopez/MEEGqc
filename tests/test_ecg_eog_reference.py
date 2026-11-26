@@ -66,15 +66,22 @@ def _reference_tsv(folder: Path, desc: str, source: str) -> None:
 
 
 def test_qc_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
+    """From the recording's Summary, which records both references."""
+    from meg_qc import summaries
     from meg_qc.plotting.meg_qc_dataset_qc_plots import _attach_signal_provenance
     calc = tmp_path / "calculation" / "meg" / "sub-01"
     calc.mkdir(parents=True)
     _reference_tsv(calc, "ECGchannel", "recorded")
     _reference_tsv(calc, "ECGchannelmegnet", "megnet")   # a plugin's independent one
-    from meg_qc.outputs import Analysis, scan
-    out = _attach_signal_provenance(pd.DataFrame({"subject": ["sub-01"], "task": ["rest"]}),
-                                    scan(Analysis(root=tmp_path, source=tmp_path, dataset=tmp_path)))
+    from meg_qc.outputs import Analysis
+    analysis = Analysis(root=tmp_path, source=tmp_path, dataset=tmp_path)
+    summaries.prepare(analysis, log=lambda line: None)
+    out = _attach_signal_provenance(pd.DataFrame({"subject": ["sub-01", "sub-02"], "task": ["rest", "rest"]}),
+                                    summaries.calculation_inventory(analysis))
     assert out.loc[0, "ecg_signal_source"] == "recorded"
+    assert out.loc[0, "eog_signal_source"] == "n/a"           # no EOG reference
+    assert out.loc[0, "plugin_references"] == "megnet:MEGnet"
+    assert out.loc[1, "ecg_signal_source"] == "n/a"           # a recording the calculation has not
 
 
 # ── timestamps ───────────────────────────────────────────────────────────

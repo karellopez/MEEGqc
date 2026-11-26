@@ -16,6 +16,7 @@ Design rules implemented here
 from __future__ import annotations
 
 import datetime as dt
+import html
 import os
 import re
 from collections import defaultdict
@@ -34,7 +35,6 @@ from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_p
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.meg_qc_dataset_plots import (
     ChTypeAccumulator,
-    _build_accumulators_for_runs,
     _build_cohort_overview_section,
     _build_condition_effect_section,
     _build_subtabs_html,
@@ -43,16 +43,18 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     _epoch_values_from_profiles,
     _figure_to_div,
     _figure_block,
-    _heatmap_variants_by_condition_from_acc,
     _hex_to_rgba,
     _lazy_payload_script_tags_html,
     _load_settings_snapshot,
     _make_ecdf_figure,
+    _normalize_n_jobs,
     _plot_summary_distribution_recordings,
     _pooled_topomap_payload,
     _reset_lazy_figure_store,
     _run_rows_dataframe,
     _summary_shared_controls_panel_html,
+    accumulators_of,
+    muscle_second_profiles,
     plot_density_distribution,
     plot_box_with_subject_jitter,
     plot_heatmap_sorted_channels_windows,
@@ -62,7 +64,7 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     plot_violin_with_subject_jitter,
 )
 # Shared "Plot settings" panel (issue #136) - one source of truth across reports.
-from meg_qc.summaries import TopomapPayload, finite_values, run_records
+from meg_qc.summaries import TopomapPayload, finite_values, prepare, run_records
 from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_CSS,
     _PLOT_SETTINGS_HTML,
@@ -115,6 +117,9 @@ class SampleBundle:
     derivatives_shown: str
     settings_snapshot: dict
     tab_accumulators: Dict[str, ChTypeAccumulator]
+    #: Per modality, the sentence saying the dataset's recordings were
+    #: computed by different MEEGqc versions or settings ("" when not).
+    provenance: Dict[str, str]
 
 
 def _sanitize_token(value: str) -> str:
@@ -156,7 +161,8 @@ def _collect_sample_bundle(
     analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
 ) -> Optional[SampleBundle]:
-    """Load one dataset into MAG/GRAD/combined accumulators."""
+    """Load one dataset into MAG/GRAD/combined accumulators, read from its
+    summaries (made first when missing or out of date)."""
     # Where the reports go (root) and where the calculation is read (source:
     # the dataset's own outputs when an output folder holds none, D4).
     analysis = analysis_for(dataset_path, derivatives_base, output_layout, analysis_mode, analysis_id,
@@ -167,13 +173,13 @@ def _collect_sample_bundle(
               f"reading calculation from original dataset: {analysis.source}")
 
     inventory = scan(analysis)
-    records = run_records(inventory)
-    if not records:
+    if not run_records(inventory):
         print(f"___MEGqc___: Multi-sample QA: skipping {sample_id}, no run TSV derivatives found "
               f"in {analysis.source}.")
         return None
 
-    acc_by_type = _build_accumulators_for_runs(records, n_jobs=n_jobs)
+    prepare(analysis, n_jobs=n_jobs, log=print, who=f"Multi-sample QA: {sample_id}")
+    acc_by_type, provenance = accumulators_of(analysis, sample_id)
 
     combined_acc = _combine_accumulators(acc_by_type)
     # Build tab accumulators, filtering out types with no data.
@@ -202,6 +208,7 @@ def _collect_sample_bundle(
         derivatives_shown=_shown_folder(derivatives, dataset, output),
         settings_snapshot=_load_settings_snapshot(inventory),
         tab_accumulators=tab_accumulators,
+        provenance=provenance,
     )
 
 
@@ -577,15 +584,6 @@ def _run_values_by_condition_from_acc(acc: ChTypeAccumulator, value_col: str) ->
     return _run_values_by_condition(df, value_col)
 
 
-def _muscle_profile_map(acc: ChTypeAccumulator) -> Dict[str, List[Dict[str, np.ndarray]]]:
-    out: Dict[str, List[Dict[str, np.ndarray]]] = defaultdict(list)
-    for cond, profiles in acc.muscle_profiles_by_condition.items():
-        for arr in profiles:
-            vals = np.asarray(arr, dtype=float)
-            out[cond].append({"q50": vals, "mean": vals, "q95": vals})
-    return dict(out)
-
-
 def _ordered_variants(default_label: str) -> List[str]:
     ordered = [str(default_label)]
     for label in ["Median", "Mean", "Upper tail"]:
@@ -858,7 +856,7 @@ def _build_multi_metric_details_section(
         return _epoch_values_from_profiles(acc.ptp_window_profiles_by_condition, field=field)
 
     def _muscle_epoch_map(acc: ChTypeAccumulator, field: str) -> Dict[str, List[float]]:
-        return _epoch_values_from_profiles(_muscle_profile_map(acc), field=field)
+        return _epoch_values_from_profiles(muscle_second_profiles(acc), field=field)
 
     std_panel = _build_metric_panel(
         bundles,
@@ -887,14 +885,8 @@ def _build_multi_metric_details_section(
             f"Median channel STD per recording ({amplitude_unit})",
             f"Upper-tail channel STD per recording ({amplitude_unit})",
         ),
-        heatmap_variants_getter=lambda acc: _heatmap_variants_by_condition_from_acc(
-            acc.std_heatmap_runs_by_condition,
-            acc.std_heatmap_by_condition,
-            acc.std_heatmap_sum_by_condition,
-            acc.std_heatmap_count_by_condition,
-            acc.std_heatmap_upper_by_condition,
-        ),
-        heatmap_epoch_notes_getter=lambda acc: _epoch_consistency_notes(acc.std_heatmap_runs_by_condition),
+        heatmap_variants_getter=lambda acc: acc.std_heatmap_variants_by_condition,
+        heatmap_epoch_notes_getter=lambda acc: _epoch_consistency_notes(acc.std_epochs_by_condition),
         heatmap_channels_getter=lambda acc: acc.std_channels_by_condition,
         topomap_attr="std_topomap_by_condition",
         tab_token=tab_token,
@@ -927,14 +919,8 @@ def _build_multi_metric_details_section(
             f"Median channel PtP per recording ({amplitude_unit})",
             f"Upper-tail channel PtP per recording ({amplitude_unit})",
         ),
-        heatmap_variants_getter=lambda acc: _heatmap_variants_by_condition_from_acc(
-            acc.ptp_heatmap_runs_by_condition,
-            acc.ptp_heatmap_by_condition,
-            acc.ptp_heatmap_sum_by_condition,
-            acc.ptp_heatmap_count_by_condition,
-            acc.ptp_heatmap_upper_by_condition,
-        ),
-        heatmap_epoch_notes_getter=lambda acc: _epoch_consistency_notes(acc.ptp_heatmap_runs_by_condition),
+        heatmap_variants_getter=lambda acc: acc.ptp_heatmap_variants_by_condition,
+        heatmap_epoch_notes_getter=lambda acc: _epoch_consistency_notes(acc.ptp_epochs_by_condition),
         heatmap_channels_getter=lambda acc: acc.ptp_channels_by_condition,
         topomap_attr="ptp_topomap_by_condition",
         tab_token=tab_token,
@@ -1041,7 +1027,8 @@ def _build_multi_metric_details_section(
         },
         formula_a="Median: median_t score[t] per run; Mean: mean_t score[t] per run; Upper tail: q95_t score[t] per run.",
         formula_b="Stored run-level summaries are reused for this panel (single channel-agnostic score sequence per run).",
-        formula_c="Epoch values are score[t] per run; variants summarize pooled epoch-value distributions.",
+        formula_c=("Values are each second's highest score, max over t in second s of score[t], per run; "
+                   "variants summarize the pooled seconds."),
         fingerprint_spec=(
             "muscle_median",
             "muscle_p95",
@@ -1716,6 +1703,14 @@ def _build_tab_content(
     return _build_subtabs_html(f"multi-main-{tab_token}", sections, level=1)
 
 
+def _provenance_html(bundles: Sequence[SampleBundle], modality_label: str) -> str:
+    """For each dataset whose recordings were computed by different MEEGqc
+    versions or settings, the sentence saying so (nothing when none is)."""
+    modality = str(modality_label).lower()
+    sentences = [bundle.provenance.get(modality, "") for bundle in bundles]
+    return "".join(f"<p><strong>Versions:</strong> {html.escape(s)}</p>" for s in sentences if s)
+
+
 def _build_multi_dataset_report_html(
     bundles: Sequence[SampleBundle],
     tab_order: Sequence[str],
@@ -2149,7 +2144,7 @@ def _build_multi_dataset_report_html(
           <p><strong>Generated:</strong> {generated}</p>
           <p><strong>MEEGqc version:</strong> {version}</p>
           <p><strong>Datasets:</strong> {sample_names}</p>
-          <p><strong>Important:</strong> This report mirrors the group QA structure while comparing multiple datasets within each channel-type tab. Dataset paths and settings snapshots are in the dedicated <em>Settings</em> tab.</p>
+          {_provenance_html(bundles, modality_label)}<p><strong>Important:</strong> This report mirrors the group QA structure while comparing multiple datasets within each channel-type tab. Dataset paths and settings snapshots are in the dedicated <em>Settings</em> tab.</p>
         </div>
       </div>
       <div class=\"report-tools\">
@@ -2708,8 +2703,9 @@ def make_multi_dataset_plots_meg_qc(
     output_report_path
         Optional explicit output path for the final HTML report.
     n_jobs
-        Number of parallel workers used for subject-level run loading within
-        each dataset. Use ``1`` for sequential mode, or ``-1`` for all cores.
+        Number of worker processes that make a dataset's recording summaries
+        when outputs of an earlier version lack them. Use ``1`` for
+        sequential mode, or ``-1`` for all cores.
     analysis_mode
         Analysis root selection mode (``non-profile``, ``new-profile``, ``reuse-profile``, ``latest-profile``).
     analysis_id
@@ -2723,6 +2719,7 @@ def make_multi_dataset_plots_meg_qc(
     dict
         Mapping ``{"report": Path(...)}`` for the generated report.
     """
+    n_jobs = _normalize_n_jobs(n_jobs)
     if not dataset_paths:
         print("___MEGqc___: Multi-sample QA: no datasets were provided.")
         return {}
