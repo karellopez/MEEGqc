@@ -6,6 +6,7 @@ from __future__ import annotations
 import configparser
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import mne
@@ -176,17 +177,38 @@ def test_the_manifest_and_the_descriptions_are_today_s_bytes(tmp_path):
         assert write(mine, kind, content).read_bytes() == (theirs / name).read_bytes(), name
 
 
-def test_the_external_root_s_description_stub_is_today_s_bytes(tmp_path):
+def test_the_external_root_s_description_is_written_through_the_analysis(tmp_path):
+    """The external output folder's description (decision D5) is written
+    through the analysis and its layout: the raw dataset's description byte
+    for byte, else the stub 1.2.0 wrote (``json.dump``, indent 2), never over
+    an existing one; none in the BIDS layout. It was written by name before
+    an analysis existed, in every layout."""
     from meg_qc.outputs.location import ensure_root_description
 
     out = tmp_path / "out" / "ds"
-    out.mkdir(parents=True)
-    ensure_root_description(str(out), str(tmp_path / "no_dataset"))  # no description: the stub
-    content = json.loads((out / "dataset_description.json").read_text(encoding="utf-8"))
-    mine = _analysis(tmp_path / "x" / "derivatives" / "MEEGqc", external_root=tmp_path / "x")
-    path = write(mine, "external_root_description", content)
-    assert path == tmp_path / "x" / "dataset_description.json"
-    assert path.read_bytes() == (out / "dataset_description.json").read_bytes()
+    mine = _analysis(out / "derivatives" / "MEEGqc", external_root=out)  # its dataset has no description
+    ensure_root_description(mine)
+    stub = tmp_path / "stub.json"
+    with open(stub, "w", encoding="utf-8") as fh:
+        json.dump({"Name": "ds", "BIDSVersion": "1.8.0"}, fh, indent=2)
+    assert (out / "dataset_description.json").read_bytes() == stub.read_bytes()
+
+    dataset = tmp_path / "raw"
+    dataset.mkdir()
+    raw_bytes = '{ "Name" : "Ünïcode",\n"BIDSVersion": "1.9.0" }'.encode("utf-8")
+    (dataset / "dataset_description.json").write_bytes(raw_bytes)
+    other = tmp_path / "other" / "raw"
+    copied = Analysis(root=other / "derivatives" / "MEEGqc", source=other / "derivatives" / "MEEGqc",
+                      dataset=dataset, external_root=other)
+    ensure_root_description(copied)
+    assert (other / "dataset_description.json").read_bytes() == raw_bytes
+    (dataset / "dataset_description.json").write_text("{}", encoding="utf-8")
+    ensure_root_description(copied)
+    assert (other / "dataset_description.json").read_bytes() == raw_bytes, "an existing one is kept"
+
+    bids = tmp_path / "bids" / "raw"
+    ensure_root_description(replace(copied, root=bids / "derivatives" / "MEEGqc", external_root=bids, layout="bids"))
+    assert not bids.exists()
 
 
 def test_the_other_writers_options(tmp_path):
@@ -347,13 +369,15 @@ def test_write_refuses_a_kind_no_version_writes_any_more(tmp_path):
               recording=recording_from_raw(RAW, "meg"), ch="Mag")
 
 
-def test_the_bids_layout_refuses_to_write_what_it_does_not_define(tmp_path):
-    from meg_qc.outputs import NotDecided
+def test_the_bids_layout_refuses_to_write_what_it_does_not_write(tmp_path):
+    from meg_qc.outputs import NotInLayout
 
-    analysis = _analysis(tmp_path / "M", layout="bids")
-    with pytest.raises(NotDecided, match="does not define stimulus yet"):
-        write(analysis, "stimulus", pd.DataFrame(), recording=recording_from_raw(RAW, "meg"))
-    assert not (tmp_path / "M").exists()
+    analysis = _analysis(tmp_path / "M", layout="bids", external_root=tmp_path)
+    with pytest.raises(NotInLayout, match="no description into an external output folder"):
+        write(analysis, "external_root_description", {"Name": "x"})
+    with pytest.raises(ValueError, match="not written since MEEGqc 0.9.5"):
+        write(analysis, "ptp_auto_annotations", pd.DataFrame(), recording=recording_from_raw(RAW, "meg"), ch="Mag")
+    assert not (tmp_path / "M").exists() and not (tmp_path / "dataset_description.json").exists()
 
 
 # --------------------------------------------------------------------------- #

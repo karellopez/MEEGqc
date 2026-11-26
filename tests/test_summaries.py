@@ -21,6 +21,8 @@ from meg_qc import summaries as S
 from meg_qc.calculation.objects import QC_derivative
 from meg_qc.outputs import Analysis, analyses_in, kind_for_desc, recording_from_raw, scan, select, write
 from meg_qc.outputs import kinds as K
+from meg_qc.outputs.columns import names as column_names
+from meg_qc.outputs.columns import undescribed
 
 REPO = Path(__file__).resolve().parents[1]
 SETTINGS = REPO / "meg_qc" / "settings" / "settings.ini"
@@ -248,11 +250,8 @@ def test_every_column_and_key_is_described(calculated):
         assert found, kind
         for f in found:
             columns = pd.read_csv(f.path, sep="\t", nrows=0).columns
-            described = S.COLUMNS[kind]
-            for column in columns:
-                assert column in described or (kind == "dataset_matrix" and column.startswith("epoch_")), \
-                    (kind, column)
-            assert list(columns) == list(described) or kind == "dataset_matrix", kind
+            assert not undescribed(kind, columns), kind
+            assert list(columns) == column_names(kind) or kind == "dataset_matrix", kind
     for f in select(inventory, "recording_summary"):
         assert list(json.loads(f.path.read_text())) == list(S.SUMMARY_KEYS)
 

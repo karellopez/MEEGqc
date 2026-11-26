@@ -1,0 +1,590 @@
+"""What every column of every MEEGqc table holds: the ONE place that
+describes them (roadmap 2.4, MEEGQC_NEXT_ROUND_PLAN section 14 level B).
+
+:data:`COLUMNS` maps each kind of table (:data:`meg_qc.outputs.kinds.KINDS`,
+form ``table``) to its columns, in the order a table has them, each with a
+sentence saying what it holds. A key is a column's name, or a TEMPLATE of
+names whose ``{value}`` parts are filled in from the name
+(:data:`VALUES` says what each may be): ``STD epoch_{n}`` describes
+``STD epoch_0``, ``STD epoch_1``, ... and its text says "epoch {n}", filled
+with the column's number. The first key that names a column describes it, so
+a catch-all such as ``{channel}`` (a column named after a channel) comes last.
+
+The BIDS layout writes these sentences into one JSON per kind of table at
+the top of its derivative dataset, which BIDS applies to every recording's
+table of that name (:func:`sidecar`). The summaries' fixed tables take their
+columns, in order, from here (:func:`names`). Units are said in the text:
+amplitudes are in the units MNE reads (T for magnetometers, T/m for
+gradiometers, V for EEG) unless the text says otherwise.
+
+Pure data and string functions: no I/O, nothing imported from MEEGqc.
+"""
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from typing import Dict, List, Mapping, Optional, Sequence
+
+#: What a ``{value}`` in a column template may be.
+VALUES: Dict[str, str] = {
+    "n": r"[0-9]+",
+    "frequency": r"[0-9]+(?:\.[0-9]+)?(?:e[-+]?[0-9]+)?",
+    "seconds": r"-?[0-9]+(?:\.[0-9]+)?(?:e[-+]?[0-9]+)?",
+    "low": r"[0-9]+(?:\.[0-9]+)?",
+    "high": r"[0-9]+(?:\.[0-9]+)?",
+    "band": r"[a-z]+",
+    "type": r"mag|grad|eeg",
+    "metric": r"STD|PTP",
+    "flag": r"noisy|flat",
+    "reference": r"ECG|EOG",
+    "part": r"ch|corr|mus|psd",
+    "setting": r"std_lvl|ptp_lvl|std_epoch_lvl|ptp_epoch_lvl",
+    "channel": r".+",
+}
+
+_UNITS = "T (magnetometers), T/m (gradiometers) or V (EEG)"
+_ASD_UNITS = "T/sqrt(Hz), T/m/sqrt(Hz) or V/sqrt(Hz)"
+
+# --------------------------------------------------------------------------- #
+# The per-channel tables (one row per channel, built from MEEGqc's channel
+# record): every metric writes every column, filling only its own.
+# --------------------------------------------------------------------------- #
+_CHANNEL_HEAD: Dict[str, str] = {
+    "": "Unnamed index: 0 in every row (each channel's row was a table of its own before the "
+        "channels were joined).",
+    "Name": "Channel name.",
+    "Type": "Channel type: mag (magnetometer), grad (gradiometer) or eeg.",
+    "Lobe": "Brain area the channel is over, as MEEGqc groups the sensors (for example Left "
+            "Frontal); All channels on a MEG system MEEGqc has no grouping for.",
+    "Lobe Color": "Color the reports draw the channel's area in (hexadecimal RGB).",
+    "System": "The system MEEGqc recognized: TRIUX (MEGIN with 102 magnetometers and 204 "
+              "gradiometers), CTF, EEG, or OTHER.",
+    "Sensor_location_0": "Sensor position, x (m), from the recording's channel information (device "
+                         "coordinates for MEG, head coordinates for EEG).",
+    "Sensor_location_1": "Sensor position, y (m).",
+    "Sensor_location_2": "Sensor position, z (m).",
+    "Time series": "Empty: a field of MEEGqc's channel record that no metric fills.",
+    "STD all": f"Standard deviation of the channel's whole analyzed signal, in {_UNITS} (filled in "
+               "the STDs table, empty in the others).",
+    "STD epoch": "Empty: the STDs table gives the per-epoch values in STD epoch_<n> columns "
+                 "(and keeps this column empty when the recording was not epoched).",
+    "STD epoch_{n}": "Standard deviation of the channel's signal in epoch {n}, in the units of STD all.",
+    "PtP all": "Peak-to-peak amplitude of the channel's whole analyzed signal: the mean amplitude "
+               "of the pairs of neighboring positive and negative peaks MEEGqc finds, in "
+               f"{_UNITS} (filled in the PtPsManual table, empty in the others).",
+    "PtP epoch": "Empty: the PtPsManual table gives the per-epoch values in PtP epoch_<n> columns "
+                 "(and keeps this column empty when the recording was not epoched).",
+    "PtP epoch_{n}": "Peak-to-peak amplitude of the channel in epoch {n}, in the units of PtP all.",
+    "PSD": "Empty: the PSDs table gives the spectrum in PSD_Hz_<frequency> columns.",
+    "PSD_Hz_{frequency}": "Amplitude spectral density of the channel at {frequency} Hz: the square root "
+                          f"of its power spectral density (Welch), in {_ASD_UNITS}.",
+    "Freq": "Empty: the PSDs table gives the frequencies in Freq_<n> columns.",
+    "Freq_{n}": "Frequency (Hz) of the spectrum's value number {n} (the n-th PSD_Hz column).",
+}
+
+_ARTIFACT: Dict[str, str] = {}
+for _kind, _what in (("ecg", "heartbeat"), ("eog", "blink")):
+    _ARTIFACT.update({
+        f"mean_{_kind}": f"Empty: the {_kind.upper()}s tables give the channel's average {_what} in "
+                         f"mean_{_kind}_sec_<seconds> columns.",
+        f"mean_{_kind}_sec_{{seconds}}": f"The channel's signal averaged over every detected {_what}, "
+                                         f"{{seconds}} s from the {_what}, in {_UNITS}.",
+        f"smoothed_mean_{_kind}": f"Empty: the {_kind.upper()}s tables give it in "
+                                  f"smoothed_mean_{_kind}_sec_<seconds> columns.",
+        f"smoothed_mean_{_kind}_sec_{{seconds}}": f"The channel's average {_what} at {{seconds}} s, "
+                                                  "smoothed (Gaussian), as the correlation uses it.",
+        f"{_kind}_corr_coeff": f"Pearson correlation of the channel's smoothed average {_what} with the "
+                               f"{_kind.upper()} reference's average {_what} (filled in the "
+                               f"{_kind.upper()}s tables).",
+        f"{_kind}_pval": "p-value of that correlation.",
+        f"{_kind}_amplitude_ratio": f"Peak-to-peak amplitude of the channel's smoothed average {_what} "
+                                    "over the mean of all channels' (1: an average channel).",
+        f"{_kind}_similarity_score": "The correlation times the amplitude ratio: how strongly and how "
+                                     f"alike the {_what} shows on the channel.",
+    })
+
+_CHANNEL_TAIL: Dict[str, str] = {
+    "Muscle": "Empty: a field of MEEGqc's channel record that no metric fills.",
+    "Head": "Empty: a field of MEEGqc's channel record that no metric fills.",
+}
+
+#: The columns of every per-channel table, in their order.
+_CHANNEL = {**_CHANNEL_HEAD, **_ARTIFACT, **_CHANNEL_TAIL}
+
+
+def _epoch_matrix(what: str) -> Dict[str, str]:
+    return {
+        "": "Channel name; below the channels, in the tables of flagged epochs, three summary rows "
+            "(number of channels flagged, percent of channels flagged, and whether more than the "
+            "allowed percent were, which makes the epoch flagged).",
+        "{n}": what,
+        "mean": "",  # filled per kind below
+    }
+
+
+def _flagged(metric: str, adjective: str, comparison: str) -> Dict[str, str]:
+    table = _epoch_matrix(
+        f"Epoch {{n}}: True when the channel's {metric} in the epoch was {comparison} times its mean "
+        f"{metric} over the epochs (the channel is {adjective} there), else False; in the summary rows "
+        "the count, the percent, and True when more than the allowed percent of channels were.")
+    table["mean"] = ("1 for every channel: the column of the channel's mean read as true or false (not "
+                     "a flag; it is never zero for a channel with a signal); empty in the summary rows.")
+    return table
+
+
+def _ratio(metric: str) -> Dict[str, str]:
+    table = _epoch_matrix(f"Epoch {{n}}: the channel's {metric} in the epoch over its mean {metric} "
+                          "over the epochs.")
+    table["mean"] = f"The channel's mean {metric} over the epochs, in {_UNITS}."
+    return table
+
+
+def _bands(what: str) -> Dict[str, str]:
+    return {
+        "": "Channel name.",
+        "{band} ({low}-{high} Hz)": what,
+    }
+
+
+_REFERENCE: Dict[str, str] = {
+    "event_indexes": "Sample numbers of the detected events (R peaks of the heartbeats, or blinks), "
+                     "counted from the start of the analyzed signal, one per row from the top; empty "
+                     "below.",
+    "fs": "Sampling rate of the signal (Hz), in the first row.",
+    "mean_rwave": "The average event: the signal averaged around every detected event, one value per "
+                  "row from the top.",
+    "mean_rwave_time": "Time of each mean_rwave value from the event (s).",
+    "recorded_or_reconstructed": "Where the reference came from, as signal_source (first row; the "
+                                 "column earlier versions read).",
+    "signal_source": "Where the reference came from: recorded (a recorded channel), mne_reconstructed "
+                     "(reconstructed by MNE from the MEG channels) or a plugin's name (megnet); first row.",
+    "signal_source_label": "The plugin's display name when a plugin gave the reference (MEGnet); first row.",
+    "synthetic_component_ids": "For a plugin's reference: the ICA components it was made of, comma "
+                               "separated; first row.",
+    "synthetic_component_probs": "The plugin's probability for each of those components, comma "
+                                 "separated; first row.",
+    "n_events": "Number of detected events; first row.",
+    "events_rate_per_min": "Detected events per minute of signal; first row.",
+}
+
+_AGREEMENT: Dict[str, str] = {
+    "agreement_precision": "Share (0 to 1) of the plugin's events that have an event of the recording's "
+                           "own reference within the tolerance; first row.",
+    "agreement_recall": "Share (0 to 1) of the recording's own reference's events found by the plugin "
+                        "within the tolerance; first row.",
+    "agreement_tolerance_ms": "The tolerance (ms); first row.",
+    "agreement_reference": "Which reference of the recording the plugin's events were compared with; "
+                           "first row.",
+}
+
+_SIGNAL = ("The reference signal, sample by sample, from the start of the analyzed signal; the column is "
+           "named after its channel: a recorded channel, Reconstructed_{reference}_ch when MNE "
+           "reconstructed it, or the plugin's signal (MEGnet_{reference}).")
+
+
+def _reference(kind: str, extra: Mapping[str, str]) -> Dict[str, str]:
+    return {**_REFERENCE, **extra,
+            "channel_label": "How the reports name the reference's channel (EEG059 (ECG) for one recorded "
+                             "on an EEG-typed channel); first row.",
+            "mean_rwave_shifted": "ECG: the average heartbeat shifted in time to line up with the "
+                                  "channels' own (the alignment the channels were ranked with); empty "
+                                  "without one.",
+            **_AGREEMENT,
+            "{channel}": _SIGNAL.replace("{reference}", kind)}
+
+
+_EOG_EXTRA = {
+    "blink_polarity": "Whether the blinks point up or down on the channel; first row.",
+    "blink_amplitude_uV": "Median amplitude of the detected blinks (microvolts); first row.",
+    "blink_times_noise": "That amplitude over the channel's noise level; first row.",
+    "carries_blinks": "True when the channel's peaks have the shape, size and rate of blinks; first row.",
+    "channel_choice": "Why this channel was chosen: one line per EOG channel considered; first row.",
+}
+
+# --------------------------------------------------------------------------- #
+# Every table
+# --------------------------------------------------------------------------- #
+#: Every column of every MEEGqc table, by kind, with what it holds.
+COLUMNS: Dict[str, Dict[str, str]] = {
+    "stimulus": {
+        "time": "Time of the sample (s from the first sample MNE read).",
+        "{channel}": "The stimulus channel's value at each sample (the column is named after the channel).",
+    },
+    "channel_table": dict(_CHANNEL),
+    "std_per_channel": dict(_CHANNEL),
+    "std_epoch_ratio": _ratio("STD"),
+    "std_noisy_epochs": _flagged("STD", "noisy", "above the noisy multiplier"),
+    "std_flat_epochs": _flagged("STD", "flat", "below the flat multiplier"),
+    "ptp_per_channel": dict(_CHANNEL),
+    "ptp_epoch_ratio": _ratio("peak-to-peak amplitude"),
+    "ptp_noisy_epochs": _flagged("peak-to-peak amplitude", "noisy", "above the noisy multiplier"),
+    "ptp_flat_epochs": _flagged("peak-to-peak amplitude", "flat", "below the flat multiplier"),
+    "psd_per_channel": dict(_CHANNEL),
+    "psd_waves": {
+        "": "absolute_<type>: the band's area under the average amplitude spectrum of the channel type; "
+            "relative_<type>: that area over the area of the whole spectrum.",
+        "{band} ({low}-{high} Hz)": "The {band} band, {low} to {high} Hz: area under the average amplitude "
+                                    "spectrum (Simpson's rule; the PSDs table's units times Hz) in the "
+                                    "absolute row, share of the whole spectrum (0 to 1) in the relative row.",
+        "total_amplitude": "Area under the whole average amplitude spectrum in the absolute row; 1 in the "
+                           "relative row.",
+    },
+    "psd_absolute_amplitude": _bands("The {band} band, {low} to {high} Hz: area under the channel's amplitude "
+                                     "spectrum (Simpson's rule; the PSDs table's units times Hz)."),
+    "psd_relative_amplitude": _bands("The {band} band, {low} to {high} Hz: its area under the channel's "
+                                     "amplitude spectrum over the area of the whole spectrum (0 to 1)."),
+    "psd_amplitude_by_nfreq": _bands("The {band} band, {low} to {high} Hz: its area under the channel's "
+                                     "amplitude spectrum divided by the number of frequencies in the band."),
+    "psd_noise": {
+        "noisy_freqs_{type}": "Frequencies (Hz) of the noise peaks found on the average amplitude spectrum "
+                              "of the {type} channels, one per row (0 when none was found).",
+        "noise_ampl_{type}": "Area of each noise peak (1 Hz either side of it) under the average amplitude "
+                             "spectrum.",
+        "noise_ampl_relative_to_signal_{type}": "That area over the area of the whole spectrum (0 to 1).",
+        "total_amplitude_{type}": "Area under the whole average amplitude spectrum, in the first row.",
+    },
+    "ecg_reference": _reference("ECG", {}),
+    "ecg_per_channel": dict(_CHANNEL),
+    "eog_reference": _reference("EOG", _EOG_EXTRA),
+    "eog_per_channel": dict(_CHANNEL),
+    "reference_components": {
+        "source": "The plugin's name (megnet).",
+        "source_label": "The plugin's display name (MEGnet).",
+        "component": "Number of the ICA component, from 0.",
+        "class": "The class the plugin gives the component: the most likely of brain or other, blink, "
+                 "cardiac, saccade.",
+        "p_brain": "Probability that the component is brain activity or other.",
+        "p_blink": "Probability that the component is blinks.",
+        "p_cardiac": "Probability that the component is the heartbeat.",
+        "p_saccade": "Probability that the component is saccades.",
+        "used_for": "Which reference the plugin made from the component (ECG, EOG), or empty.",
+    },
+    "muscle": {
+        "": "Sample number, from 0.",
+        "data_times": "Time of the sample from the start of the analyzed signal (s).",
+        "scores_muscle": "Muscle z-score at the sample (MNE's annotate_muscle_zscore over the muscle band of "
+                         "the settings, 110 to 140 Hz for MEG by default, line noise filtered out first).",
+        "high_scores_muscle_times": "Times of the detected muscle events (s), one per row from the top; empty "
+                                    "below.",
+        "high_scores_muscle": "Muscle z-score at each detected event, one per row from the top.",
+        "ch_type": "The channel type the z-scores were computed on; first row.",
+    },
+    "head_positions": {
+        "t": "Time of the head position fit (s from the recording's first sample).",
+        "q1": "Head rotation, device to head, as a unit quaternion: q1 (MNE's head position format).",
+        "q2": "Rotation quaternion, q2.",
+        "q3": "Rotation quaternion, q3.",
+        "x": "Head translation, device to head, x (m).",
+        "y": "Head translation, y (m).",
+        "z": "Head translation, z (m).",
+        "gof": "Goodness of fit of the head position indicator coils (0 to 1).",
+        "err": "Fit error (m).",
+        "v": "Head velocity (m/s).",
+    },
+    "head_motion": {
+        "t": "Time (s from the recording's first sample), once per second.",
+        "x": "Position of the head's origin in the device relative to the start, x (mm).",
+        "y": "Position of the head's origin relative to the start, y (mm).",
+        "z": "Position of the head's origin relative to the start, z (mm).",
+        "rot_x": "Head orientation relative to the start, as a rotation vector, x (degrees).",
+        "rot_y": "Head orientation relative to the start, rotation vector, y (degrees).",
+        "rot_z": "Head orientation relative to the start, rotation vector, z (degrees).",
+        "displacement": "Distance of the head's origin from where it was at the start (mm).",
+        "rotation": "Angle the head has turned from its orientation at the start (degrees).",
+        "fd": "Framewise displacement since the previous second (mm), as MRIQC computes it: the moves along "
+              "x, y and z plus the rotations on a sphere of fd_radius_mm.",
+        "origin_x": "The head's origin (between the ears) in device coordinates, x (mm).",
+        "origin_y": "The head's origin in device coordinates, y (mm).",
+        "origin_z": "The head's origin in device coordinates, z (mm).",
+        "displacement_threshold_mm": "The displacement threshold of the settings (mm); first row.",
+        "fd_threshold_mm": "The framewise displacement threshold of the settings (mm); first row.",
+        "fd_radius_mm": "Radius of the sphere the rotations count on (mm); first row.",
+        "source": "Where the head positions came from (cHPI coils fitted by MNE, CTF continuous head "
+                  "localization, the positions Maxwell filtering wrote, KIT marker coils); first row.",
+    },
+    # The summaries (meg_qc.summaries). "Display units": the table's units
+    # column (fT, fT/cm or µV, summaries.amplitude_scale_unit).
+    "channel_summary": {
+        "name": "Channel name.",
+        "type": "Channel type: mag, grad or eeg.",
+        "lobe": "Brain area the channel is over, as the metric tables name it.",
+        "x": "Sensor position, x (m, device coordinates), from the metric tables.",
+        "y": "Sensor position, y (m).",
+        "z": "Sensor position, z (m).",
+        "units": "Units of the STD and PtP columns.",
+        "std_median": "Median over epochs of the channel's STD (what the dataset STD topography averages).",
+        "std_mean": "Mean over epochs of the channel's STD.",
+        "std_q95": "95th percentile over epochs of the channel's STD.",
+        "ptp_q95": "95th percentile over epochs of the channel's peak-to-peak amplitude "
+                   "(what the dataset PtP topography averages).",
+        "ptp_mean": "Mean over epochs of the channel's peak-to-peak amplitude.",
+        "ptp_q99": "99th percentile over epochs of the channel's peak-to-peak amplitude.",
+        "std_noisy_epochs_percent": "Percent of epochs in which the channel's STD was unusually high "
+                                    "(NoisyEpochsOnSTDBase table).",
+        "std_flat_epochs_percent": "Percent of epochs in which the channel's STD was unusually low "
+                                   "(FlatEpochsOnSTDBase table).",
+        "ptp_noisy_epochs_percent": "Percent of epochs in which the channel's PtP was unusually high.",
+        "ptp_flat_epochs_percent": "Percent of epochs in which the channel's PtP was unusually low.",
+        "mains_ratio": "Share of the channel's power within 1 Hz of the mains frequency (50 or 60 Hz, "
+                       "from the median PSD), 0 to 1 (what the dataset PSD topography averages).",
+        "mains_harmonics_ratio": "Share of the channel's power within 1 Hz of the mains harmonics, 0 to 1.",
+        "mains_peak_ratio": "PSD at the mains peak (45 to 65 Hz) over the channel's median PSD from 1 "
+                            "to 40 Hz (what the recording's PSD topography shows).",
+        "ecg_abs_r": "Absolute correlation of the channel with the ECG reference (or its similarity score).",
+        "eog_abs_r": "Absolute correlation of the channel with the EOG reference (or its similarity score).",
+    },
+    "epoch_summary": {
+        "epoch": "Epoch number, as in the metric tables (n/a: the recording was not epoched and the "
+                 "row is the whole recording).",
+        "type": "Channel type: mag, grad or eeg.",
+        "onset": "Epoch onset (s from the start of the analyzed signal), from the event summary; n/a "
+                 "when not recorded.",
+        "units": "Units of the STD and PtP columns.",
+        "std_q05": "5th percentile over channels of the epoch's STD.",
+        "std_q25": "25th percentile over channels of the epoch's STD.",
+        "std_q50": "Median over channels of the epoch's STD.",
+        "std_q75": "75th percentile over channels of the epoch's STD.",
+        "std_q95": "95th percentile over channels of the epoch's STD.",
+        "std_mean": "Mean over channels of the epoch's STD.",
+        "std_top5": "Mean of the five largest channel STDs of the epoch.",
+        "ptp_q05": "5th percentile over channels of the epoch's peak-to-peak amplitude.",
+        "ptp_q25": "25th percentile over channels of the epoch's peak-to-peak amplitude.",
+        "ptp_q50": "Median over channels of the epoch's peak-to-peak amplitude.",
+        "ptp_q75": "75th percentile over channels of the epoch's peak-to-peak amplitude.",
+        "ptp_q95": "95th percentile over channels of the epoch's peak-to-peak amplitude.",
+        "ptp_mean": "Mean over channels of the epoch's peak-to-peak amplitude.",
+        "ptp_top5": "Mean of the five largest channel peak-to-peak amplitudes of the epoch.",
+        "std_noisy_channels_percent": "Percent of channels whose STD was unusually high in the epoch, "
+                                      "as the STD metric computed it (NoisyEpochsOnSTDBase table).",
+        "std_flat_channels_percent": "Percent of channels whose STD was unusually low in the epoch.",
+        "ptp_noisy_channels_percent": "Percent of channels whose PtP was unusually high in the epoch.",
+        "ptp_flat_channels_percent": "Percent of channels whose PtP was unusually low in the epoch.",
+    },
+    "muscle_profile": {
+        "second": "Second of the analyzed signal (s from its start): the row covers [second, second + 1).",
+        "type": "Channel type the muscle z-scores were computed on.",
+        "zscore_max": "Highest muscle z-score in that second; n/a when none was computed.",
+    },
+    "psd_profile": {
+        "type": "Channel type: mag, grad or eeg.",
+        "frequency": "Frequency (Hz) of the PSDs table's column.",
+        "q05": "5th percentile over channels of the PSD at that frequency (in the PSDs table's units).",
+        "q25": "25th percentile over channels of the PSD.",
+        "q50": "Median over channels of the PSD.",
+        "q75": "75th percentile over channels of the PSD.",
+        "q95": "95th percentile over channels of the PSD.",
+        "mean": "Mean over channels of the PSD.",
+        "top5": "Mean of the five largest channel PSDs at that frequency.",
+    },
+    "gqi_table": {
+        "task": "Task label of the recording (empty: none).",
+        "session": "Session label (empty: none).",
+        "subject": "Subject, as sub-<label>.",
+        "GQI": "The recording's Global Quality Index (0 to 100); missing when the settings compute none.",
+        "{metric}_ts_{flag}_channels_{type}_num": "Number of {type} channels the {metric} metric found {flag} "
+                                                 "over the whole recording.",
+        "{metric}_ts_{flag}_channels_{type}_percentage": "Percent of the {type} channels the {metric} metric "
+                                                        "found {flag} over the whole recording.",
+        "{metric}_ep_{type}_{flag}_num": "Number of epochs the {metric} metric found {flag} for the {type} "
+                                         "channels (more than the allowed percent of channels {flag}).",
+        "{metric}_ep_{type}_{flag}_percentage": "Percent of epochs the {metric} metric found {flag} for the "
+                                                "{type} channels.",
+        "{reference}_{type}_high_corr_num": "Number of {type} channels whose absolute correlation with the "
+                                            "{reference} reference is above 0.8.",
+        "{reference}_{type}_high_corr_percentage": "Percent of the {type} channels whose absolute correlation "
+                                                   "with the {reference} reference is above 0.8.",
+        "{reference}_{type}_total_channels": "Number of {type} channels correlated with the {reference} "
+                                             "reference.",
+        "PSD_noise_{type}_percentage": "Percent of the {type} channels' average spectrum in the noise peaks "
+                                       "the PSD metric found.",
+        "Muscle_events_num": "Number of muscle events.",
+        "Muscle_events_total": "The muscle metric's total_number_of_events, which holds the number of "
+                               "scored samples, not of events.",
+        "GQI_penalty_{part}": "Points the {part} component took off the GQI (ch: noisy and flat channels, "
+                              "corr: ECG and EOG correlation, mus: muscle, psd: line noise).",
+        "GQI_bad_pct": "GQI measure: mean of the STD and PtP percent of noisy and flat channels, before any "
+                       "threshold.",
+        "GQI_std_pct": "GQI measure: mean percent of noisy and flat channels by STD.",
+        "GQI_ptp_pct": "GQI measure: mean percent of noisy and flat channels by PtP.",
+        "GQI_ecg_pct": "GQI measure: percent of channels with |r| above 0.8 with the ECG, mean over types.",
+        "GQI_eog_pct": "GQI measure: percent of channels with |r| above 0.8 with the EOG, mean over types.",
+        "GQI_muscle_pct": "GQI measure: muscle events per scored sample, in percent.",
+        "GQI_psd_noise_pct": "GQI measure: percent of power in noise frequencies, mean over types.",
+        "ecg_signal_source": "Where the ECG reference came from: recorded, mne_reconstructed, a plugin's "
+                             "name, or none.",
+        "eog_signal_source": "Where the EOG reference came from.",
+        "ecg_left_out_of_gqi": "True when the settings left a synthetic ECG reference out of the GQI.",
+        "eog_left_out_of_gqi": "True when the settings left a synthetic EOG reference out of the GQI.",
+        "param_{setting}": "The {setting} setting the recording was computed with (NA when not known).",
+        "modality": "meg or eeg.",
+    },
+    "dataset_recordings": {
+        "run_key": "The recording's name: its entities, as its outputs are named.",
+        "subject": "Subject label.",
+        "session": "Session label (n/a: none).",
+        "task": "Task label (n/a: none).",
+        "run": "Run label (n/a: none).",
+        "condition": "The acq, proc or recording label (n/a: none).",
+        "acquisition": "acq label (n/a: none).",
+        "recording": "recording label (n/a: none).",
+        "processing": "proc label (n/a: none).",
+        "channel_type": "Channel type of the row's values: mag, grad or eeg.",
+        "condition_label": "What the dataset report groups the recording by: its task, or "
+                           "\"all recordings\" without one.",
+        "units": "Units of the STD and PtP columns.",
+        "n_channels": "Channels of this type.",
+        "std_n_epochs": "Epochs of the STD table (columns of its channels x epochs matrix).",
+        "ptp_n_epochs": "Epochs of the PtP table.",
+        "metrics": "The metrics with values of this channel type (std, ptp, psd, ecg, eog, muscle), "
+                   "comma separated (n/a: none).",
+        "std_mean": "Mean over channels of each channel's mean STD over epochs.",
+        "std_median": "Median over channels of each channel's median STD over epochs.",
+        "std_upper_tail": "95th percentile over channels of each channel's 95th percentile STD over epochs.",
+        "std_median_norm": "Median of the channels' median STD, robustly normalized within the recording.",
+        "std_upper_tail_norm": "95th percentile of the channels' median STD, robustly normalized.",
+        "ptp_mean": "Mean over channels of each channel's mean PtP over epochs.",
+        "ptp_median": "Median over channels of each channel's 95th percentile PtP over epochs.",
+        "ptp_upper_tail": "95th percentile over channels of each channel's 99th percentile PtP over epochs.",
+        "ptp_median_norm": "Median of the channels' 95th percentile PtP, robustly normalized.",
+        "ptp_upper_tail_norm": "95th percentile of the channels' 95th percentile PtP, robustly normalized.",
+        "mains_ratio": "Mean over channels of the share of power at the mains frequency.",
+        "mains_harmonics_ratio": "Mean over channels of the share of power at the mains harmonics.",
+        "ecg_mean_abs_corr": "Mean over channels of |r| with the ECG reference.",
+        "ecg_p95_abs_corr": "95th percentile over channels of |r| with the ECG reference.",
+        "eog_mean_abs_corr": "Mean over channels of |r| with the EOG reference.",
+        "eog_p95_abs_corr": "95th percentile over channels of |r| with the EOG reference.",
+        "muscle_mean": "Mean muscle z-score over the recording's samples.",
+        "muscle_median": "Median muscle z-score over the recording's samples.",
+        "muscle_p95": "95th percentile muscle z-score over the recording's samples.",
+        "ecg_signal_source": "Where the ECG reference came from: recorded, mne_reconstructed or a "
+                             "plugin's name (n/a: not recorded).",
+        "eog_signal_source": "Where the EOG reference came from.",
+        "ecg_signal_source_label": "The plugin's display name, when a plugin gave the ECG reference.",
+        "eog_signal_source_label": "The plugin's display name, when a plugin gave the EOG reference.",
+        "plugin_references": "Plugins whose own reference was analyzed: source:label, comma separated.",
+        "head_max_displacement": "Largest head displacement from the start (mm).",
+        "head_fd_mean": "Mean framewise displacement (mm per second).",
+        "head_fd_percent": "Percent of seconds with a framewise displacement above its threshold.",
+        "head_max_rotation": "Largest head rotation from the start (degrees).",
+        "head_origin_x": "Mean head origin in the device, x (m).",
+        "head_origin_y": "Mean head origin in the device, y (m).",
+        "head_origin_z": "Mean head origin in the device, z (m).",
+        "plugin_agreement": "Each plugin reference's agreement with the recording's own: "
+                            "source:metric:precision:recall, semicolon separated.",
+        "duration_s": "Seconds of signal the muscle z-scores cover (n/a: no muscle metric).",
+        "ecg_n_events": "Heartbeats found on the ECG reference.",
+        "ecg_events_rate_per_min": "Heartbeats per minute.",
+        "eog_n_events": "Eye events found on the EOG reference.",
+        "eog_events_rate_per_min": "Eye events per minute.",
+        "muscle_n_events": "Muscle events (z-score peaks above the threshold).",
+        "gqi_bad_pct": "GQI measure: mean of the STD and PtP percent of noisy and flat channels.",
+        "gqi_std_pct": "GQI measure: mean percent of noisy and flat channels by STD.",
+        "gqi_ptp_pct": "GQI measure: mean percent of noisy and flat channels by PtP.",
+        "gqi_ecg_pct": "GQI measure: percent of channels with |r| above 0.8 with the ECG, mean over types.",
+        "gqi_eog_pct": "GQI measure: percent of channels with |r| above 0.8 with the EOG, mean over types.",
+        "gqi_muscle_pct": "GQI measure: muscle events per scored sample, in percent.",
+        "gqi_psd_noise_pct": "GQI measure: percent of power in noise frequencies, mean over types.",
+        "meegqc_version": "MEEGqc version that computed the recording's metrics.",
+        "settings_sha256": "SHA-256 of the settings snapshot the recording was computed with.",
+    },
+    "dataset_channels": {
+        "task": "Task label (n/a: recordings without one).",
+        "type": "Channel type: mag, grad or eeg.",
+        "name": "Channel name.",
+        "x": "Sensor position, x (m), of the first recording (in name order) that has the channel.",
+        "y": "Sensor position, y (m).",
+        "z": "Sensor position, z (m).",
+        "units": "Units of the STD and PtP columns.",
+        **{f"{value}_{stat}": text.format(value=value)
+           for value in ("std_median", "ptp_q95", "mains_ratio", "ecg_abs_r", "eog_abs_r")
+           for stat, text in (
+               ("mean", "Mean over the task's recordings of the channel's {value} (the dataset "
+                        "topography's value)."),
+               ("recordings", "Recordings with a value of {value} for the channel."),
+               ("q05", "5th percentile over recordings of {value}."),
+               ("q25", "25th percentile over recordings of {value}."),
+               ("q50", "Median over recordings of {value}."),
+               ("q75", "75th percentile over recordings of {value}."),
+               ("q95", "95th percentile over recordings of {value}."))},
+    },
+    "dataset_muscle_profile": {
+        "scope": "task: the recordings of one task; dataset: every recording of the modality.",
+        "task": "Task label (n/a: every recording, or recordings without a task).",
+        "type": "Channel type the muscle z-scores were computed on.",
+        "second": "Second of the analyzed signal (s from its start).",
+        "recordings": "Recordings with a value in that second.",
+        "q05": "5th percentile over recordings of the second's highest muscle z-score.",
+        "q25": "25th percentile over recordings.",
+        "q50": "Median over recordings.",
+        "q75": "75th percentile over recordings.",
+        "q95": "95th percentile over recordings.",
+    },
+    "dataset_matrix": {
+        "type": "Channel type: mag, grad or eeg.",
+        "name": "Channel name.",
+        "statistic": "Over the task's recordings, per channel and epoch: median, mean or q95 (95th "
+                     "percentile) of the recordings' values.",
+        "units": "Units of the epoch columns.",
+        "epoch_{n}": "Epoch {n} of each recording (recordings with fewer epochs are left out of the "
+                     "later columns).",
+    },
+    "timings": {
+        "subject": "Subject, as sub-<label> (empty for a row of the whole run).",
+        "recording": "The recording's name (empty for a row of the whole run or of a subject).",
+        "stage": "What was timed: a metric, a step of a recording, or a phase of the run.",
+        "started": "When it started (local time, ISO 8601).",
+        "seconds": "How long it took (s).",
+        "process": "Process id of the worker that did it.",
+    },
+}
+
+
+@lru_cache(maxsize=None)
+def _pattern(template: str) -> "re.Pattern[str]":
+    parts, pos = [], 0
+    for found in re.finditer(r"\{(\w+)\}", template):
+        parts.append(re.escape(template[pos:found.start()]))
+        parts.append(f"(?P<{found.group(1)}>{VALUES[found.group(1)]})")
+        pos = found.end()
+    parts.append(re.escape(template[pos:]))
+    return re.compile("".join(parts))
+
+
+def _fill(text: str, values: Mapping[str, str]) -> str:
+    return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), text)
+
+
+def description(kind: str, column: str) -> Optional[str]:
+    """What the column ``column`` of a table of ``kind`` holds; None when
+    :data:`COLUMNS` does not describe it."""
+    for key, text in COLUMNS.get(kind, {}).items():
+        if "{" not in key:
+            if key == column:
+                return text
+            continue
+        found = _pattern(key).fullmatch(column)
+        if found:
+            return _fill(text, found.groupdict())
+    return None
+
+
+def undescribed(kind: str, columns: Sequence[str]) -> List[str]:
+    """The columns of ``columns`` :data:`COLUMNS` does not describe."""
+    return [c for c in columns if description(kind, c) is None]
+
+
+def sidecar(kind: str, columns: Sequence[str]) -> Dict[str, Dict[str, str]]:
+    """The column descriptions of a table of ``kind`` with ``columns``, as a
+    BIDS sidecar holds them (``{"<column>": {"Description": "..."}}``), in
+    the columns' order; a column not described is left out."""
+    out: Dict[str, Dict[str, str]] = {}
+    for column in columns:
+        text = description(kind, column)
+        if text is not None and column not in out:
+            out[column] = {"Description": text}
+    return out
+
+
+def names(kind: str) -> List[str]:
+    """The columns of a table with fixed columns (the summaries'), in order."""
+    return [key for key in COLUMNS[kind] if "{" not in key]

@@ -1,0 +1,77 @@
+"""A whole MEEGqc run written through a given layout, each step in a process
+of its own as the golden runs do: the calculation, the Global Quality Index,
+and the subject, dataset QA and dataset QC reports (tests/realdata:
+test_third_layout.py and test_bids_layout.py).
+
+``register`` is Python run in each process before MEEGqc's entry point:
+what makes every analysis of that process write the layout (the BIDS layout
+is one of the package's, ``location.WRITTEN_LAYOUT = "bids"``; the third
+layout of the tests registers itself, tests/fixtures/third_layout.py).
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+FIXTURES = REPO / "tests" / "fixtures"
+#: The golden variants a layout's proof runs (MEG with sessions; EEG).
+DATASETS = {"G1": "ds_meg_example_1", "G4": "ds_eeg_example_1"}
+#: What makes a process write each layout.
+REGISTER = {
+    "meegqc": "",
+    "bids": "from meg_qc.outputs import location; location.WRITTEN_LAYOUT = 'bids'; ",
+    "third": f"sys.path.insert(0, {str(FIXTURES)!r}); import third_layout; third_layout.use(); ",
+}
+
+
+def run(golden, work: Path, bundle: Path, tag: str, variant: str) -> Path:
+    """One variant in the layout ``tag`` (a key of :data:`REGISTER`): its
+    dataset copy, the outputs in its ``derivatives/MEEGqc``. ``golden`` is
+    scripts/golden_runs.py, loaded."""
+    runner = golden.Runner(REPO, tag, work, bundle)
+    config = golden.write_config(REPO, runner.cfg, "all7", golden.ALL7)
+    dataset = runner.clone(DATASETS[variant], variant)
+    common = ["--inputdata", dataset, "--analysis_mode", "non-profile"]
+    for label, entry, args in (
+            ("calc", "run_megqc", ["--config", config, "--n_jobs", "1", "--mem-reserve-gb", "0"]),
+            ("gqi", "run_gqi", []),
+            ("plot", "get_plots", ["--qa-subject", "--qa-dataset", "--qc-dataset"])):
+        argv = [entry] + [str(a) for a in common + args]
+        code = (f"import sys; {REGISTER[tag]}from meg_qc.test import {entry} as f; "
+                f"sys.argv = {json.dumps(argv)}; f()")
+        log = runner.logs / f"{variant}_{label}.log"
+        started = time.time()
+        with open(log, "w") as fh:
+            done = subprocess.run([sys.executable, "-c", code], cwd=runner.cwd, env=runner.env,
+                                  stdout=fh, stderr=subprocess.STDOUT)
+        assert done.returncode == 0, f"{tag} {variant} {label} failed after {time.time() - started:.0f} s: see {log}"
+    return dataset
+
+
+def column_descriptions_problems(inventory, beyond):
+    """What the column descriptions of an analysis miss: one per kind of
+    table (desc and modality) its results hold, each holding every column of
+    those tables, in the order they first appear, with the registry's text."""
+    from meg_qc.outputs import columns, header, read
+    from meg_qc.outputs import kinds as K
+    expected = {}
+    for found in inventory.found:
+        if found.kind in K.RESULT_TABLES:
+            k = K.kind(found.kind)
+            modality = found.recording.modality if found.recording else found.param("modality")
+            kind_name, names = expected.setdefault((K.fill(k.desc, dict(found.params)), modality), (k.name, []))
+            names += [c for c in header(found) if c not in names]
+    written = {(f.param("table"), f.param("modality")): f for f in beyond if f.kind == "column_descriptions"}
+    problems = [f"no column description for {key}" for key in expected if key not in written]
+    problems += [f"a column description without a table: {key}" for key in written if key not in expected]
+    for key, (kind_name, names) in expected.items():
+        if key in written and read(written[key]) != columns.sidecar(kind_name, names):
+            problems.append(f"{key}: not every column of its tables, or another text")
+        undescribed = columns.undescribed(kind_name, names)
+        if undescribed:
+            problems.append(f"{key}: columns the registry does not describe: {undescribed[:5]}")
+    return problems

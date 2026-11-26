@@ -143,6 +143,7 @@ PATTERNS: Dict[str, str] = {
     "hash": r"[0-9a-f]{12}",
     "task": r"[a-zA-Z0-9]+",
     "matrix": r"STDs|PtPsManual",
+    "table": r"[a-zA-Z0-9]+",
     "any": r".+?",
 }
 
@@ -365,12 +366,22 @@ KINDS: Tuple[Kind, ...] = (
          since="M2.3"),
     Kind("dataset_summary_index", "dataset", "DatasetSummaryIndex", ".json", "json", ("modality",),
          since="M2.3"),
+    # What each column of a kind of table holds (meg_qc.outputs.columns), one
+    # file per kind of table and modality; ``table`` is the table's desc
+    # (``NoisyEpochsOnSTDBaseMag``, ``DatasetSTDs``). The BIDS layout writes
+    # them (BIDS applies each to every table of that name).
+    Kind("column_descriptions", "dataset", "{table}", ".json", "json", ("table", "modality"),
+         since="M2.4"),
     # --- per analysis (run or profile) -------------------------------------
     Kind("description", "analysis", None, ".json", "json", always=True, since="<=0.6.2"),
     Kind("holder_description", "analysis", None, ".json", "json", since="1.2.0"),
-    # Not written yet: the BIDS layout (roadmap 2.4) writes them.
-    Kind("readme", "analysis", None, "", "text"),
-    Kind("bidsignore", "analysis", None, "", "text"),
+    # The MEEGqc folder's README and .bidsignore beside its description, and
+    # the analysis's own (in its results folder): the BIDS layout writes
+    # them, the MEEGqc layout does not.
+    Kind("holder_readme", "analysis", None, "", "text", since="M2.4"),
+    Kind("holder_bidsignore", "analysis", None, "", "text", since="M2.4"),
+    Kind("readme", "analysis", None, "", "text", since="M2.4"),
+    Kind("bidsignore", "analysis", None, "", "text", since="M2.4"),
     Kind("used_settings", "analysis", "UsedSettings{stamp}", ".ini", "ini", ("stamp",),
          always=True, since="<=0.6.2"),
     Kind("used_settings_recordings", "analysis", "UsedSettings{stamp}", ".json", "json",
@@ -415,6 +426,11 @@ RECORDING_SUMMARIES: Tuple[str, ...] = ("channel_summary", "epoch_summary", "mus
 DATASET_SUMMARIES: Tuple[str, ...] = ("dataset_recordings", "dataset_channels",
                                       "dataset_muscle_profile", "dataset_matrix",
                                       "dataset_summary_index")
+#: The kinds of table a results folder holds: a recording's, then a
+#: dataset's. The column descriptions (kind ``column_descriptions``) are
+#: one per kind of table of these, by its desc.
+RESULT_TABLES: Tuple[str, ...] = tuple(
+    name for name in IN_RECORDING_FOLDER + DATASET_SUMMARIES if _BY_NAME[name].form == "table")
 
 
 def kind(name) -> Kind:
@@ -448,6 +464,17 @@ def kind_for_desc(desc: str) -> Optional[Tuple[Kind, Dict[str, str]]]:
     if found is None or found[0].until is not None:
         return None
     return found[0], dict(found[1])
+
+
+def table_for_desc(desc: str) -> Optional[Tuple[Kind, Dict[str, str]]]:
+    """The kind of table of :data:`RESULT_TABLES` whose desc is ``desc``, with
+    the values of its name: ``"DatasetSTDs"`` gives ``(dataset_matrix,
+    {"matrix": "STDs"})``; None when no table has that desc."""
+    for name in RESULT_TABLES:
+        found = compiled(_BY_NAME[name].desc).fullmatch(desc)
+        if found:
+            return _BY_NAME[name], values_of(found)
+    return None
 
 
 def kind_for_old_desc(desc: str) -> Optional[Tuple[Kind, Dict[str, str]]]:

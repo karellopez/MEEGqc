@@ -38,7 +38,7 @@ except ImportError:
 from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (ECG_meg_qc, EOG_meg_qc,)
 from meg_qc.calculation.references import component_tables, prepare_references, recording_as_recorded
 from meg_qc import logs as meegqc_logs
-from meg_qc.derivative_description import write_description
+from meg_qc.derivative_description import write_column_descriptions, write_description
 from meg_qc.timing import Laps, StageTimer, end_log_with_timings, format_duration, rows_from_results
 from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
 from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
@@ -1501,7 +1501,7 @@ def make_derivative_meg_qc(
         analysis = analysis_for(dataset_path, dataset_derivatives_base, output_layout,
                                 analysis_mode, analysis_id, create=True, calculation=True)
         analyses.append(analysis)
-        write_description(analysis, 'calculation')
+        write_description(analysis, 'calculation', calculation=True)
 
         # The run's log, beside its results (logs/<time>_calculation.log).
         # Entered here and closed in the ``finally`` below, with the exception
@@ -1664,6 +1664,13 @@ def make_derivative_meg_qc(
             except Exception as exc:
                 print(f'___MEGqc___: The dataset summaries could not be written: '
                       f'{type(exc).__name__}: {exc}')
+            # What each column of the tables holds, where the layout has a
+            # place for it (the BIDS layout's derivative dataset).
+            try:
+                write_column_descriptions(analysis)
+            except Exception as exc:
+                print(f'___MEGqc___: The column descriptions could not be written: '
+                      f'{type(exc).__name__}: {exc}')
             laps.lap('Recording and dataset summaries')
 
             # ---------------------------------------------------------------
@@ -1792,7 +1799,7 @@ def make_derivative_meg_qc(
             except Exception as e:
                 print("___MEGqc___: Failed to create global quality reports", e)
             laps.lap('Global Quality Index tables')
-            write_description(analysis, 'calculation')
+            write_description(analysis, 'calculation', calculation=True)
 
             dataset_succeeded = True
         finally:

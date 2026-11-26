@@ -46,6 +46,11 @@ shows the total and each file in its summary.
   `tests/test_outputs_third_layout.py` on a caller that depends on where a
   file lives. ancpbids reads only the raw dataset, through
   `meg_qc/raw_dataset.py`.
+- Every column of every MEEGqc table is described once, in
+  `meg_qc/outputs/columns.py` (the BIDS layout writes the descriptions as
+  the tables' JSON sidecars); a new column gets its sentence there, and
+  `tests/test_bids_layout.py` fails on a column of the golden outputs it
+  does not describe.
 - A number a report derives from the metric files is computed in
   `meg_qc/summaries.py`, which the calculation runs to store it and the reports
   call: one definition of every such computation.

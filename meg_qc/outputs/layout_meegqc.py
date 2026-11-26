@@ -1,14 +1,15 @@
 """The MEEGqc layout: where today's version puts every kind, and how every
 released version's files are read back.
 
-Two functions and three names, the same in every layout
+Two functions and four names, the same in every layout
 (:data:`meg_qc.outputs.files.LAYOUTS`): :func:`relpath` names the file of a
 kind (POSIX, relative to the analysis folder ``<M>``), :func:`match` says
 which kind a relative path is, for today's names and for every form a
 released version wrote (``Matched.variant``: the generation,
 :data:`meg_qc.outputs.kinds.GENERATIONS`); :data:`LAYOUT` is its name,
 :data:`VARIANT` the form :func:`relpath` names, :data:`RESULTS_FOLDER` the
-folder that holds the recordings' results.
+folder that holds the recordings' results, :data:`BIDS_DEFINED` the kinds
+whose names follow a rule of BIDS (never in a ``.bidsignore``).
 
 Today's form, relative to ``<M>``:
 
@@ -44,6 +45,9 @@ LAYOUT = "meegqc"
 VARIANT = K.CURRENT
 #: The folder every recording's results are in.
 RESULTS_FOLDER = K.CALCULATION
+#: Kinds whose names follow a rule of BIDS (the BIDS layout's head motion):
+#: none here.
+BIDS_DEFINED: frozenset = frozenset()
 
 
 def _join(*parts: str) -> str:
@@ -95,10 +99,15 @@ PATHS: Dict[str, object] = {
     "temp_plugin_cache": _join(K.TEMPORARY, K.PLUGIN_CACHE),
 }
 
-#: Kinds this layout does not write.
+#: Kinds this layout does not write: what makes a folder a BIDS dataset
+#: beyond its description, which the BIDS layout writes (the MEEGqc layout's
+#: files stay what CBRAIN and earlier versions read).
 NOT_WRITTEN = {
-    "readme": "the MEEGqc layout writes no README (the BIDS layout will, roadmap 2.4)",
-    "bidsignore": "the MEEGqc layout writes no .bidsignore (the BIDS layout will, roadmap 2.4)",
+    "readme": "the MEEGqc layout writes no README (the BIDS layout does)",
+    "bidsignore": "the MEEGqc layout writes no .bidsignore (the BIDS layout does)",
+    "holder_readme": "the MEEGqc layout writes no README (the BIDS layout does)",
+    "holder_bidsignore": "the MEEGqc layout writes no .bidsignore (the BIDS layout does)",
+    "column_descriptions": "the MEEGqc layout writes no column descriptions (the BIDS layout does)",
 }
 
 #: The forms released versions wrote and today's does not, read by

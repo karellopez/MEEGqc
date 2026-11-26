@@ -36,6 +36,7 @@ import numpy as np
 import pandas as pd
 
 from meg_qc import summaries as S
+from meg_qc.outputs.columns import names as column_names
 from meg_qc.calculation.metrics.summary_report_GQI import create_summary_report
 from meg_qc.outputs import Analysis, read, scan, select
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
@@ -91,8 +92,8 @@ def _read(found, numeric=()):
     return S.numbers(table, [c for c in table.columns if c in numeric or c.startswith("epoch_")])
 
 
-_CHANNEL_NUMBERS = [c for c in S.COLUMNS["channel_summary"] if c not in ("name", "type", "lobe", "units")]
-_EPOCH_NUMBERS = [c for c in S.COLUMNS["epoch_summary"] if c not in ("type", "units")]
+_CHANNEL_NUMBERS = [c for c in column_names("channel_summary") if c not in ("name", "type", "lobe", "units")]
+_EPOCH_NUMBERS = [c for c in column_names("epoch_summary") if c not in ("type", "units")]
 _ROW_NUMBERS = list(S.TYPE_SCALARS) + [c for c in S.RECORDING_SCALARS if c.startswith("head_")]
 _ROW_TEXTS = [c for c in S.RECORDING_SCALARS if not c.startswith("head_")]
 
@@ -128,7 +129,7 @@ def _recording(tally: Tally, inventory, record) -> None:
     channel = _read(_one(inventory, "channel_summary", rec), _CHANNEL_NUMBERS)
     epoch = _read(_one(inventory, "epoch_summary", rec), _EPOCH_NUMBERS)
     muscle = _read(_one(inventory, "muscle_profile", rec), ("second", "zscore_max"))
-    psd = _read(_one(inventory, "psd_profile", rec), [c for c in S.COLUMNS["psd_profile"] if c != "type"])
+    psd = _read(_one(inventory, "psd_profile", rec), [c for c in column_names("psd_profile") if c != "type"])
     summary = _read(_one(inventory, "recording_summary", rec))
     if summary is None:
         tally.differences.append(f"{where}: no Summary")
@@ -170,7 +171,7 @@ def _recording(tally: Tally, inventory, record) -> None:
                     tally.same(f"epoch_summary.{prefix}_{name}", rows[f"{prefix}_{name}"], profile[name], where)
         # The PSD profile over channels, per frequency.
         for profile in acc.psd_profiles:
-            rows = psd[psd["type"] == ch_type] if psd is not None else pd.DataFrame(columns=S.COLUMNS["psd_profile"])
+            rows = psd[psd["type"] == ch_type] if psd is not None else pd.DataFrame(columns=column_names("psd_profile"))
             tally.same("psd_profile.frequency", rows["frequency"], profile["freqs"], where)
             for name in S.PROFILE_FIELDS:
                 tally.same(f"psd_profile.{name}", rows[name], profile[name], where)
@@ -275,7 +276,7 @@ def _dataset(tally: Tally, inventory, records, modality) -> None:
     recordings = _read(select(inventory, "dataset_recordings", modality=modality)[0],
                        _ROW_NUMBERS + ["n_channels", "std_n_epochs", "ptp_n_epochs", "duration_s"])
     channels_found = select(inventory, "dataset_channels", modality=modality)
-    channels = _read(channels_found[0], [c for c in S.COLUMNS["dataset_channels"]
+    channels = _read(channels_found[0], [c for c in column_names("dataset_channels")
                                          if c not in ("task", "type", "name", "units")]) if channels_found else None
     for ch_type, acc in acc_by_type.items():
         if acc.run_count == 0:

@@ -137,6 +137,30 @@ def test_every_kind_has_another_place_and_name_in_the_third_layout(recording):
             assert marker not in file_name, f"{name}: {file_name} holds {marker!r}"
 
 
+#: The kinds the MEEGqc layout does not write and the BIDS layout does.
+BEYOND_MEEGQC = sorted(layout_meegqc.NOT_WRITTEN)
+
+
+def test_the_third_layout_places_what_only_the_bids_layout_writes():
+    """The READMEs, .bidsignore files and column descriptions have a place
+    here too (another than the BIDS layout's), so what writes them is proven
+    not to depend on where a file lives; the MEEGqc folder's sit where an
+    analysis's of the same name do, as its description does."""
+    assert BEYOND_MEEGQC == ["bidsignore", "column_descriptions", "holder_bidsignore", "holder_readme", "readme"]
+    for name in BEYOND_MEEGQC:
+        params = {"table": "STDs", "modality": "meg"} if name == "column_descriptions" else {}
+        mine = third.relpath(name, None, params)
+        assert mine != layout_bids.relpath(name, None, params) and mine.split("/")[0] in ("run-info", "overview")
+        matched = third.match(mine)
+        read_as = name.replace("holder_", "")
+        assert (matched.kind, dict(matched.params)) == (read_as, params)
+        assert layout_bids.match(mine) is None and layout_meegqc.match(mine) is None
+        for marker in ("desc-", "readme", "bidsignore", "_meg"):
+            assert marker not in mine.rsplit("/", 1)[-1].lower(), (name, mine)
+    with pytest.raises(KeyError):
+        third.relpath("column_descriptions", None, {"table": "STDs"})
+
+
 def test_registering_makes_every_analysis_write_the_third_layout(tmp_path, registered):
     dataset = tmp_path / "ds"
     dataset.mkdir()
@@ -175,8 +199,8 @@ def test_a_whole_analysis_holds_the_same_files_in_both_layouts(tmp_path, registe
     meegqc, other = _analyses(tmp_path)
     _write_every_kind(meegqc, tmp_path)
     _write_every_kind(other, tmp_path)
-    problems = third.pair(meegqc, other, tmp_path / "paired")
-    assert not any(problems.values()), problems
+    problems, beyond = third.pair(meegqc, other, tmp_path / "paired")
+    assert not any(problems.values()) and not beyond, (problems, beyond)
     assert compare.main([str(meegqc.root), str(tmp_path / "paired"), "--strict-order"]) == 0
     # The same files, in the same order, every one read back as written.
     a, b = scan(meegqc), scan(other)
@@ -270,8 +294,12 @@ def test_the_gqi_writes_the_same_in_every_layout(tmp_path, registered):
         generate_gqi_summary(analysis, str(SETTINGS))
         generate_gqi_summary(analysis, str(SETTINGS))
     meegqc, other = pairs
-    problems = third.pair(meegqc, other, tmp_path / "paired")
+    problems, beyond = third.pair(meegqc, other, tmp_path / "paired")
     assert not any(problems.values()), problems
+    # What the MEEGqc layout does not write and this one does: the README and
+    # .bidsignore the descriptions' writer writes beside the analysis's
+    # description (the MEEGqc folder's, around the profile, are not paired).
+    assert sorted(f.kind for f in beyond) == ["bidsignore", "readme"]
     assert len(select(scan(other), "gqi_table")) == 4, "two attempts, MEG and EEG"
     assert compare.main([str(meegqc.root), str(tmp_path / "paired"), "--strict-order"]) == 0
     table = read(select(scan(meegqc), "gqi_table", attempt=1, modality="meg")[0])

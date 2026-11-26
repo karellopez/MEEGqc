@@ -36,7 +36,7 @@ from .location import MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, DERIVAT
 from .names import Matched, Recording
 
 #: The layouts, by name: each a module with ``relpath``, ``match``,
-#: ``LAYOUT``, ``VARIANT`` and ``RESULTS_FOLDER`` (see
+#: ``LAYOUT``, ``VARIANT``, ``RESULTS_FOLDER`` and ``BIDS_DEFINED`` (see
 #: :mod:`meg_qc.outputs.layout_meegqc`). A path is offered to their ``match``
 #: in this order.
 LAYOUTS = {layout_meegqc.LAYOUT: layout_meegqc, layout_bids.LAYOUT: layout_bids}
@@ -50,8 +50,13 @@ _TEMPORARY = frozenset({K.TEMPORARY, K.OLD_TEMPORARY})
 #: The newest form a folder named Meg_QC can hold (renamed in 1.0.8).
 _OLD_FOLDER_GENERATION = "0.9.0"
 
+#: The MEEGqc folder's own files (relative to ``Analysis.holder``), each with
+#: the kind of the analysis folder it would be in non-profile mode, where the
+#: MEEGqc folder is the analysis folder (see :func:`_base_of`).
+_MEEGQC_FOLDER_FILES = {"holder_description": "description", "holder_readme": "readme",
+                        "holder_bidsignore": "bidsignore"}
 #: The folder a kind's path is relative to, when it is not the analysis folder.
-_BASE = {"holder_description": "holder", "external_root_description": "external_root"}
+_BASE = {**{name: "holder" for name in _MEEGQC_FOLDER_FILES}, "external_root_description": "external_root"}
 
 
 @dataclass(frozen=True)
@@ -94,9 +99,26 @@ class Inventory:
 # --------------------------------------------------------------------------- #
 # Paths
 # --------------------------------------------------------------------------- #
+def _apart(analysis: Analysis, kind_name: str) -> bool:
+    """True when the analysis's layout puts the MEEGqc folder's file
+    ``kind_name`` at another place than the analysis's file of the same name
+    (the BIDS layout: MEEGqc's own description at the top, the derivative
+    dataset's in its results folder); False when the two are one file (the
+    MEEGqc layout's description)."""
+    layout = LAYOUTS[analysis.layout]
+    own = _MEEGQC_FOLDER_FILES[kind_name]
+    try:
+        return layout.relpath(kind_name) != layout.relpath(own)
+    except K.NotInLayout:
+        return True
+
+
 def _base_of(analysis: Analysis, kind_name: str) -> Path:
     attribute = _BASE.get(kind_name, "root")
     base = getattr(analysis, attribute)
+    if base is None and attribute == "holder" and analysis.profile is None and _apart(analysis, kind_name):
+        # Without profiles the analysis folder is the MEEGqc folder.
+        base = analysis.root
     if base is None:
         what = {"holder": "is not a profile, so it has no MEEGqc folder above it",
                 "external_root": "has no external BIDS-style output folder"}[attribute]
@@ -258,8 +280,13 @@ def _found(m: Matched, path: Path, rel: str, old_folder: bool) -> Found:
 
 def scan(analysis: Analysis) -> Inventory:
     """Everything the analysis holds: one walk of ``analysis.source``, and of
-    ``analysis.root`` when that is another folder; plus the descriptions of
-    the MEEGqc folder above a profile and of an external output folder.
+    ``analysis.root`` when that is another folder; plus the files of the
+    folders around the analysis where its layout puts them: the MEEGqc
+    folder's own (its description, and in the BIDS layout its README and
+    ``.bidsignore``; above a profile, or in the analysis folder itself
+    without profiles where the layout puts them apart from the analysis's
+    own) and the external output folder's description, each listed by its
+    kind.
 
     A file no kind matches is listed in ``unknown`` when it is under
     ``calculation/``; a folder's temporary files, other profiles' folders
@@ -271,16 +298,11 @@ def scan(analysis: Analysis) -> Inventory:
     candidates: List[Tuple[int, Found]] = []
     entries: Dict[Path, os.DirEntry] = {}
     unknown = []
-    for index, base in enumerate(bases):
-        old = _under_old_folder(base)
-        for rel, path, entry in _walk(base, skip_profiles=analysis.profile is None):
-            m = _match(rel)
-            if m is None:
-                if rel.startswith(K.CALCULATION + "/"):
-                    unknown.append(rel)
-                continue
-            entries[path] = entry
-            candidates.append((index, _found(m, path, rel, old)))
+    # The files of the folders around the analysis (the MEEGqc folder's own,
+    # which is the analysis folder without profiles, and the external
+    # folder's description), where its layout puts them: listed by their
+    # kind, never by what their name would be in the analysis folder.
+    around: Dict[Path, Found] = {}
     for kind_name in _BASE:
         try:
             outside = found_for(analysis, kind_name)
@@ -288,8 +310,21 @@ def scan(analysis: Analysis) -> Inventory:
             continue  # not a profile, no external folder, or a layout without that file
         if outside.path.is_file():
             rel = Path(os.path.relpath(outside.path, analysis.root)).as_posix()
-            candidates.append((0, Found(kind_name, outside.path, rel, None, (), outside.layout,
-                                        outside.variant)))
+            around[outside.path] = Found(kind_name, outside.path, rel, None, (), outside.layout,
+                                         outside.variant)
+    for index, base in enumerate(bases):
+        old = _under_old_folder(base)
+        for rel, path, entry in _walk(base, skip_profiles=analysis.profile is None):
+            if path in around:
+                continue
+            m = _match(rel)
+            if m is None:
+                if rel.startswith(K.CALCULATION + "/"):
+                    unknown.append(rel)
+                continue
+            entries[path] = entry
+            candidates.append((index, _found(m, path, rel, old)))
+    candidates += [(0, f) for f in around.values()]
 
     groups: Dict[tuple, List[Found]] = {}
     for index, f in candidates:
@@ -494,6 +529,19 @@ def read(found: Found, *, columns=None, rows=None, dtype=None, verbatim: bool = 
     raise ValueError(f"{found.kind} ({form}) has no content to read: {found.relpath}")
 
 
+def header(found: Found) -> List[str]:
+    """The column names of the table ``found``, as its first line spells them
+    (an unnamed index column as ``""``, which pandas would call
+    ``Unnamed: 0``); ``[]`` for an empty file. Reads one line, so it is cheap
+    on the largest tables."""
+    import csv
+
+    if K.kind(found.kind).form != "table":
+        raise ValueError(f"{found.kind} is not a table: {found.relpath}")
+    with open(Path(found.path), "r", encoding="utf-8", errors="replace", newline="") as fh:
+        return next(csv.reader(fh, delimiter="\t"), [])
+
+
 # --------------------------------------------------------------------------- #
 # Writing
 # --------------------------------------------------------------------------- #
@@ -506,6 +554,7 @@ _JSON_STYLE = {
     "description": (2, True, True),
     "holder_description": (2, True, True),
     "external_root_description": (2, True, False),
+    "column_descriptions": (4, False, True),
 }
 _JSON_DEFAULT = (4, True, False)
 
@@ -555,9 +604,13 @@ def _settings_copy(given: str, path: str) -> None:
 
 
 def _write_content(kind: K.Kind, content, path: Path) -> None:
-    """Serialize ``content`` into ``path`` as today's writer of ``kind`` does."""
+    """Serialize ``content`` into ``path`` as today's writer of ``kind`` does.
+    Bytes are written as they are (a copy of another file)."""
     form = kind.form
-    if kind.name == "timings":
+    if isinstance(content, (bytes, bytearray)):
+        with open(path, "wb") as fh:
+            fh.write(content)
+    elif kind.name == "timings":
         # Rows (dicts), as the run's timing writes them.
         from meg_qc.timing import write_timings
         write_timings(path, content)

@@ -6,7 +6,9 @@ write a table or a recording's Info. See the modules for the details:
 :mod:`.kinds` (the registry and the folder names), :mod:`.names`
 (recordings and file names), :mod:`.location` (where an analysis folder is),
 :mod:`.layout_meegqc` and :mod:`.layout_bids` (where each kind goes),
-:mod:`.files` (finding, reading, writing).
+:mod:`.files` (finding, reading, writing), :mod:`.columns` (what every
+column of every table holds), :mod:`.dataset_files` (the names a derivative
+dataset's README and ``.bidsignore`` are made of).
 """
 from .files import (
     LAYOUTS,
@@ -18,6 +20,7 @@ from .files import (
     find_one,
     found_for,
     gqi_of,
+    header,
     listed_as,
     listed_name,
     newest_first,
@@ -37,6 +40,6 @@ from .names import ENTITY_ORDER, NameParts, Recording, UnknownEntity, parse_name
 __all__ = [
     "Analysis", "ENTITY_ORDER", "Found", "Inventory", "KINDS", "Kind", "LAYOUTS", "NameParts",
     "NotDecided", "NotInLayout", "Recording", "UnknownEntity", "analyses_in", "analyses_near", "analysis_for", "beside", "detect", "find",
-    "find_one", "found_for", "gqi_of", "kind", "listed_as", "listed_name", "kind_for_desc", "kind_for_old_desc", "newest_first", "next_attempt", "parse_name",
+    "find_one", "found_for", "gqi_of", "header", "kind", "listed_as", "listed_name", "kind_for_desc", "kind_for_old_desc", "newest_first", "next_attempt", "parse_name",
     "path_for", "read", "recording_from_raw", "scan", "select", "write", "write_beside",
 ]

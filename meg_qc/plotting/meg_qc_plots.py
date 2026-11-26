@@ -27,7 +27,7 @@ from meg_qc.outputs import (
     Analysis, Found, Inventory, Recording, analysis_for, gqi_of, listed_as, listed_name, newest_first, path_for,
     read, scan, select, write,
 )
-from meg_qc.outputs.kinds import GROUP_METRICS, IN_RECORDING_FOLDER, SUMMARY_REPORTS
+from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
 from meg_qc.outputs.location import NON_PROFILE
 from meg_qc.calculation.objects import QC_derivative
 from meg_qc.plotting.universal_plots import (
@@ -1379,9 +1379,8 @@ def _build_subject_gqi_metric_panel(rows: List[Dict[str, Any]]) -> str:
     return (
         "<div class='overview-card'>"
         "<h3>Global Quality Index (GQI)</h3>"
-        "<p>Task-level rows discovered from "
-        f"<code>{SUMMARY_REPORTS}/{GROUP_METRICS}/{{meg,eeg}}/desc-GlobalQualityIndexAttempt&lt;n&gt;_{{meg,eeg}}.tsv</code>. "
-        "Values shown are filtered for this subject.</p>"
+        "<p>Task-level rows from the Global Quality Index tables (one per GQI attempt and "
+        "modality). Values shown are filtered for this subject.</p>"
         f"{table_html}"
         f"{sources_details}"
         "</div>"

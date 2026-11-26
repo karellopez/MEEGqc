@@ -10,9 +10,7 @@ BIDS-style folder) or ``<out>/MEEGqc`` (literal), and in profile mode
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
-import shutil
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -186,51 +184,46 @@ def resolve_output_roots(
     external_derivatives_root: str | None,
     output_layout: str = "bids",
 ) -> tuple[str, str]:
-    """:func:`output_roots`, with the folders created and, for an external
-    BIDS layout, a ``dataset_description.json`` written, ready for writing."""
+    """:func:`output_roots`, with the folders created, ready for writing (the
+    external folder's description is the analysis's to write:
+    :func:`ensure_root_description`)."""
     layout = normalize_output_layout(output_layout)
     output_root, derivatives_root = output_roots(
         dataset_path, external_derivatives_root, layout)
     os.makedirs(derivatives_root, exist_ok=True)
-
-    # External BIDS layout: <folder>/<dataset> stands for the dataset (see
-    # ensure_root_description). Literal layout is intentionally just an
-    # output folder and should not be made to look like a BIDS dataset.
-    if external_derivatives_root is not None and layout == "bids":
-        ensure_root_description(output_root, dataset_path)
-
     return output_root, derivatives_root
 
 
-def ensure_root_description(output_root: str, dataset_path: str) -> None:
-    """Seed an external output root with the raw dataset's description.
+def ensure_root_description(analysis: "Analysis") -> None:
+    """Seed an analysis's external output folder with the raw dataset's
+    description, where the analysis's layout puts one.
 
     With an external output folder, ``<folder>/<dataset>`` stands for the
-    dataset and holds ``derivatives/MEEGqc``. Nothing MEEGqc does needs the
-    file any more (ancpbids loaded that folder for the subject report until
-    roadmap 2.2 step 5); the MEEGqc layout keeps it because earlier versions
-    wrote it (decision D5). It is the raw dataset's own (copied), or a
-    minimal one when that cannot be read. The description of MEEGqc's output
+    dataset and holds ``derivatives/MEEGqc`` (``Analysis.external_root``).
+    Nothing MEEGqc does needs the file any more (ancpbids loaded that folder
+    for the subject report until roadmap 2.2 step 5); the MEEGqc layout keeps
+    it because earlier versions wrote it, the BIDS layout writes none
+    (decision D5). It is the raw dataset's own (its bytes), or a minimal one
+    when that cannot be read; an existing one is left as it is. Written
+    through :func:`meg_qc.outputs.write`. The description of MEEGqc's output
     is a different file: :func:`meg_qc.derivative_description.write_description`."""
-    destination = os.path.join(output_root, DESCRIPTION_FILE)
-    if os.path.exists(destination):
+    from .files import found_for, write  # files imports this module
+    from .kinds import NotInLayout
+
+    if analysis.external_root is None:
         return
-
-    source = os.path.join(dataset_path, DESCRIPTION_FILE)
-    if os.path.exists(source):
-        try:
-            shutil.copy2(source, destination)
-            return
-        except OSError:
-            pass
-
-    stub = {
-        "Name": os.path.basename(os.path.normpath(output_root)),
-        "BIDSVersion": "1.8.0",
-    }
     try:
-        with open(destination, "w", encoding="utf-8") as file:
-            json.dump(stub, file, indent=2)
+        destination = found_for(analysis, "external_root_description").path
+    except NotInLayout:
+        return
+    if destination.exists():
+        return
+    try:
+        content = (Path(analysis.dataset) / DESCRIPTION_FILE).read_bytes()
+    except OSError:
+        content = {"Name": Path(os.path.normpath(analysis.external_root)).name, "BIDSVersion": "1.8.0"}
+    try:
+        write(analysis, "external_root_description", content)
     except OSError:
         pass
 
@@ -455,9 +448,10 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
                  analysis_mode: str = NON_PROFILE, analysis_id: Optional[str] = None,
                  *, create: bool = False, calculation: bool = False) -> Analysis:
     """The analysis of one dataset, by the rule of :func:`resolve_analysis_root`
-    (``create`` is its ``create_if_missing``, and the folders and the external
-    root's description it writes are written here too; without ``create``
-    nothing is written).
+    (``create`` is its ``create_if_missing``: the folders are made, and the
+    external folder's description is written where the analysis's layout
+    has one, :func:`ensure_root_description`; without ``create`` nothing is
+    written).
 
     ``source`` follows the reports' rule: with an output folder given
     (``derivatives_output``) and no ``calculation`` there, the calculation is
@@ -482,9 +476,12 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
     external = None
     if derivatives_output is not None and normalize_output_layout(output_layout) == "bids":
         external = Path(output_root)
-    return Analysis(root=root, source=source, dataset=Path(dataset_path), layout=layout,
-                    holder=Path(holder) if holder else None, external_root=external,
-                    profile=resolved_id)
+    analysis = Analysis(root=root, source=source, dataset=Path(dataset_path), layout=layout,
+                        holder=Path(holder) if holder else None, external_root=external,
+                        profile=resolved_id)
+    if create:
+        ensure_root_description(analysis)
+    return analysis
 
 
 def results_folders() -> Tuple[str, ...]:
@@ -502,12 +499,33 @@ def holds_calculation(folder) -> bool:
     return any((Path(folder) / name).is_dir() for name in results_folders())
 
 
+def results_depth() -> int:
+    """How many folders a recording's results lie below the results folder,
+    in the layout that nests them deepest (:func:`results_folders`): 3 in the
+    MEEGqc layout (``calculation/<mod>/sub-X/ses-Y/``) and in the BIDS
+    layout (``calculation/sub-X/ses-Y/<mod>/``, ``.../motion/``). Asked of
+    the layouts, so a layout nesting deeper is searched as deep."""
+    from .files import LAYOUTS  # files imports this module
+    from .kinds import IN_RECORDING_FOLDER, NotInLayout
+    from .names import ordered
+
+    recording = ordered((("sub", "x"), ("ses", "y"), ("task", "z")), "meg")
+    values = {"ch": "Mag", "source": "x", "metric": "ECG"}
+    deepest = 0
+    for layout in LAYOUTS.values():
+        for name in IN_RECORDING_FOLDER:
+            try:
+                parts = layout.relpath(name, recording, values).split("/")
+            except (NotInLayout, KeyError, ValueError):
+                continue
+            if parts[0] == layout.RESULTS_FOLDER:
+                deepest = max(deepest, len(parts) - 2)
+    return deepest
+
+
 # --------------------------------------------------------------------------- #
 # The analyses near a recording (the QC Viewer's search)
 # --------------------------------------------------------------------------- #
-#: How deep a folder may lie below an analysis folder's calculation folder and
-#: still be taken as part of that analysis: ``calculation/<mod>/sub-X/ses-Y``.
-_CALCULATION_DEPTH = 3
 #: The names a MEEGqc folder has had: today's, and the one up to 1.0.7.
 _MEEGQC_FOLDERS = (MEEGQC_FOLDER, OLD_MEEGQC_FOLDER)
 
@@ -573,14 +591,14 @@ def _analyses_at(folder: Path, dataset: Optional[Path]) -> List[Analysis]:
     """The analyses a folder given by the user is in or holds.
 
     In: the folder is an analysis's calculation folder or a folder below it
-    (``<mod>``, ``sub-X``, ``ses-Y``). Holds: the folder is an analysis folder
+    (``<mod>``, ``sub-X``, ``ses-Y``, as deep as :func:`results_depth`). Holds: the folder is an analysis folder
     (``MEEGqc`` or a profile's), a ``profiles`` folder, a ``derivatives``
     folder, a dataset, or an output folder given to the calculation: the
     external BIDS-style one (``<folder>/<dataset>/derivatives/MEEGqc``) or a
     literal one (``<folder>/MEEGqc``, ``<folder>/<dataset>/MEEGqc`` for
     several datasets)."""
     names = results_folders()
-    for above in [folder, *folder.parents][:_CALCULATION_DEPTH + 1]:
+    for above in [folder, *folder.parents][:results_depth() + 1]:
         if above.name in names and above.parent != above:
             return [_analysis_at(above.parent, dataset)]
     if folder.name == PROFILES_FOLDER:

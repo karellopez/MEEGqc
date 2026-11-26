@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from meg_qc.outputs import Analysis, NotDecided, detect, path_for, scan, write
+from meg_qc.outputs import files
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs import layout_bids, layout_meegqc
 from meg_qc.outputs.names import recording_from_raw
@@ -244,44 +246,13 @@ def test_an_older_copy_beside_today_s_is_a_duplicate(tmp_path):
 
 
 # --------------------------------------------------------------------------- #
-# The BIDS layout's skeleton
+# The BIDS layout (MEEGQC_NEXT_ROUND_PLAN 14, 14c and 14d)
 # --------------------------------------------------------------------------- #
 _REC = recording_from_raw("sub-009_ses-1_task-deduction_run-1_meg.fif", "meg")
-
-
-def test_the_bids_layout_puts_a_recording_s_results_in_sub_ses_modality(tmp_path):
-    root = tmp_path / "MEEGqc"
-    analysis = Analysis(root=root, source=root, dataset=tmp_path, layout="bids")
-    path = path_for(analysis, "std_noisy_epochs", _REC, ch="Mag")
-    assert path == root / "calculation" / "sub-009" / "ses-1" / "meg" / f"{_STEM}_desc-NoisyEpochsOnSTDBaseMag_meg.tsv"
-    flat = recording_from_raw("sub-CC320904_task-smt_meg.fif", "meg")
-    assert layout_bids.relpath("std_per_channel", flat) == f"calculation/sub-CC320904/meg/{_FLAT}_desc-STDs_meg.tsv"
-    assert layout_bids.relpath("description") == "calculation/dataset_description.json"
-    assert layout_bids.relpath("readme") == "calculation/README"
-    assert layout_bids.relpath("bidsignore") == "calculation/.bidsignore"
-    assert layout_bids.relpath("gqi_table", params={"attempt": 1, "modality": "meg"}) == \
-        layout_meegqc.relpath("gqi_table", params={"attempt": 1, "modality": "meg"})
-
-
-#: What section 14 of MEEGQC_NEXT_ROUND_PLAN decided, and only that: a
-#: recording's results in ``calculation/sub-X/[ses-Y/]<mod>/`` under today's
-#: names (the plan keeps the stimulus table and the two head tables open), the
-#: profile's description, README and .bidsignore in ``calculation/`` (the
-#: derivative dataset), MEEGqc's own description in the MEEGqc folder, and
-#: the GQI, the settings snapshots and the temporary files where the MEEGqc
-#: layout keeps them.
-_DECIDED_IN_RECORDING_FOLDER = tuple(k for k in K.IN_RECORDING_FOLDER
-                                     if k not in ("stimulus", "head_positions", "head_motion"))
-_DECIDED_IN_CALCULATION = {"description": "dataset_description.json", "readme": "README",
-                           "bidsignore": ".bidsignore"}
-_DECIDED_AS_MEEGQC = ("gqi_recording", "gqi_table", "gqi_settings", "used_settings", "used_settings_recordings",
-                      "holder_description", "temp_recording", "temp_plugin_recording", "temp_plugin_cache",
-                      ) + K.DATASET_SUMMARIES  # the dataset's summaries at the top of calculation/ (section 13)
-_DECIDED = set(_DECIDED_IN_RECORDING_FOLDER) | set(_DECIDED_IN_CALCULATION) | set(_DECIDED_AS_MEEGQC)
 _ANY_VALUES = {"ch": "Grad", "source": "", "metric": "ECG", "attempt": "2", "stamp": "Date20261126Time101010",
                "started": "2026-11-26_101010", "run": "calculation", "n": "", "subject": "009", "modality": "meg",
                "run_log": "2026-11-26_101010_calculation", "step": "FILTERED", "hash": "0123456789ab",
-               "plugin": "megnet", "task": "rest", "matrix": "STDs"}
+               "plugin": "megnet", "task": "rest", "matrix": "STDs", "table": "STDs"}
 
 
 def _values(kind_name):
@@ -291,76 +262,221 @@ def _values(kind_name):
     return values
 
 
+def test_the_bids_layout_puts_a_recording_s_results_in_sub_ses_modality(tmp_path):
+    root = tmp_path / "MEEGqc"
+    analysis = Analysis(root=root, source=root, dataset=tmp_path, layout="bids")
+    path = path_for(analysis, "std_noisy_epochs", _REC, ch="Mag")
+    assert path == root / "calculation" / "sub-009" / "ses-1" / "meg" / f"{_STEM}_desc-NoisyEpochsOnSTDBaseMag_meg.tsv"
+    flat = recording_from_raw("sub-CC320904_task-smt_meg.fif", "meg")
+    assert layout_bids.relpath("std_per_channel", flat) == f"calculation/sub-CC320904/meg/{_FLAT}_desc-STDs_meg.tsv"
+
+
+#: Section 14d's table: where the BIDS layout puts each kind that was still
+#: undecided, and the derivative dataset's and the MEEGqc folder's files.
+_DECIDED_14D = [
+    ("stimulus", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-stimulus_meg.tsv"),
+    ("head_positions", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-Head_meg.tsv"),
+    # The motion datatype, entities in BIDS order: tracksys after task, before acq and run.
+    ("head_motion", _REC, {}, "calculation/sub-009/ses-1/motion/sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.tsv"),
+    ("head_motion", recording_from_raw("sub-A2004_task-auditory_meg.ds"), {},
+     "calculation/sub-A2004/motion/sub-A2004_task-auditory_tracksys-chpi_motion.tsv"),
+    ("head_motion", recording_from_raw("sub-1_ses-2_task-x_acq-y_run-3_proc-sss_meg.fif"), {},
+     "calculation/sub-1/ses-2/motion/sub-1_ses-2_task-x_tracksys-chpi_acq-y_run-3_proc-sss_motion.tsv"),
+    ("subject_report", None, {"subject": "009", "modality": "meg"},
+     "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html"),
+    ("metric_log", None, {"subject": "01", "modality": "eeg"}, "reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.json"),
+    ("metric_log_text", None, {"subject": "01", "modality": "eeg"}, "reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.txt"),
+    # A subject report without a modality keeps the MEEGqc layout's name.
+    ("subject_report", None, {"subject": "009", "modality": ""}, "reports/sub-009/sub-009_desc-subjectQaReport_meg.html"),
+    ("dataset_qa_report", None, {"modality": "meg"}, "reports/desc-datasetQaReport_meg.html"),
+    ("dataset_qc_report", None, {"attempt": "3", "modality": "eeg"}, "reports/desc-datasetQcReportAttempt3_eeg.html"),
+    ("dataset_qc_report", None, {"attempt": "", "modality": "meg"}, "reports/desc-datasetQcReport_meg.html"),
+    ("description", None, {}, "calculation/dataset_description.json"),
+    ("readme", None, {}, "calculation/README"),
+    ("bidsignore", None, {}, "calculation/.bidsignore"),
+    ("column_descriptions", None, {"table": "NoisyEpochsOnSTDBaseMag", "modality": "meg"},
+     "calculation/desc-NoisyEpochsOnSTDBaseMag_meg.json"),
+    ("column_descriptions", None, {"table": "DatasetSTDs", "modality": "eeg"}, "calculation/desc-DatasetSTDs_eeg.json"),
+    ("column_descriptions", None, {"table": "HeadMotion", "modality": "meg"}, "calculation/tracksys-chpi_motion.json"),
+    ("holder_description", None, {}, "dataset_description.json"),
+    ("holder_readme", None, {}, "README"),
+    ("holder_bidsignore", None, {}, ".bidsignore"),
+]
+
+
+@pytest.mark.parametrize("name, recording, values, expected", _DECIDED_14D,
+                         ids=[f"{row[0]}-{i}" for i, row in enumerate(_DECIDED_14D)])
+def test_the_bids_layout_places_every_kind_as_14d_decided(name, recording, values, expected):
+    assert layout_bids.relpath(name, recording, values) == expected
+    found = files._match(expected)
+    # A name both layouts give is read as the MEEGqc layout's: the top
+    # description is the analysis's there (a scan lists it by its kind,
+    # holder_description, where the BIDS layout puts it apart).
+    kind = "description" if name == "holder_description" else name
+    assert (found.kind, found.recording, dict(found.params)) == \
+        (kind, recording, {p: values.get(p, "") for p in K.kind(name).params})
+
+
 @pytest.mark.parametrize("raw, folder", [
     ("sub-009_ses-1_task-deduction_run-1_meg.fif", "calculation/sub-009/ses-1/meg"),
     ("sub-CC320904_task-smt_meg.fif", "calculation/sub-CC320904/meg"),
     ("sub-01_ses-eeg_task-action_run-01_eeg.set", "calculation/sub-01/ses-eeg/eeg"),
 ], ids=["session", "no session", "eeg"])
 def test_the_bids_layout_names_a_recording_s_results_as_section_14_decided(raw, folder):
-    """sub-X/[ses-Y/]<mod>/ (the folder order BIDS has), today's file names."""
+    """sub-X/[ses-Y/]<mod>/ (the folder order BIDS has), today's file names;
+    the head motion in the motion datatype."""
     recording = recording_from_raw(raw)
-    for name in _DECIDED_IN_RECORDING_FOLDER:
+    for name in K.IN_RECORDING_FOLDER:
+        if name == "head_motion":
+            continue
         today = layout_meegqc.relpath(name, recording, _values(name)).rsplit("/", 1)[-1]
         assert layout_bids.relpath(name, recording, _values(name)) == f"{folder}/{today}", name
 
 
+def test_head_motion_is_a_meg_recording_s():
+    eeg = recording_from_raw("sub-01_ses-eeg_task-action_run-01_eeg.set")
+    with pytest.raises(ValueError, match="head motion is a MEG recording's"):
+        layout_bids.relpath("head_motion", eeg)
+
+
 def test_the_bids_layout_puts_the_derivative_dataset_s_files_in_calculation(tmp_path):
-    for name, file_name in _DECIDED_IN_CALCULATION.items():
-        assert layout_bids.relpath(name) == f"calculation/{file_name}"
     holder = tmp_path / "derivatives" / "MEEGqc"
     profile = Analysis(root=holder / "profiles" / "p1", source=holder / "profiles" / "p1", dataset=tmp_path,
                        layout="bids", holder=holder, profile="p1")
     assert path_for(profile, "description") == holder / "profiles" / "p1" / "calculation" / "dataset_description.json"
-    assert path_for(profile, "holder_description") == holder / "dataset_description.json", \
-        "MEEGqc's own description, in the MEEGqc folder"
+    for name, file_name in (("holder_description", "dataset_description.json"), ("holder_readme", "README"),
+                            ("holder_bidsignore", ".bidsignore")):
+        assert path_for(profile, name) == holder / file_name, "MEEGqc's own, in the MEEGqc folder"
+    # Without profiles the MEEGqc folder is the analysis folder: its own
+    # files are at its top, the derivative dataset's in calculation/.
+    plain = Analysis(root=holder, source=holder, dataset=tmp_path, layout="bids")
+    assert path_for(plain, "holder_description") == holder / "dataset_description.json"
+    assert path_for(plain, "description") == holder / "calculation" / "dataset_description.json"
+    # In the MEEGqc layout the two are one file, the analysis's.
+    with pytest.raises(ValueError, match="is not a profile"):
+        path_for(replace(plain, layout="meegqc"), "holder_description")
 
 
-@pytest.mark.parametrize("name", _DECIDED_AS_MEEGQC)
-def test_the_bids_layout_keeps_the_gqi_the_settings_and_the_temporary_files_where_meegqc_does(name):
+@pytest.mark.parametrize("name", sorted(layout_bids.SAME_AS_MEEGQC))
+def test_the_bids_layout_keeps_what_is_outside_the_dataset_where_meegqc_does(name):
+    """The GQI, the settings snapshots, the logs, the run's records, the
+    reports across datasets and the temporary files (14d), and the dataset's
+    summaries at the top of calculation/ (section 13)."""
     recording = _REC if K.kind(name).level in ("recording", "temporary") else None
     assert layout_bids.relpath(name, recording, _values(name)) == \
         layout_meegqc.relpath(name, recording, _values(name))
 
 
-@pytest.mark.parametrize("name", [k.name for k in K.KINDS if k.until is None and k.name not in _DECIDED])
-def test_the_bids_layout_refuses_every_kind_section_14_left_open(tmp_path, name):
-    """Every kind not decided, found from the registry (a kind added later is
-    refused until 2.4 decides it), with the sentence, and nothing is written."""
-    sentence = f"the BIDS layout does not define {name} yet (MEEGQC_NEXT_ROUND_PLAN 2.4)"
-    recording = _REC if K.kind(name).level == "recording" else None
-    with pytest.raises(NotDecided) as caught:
-        layout_bids.relpath(name, recording, _values(name))
-    assert str(caught.value) == sentence == layout_bids.refusal(name)
-    root = tmp_path / "MEEGqc"
-    analysis = Analysis(root=root, source=root, dataset=tmp_path, layout="bids", holder=tmp_path,
-                        external_root=tmp_path / "out")
-    with pytest.raises(NotDecided, match=re.escape(sentence)):
-        write(analysis, name, "x", recording=recording, **_values(name))
-    assert not root.exists()
-
-
-def test_the_bids_layout_writes_no_retired_kind():
+def test_every_kind_has_a_place_in_the_bids_layout(tmp_path):
+    """Found from the registry, so a kind added later must be placed: only the
+    retired kinds (as retired) and the external folder's description
+    (decision D5) are refused."""
+    placed = []
     for k in K.KINDS:
+        recording = _REC if k.level in ("recording", "temporary") else None
         if k.until is not None:
             with pytest.raises(K.NotInLayout, match=f"not written since MEEGqc {re.escape(k.until)}") as caught:
-                layout_bids.relpath(k.name, _REC, _values(k.name))
+                layout_bids.relpath(k.name, recording, _values(k.name))
             assert not isinstance(caught.value, NotDecided)
+            continue
+        if k.name == "external_root_description":
+            with pytest.raises(K.NotInLayout, match="decision D5") as caught:
+                layout_bids.relpath(k.name)
+            assert not isinstance(caught.value, NotDecided)
+            continue
+        placed.append(layout_bids.relpath(k.name, recording, _values(k.name)))
+    assert len(placed) == len(set(placed)), "two kinds at one place"
+    root = tmp_path / "MEEGqc"
+    analysis = Analysis(root=root, source=root, dataset=tmp_path, layout="bids", external_root=tmp_path / "out")
+    with pytest.raises(K.NotInLayout, match="decision D5"):
+        write(analysis, "external_root_description", {"Name": "x"})
+    assert not root.exists() and not (tmp_path / "out").exists()
 
 
-def test_the_bids_layout_reads_its_own_names_back(tmp_path):
-    rels = [layout_bids.relpath(k, _REC, {"ch": "Grad", "source": "", "metric": "ECG"})
-            for k in K.IN_RECORDING_FOLDER
-            if k not in layout_bids.UNDECIDED_RECORDING_KINDS and k != "reference_components"]
-    rels += ["calculation/dataset_description.json", "calculation/README", "calculation/.bidsignore"]
-    for rel in rels:
-        found = layout_bids.match(rel)
-        assert found is not None and found.layout == "bids", rel
-        assert layout_meegqc.match(rel) is None, rel  # no name means two things
+_BIDS_RECORDINGS = [_REC, recording_from_raw("sub-CC320904_task-smt_meg.fif"),
+                    recording_from_raw("sub-01_ses-eeg_task-action_run-01_eeg.set"),
+                    recording_from_raw("sub-1_task-x_acq-y_run-3_split-01_meg.fif")]
+
+
+def _every_bids_name():
+    """(relpath, kind, recording, values) of every kind of today's, several
+    recordings and values, in the BIDS layout."""
+    out = []
+    for k in K.KINDS:
+        # Temporary files are scratch space named as the MEEGqc layout names
+        # them (its tests cover them).
+        if k.until is not None or k.name == "external_root_description" or k.level == "temporary":
+            continue
+        recordings = _BIDS_RECORDINGS if k.level == "recording" else [None]
+        for recording in recordings:
+            if k.name == "head_motion" and recording.modality != "meg":
+                continue
+            variants = [_values(k.name)]
+            if "source" in k.params and k.name != "reference_components":
+                variants.append({**_values(k.name), "source": "megnet"})
+            if k.name == "column_descriptions":
+                variants += [{"table": t, "modality": m} for t, m in (("ECGchannelmegnet", "meg"),
+                             ("DatasetRecordings", "eeg"), ("HeadMotion", "meg"), ("ECGcomponentsmegnet", "meg"))]
+            if k.name == "dataset_matrix":
+                variants.append({**_values(k.name), "task": ""})
+            for values in variants:
+                out.append((layout_bids.relpath(k.name, recording, values), k.name, recording,
+                            {p: str(values.get(p, "")) for p in k.params}))
+    return out
+
+
+def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
+    """Every name, read by the layouts in the order a scan offers them
+    (the MEEGqc layout first: the names both layouts write are its), gives
+    back its kind, recording and values; a name only the BIDS layout writes
+    is not read as a MEEGqc-layout file."""
+    rels = []
+    for rel, name, recording, values in _every_bids_name():
+        found = files._match(rel)
+        assert found is not None, rel
+        expected_kind = "description" if name == "holder_description" else name
+        assert (found.kind, found.recording, dict(found.params)) == (expected_kind, recording, values), rel
+        if name not in layout_bids.SAME_AS_MEEGQC and not (name in ("subject_report", "metric_log", "metric_log_text")
+                                                          and not values.get("modality")):
+            assert layout_meegqc.match(rel) is None or name == "holder_description", rel
+            assert found.layout == "bids" or name == "holder_description", rel
+        rels.append(rel)
     root = tmp_path / "MEEGqc"
     _tree(root, rels)
     inventory = scan(Analysis(root=root, source=root, dataset=tmp_path, layout="bids"))
-    assert inventory.unknown == () and len(inventory.found) == len(rels)
-    assert inventory.layouts == {("bids", "unreleased")}
+    assert inventory.unknown == () and inventory.duplicates == ()
+    # The MEEGqc folder's own three files are listed by their kind (the
+    # analysis folder is the MEEGqc folder without profiles).
+    assert {f.relpath: f.kind for f in inventory.found if f.relpath in ("dataset_description.json", "README",
+                                                                          ".bidsignore")} == \
+        {"dataset_description.json": "holder_description", "README": "holder_readme",
+         ".bidsignore": "holder_bidsignore"}
+
+
+def test_the_bids_layout_s_bidsignore_lists_every_meegqc_file_and_no_bids_one():
+    """Generated from the registry and the layout: every file the layout puts
+    in the derivative dataset is ignored, but the dataset's own description,
+    README and .bidsignore and the files a BIDS rule defines (the head motion
+    file and its column description); nothing outside the dataset is named."""
+    import fnmatch
+
+    from meg_qc.outputs import dataset_files
+
+    lines = dataset_files.bidsignore_lines("bids")
+    assert lines and all("/" not in line for line in lines), "name patterns, matched at any depth"
+    kept = {"description", "readme", "bidsignore", "head_motion"}
+    for rel, name, recording, values in _every_bids_name():
+        if not rel.startswith("calculation/"):
+            continue
+        base = rel.rsplit("/", 1)[-1]
+        ignored = any(fnmatch.fnmatchcase(base, line) for line in lines)
+        bids_named = name in kept or (name == "column_descriptions" and values["table"] == "HeadMotion")
+        assert ignored != bids_named, (rel, ignored)
+    holder = dataset_files.bidsignore_lines("bids", "holder_bidsignore")
+    assert holder[0] == "profiles/" and "calculation/" in holder and "reports/" in holder
+    assert not any(line.startswith(".") for line in holder)
+    for name in ("dataset_description.json", "README", ".bidsignore"):
+        assert not any(fnmatch.fnmatchcase(name, line.rstrip("/")) for line in holder), name
 
 
 def test_the_meegqc_layout_writes_no_readme():

@@ -1,0 +1,5723 @@
+# Every column of every table of the golden reference outputs, by kind (M2.4a).
+# Made by tests/fixtures/make_golden_headers.py; read by tests/test_bids_layout.py.
+kind	column
+channel_summary	name
+channel_summary	type
+channel_summary	lobe
+channel_summary	x
+channel_summary	y
+channel_summary	z
+channel_summary	units
+channel_summary	std_median
+channel_summary	std_mean
+channel_summary	std_q95
+channel_summary	ptp_q95
+channel_summary	ptp_mean
+channel_summary	ptp_q99
+channel_summary	std_noisy_epochs_percent
+channel_summary	std_flat_epochs_percent
+channel_summary	ptp_noisy_epochs_percent
+channel_summary	ptp_flat_epochs_percent
+channel_summary	mains_ratio
+channel_summary	mains_harmonics_ratio
+channel_summary	mains_peak_ratio
+channel_summary	ecg_abs_r
+channel_summary	eog_abs_r
+channel_table	
+channel_table	Name
+channel_table	Type
+channel_table	Lobe
+channel_table	Lobe Color
+channel_table	System
+channel_table	Sensor_location_0
+channel_table	Sensor_location_1
+channel_table	Sensor_location_2
+channel_table	Time series
+channel_table	STD all
+channel_table	STD epoch
+channel_table	PtP all
+channel_table	PtP epoch
+channel_table	PSD
+channel_table	Freq
+channel_table	mean_ecg
+channel_table	smoothed_mean_ecg
+channel_table	mean_eog
+channel_table	smoothed_mean_eog
+channel_table	ecg_corr_coeff
+channel_table	ecg_pval
+channel_table	ecg_amplitude_ratio
+channel_table	ecg_similarity_score
+channel_table	eog_corr_coeff
+channel_table	eog_pval
+channel_table	eog_amplitude_ratio
+channel_table	eog_similarity_score
+channel_table	Muscle
+channel_table	Head
+dataset_channels	task
+dataset_channels	type
+dataset_channels	name
+dataset_channels	x
+dataset_channels	y
+dataset_channels	z
+dataset_channels	units
+dataset_channels	std_median_mean
+dataset_channels	std_median_recordings
+dataset_channels	std_median_q05
+dataset_channels	std_median_q25
+dataset_channels	std_median_q50
+dataset_channels	std_median_q75
+dataset_channels	std_median_q95
+dataset_channels	ptp_q95_mean
+dataset_channels	ptp_q95_recordings
+dataset_channels	ptp_q95_q05
+dataset_channels	ptp_q95_q25
+dataset_channels	ptp_q95_q50
+dataset_channels	ptp_q95_q75
+dataset_channels	ptp_q95_q95
+dataset_channels	mains_ratio_mean
+dataset_channels	mains_ratio_recordings
+dataset_channels	mains_ratio_q05
+dataset_channels	mains_ratio_q25
+dataset_channels	mains_ratio_q50
+dataset_channels	mains_ratio_q75
+dataset_channels	mains_ratio_q95
+dataset_channels	ecg_abs_r_mean
+dataset_channels	ecg_abs_r_recordings
+dataset_channels	ecg_abs_r_q05
+dataset_channels	ecg_abs_r_q25
+dataset_channels	ecg_abs_r_q50
+dataset_channels	ecg_abs_r_q75
+dataset_channels	ecg_abs_r_q95
+dataset_channels	eog_abs_r_mean
+dataset_channels	eog_abs_r_recordings
+dataset_channels	eog_abs_r_q05
+dataset_channels	eog_abs_r_q25
+dataset_channels	eog_abs_r_q50
+dataset_channels	eog_abs_r_q75
+dataset_channels	eog_abs_r_q95
+dataset_matrix	type
+dataset_matrix	name
+dataset_matrix	statistic
+dataset_matrix	units
+dataset_matrix	epoch_0
+dataset_matrix	epoch_1
+dataset_matrix	epoch_2
+dataset_matrix	epoch_3
+dataset_matrix	epoch_4
+dataset_matrix	epoch_5
+dataset_matrix	epoch_6
+dataset_matrix	epoch_7
+dataset_matrix	epoch_8
+dataset_matrix	epoch_9
+dataset_matrix	epoch_10
+dataset_matrix	epoch_11
+dataset_matrix	epoch_12
+dataset_matrix	epoch_13
+dataset_matrix	epoch_14
+dataset_matrix	epoch_15
+dataset_matrix	epoch_16
+dataset_matrix	epoch_17
+dataset_matrix	epoch_18
+dataset_matrix	epoch_19
+dataset_matrix	epoch_20
+dataset_matrix	epoch_21
+dataset_matrix	epoch_22
+dataset_matrix	epoch_23
+dataset_matrix	epoch_24
+dataset_matrix	epoch_25
+dataset_matrix	epoch_26
+dataset_matrix	epoch_27
+dataset_matrix	epoch_28
+dataset_matrix	epoch_29
+dataset_matrix	epoch_30
+dataset_matrix	epoch_31
+dataset_matrix	epoch_32
+dataset_matrix	epoch_33
+dataset_matrix	epoch_34
+dataset_matrix	epoch_35
+dataset_matrix	epoch_36
+dataset_matrix	epoch_37
+dataset_matrix	epoch_38
+dataset_matrix	epoch_39
+dataset_matrix	epoch_40
+dataset_matrix	epoch_41
+dataset_matrix	epoch_42
+dataset_matrix	epoch_43
+dataset_matrix	epoch_44
+dataset_matrix	epoch_45
+dataset_matrix	epoch_46
+dataset_matrix	epoch_47
+dataset_matrix	epoch_48
+dataset_matrix	epoch_49
+dataset_matrix	epoch_50
+dataset_matrix	epoch_51
+dataset_matrix	epoch_52
+dataset_matrix	epoch_53
+dataset_matrix	epoch_54
+dataset_matrix	epoch_55
+dataset_matrix	epoch_56
+dataset_matrix	epoch_57
+dataset_matrix	epoch_58
+dataset_matrix	epoch_59
+dataset_matrix	epoch_60
+dataset_matrix	epoch_61
+dataset_matrix	epoch_62
+dataset_matrix	epoch_63
+dataset_matrix	epoch_64
+dataset_matrix	epoch_65
+dataset_matrix	epoch_66
+dataset_matrix	epoch_67
+dataset_matrix	epoch_68
+dataset_matrix	epoch_69
+dataset_matrix	epoch_70
+dataset_matrix	epoch_71
+dataset_matrix	epoch_72
+dataset_matrix	epoch_73
+dataset_matrix	epoch_74
+dataset_matrix	epoch_75
+dataset_matrix	epoch_76
+dataset_matrix	epoch_77
+dataset_matrix	epoch_78
+dataset_matrix	epoch_79
+dataset_matrix	epoch_80
+dataset_matrix	epoch_81
+dataset_matrix	epoch_82
+dataset_matrix	epoch_83
+dataset_matrix	epoch_84
+dataset_matrix	epoch_85
+dataset_matrix	epoch_86
+dataset_matrix	epoch_87
+dataset_matrix	epoch_88
+dataset_matrix	epoch_89
+dataset_matrix	epoch_90
+dataset_matrix	epoch_91
+dataset_matrix	epoch_92
+dataset_matrix	epoch_93
+dataset_matrix	epoch_94
+dataset_matrix	epoch_95
+dataset_matrix	epoch_96
+dataset_matrix	epoch_97
+dataset_matrix	epoch_98
+dataset_matrix	epoch_99
+dataset_matrix	epoch_100
+dataset_matrix	epoch_101
+dataset_matrix	epoch_102
+dataset_matrix	epoch_103
+dataset_matrix	epoch_104
+dataset_matrix	epoch_105
+dataset_matrix	epoch_106
+dataset_matrix	epoch_107
+dataset_matrix	epoch_108
+dataset_matrix	epoch_109
+dataset_matrix	epoch_110
+dataset_matrix	epoch_111
+dataset_matrix	epoch_112
+dataset_matrix	epoch_113
+dataset_matrix	epoch_114
+dataset_matrix	epoch_115
+dataset_matrix	epoch_116
+dataset_matrix	epoch_117
+dataset_matrix	epoch_118
+dataset_matrix	epoch_119
+dataset_matrix	epoch_120
+dataset_matrix	epoch_121
+dataset_matrix	epoch_122
+dataset_matrix	epoch_123
+dataset_matrix	epoch_124
+dataset_matrix	epoch_125
+dataset_matrix	epoch_126
+dataset_matrix	epoch_127
+dataset_matrix	epoch_128
+dataset_matrix	epoch_129
+dataset_matrix	epoch_130
+dataset_matrix	epoch_131
+dataset_matrix	epoch_132
+dataset_matrix	epoch_133
+dataset_matrix	epoch_134
+dataset_matrix	epoch_135
+dataset_matrix	epoch_136
+dataset_matrix	epoch_137
+dataset_matrix	epoch_138
+dataset_matrix	epoch_139
+dataset_matrix	epoch_140
+dataset_matrix	epoch_141
+dataset_matrix	epoch_142
+dataset_matrix	epoch_143
+dataset_matrix	epoch_144
+dataset_matrix	epoch_145
+dataset_matrix	epoch_146
+dataset_matrix	epoch_147
+dataset_matrix	epoch_148
+dataset_matrix	epoch_149
+dataset_matrix	epoch_150
+dataset_matrix	epoch_151
+dataset_matrix	epoch_152
+dataset_matrix	epoch_153
+dataset_matrix	epoch_154
+dataset_matrix	epoch_155
+dataset_matrix	epoch_156
+dataset_matrix	epoch_157
+dataset_matrix	epoch_158
+dataset_matrix	epoch_159
+dataset_matrix	epoch_160
+dataset_matrix	epoch_161
+dataset_matrix	epoch_162
+dataset_matrix	epoch_163
+dataset_matrix	epoch_164
+dataset_matrix	epoch_165
+dataset_matrix	epoch_166
+dataset_matrix	epoch_167
+dataset_matrix	epoch_168
+dataset_matrix	epoch_169
+dataset_matrix	epoch_170
+dataset_matrix	epoch_171
+dataset_matrix	epoch_172
+dataset_matrix	epoch_173
+dataset_matrix	epoch_174
+dataset_matrix	epoch_175
+dataset_matrix	epoch_176
+dataset_matrix	epoch_177
+dataset_matrix	epoch_178
+dataset_matrix	epoch_179
+dataset_matrix	epoch_180
+dataset_matrix	epoch_181
+dataset_matrix	epoch_182
+dataset_matrix	epoch_183
+dataset_matrix	epoch_184
+dataset_matrix	epoch_185
+dataset_matrix	epoch_186
+dataset_matrix	epoch_187
+dataset_matrix	epoch_188
+dataset_matrix	epoch_189
+dataset_matrix	epoch_190
+dataset_matrix	epoch_191
+dataset_matrix	epoch_192
+dataset_matrix	epoch_193
+dataset_matrix	epoch_194
+dataset_matrix	epoch_195
+dataset_matrix	epoch_196
+dataset_matrix	epoch_197
+dataset_matrix	epoch_198
+dataset_matrix	epoch_199
+dataset_matrix	epoch_200
+dataset_matrix	epoch_201
+dataset_matrix	epoch_202
+dataset_matrix	epoch_203
+dataset_matrix	epoch_204
+dataset_matrix	epoch_205
+dataset_matrix	epoch_206
+dataset_matrix	epoch_207
+dataset_matrix	epoch_208
+dataset_matrix	epoch_209
+dataset_matrix	epoch_210
+dataset_matrix	epoch_211
+dataset_matrix	epoch_212
+dataset_matrix	epoch_213
+dataset_matrix	epoch_214
+dataset_matrix	epoch_215
+dataset_matrix	epoch_216
+dataset_matrix	epoch_217
+dataset_matrix	epoch_218
+dataset_matrix	epoch_219
+dataset_matrix	epoch_220
+dataset_matrix	epoch_221
+dataset_matrix	epoch_222
+dataset_matrix	epoch_223
+dataset_matrix	epoch_224
+dataset_matrix	epoch_225
+dataset_matrix	epoch_226
+dataset_matrix	epoch_227
+dataset_matrix	epoch_228
+dataset_matrix	epoch_229
+dataset_matrix	epoch_230
+dataset_matrix	epoch_231
+dataset_matrix	epoch_232
+dataset_matrix	epoch_233
+dataset_matrix	epoch_234
+dataset_matrix	epoch_235
+dataset_matrix	epoch_236
+dataset_matrix	epoch_237
+dataset_matrix	epoch_238
+dataset_matrix	epoch_239
+dataset_matrix	epoch_240
+dataset_matrix	epoch_241
+dataset_matrix	epoch_242
+dataset_matrix	epoch_243
+dataset_matrix	epoch_244
+dataset_matrix	epoch_245
+dataset_matrix	epoch_246
+dataset_matrix	epoch_247
+dataset_matrix	epoch_248
+dataset_matrix	epoch_249
+dataset_matrix	epoch_250
+dataset_matrix	epoch_251
+dataset_matrix	epoch_252
+dataset_matrix	epoch_253
+dataset_matrix	epoch_254
+dataset_matrix	epoch_255
+dataset_matrix	epoch_256
+dataset_matrix	epoch_257
+dataset_matrix	epoch_258
+dataset_matrix	epoch_259
+dataset_matrix	epoch_260
+dataset_matrix	epoch_261
+dataset_matrix	epoch_262
+dataset_matrix	epoch_263
+dataset_matrix	epoch_264
+dataset_matrix	epoch_265
+dataset_matrix	epoch_266
+dataset_matrix	epoch_267
+dataset_matrix	epoch_268
+dataset_matrix	epoch_269
+dataset_matrix	epoch_270
+dataset_matrix	epoch_271
+dataset_matrix	epoch_272
+dataset_matrix	epoch_273
+dataset_matrix	epoch_274
+dataset_matrix	epoch_275
+dataset_matrix	epoch_276
+dataset_matrix	epoch_277
+dataset_matrix	epoch_278
+dataset_matrix	epoch_279
+dataset_matrix	epoch_280
+dataset_matrix	epoch_281
+dataset_matrix	epoch_282
+dataset_matrix	epoch_283
+dataset_matrix	epoch_284
+dataset_matrix	epoch_285
+dataset_matrix	epoch_286
+dataset_matrix	epoch_287
+dataset_matrix	epoch_288
+dataset_matrix	epoch_289
+dataset_matrix	epoch_290
+dataset_matrix	epoch_291
+dataset_matrix	epoch_292
+dataset_matrix	epoch_293
+dataset_matrix	epoch_294
+dataset_matrix	epoch_295
+dataset_matrix	epoch_296
+dataset_matrix	epoch_297
+dataset_matrix	epoch_298
+dataset_matrix	epoch_299
+dataset_matrix	epoch_300
+dataset_matrix	epoch_301
+dataset_matrix	epoch_302
+dataset_matrix	epoch_303
+dataset_matrix	epoch_304
+dataset_matrix	epoch_305
+dataset_matrix	epoch_306
+dataset_matrix	epoch_307
+dataset_matrix	epoch_308
+dataset_matrix	epoch_309
+dataset_matrix	epoch_310
+dataset_matrix	epoch_311
+dataset_matrix	epoch_312
+dataset_matrix	epoch_313
+dataset_matrix	epoch_314
+dataset_matrix	epoch_315
+dataset_matrix	epoch_316
+dataset_matrix	epoch_317
+dataset_matrix	epoch_318
+dataset_matrix	epoch_319
+dataset_matrix	epoch_320
+dataset_matrix	epoch_321
+dataset_matrix	epoch_322
+dataset_matrix	epoch_323
+dataset_matrix	epoch_324
+dataset_matrix	epoch_325
+dataset_matrix	epoch_326
+dataset_matrix	epoch_327
+dataset_matrix	epoch_328
+dataset_matrix	epoch_329
+dataset_matrix	epoch_330
+dataset_matrix	epoch_331
+dataset_matrix	epoch_332
+dataset_matrix	epoch_333
+dataset_matrix	epoch_334
+dataset_matrix	epoch_335
+dataset_matrix	epoch_336
+dataset_matrix	epoch_337
+dataset_matrix	epoch_338
+dataset_matrix	epoch_339
+dataset_matrix	epoch_340
+dataset_matrix	epoch_341
+dataset_matrix	epoch_342
+dataset_matrix	epoch_343
+dataset_matrix	epoch_344
+dataset_matrix	epoch_345
+dataset_matrix	epoch_346
+dataset_matrix	epoch_347
+dataset_matrix	epoch_348
+dataset_matrix	epoch_349
+dataset_matrix	epoch_350
+dataset_matrix	epoch_351
+dataset_matrix	epoch_352
+dataset_matrix	epoch_353
+dataset_matrix	epoch_354
+dataset_matrix	epoch_355
+dataset_matrix	epoch_356
+dataset_matrix	epoch_357
+dataset_matrix	epoch_358
+dataset_matrix	epoch_359
+dataset_matrix	epoch_360
+dataset_matrix	epoch_361
+dataset_matrix	epoch_362
+dataset_matrix	epoch_363
+dataset_matrix	epoch_364
+dataset_matrix	epoch_365
+dataset_matrix	epoch_366
+dataset_matrix	epoch_367
+dataset_muscle_profile	scope
+dataset_muscle_profile	task
+dataset_muscle_profile	type
+dataset_muscle_profile	second
+dataset_muscle_profile	recordings
+dataset_muscle_profile	q05
+dataset_muscle_profile	q25
+dataset_muscle_profile	q50
+dataset_muscle_profile	q75
+dataset_muscle_profile	q95
+dataset_recordings	run_key
+dataset_recordings	subject
+dataset_recordings	session
+dataset_recordings	task
+dataset_recordings	run
+dataset_recordings	condition
+dataset_recordings	acquisition
+dataset_recordings	recording
+dataset_recordings	processing
+dataset_recordings	channel_type
+dataset_recordings	condition_label
+dataset_recordings	units
+dataset_recordings	n_channels
+dataset_recordings	std_n_epochs
+dataset_recordings	ptp_n_epochs
+dataset_recordings	metrics
+dataset_recordings	std_mean
+dataset_recordings	std_median
+dataset_recordings	std_upper_tail
+dataset_recordings	std_median_norm
+dataset_recordings	std_upper_tail_norm
+dataset_recordings	ptp_mean
+dataset_recordings	ptp_median
+dataset_recordings	ptp_upper_tail
+dataset_recordings	ptp_median_norm
+dataset_recordings	ptp_upper_tail_norm
+dataset_recordings	mains_ratio
+dataset_recordings	mains_harmonics_ratio
+dataset_recordings	ecg_mean_abs_corr
+dataset_recordings	ecg_p95_abs_corr
+dataset_recordings	eog_mean_abs_corr
+dataset_recordings	eog_p95_abs_corr
+dataset_recordings	muscle_mean
+dataset_recordings	muscle_median
+dataset_recordings	muscle_p95
+dataset_recordings	ecg_signal_source
+dataset_recordings	eog_signal_source
+dataset_recordings	ecg_signal_source_label
+dataset_recordings	eog_signal_source_label
+dataset_recordings	plugin_references
+dataset_recordings	head_max_displacement
+dataset_recordings	head_fd_mean
+dataset_recordings	head_fd_percent
+dataset_recordings	head_max_rotation
+dataset_recordings	head_origin_x
+dataset_recordings	head_origin_y
+dataset_recordings	head_origin_z
+dataset_recordings	plugin_agreement
+dataset_recordings	duration_s
+dataset_recordings	ecg_n_events
+dataset_recordings	ecg_events_rate_per_min
+dataset_recordings	eog_n_events
+dataset_recordings	eog_events_rate_per_min
+dataset_recordings	muscle_n_events
+dataset_recordings	gqi_bad_pct
+dataset_recordings	gqi_std_pct
+dataset_recordings	gqi_ptp_pct
+dataset_recordings	gqi_ecg_pct
+dataset_recordings	gqi_eog_pct
+dataset_recordings	gqi_muscle_pct
+dataset_recordings	gqi_psd_noise_pct
+dataset_recordings	meegqc_version
+dataset_recordings	settings_sha256
+ecg_per_channel	
+ecg_per_channel	Name
+ecg_per_channel	Type
+ecg_per_channel	Lobe
+ecg_per_channel	Lobe Color
+ecg_per_channel	System
+ecg_per_channel	Sensor_location_0
+ecg_per_channel	Sensor_location_1
+ecg_per_channel	Sensor_location_2
+ecg_per_channel	Time series
+ecg_per_channel	STD all
+ecg_per_channel	STD epoch
+ecg_per_channel	PtP all
+ecg_per_channel	PtP epoch
+ecg_per_channel	PSD
+ecg_per_channel	Freq
+ecg_per_channel	mean_ecg_sec_-0.08
+ecg_per_channel	mean_ecg_sec_-0.079
+ecg_per_channel	mean_ecg_sec_-0.078
+ecg_per_channel	mean_ecg_sec_-0.077
+ecg_per_channel	mean_ecg_sec_-0.076
+ecg_per_channel	mean_ecg_sec_-0.075
+ecg_per_channel	mean_ecg_sec_-0.074
+ecg_per_channel	mean_ecg_sec_-0.073
+ecg_per_channel	mean_ecg_sec_-0.072
+ecg_per_channel	mean_ecg_sec_-0.071
+ecg_per_channel	mean_ecg_sec_-0.07
+ecg_per_channel	mean_ecg_sec_-0.069
+ecg_per_channel	mean_ecg_sec_-0.068
+ecg_per_channel	mean_ecg_sec_-0.067
+ecg_per_channel	mean_ecg_sec_-0.066
+ecg_per_channel	mean_ecg_sec_-0.065
+ecg_per_channel	mean_ecg_sec_-0.064
+ecg_per_channel	mean_ecg_sec_-0.063
+ecg_per_channel	mean_ecg_sec_-0.062
+ecg_per_channel	mean_ecg_sec_-0.061
+ecg_per_channel	mean_ecg_sec_-0.06
+ecg_per_channel	mean_ecg_sec_-0.059
+ecg_per_channel	mean_ecg_sec_-0.058
+ecg_per_channel	mean_ecg_sec_-0.057
+ecg_per_channel	mean_ecg_sec_-0.056
+ecg_per_channel	mean_ecg_sec_-0.055
+ecg_per_channel	mean_ecg_sec_-0.054
+ecg_per_channel	mean_ecg_sec_-0.053
+ecg_per_channel	mean_ecg_sec_-0.052
+ecg_per_channel	mean_ecg_sec_-0.051
+ecg_per_channel	mean_ecg_sec_-0.05
+ecg_per_channel	mean_ecg_sec_-0.049
+ecg_per_channel	mean_ecg_sec_-0.048
+ecg_per_channel	mean_ecg_sec_-0.047
+ecg_per_channel	mean_ecg_sec_-0.046
+ecg_per_channel	mean_ecg_sec_-0.045
+ecg_per_channel	mean_ecg_sec_-0.044
+ecg_per_channel	mean_ecg_sec_-0.043
+ecg_per_channel	mean_ecg_sec_-0.042
+ecg_per_channel	mean_ecg_sec_-0.041
+ecg_per_channel	mean_ecg_sec_-0.04
+ecg_per_channel	mean_ecg_sec_-0.039
+ecg_per_channel	mean_ecg_sec_-0.038
+ecg_per_channel	mean_ecg_sec_-0.037
+ecg_per_channel	mean_ecg_sec_-0.036
+ecg_per_channel	mean_ecg_sec_-0.035
+ecg_per_channel	mean_ecg_sec_-0.034
+ecg_per_channel	mean_ecg_sec_-0.033
+ecg_per_channel	mean_ecg_sec_-0.032
+ecg_per_channel	mean_ecg_sec_-0.031
+ecg_per_channel	mean_ecg_sec_-0.03
+ecg_per_channel	mean_ecg_sec_-0.029
+ecg_per_channel	mean_ecg_sec_-0.028
+ecg_per_channel	mean_ecg_sec_-0.027
+ecg_per_channel	mean_ecg_sec_-0.026
+ecg_per_channel	mean_ecg_sec_-0.025
+ecg_per_channel	mean_ecg_sec_-0.024
+ecg_per_channel	mean_ecg_sec_-0.023
+ecg_per_channel	mean_ecg_sec_-0.022
+ecg_per_channel	mean_ecg_sec_-0.021
+ecg_per_channel	mean_ecg_sec_-0.02
+ecg_per_channel	mean_ecg_sec_-0.019
+ecg_per_channel	mean_ecg_sec_-0.018
+ecg_per_channel	mean_ecg_sec_-0.017
+ecg_per_channel	mean_ecg_sec_-0.016
+ecg_per_channel	mean_ecg_sec_-0.015
+ecg_per_channel	mean_ecg_sec_-0.014
+ecg_per_channel	mean_ecg_sec_-0.013
+ecg_per_channel	mean_ecg_sec_-0.012
+ecg_per_channel	mean_ecg_sec_-0.011
+ecg_per_channel	mean_ecg_sec_-0.01
+ecg_per_channel	mean_ecg_sec_-0.009
+ecg_per_channel	mean_ecg_sec_-0.008
+ecg_per_channel	mean_ecg_sec_-0.007
+ecg_per_channel	mean_ecg_sec_-0.006
+ecg_per_channel	mean_ecg_sec_-0.005
+ecg_per_channel	mean_ecg_sec_-0.004
+ecg_per_channel	mean_ecg_sec_-0.003
+ecg_per_channel	mean_ecg_sec_-0.002
+ecg_per_channel	mean_ecg_sec_-0.001
+ecg_per_channel	mean_ecg_sec_0.0
+ecg_per_channel	mean_ecg_sec_0.001
+ecg_per_channel	mean_ecg_sec_0.002
+ecg_per_channel	mean_ecg_sec_0.003
+ecg_per_channel	mean_ecg_sec_0.004
+ecg_per_channel	mean_ecg_sec_0.005
+ecg_per_channel	mean_ecg_sec_0.006
+ecg_per_channel	mean_ecg_sec_0.007
+ecg_per_channel	mean_ecg_sec_0.008
+ecg_per_channel	mean_ecg_sec_0.009
+ecg_per_channel	mean_ecg_sec_0.01
+ecg_per_channel	mean_ecg_sec_0.011
+ecg_per_channel	mean_ecg_sec_0.012
+ecg_per_channel	mean_ecg_sec_0.013
+ecg_per_channel	mean_ecg_sec_0.014
+ecg_per_channel	mean_ecg_sec_0.015
+ecg_per_channel	mean_ecg_sec_0.016
+ecg_per_channel	mean_ecg_sec_0.017
+ecg_per_channel	mean_ecg_sec_0.018
+ecg_per_channel	mean_ecg_sec_0.019
+ecg_per_channel	mean_ecg_sec_0.02
+ecg_per_channel	mean_ecg_sec_0.021
+ecg_per_channel	mean_ecg_sec_0.022
+ecg_per_channel	mean_ecg_sec_0.023
+ecg_per_channel	mean_ecg_sec_0.024
+ecg_per_channel	mean_ecg_sec_0.025
+ecg_per_channel	mean_ecg_sec_0.026
+ecg_per_channel	mean_ecg_sec_0.027
+ecg_per_channel	mean_ecg_sec_0.028
+ecg_per_channel	mean_ecg_sec_0.029
+ecg_per_channel	mean_ecg_sec_0.03
+ecg_per_channel	mean_ecg_sec_0.031
+ecg_per_channel	mean_ecg_sec_0.032
+ecg_per_channel	mean_ecg_sec_0.033
+ecg_per_channel	mean_ecg_sec_0.034
+ecg_per_channel	mean_ecg_sec_0.035
+ecg_per_channel	mean_ecg_sec_0.036
+ecg_per_channel	mean_ecg_sec_0.037
+ecg_per_channel	mean_ecg_sec_0.038
+ecg_per_channel	mean_ecg_sec_0.039
+ecg_per_channel	mean_ecg_sec_0.04
+ecg_per_channel	mean_ecg_sec_0.041
+ecg_per_channel	mean_ecg_sec_0.042
+ecg_per_channel	mean_ecg_sec_0.043
+ecg_per_channel	mean_ecg_sec_0.044
+ecg_per_channel	mean_ecg_sec_0.045
+ecg_per_channel	mean_ecg_sec_0.046
+ecg_per_channel	mean_ecg_sec_0.047
+ecg_per_channel	mean_ecg_sec_0.048
+ecg_per_channel	mean_ecg_sec_0.049
+ecg_per_channel	mean_ecg_sec_0.05
+ecg_per_channel	mean_ecg_sec_0.051
+ecg_per_channel	mean_ecg_sec_0.052
+ecg_per_channel	mean_ecg_sec_0.053
+ecg_per_channel	mean_ecg_sec_0.054
+ecg_per_channel	mean_ecg_sec_0.055
+ecg_per_channel	mean_ecg_sec_0.056
+ecg_per_channel	mean_ecg_sec_0.057
+ecg_per_channel	mean_ecg_sec_0.058
+ecg_per_channel	mean_ecg_sec_0.059
+ecg_per_channel	mean_ecg_sec_0.06
+ecg_per_channel	mean_ecg_sec_0.061
+ecg_per_channel	mean_ecg_sec_0.062
+ecg_per_channel	mean_ecg_sec_0.063
+ecg_per_channel	mean_ecg_sec_0.064
+ecg_per_channel	mean_ecg_sec_0.065
+ecg_per_channel	mean_ecg_sec_0.066
+ecg_per_channel	mean_ecg_sec_0.067
+ecg_per_channel	mean_ecg_sec_0.068
+ecg_per_channel	mean_ecg_sec_0.069
+ecg_per_channel	mean_ecg_sec_0.07
+ecg_per_channel	mean_ecg_sec_0.071
+ecg_per_channel	mean_ecg_sec_0.072
+ecg_per_channel	mean_ecg_sec_0.073
+ecg_per_channel	mean_ecg_sec_0.074
+ecg_per_channel	mean_ecg_sec_0.075
+ecg_per_channel	mean_ecg_sec_0.076
+ecg_per_channel	mean_ecg_sec_0.077
+ecg_per_channel	mean_ecg_sec_0.078
+ecg_per_channel	mean_ecg_sec_0.079
+ecg_per_channel	mean_ecg_sec_0.08
+ecg_per_channel	smoothed_mean_ecg_sec_-0.08
+ecg_per_channel	smoothed_mean_ecg_sec_-0.079
+ecg_per_channel	smoothed_mean_ecg_sec_-0.078
+ecg_per_channel	smoothed_mean_ecg_sec_-0.077
+ecg_per_channel	smoothed_mean_ecg_sec_-0.076
+ecg_per_channel	smoothed_mean_ecg_sec_-0.075
+ecg_per_channel	smoothed_mean_ecg_sec_-0.074
+ecg_per_channel	smoothed_mean_ecg_sec_-0.073
+ecg_per_channel	smoothed_mean_ecg_sec_-0.072
+ecg_per_channel	smoothed_mean_ecg_sec_-0.071
+ecg_per_channel	smoothed_mean_ecg_sec_-0.07
+ecg_per_channel	smoothed_mean_ecg_sec_-0.069
+ecg_per_channel	smoothed_mean_ecg_sec_-0.068
+ecg_per_channel	smoothed_mean_ecg_sec_-0.067
+ecg_per_channel	smoothed_mean_ecg_sec_-0.066
+ecg_per_channel	smoothed_mean_ecg_sec_-0.065
+ecg_per_channel	smoothed_mean_ecg_sec_-0.064
+ecg_per_channel	smoothed_mean_ecg_sec_-0.063
+ecg_per_channel	smoothed_mean_ecg_sec_-0.062
+ecg_per_channel	smoothed_mean_ecg_sec_-0.061
+ecg_per_channel	smoothed_mean_ecg_sec_-0.06
+ecg_per_channel	smoothed_mean_ecg_sec_-0.059
+ecg_per_channel	smoothed_mean_ecg_sec_-0.058
+ecg_per_channel	smoothed_mean_ecg_sec_-0.057
+ecg_per_channel	smoothed_mean_ecg_sec_-0.056
+ecg_per_channel	smoothed_mean_ecg_sec_-0.055
+ecg_per_channel	smoothed_mean_ecg_sec_-0.054
+ecg_per_channel	smoothed_mean_ecg_sec_-0.053
+ecg_per_channel	smoothed_mean_ecg_sec_-0.052
+ecg_per_channel	smoothed_mean_ecg_sec_-0.051
+ecg_per_channel	smoothed_mean_ecg_sec_-0.05
+ecg_per_channel	smoothed_mean_ecg_sec_-0.049
+ecg_per_channel	smoothed_mean_ecg_sec_-0.048
+ecg_per_channel	smoothed_mean_ecg_sec_-0.047
+ecg_per_channel	smoothed_mean_ecg_sec_-0.046
+ecg_per_channel	smoothed_mean_ecg_sec_-0.045
+ecg_per_channel	smoothed_mean_ecg_sec_-0.044
+ecg_per_channel	smoothed_mean_ecg_sec_-0.043
+ecg_per_channel	smoothed_mean_ecg_sec_-0.042
+ecg_per_channel	smoothed_mean_ecg_sec_-0.041
+ecg_per_channel	smoothed_mean_ecg_sec_-0.04
+ecg_per_channel	smoothed_mean_ecg_sec_-0.039
+ecg_per_channel	smoothed_mean_ecg_sec_-0.038
+ecg_per_channel	smoothed_mean_ecg_sec_-0.037
+ecg_per_channel	smoothed_mean_ecg_sec_-0.036
+ecg_per_channel	smoothed_mean_ecg_sec_-0.035
+ecg_per_channel	smoothed_mean_ecg_sec_-0.034
+ecg_per_channel	smoothed_mean_ecg_sec_-0.033
+ecg_per_channel	smoothed_mean_ecg_sec_-0.032
+ecg_per_channel	smoothed_mean_ecg_sec_-0.031
+ecg_per_channel	smoothed_mean_ecg_sec_-0.03
+ecg_per_channel	smoothed_mean_ecg_sec_-0.029
+ecg_per_channel	smoothed_mean_ecg_sec_-0.028
+ecg_per_channel	smoothed_mean_ecg_sec_-0.027
+ecg_per_channel	smoothed_mean_ecg_sec_-0.026
+ecg_per_channel	smoothed_mean_ecg_sec_-0.025
+ecg_per_channel	smoothed_mean_ecg_sec_-0.024
+ecg_per_channel	smoothed_mean_ecg_sec_-0.023
+ecg_per_channel	smoothed_mean_ecg_sec_-0.022
+ecg_per_channel	smoothed_mean_ecg_sec_-0.021
+ecg_per_channel	smoothed_mean_ecg_sec_-0.02
+ecg_per_channel	smoothed_mean_ecg_sec_-0.019
+ecg_per_channel	smoothed_mean_ecg_sec_-0.018
+ecg_per_channel	smoothed_mean_ecg_sec_-0.017
+ecg_per_channel	smoothed_mean_ecg_sec_-0.016
+ecg_per_channel	smoothed_mean_ecg_sec_-0.015
+ecg_per_channel	smoothed_mean_ecg_sec_-0.014
+ecg_per_channel	smoothed_mean_ecg_sec_-0.013
+ecg_per_channel	smoothed_mean_ecg_sec_-0.012
+ecg_per_channel	smoothed_mean_ecg_sec_-0.011
+ecg_per_channel	smoothed_mean_ecg_sec_-0.01
+ecg_per_channel	smoothed_mean_ecg_sec_-0.009
+ecg_per_channel	smoothed_mean_ecg_sec_-0.008
+ecg_per_channel	smoothed_mean_ecg_sec_-0.007
+ecg_per_channel	smoothed_mean_ecg_sec_-0.006
+ecg_per_channel	smoothed_mean_ecg_sec_-0.005
+ecg_per_channel	smoothed_mean_ecg_sec_-0.004
+ecg_per_channel	smoothed_mean_ecg_sec_-0.003
+ecg_per_channel	smoothed_mean_ecg_sec_-0.002
+ecg_per_channel	smoothed_mean_ecg_sec_-0.001
+ecg_per_channel	smoothed_mean_ecg_sec_0.0
+ecg_per_channel	smoothed_mean_ecg_sec_0.001
+ecg_per_channel	smoothed_mean_ecg_sec_0.002
+ecg_per_channel	smoothed_mean_ecg_sec_0.003
+ecg_per_channel	smoothed_mean_ecg_sec_0.004
+ecg_per_channel	smoothed_mean_ecg_sec_0.005
+ecg_per_channel	smoothed_mean_ecg_sec_0.006
+ecg_per_channel	smoothed_mean_ecg_sec_0.007
+ecg_per_channel	smoothed_mean_ecg_sec_0.008
+ecg_per_channel	smoothed_mean_ecg_sec_0.009
+ecg_per_channel	smoothed_mean_ecg_sec_0.01
+ecg_per_channel	smoothed_mean_ecg_sec_0.011
+ecg_per_channel	smoothed_mean_ecg_sec_0.012
+ecg_per_channel	smoothed_mean_ecg_sec_0.013
+ecg_per_channel	smoothed_mean_ecg_sec_0.014
+ecg_per_channel	smoothed_mean_ecg_sec_0.015
+ecg_per_channel	smoothed_mean_ecg_sec_0.016
+ecg_per_channel	smoothed_mean_ecg_sec_0.017
+ecg_per_channel	smoothed_mean_ecg_sec_0.018
+ecg_per_channel	smoothed_mean_ecg_sec_0.019
+ecg_per_channel	smoothed_mean_ecg_sec_0.02
+ecg_per_channel	smoothed_mean_ecg_sec_0.021
+ecg_per_channel	smoothed_mean_ecg_sec_0.022
+ecg_per_channel	smoothed_mean_ecg_sec_0.023
+ecg_per_channel	smoothed_mean_ecg_sec_0.024
+ecg_per_channel	smoothed_mean_ecg_sec_0.025
+ecg_per_channel	smoothed_mean_ecg_sec_0.026
+ecg_per_channel	smoothed_mean_ecg_sec_0.027
+ecg_per_channel	smoothed_mean_ecg_sec_0.028
+ecg_per_channel	smoothed_mean_ecg_sec_0.029
+ecg_per_channel	smoothed_mean_ecg_sec_0.03
+ecg_per_channel	smoothed_mean_ecg_sec_0.031
+ecg_per_channel	smoothed_mean_ecg_sec_0.032
+ecg_per_channel	smoothed_mean_ecg_sec_0.033
+ecg_per_channel	smoothed_mean_ecg_sec_0.034
+ecg_per_channel	smoothed_mean_ecg_sec_0.035
+ecg_per_channel	smoothed_mean_ecg_sec_0.036
+ecg_per_channel	smoothed_mean_ecg_sec_0.037
+ecg_per_channel	smoothed_mean_ecg_sec_0.038
+ecg_per_channel	smoothed_mean_ecg_sec_0.039
+ecg_per_channel	smoothed_mean_ecg_sec_0.04
+ecg_per_channel	smoothed_mean_ecg_sec_0.041
+ecg_per_channel	smoothed_mean_ecg_sec_0.042
+ecg_per_channel	smoothed_mean_ecg_sec_0.043
+ecg_per_channel	smoothed_mean_ecg_sec_0.044
+ecg_per_channel	smoothed_mean_ecg_sec_0.045
+ecg_per_channel	smoothed_mean_ecg_sec_0.046
+ecg_per_channel	smoothed_mean_ecg_sec_0.047
+ecg_per_channel	smoothed_mean_ecg_sec_0.048
+ecg_per_channel	smoothed_mean_ecg_sec_0.049
+ecg_per_channel	smoothed_mean_ecg_sec_0.05
+ecg_per_channel	smoothed_mean_ecg_sec_0.051
+ecg_per_channel	smoothed_mean_ecg_sec_0.052
+ecg_per_channel	smoothed_mean_ecg_sec_0.053
+ecg_per_channel	smoothed_mean_ecg_sec_0.054
+ecg_per_channel	smoothed_mean_ecg_sec_0.055
+ecg_per_channel	smoothed_mean_ecg_sec_0.056
+ecg_per_channel	smoothed_mean_ecg_sec_0.057
+ecg_per_channel	smoothed_mean_ecg_sec_0.058
+ecg_per_channel	smoothed_mean_ecg_sec_0.059
+ecg_per_channel	smoothed_mean_ecg_sec_0.06
+ecg_per_channel	smoothed_mean_ecg_sec_0.061
+ecg_per_channel	smoothed_mean_ecg_sec_0.062
+ecg_per_channel	smoothed_mean_ecg_sec_0.063
+ecg_per_channel	smoothed_mean_ecg_sec_0.064
+ecg_per_channel	smoothed_mean_ecg_sec_0.065
+ecg_per_channel	smoothed_mean_ecg_sec_0.066
+ecg_per_channel	smoothed_mean_ecg_sec_0.067
+ecg_per_channel	smoothed_mean_ecg_sec_0.068
+ecg_per_channel	smoothed_mean_ecg_sec_0.069
+ecg_per_channel	smoothed_mean_ecg_sec_0.07
+ecg_per_channel	smoothed_mean_ecg_sec_0.071
+ecg_per_channel	smoothed_mean_ecg_sec_0.072
+ecg_per_channel	smoothed_mean_ecg_sec_0.073
+ecg_per_channel	smoothed_mean_ecg_sec_0.074
+ecg_per_channel	smoothed_mean_ecg_sec_0.075
+ecg_per_channel	smoothed_mean_ecg_sec_0.076
+ecg_per_channel	smoothed_mean_ecg_sec_0.077
+ecg_per_channel	smoothed_mean_ecg_sec_0.078
+ecg_per_channel	smoothed_mean_ecg_sec_0.079
+ecg_per_channel	smoothed_mean_ecg_sec_0.08
+ecg_per_channel	mean_eog
+ecg_per_channel	smoothed_mean_eog
+ecg_per_channel	ecg_corr_coeff
+ecg_per_channel	ecg_pval
+ecg_per_channel	ecg_amplitude_ratio
+ecg_per_channel	ecg_similarity_score
+ecg_per_channel	eog_corr_coeff
+ecg_per_channel	eog_pval
+ecg_per_channel	eog_amplitude_ratio
+ecg_per_channel	eog_similarity_score
+ecg_per_channel	Muscle
+ecg_per_channel	Head
+ecg_reference	ECG062
+ecg_reference	event_indexes
+ecg_reference	fs
+ecg_reference	mean_rwave
+ecg_reference	mean_rwave_time
+ecg_reference	recorded_or_reconstructed
+ecg_reference	signal_source
+ecg_reference	signal_source_label
+ecg_reference	synthetic_component_ids
+ecg_reference	synthetic_component_probs
+ecg_reference	n_events
+ecg_reference	events_rate_per_min
+ecg_reference	channel_label
+ecg_reference	mean_rwave_shifted
+ecg_reference	MEGnet_ECG
+ecg_reference	agreement_precision
+ecg_reference	agreement_recall
+ecg_reference	agreement_tolerance_ms
+ecg_reference	agreement_reference
+ecg_reference	Reconstructed_ECG_ch
+eog_per_channel	
+eog_per_channel	Name
+eog_per_channel	Type
+eog_per_channel	Lobe
+eog_per_channel	Lobe Color
+eog_per_channel	System
+eog_per_channel	Sensor_location_0
+eog_per_channel	Sensor_location_1
+eog_per_channel	Sensor_location_2
+eog_per_channel	Time series
+eog_per_channel	STD all
+eog_per_channel	STD epoch
+eog_per_channel	PtP all
+eog_per_channel	PtP epoch
+eog_per_channel	PSD
+eog_per_channel	Freq
+eog_per_channel	mean_ecg
+eog_per_channel	smoothed_mean_ecg
+eog_per_channel	mean_eog_sec_-0.2
+eog_per_channel	mean_eog_sec_-0.199
+eog_per_channel	mean_eog_sec_-0.198
+eog_per_channel	mean_eog_sec_-0.197
+eog_per_channel	mean_eog_sec_-0.196
+eog_per_channel	mean_eog_sec_-0.195
+eog_per_channel	mean_eog_sec_-0.194
+eog_per_channel	mean_eog_sec_-0.193
+eog_per_channel	mean_eog_sec_-0.192
+eog_per_channel	mean_eog_sec_-0.191
+eog_per_channel	mean_eog_sec_-0.19
+eog_per_channel	mean_eog_sec_-0.189
+eog_per_channel	mean_eog_sec_-0.188
+eog_per_channel	mean_eog_sec_-0.187
+eog_per_channel	mean_eog_sec_-0.186
+eog_per_channel	mean_eog_sec_-0.185
+eog_per_channel	mean_eog_sec_-0.184
+eog_per_channel	mean_eog_sec_-0.183
+eog_per_channel	mean_eog_sec_-0.182
+eog_per_channel	mean_eog_sec_-0.181
+eog_per_channel	mean_eog_sec_-0.18
+eog_per_channel	mean_eog_sec_-0.179
+eog_per_channel	mean_eog_sec_-0.178
+eog_per_channel	mean_eog_sec_-0.177
+eog_per_channel	mean_eog_sec_-0.176
+eog_per_channel	mean_eog_sec_-0.175
+eog_per_channel	mean_eog_sec_-0.174
+eog_per_channel	mean_eog_sec_-0.173
+eog_per_channel	mean_eog_sec_-0.172
+eog_per_channel	mean_eog_sec_-0.171
+eog_per_channel	mean_eog_sec_-0.17
+eog_per_channel	mean_eog_sec_-0.169
+eog_per_channel	mean_eog_sec_-0.168
+eog_per_channel	mean_eog_sec_-0.167
+eog_per_channel	mean_eog_sec_-0.166
+eog_per_channel	mean_eog_sec_-0.165
+eog_per_channel	mean_eog_sec_-0.164
+eog_per_channel	mean_eog_sec_-0.163
+eog_per_channel	mean_eog_sec_-0.162
+eog_per_channel	mean_eog_sec_-0.161
+eog_per_channel	mean_eog_sec_-0.16
+eog_per_channel	mean_eog_sec_-0.159
+eog_per_channel	mean_eog_sec_-0.158
+eog_per_channel	mean_eog_sec_-0.157
+eog_per_channel	mean_eog_sec_-0.156
+eog_per_channel	mean_eog_sec_-0.155
+eog_per_channel	mean_eog_sec_-0.154
+eog_per_channel	mean_eog_sec_-0.153
+eog_per_channel	mean_eog_sec_-0.152
+eog_per_channel	mean_eog_sec_-0.151
+eog_per_channel	mean_eog_sec_-0.15
+eog_per_channel	mean_eog_sec_-0.149
+eog_per_channel	mean_eog_sec_-0.148
+eog_per_channel	mean_eog_sec_-0.147
+eog_per_channel	mean_eog_sec_-0.146
+eog_per_channel	mean_eog_sec_-0.145
+eog_per_channel	mean_eog_sec_-0.144
+eog_per_channel	mean_eog_sec_-0.143
+eog_per_channel	mean_eog_sec_-0.142
+eog_per_channel	mean_eog_sec_-0.141
+eog_per_channel	mean_eog_sec_-0.14
+eog_per_channel	mean_eog_sec_-0.139
+eog_per_channel	mean_eog_sec_-0.138
+eog_per_channel	mean_eog_sec_-0.137
+eog_per_channel	mean_eog_sec_-0.136
+eog_per_channel	mean_eog_sec_-0.135
+eog_per_channel	mean_eog_sec_-0.134
+eog_per_channel	mean_eog_sec_-0.133
+eog_per_channel	mean_eog_sec_-0.132
+eog_per_channel	mean_eog_sec_-0.131
+eog_per_channel	mean_eog_sec_-0.13
+eog_per_channel	mean_eog_sec_-0.129
+eog_per_channel	mean_eog_sec_-0.128
+eog_per_channel	mean_eog_sec_-0.127
+eog_per_channel	mean_eog_sec_-0.126
+eog_per_channel	mean_eog_sec_-0.125
+eog_per_channel	mean_eog_sec_-0.124
+eog_per_channel	mean_eog_sec_-0.123
+eog_per_channel	mean_eog_sec_-0.122
+eog_per_channel	mean_eog_sec_-0.121
+eog_per_channel	mean_eog_sec_-0.12
+eog_per_channel	mean_eog_sec_-0.119
+eog_per_channel	mean_eog_sec_-0.118
+eog_per_channel	mean_eog_sec_-0.117
+eog_per_channel	mean_eog_sec_-0.116
+eog_per_channel	mean_eog_sec_-0.115
+eog_per_channel	mean_eog_sec_-0.114
+eog_per_channel	mean_eog_sec_-0.113
+eog_per_channel	mean_eog_sec_-0.112
+eog_per_channel	mean_eog_sec_-0.111
+eog_per_channel	mean_eog_sec_-0.11
+eog_per_channel	mean_eog_sec_-0.109
+eog_per_channel	mean_eog_sec_-0.108
+eog_per_channel	mean_eog_sec_-0.107
+eog_per_channel	mean_eog_sec_-0.106
+eog_per_channel	mean_eog_sec_-0.105
+eog_per_channel	mean_eog_sec_-0.104
+eog_per_channel	mean_eog_sec_-0.103
+eog_per_channel	mean_eog_sec_-0.102
+eog_per_channel	mean_eog_sec_-0.101
+eog_per_channel	mean_eog_sec_-0.1
+eog_per_channel	mean_eog_sec_-0.099
+eog_per_channel	mean_eog_sec_-0.098
+eog_per_channel	mean_eog_sec_-0.097
+eog_per_channel	mean_eog_sec_-0.096
+eog_per_channel	mean_eog_sec_-0.095
+eog_per_channel	mean_eog_sec_-0.094
+eog_per_channel	mean_eog_sec_-0.093
+eog_per_channel	mean_eog_sec_-0.092
+eog_per_channel	mean_eog_sec_-0.091
+eog_per_channel	mean_eog_sec_-0.09
+eog_per_channel	mean_eog_sec_-0.089
+eog_per_channel	mean_eog_sec_-0.088
+eog_per_channel	mean_eog_sec_-0.087
+eog_per_channel	mean_eog_sec_-0.086
+eog_per_channel	mean_eog_sec_-0.085
+eog_per_channel	mean_eog_sec_-0.084
+eog_per_channel	mean_eog_sec_-0.083
+eog_per_channel	mean_eog_sec_-0.082
+eog_per_channel	mean_eog_sec_-0.081
+eog_per_channel	mean_eog_sec_-0.08
+eog_per_channel	mean_eog_sec_-0.079
+eog_per_channel	mean_eog_sec_-0.078
+eog_per_channel	mean_eog_sec_-0.077
+eog_per_channel	mean_eog_sec_-0.076
+eog_per_channel	mean_eog_sec_-0.075
+eog_per_channel	mean_eog_sec_-0.074
+eog_per_channel	mean_eog_sec_-0.073
+eog_per_channel	mean_eog_sec_-0.072
+eog_per_channel	mean_eog_sec_-0.071
+eog_per_channel	mean_eog_sec_-0.07
+eog_per_channel	mean_eog_sec_-0.069
+eog_per_channel	mean_eog_sec_-0.068
+eog_per_channel	mean_eog_sec_-0.067
+eog_per_channel	mean_eog_sec_-0.066
+eog_per_channel	mean_eog_sec_-0.065
+eog_per_channel	mean_eog_sec_-0.064
+eog_per_channel	mean_eog_sec_-0.063
+eog_per_channel	mean_eog_sec_-0.062
+eog_per_channel	mean_eog_sec_-0.061
+eog_per_channel	mean_eog_sec_-0.06
+eog_per_channel	mean_eog_sec_-0.059
+eog_per_channel	mean_eog_sec_-0.058
+eog_per_channel	mean_eog_sec_-0.057
+eog_per_channel	mean_eog_sec_-0.056
+eog_per_channel	mean_eog_sec_-0.055
+eog_per_channel	mean_eog_sec_-0.054
+eog_per_channel	mean_eog_sec_-0.053
+eog_per_channel	mean_eog_sec_-0.052
+eog_per_channel	mean_eog_sec_-0.051
+eog_per_channel	mean_eog_sec_-0.05
+eog_per_channel	mean_eog_sec_-0.049
+eog_per_channel	mean_eog_sec_-0.048
+eog_per_channel	mean_eog_sec_-0.047
+eog_per_channel	mean_eog_sec_-0.046
+eog_per_channel	mean_eog_sec_-0.045
+eog_per_channel	mean_eog_sec_-0.044
+eog_per_channel	mean_eog_sec_-0.043
+eog_per_channel	mean_eog_sec_-0.042
+eog_per_channel	mean_eog_sec_-0.041
+eog_per_channel	mean_eog_sec_-0.04
+eog_per_channel	mean_eog_sec_-0.039
+eog_per_channel	mean_eog_sec_-0.038
+eog_per_channel	mean_eog_sec_-0.037
+eog_per_channel	mean_eog_sec_-0.036
+eog_per_channel	mean_eog_sec_-0.035
+eog_per_channel	mean_eog_sec_-0.034
+eog_per_channel	mean_eog_sec_-0.033
+eog_per_channel	mean_eog_sec_-0.032
+eog_per_channel	mean_eog_sec_-0.031
+eog_per_channel	mean_eog_sec_-0.03
+eog_per_channel	mean_eog_sec_-0.029
+eog_per_channel	mean_eog_sec_-0.028
+eog_per_channel	mean_eog_sec_-0.027
+eog_per_channel	mean_eog_sec_-0.026
+eog_per_channel	mean_eog_sec_-0.025
+eog_per_channel	mean_eog_sec_-0.024
+eog_per_channel	mean_eog_sec_-0.023
+eog_per_channel	mean_eog_sec_-0.022
+eog_per_channel	mean_eog_sec_-0.021
+eog_per_channel	mean_eog_sec_-0.02
+eog_per_channel	mean_eog_sec_-0.019
+eog_per_channel	mean_eog_sec_-0.018
+eog_per_channel	mean_eog_sec_-0.017
+eog_per_channel	mean_eog_sec_-0.016
+eog_per_channel	mean_eog_sec_-0.015
+eog_per_channel	mean_eog_sec_-0.014
+eog_per_channel	mean_eog_sec_-0.013
+eog_per_channel	mean_eog_sec_-0.012
+eog_per_channel	mean_eog_sec_-0.011
+eog_per_channel	mean_eog_sec_-0.01
+eog_per_channel	mean_eog_sec_-0.009
+eog_per_channel	mean_eog_sec_-0.008
+eog_per_channel	mean_eog_sec_-0.007
+eog_per_channel	mean_eog_sec_-0.006
+eog_per_channel	mean_eog_sec_-0.005
+eog_per_channel	mean_eog_sec_-0.004
+eog_per_channel	mean_eog_sec_-0.003
+eog_per_channel	mean_eog_sec_-0.002
+eog_per_channel	mean_eog_sec_-0.001
+eog_per_channel	mean_eog_sec_0.0
+eog_per_channel	mean_eog_sec_0.001
+eog_per_channel	mean_eog_sec_0.002
+eog_per_channel	mean_eog_sec_0.003
+eog_per_channel	mean_eog_sec_0.004
+eog_per_channel	mean_eog_sec_0.005
+eog_per_channel	mean_eog_sec_0.006
+eog_per_channel	mean_eog_sec_0.007
+eog_per_channel	mean_eog_sec_0.008
+eog_per_channel	mean_eog_sec_0.009
+eog_per_channel	mean_eog_sec_0.01
+eog_per_channel	mean_eog_sec_0.011
+eog_per_channel	mean_eog_sec_0.012
+eog_per_channel	mean_eog_sec_0.013
+eog_per_channel	mean_eog_sec_0.014
+eog_per_channel	mean_eog_sec_0.015
+eog_per_channel	mean_eog_sec_0.016
+eog_per_channel	mean_eog_sec_0.017
+eog_per_channel	mean_eog_sec_0.018
+eog_per_channel	mean_eog_sec_0.019
+eog_per_channel	mean_eog_sec_0.02
+eog_per_channel	mean_eog_sec_0.021
+eog_per_channel	mean_eog_sec_0.022
+eog_per_channel	mean_eog_sec_0.023
+eog_per_channel	mean_eog_sec_0.024
+eog_per_channel	mean_eog_sec_0.025
+eog_per_channel	mean_eog_sec_0.026
+eog_per_channel	mean_eog_sec_0.027
+eog_per_channel	mean_eog_sec_0.028
+eog_per_channel	mean_eog_sec_0.029
+eog_per_channel	mean_eog_sec_0.03
+eog_per_channel	mean_eog_sec_0.031
+eog_per_channel	mean_eog_sec_0.032
+eog_per_channel	mean_eog_sec_0.033
+eog_per_channel	mean_eog_sec_0.034
+eog_per_channel	mean_eog_sec_0.035
+eog_per_channel	mean_eog_sec_0.036
+eog_per_channel	mean_eog_sec_0.037
+eog_per_channel	mean_eog_sec_0.038
+eog_per_channel	mean_eog_sec_0.039
+eog_per_channel	mean_eog_sec_0.04
+eog_per_channel	mean_eog_sec_0.041
+eog_per_channel	mean_eog_sec_0.042
+eog_per_channel	mean_eog_sec_0.043
+eog_per_channel	mean_eog_sec_0.044
+eog_per_channel	mean_eog_sec_0.045
+eog_per_channel	mean_eog_sec_0.046
+eog_per_channel	mean_eog_sec_0.047
+eog_per_channel	mean_eog_sec_0.048
+eog_per_channel	mean_eog_sec_0.049
+eog_per_channel	mean_eog_sec_0.05
+eog_per_channel	mean_eog_sec_0.051
+eog_per_channel	mean_eog_sec_0.052
+eog_per_channel	mean_eog_sec_0.053
+eog_per_channel	mean_eog_sec_0.054
+eog_per_channel	mean_eog_sec_0.055
+eog_per_channel	mean_eog_sec_0.056
+eog_per_channel	mean_eog_sec_0.057
+eog_per_channel	mean_eog_sec_0.058
+eog_per_channel	mean_eog_sec_0.059
+eog_per_channel	mean_eog_sec_0.06
+eog_per_channel	mean_eog_sec_0.061
+eog_per_channel	mean_eog_sec_0.062
+eog_per_channel	mean_eog_sec_0.063
+eog_per_channel	mean_eog_sec_0.064
+eog_per_channel	mean_eog_sec_0.065
+eog_per_channel	mean_eog_sec_0.066
+eog_per_channel	mean_eog_sec_0.067
+eog_per_channel	mean_eog_sec_0.068
+eog_per_channel	mean_eog_sec_0.069
+eog_per_channel	mean_eog_sec_0.07
+eog_per_channel	mean_eog_sec_0.071
+eog_per_channel	mean_eog_sec_0.072
+eog_per_channel	mean_eog_sec_0.073
+eog_per_channel	mean_eog_sec_0.074
+eog_per_channel	mean_eog_sec_0.075
+eog_per_channel	mean_eog_sec_0.076
+eog_per_channel	mean_eog_sec_0.077
+eog_per_channel	mean_eog_sec_0.078
+eog_per_channel	mean_eog_sec_0.079
+eog_per_channel	mean_eog_sec_0.08
+eog_per_channel	mean_eog_sec_0.081
+eog_per_channel	mean_eog_sec_0.082
+eog_per_channel	mean_eog_sec_0.083
+eog_per_channel	mean_eog_sec_0.084
+eog_per_channel	mean_eog_sec_0.085
+eog_per_channel	mean_eog_sec_0.086
+eog_per_channel	mean_eog_sec_0.087
+eog_per_channel	mean_eog_sec_0.088
+eog_per_channel	mean_eog_sec_0.089
+eog_per_channel	mean_eog_sec_0.09
+eog_per_channel	mean_eog_sec_0.091
+eog_per_channel	mean_eog_sec_0.092
+eog_per_channel	mean_eog_sec_0.093
+eog_per_channel	mean_eog_sec_0.094
+eog_per_channel	mean_eog_sec_0.095
+eog_per_channel	mean_eog_sec_0.096
+eog_per_channel	mean_eog_sec_0.097
+eog_per_channel	mean_eog_sec_0.098
+eog_per_channel	mean_eog_sec_0.099
+eog_per_channel	mean_eog_sec_0.1
+eog_per_channel	mean_eog_sec_0.101
+eog_per_channel	mean_eog_sec_0.102
+eog_per_channel	mean_eog_sec_0.103
+eog_per_channel	mean_eog_sec_0.104
+eog_per_channel	mean_eog_sec_0.105
+eog_per_channel	mean_eog_sec_0.106
+eog_per_channel	mean_eog_sec_0.107
+eog_per_channel	mean_eog_sec_0.108
+eog_per_channel	mean_eog_sec_0.109
+eog_per_channel	mean_eog_sec_0.11
+eog_per_channel	mean_eog_sec_0.111
+eog_per_channel	mean_eog_sec_0.112
+eog_per_channel	mean_eog_sec_0.113
+eog_per_channel	mean_eog_sec_0.114
+eog_per_channel	mean_eog_sec_0.115
+eog_per_channel	mean_eog_sec_0.116
+eog_per_channel	mean_eog_sec_0.117
+eog_per_channel	mean_eog_sec_0.118
+eog_per_channel	mean_eog_sec_0.119
+eog_per_channel	mean_eog_sec_0.12
+eog_per_channel	mean_eog_sec_0.121
+eog_per_channel	mean_eog_sec_0.122
+eog_per_channel	mean_eog_sec_0.123
+eog_per_channel	mean_eog_sec_0.124
+eog_per_channel	mean_eog_sec_0.125
+eog_per_channel	mean_eog_sec_0.126
+eog_per_channel	mean_eog_sec_0.127
+eog_per_channel	mean_eog_sec_0.128
+eog_per_channel	mean_eog_sec_0.129
+eog_per_channel	mean_eog_sec_0.13
+eog_per_channel	mean_eog_sec_0.131
+eog_per_channel	mean_eog_sec_0.132
+eog_per_channel	mean_eog_sec_0.133
+eog_per_channel	mean_eog_sec_0.134
+eog_per_channel	mean_eog_sec_0.135
+eog_per_channel	mean_eog_sec_0.136
+eog_per_channel	mean_eog_sec_0.137
+eog_per_channel	mean_eog_sec_0.138
+eog_per_channel	mean_eog_sec_0.139
+eog_per_channel	mean_eog_sec_0.14
+eog_per_channel	mean_eog_sec_0.141
+eog_per_channel	mean_eog_sec_0.142
+eog_per_channel	mean_eog_sec_0.143
+eog_per_channel	mean_eog_sec_0.144
+eog_per_channel	mean_eog_sec_0.145
+eog_per_channel	mean_eog_sec_0.146
+eog_per_channel	mean_eog_sec_0.147
+eog_per_channel	mean_eog_sec_0.148
+eog_per_channel	mean_eog_sec_0.149
+eog_per_channel	mean_eog_sec_0.15
+eog_per_channel	mean_eog_sec_0.151
+eog_per_channel	mean_eog_sec_0.152
+eog_per_channel	mean_eog_sec_0.153
+eog_per_channel	mean_eog_sec_0.154
+eog_per_channel	mean_eog_sec_0.155
+eog_per_channel	mean_eog_sec_0.156
+eog_per_channel	mean_eog_sec_0.157
+eog_per_channel	mean_eog_sec_0.158
+eog_per_channel	mean_eog_sec_0.159
+eog_per_channel	mean_eog_sec_0.16
+eog_per_channel	mean_eog_sec_0.161
+eog_per_channel	mean_eog_sec_0.162
+eog_per_channel	mean_eog_sec_0.163
+eog_per_channel	mean_eog_sec_0.164
+eog_per_channel	mean_eog_sec_0.165
+eog_per_channel	mean_eog_sec_0.166
+eog_per_channel	mean_eog_sec_0.167
+eog_per_channel	mean_eog_sec_0.168
+eog_per_channel	mean_eog_sec_0.169
+eog_per_channel	mean_eog_sec_0.17
+eog_per_channel	mean_eog_sec_0.171
+eog_per_channel	mean_eog_sec_0.172
+eog_per_channel	mean_eog_sec_0.173
+eog_per_channel	mean_eog_sec_0.174
+eog_per_channel	mean_eog_sec_0.175
+eog_per_channel	mean_eog_sec_0.176
+eog_per_channel	mean_eog_sec_0.177
+eog_per_channel	mean_eog_sec_0.178
+eog_per_channel	mean_eog_sec_0.179
+eog_per_channel	mean_eog_sec_0.18
+eog_per_channel	mean_eog_sec_0.181
+eog_per_channel	mean_eog_sec_0.182
+eog_per_channel	mean_eog_sec_0.183
+eog_per_channel	mean_eog_sec_0.184
+eog_per_channel	mean_eog_sec_0.185
+eog_per_channel	mean_eog_sec_0.186
+eog_per_channel	mean_eog_sec_0.187
+eog_per_channel	mean_eog_sec_0.188
+eog_per_channel	mean_eog_sec_0.189
+eog_per_channel	mean_eog_sec_0.19
+eog_per_channel	mean_eog_sec_0.191
+eog_per_channel	mean_eog_sec_0.192
+eog_per_channel	mean_eog_sec_0.193
+eog_per_channel	mean_eog_sec_0.194
+eog_per_channel	mean_eog_sec_0.195
+eog_per_channel	mean_eog_sec_0.196
+eog_per_channel	mean_eog_sec_0.197
+eog_per_channel	mean_eog_sec_0.198
+eog_per_channel	mean_eog_sec_0.199
+eog_per_channel	mean_eog_sec_0.2
+eog_per_channel	mean_eog_sec_0.201
+eog_per_channel	mean_eog_sec_0.202
+eog_per_channel	mean_eog_sec_0.203
+eog_per_channel	mean_eog_sec_0.204
+eog_per_channel	mean_eog_sec_0.205
+eog_per_channel	mean_eog_sec_0.206
+eog_per_channel	mean_eog_sec_0.207
+eog_per_channel	mean_eog_sec_0.208
+eog_per_channel	mean_eog_sec_0.209
+eog_per_channel	mean_eog_sec_0.21
+eog_per_channel	mean_eog_sec_0.211
+eog_per_channel	mean_eog_sec_0.212
+eog_per_channel	mean_eog_sec_0.213
+eog_per_channel	mean_eog_sec_0.214
+eog_per_channel	mean_eog_sec_0.215
+eog_per_channel	mean_eog_sec_0.216
+eog_per_channel	mean_eog_sec_0.217
+eog_per_channel	mean_eog_sec_0.218
+eog_per_channel	mean_eog_sec_0.219
+eog_per_channel	mean_eog_sec_0.22
+eog_per_channel	mean_eog_sec_0.221
+eog_per_channel	mean_eog_sec_0.222
+eog_per_channel	mean_eog_sec_0.223
+eog_per_channel	mean_eog_sec_0.224
+eog_per_channel	mean_eog_sec_0.225
+eog_per_channel	mean_eog_sec_0.226
+eog_per_channel	mean_eog_sec_0.227
+eog_per_channel	mean_eog_sec_0.228
+eog_per_channel	mean_eog_sec_0.229
+eog_per_channel	mean_eog_sec_0.23
+eog_per_channel	mean_eog_sec_0.231
+eog_per_channel	mean_eog_sec_0.232
+eog_per_channel	mean_eog_sec_0.233
+eog_per_channel	mean_eog_sec_0.234
+eog_per_channel	mean_eog_sec_0.235
+eog_per_channel	mean_eog_sec_0.236
+eog_per_channel	mean_eog_sec_0.237
+eog_per_channel	mean_eog_sec_0.238
+eog_per_channel	mean_eog_sec_0.239
+eog_per_channel	mean_eog_sec_0.24
+eog_per_channel	mean_eog_sec_0.241
+eog_per_channel	mean_eog_sec_0.242
+eog_per_channel	mean_eog_sec_0.243
+eog_per_channel	mean_eog_sec_0.244
+eog_per_channel	mean_eog_sec_0.245
+eog_per_channel	mean_eog_sec_0.246
+eog_per_channel	mean_eog_sec_0.247
+eog_per_channel	mean_eog_sec_0.248
+eog_per_channel	mean_eog_sec_0.249
+eog_per_channel	mean_eog_sec_0.25
+eog_per_channel	mean_eog_sec_0.251
+eog_per_channel	mean_eog_sec_0.252
+eog_per_channel	mean_eog_sec_0.253
+eog_per_channel	mean_eog_sec_0.254
+eog_per_channel	mean_eog_sec_0.255
+eog_per_channel	mean_eog_sec_0.256
+eog_per_channel	mean_eog_sec_0.257
+eog_per_channel	mean_eog_sec_0.258
+eog_per_channel	mean_eog_sec_0.259
+eog_per_channel	mean_eog_sec_0.26
+eog_per_channel	mean_eog_sec_0.261
+eog_per_channel	mean_eog_sec_0.262
+eog_per_channel	mean_eog_sec_0.263
+eog_per_channel	mean_eog_sec_0.264
+eog_per_channel	mean_eog_sec_0.265
+eog_per_channel	mean_eog_sec_0.266
+eog_per_channel	mean_eog_sec_0.267
+eog_per_channel	mean_eog_sec_0.268
+eog_per_channel	mean_eog_sec_0.269
+eog_per_channel	mean_eog_sec_0.27
+eog_per_channel	mean_eog_sec_0.271
+eog_per_channel	mean_eog_sec_0.272
+eog_per_channel	mean_eog_sec_0.273
+eog_per_channel	mean_eog_sec_0.274
+eog_per_channel	mean_eog_sec_0.275
+eog_per_channel	mean_eog_sec_0.276
+eog_per_channel	mean_eog_sec_0.277
+eog_per_channel	mean_eog_sec_0.278
+eog_per_channel	mean_eog_sec_0.279
+eog_per_channel	mean_eog_sec_0.28
+eog_per_channel	mean_eog_sec_0.281
+eog_per_channel	mean_eog_sec_0.282
+eog_per_channel	mean_eog_sec_0.283
+eog_per_channel	mean_eog_sec_0.284
+eog_per_channel	mean_eog_sec_0.285
+eog_per_channel	mean_eog_sec_0.286
+eog_per_channel	mean_eog_sec_0.287
+eog_per_channel	mean_eog_sec_0.288
+eog_per_channel	mean_eog_sec_0.289
+eog_per_channel	mean_eog_sec_0.29
+eog_per_channel	mean_eog_sec_0.291
+eog_per_channel	mean_eog_sec_0.292
+eog_per_channel	mean_eog_sec_0.293
+eog_per_channel	mean_eog_sec_0.294
+eog_per_channel	mean_eog_sec_0.295
+eog_per_channel	mean_eog_sec_0.296
+eog_per_channel	mean_eog_sec_0.297
+eog_per_channel	mean_eog_sec_0.298
+eog_per_channel	mean_eog_sec_0.299
+eog_per_channel	mean_eog_sec_0.3
+eog_per_channel	mean_eog_sec_0.301
+eog_per_channel	mean_eog_sec_0.302
+eog_per_channel	mean_eog_sec_0.303
+eog_per_channel	mean_eog_sec_0.304
+eog_per_channel	mean_eog_sec_0.305
+eog_per_channel	mean_eog_sec_0.306
+eog_per_channel	mean_eog_sec_0.307
+eog_per_channel	mean_eog_sec_0.308
+eog_per_channel	mean_eog_sec_0.309
+eog_per_channel	mean_eog_sec_0.31
+eog_per_channel	mean_eog_sec_0.311
+eog_per_channel	mean_eog_sec_0.312
+eog_per_channel	mean_eog_sec_0.313
+eog_per_channel	mean_eog_sec_0.314
+eog_per_channel	mean_eog_sec_0.315
+eog_per_channel	mean_eog_sec_0.316
+eog_per_channel	mean_eog_sec_0.317
+eog_per_channel	mean_eog_sec_0.318
+eog_per_channel	mean_eog_sec_0.319
+eog_per_channel	mean_eog_sec_0.32
+eog_per_channel	mean_eog_sec_0.321
+eog_per_channel	mean_eog_sec_0.322
+eog_per_channel	mean_eog_sec_0.323
+eog_per_channel	mean_eog_sec_0.324
+eog_per_channel	mean_eog_sec_0.325
+eog_per_channel	mean_eog_sec_0.326
+eog_per_channel	mean_eog_sec_0.327
+eog_per_channel	mean_eog_sec_0.328
+eog_per_channel	mean_eog_sec_0.329
+eog_per_channel	mean_eog_sec_0.33
+eog_per_channel	mean_eog_sec_0.331
+eog_per_channel	mean_eog_sec_0.332
+eog_per_channel	mean_eog_sec_0.333
+eog_per_channel	mean_eog_sec_0.334
+eog_per_channel	mean_eog_sec_0.335
+eog_per_channel	mean_eog_sec_0.336
+eog_per_channel	mean_eog_sec_0.337
+eog_per_channel	mean_eog_sec_0.338
+eog_per_channel	mean_eog_sec_0.339
+eog_per_channel	mean_eog_sec_0.34
+eog_per_channel	mean_eog_sec_0.341
+eog_per_channel	mean_eog_sec_0.342
+eog_per_channel	mean_eog_sec_0.343
+eog_per_channel	mean_eog_sec_0.344
+eog_per_channel	mean_eog_sec_0.345
+eog_per_channel	mean_eog_sec_0.346
+eog_per_channel	mean_eog_sec_0.347
+eog_per_channel	mean_eog_sec_0.348
+eog_per_channel	mean_eog_sec_0.349
+eog_per_channel	mean_eog_sec_0.35
+eog_per_channel	mean_eog_sec_0.351
+eog_per_channel	mean_eog_sec_0.352
+eog_per_channel	mean_eog_sec_0.353
+eog_per_channel	mean_eog_sec_0.354
+eog_per_channel	mean_eog_sec_0.355
+eog_per_channel	mean_eog_sec_0.356
+eog_per_channel	mean_eog_sec_0.357
+eog_per_channel	mean_eog_sec_0.358
+eog_per_channel	mean_eog_sec_0.359
+eog_per_channel	mean_eog_sec_0.36
+eog_per_channel	mean_eog_sec_0.361
+eog_per_channel	mean_eog_sec_0.362
+eog_per_channel	mean_eog_sec_0.363
+eog_per_channel	mean_eog_sec_0.364
+eog_per_channel	mean_eog_sec_0.365
+eog_per_channel	mean_eog_sec_0.366
+eog_per_channel	mean_eog_sec_0.367
+eog_per_channel	mean_eog_sec_0.368
+eog_per_channel	mean_eog_sec_0.369
+eog_per_channel	mean_eog_sec_0.37
+eog_per_channel	mean_eog_sec_0.371
+eog_per_channel	mean_eog_sec_0.372
+eog_per_channel	mean_eog_sec_0.373
+eog_per_channel	mean_eog_sec_0.374
+eog_per_channel	mean_eog_sec_0.375
+eog_per_channel	mean_eog_sec_0.376
+eog_per_channel	mean_eog_sec_0.377
+eog_per_channel	mean_eog_sec_0.378
+eog_per_channel	mean_eog_sec_0.379
+eog_per_channel	mean_eog_sec_0.38
+eog_per_channel	mean_eog_sec_0.381
+eog_per_channel	mean_eog_sec_0.382
+eog_per_channel	mean_eog_sec_0.383
+eog_per_channel	mean_eog_sec_0.384
+eog_per_channel	mean_eog_sec_0.385
+eog_per_channel	mean_eog_sec_0.386
+eog_per_channel	mean_eog_sec_0.387
+eog_per_channel	mean_eog_sec_0.388
+eog_per_channel	mean_eog_sec_0.389
+eog_per_channel	mean_eog_sec_0.39
+eog_per_channel	mean_eog_sec_0.391
+eog_per_channel	mean_eog_sec_0.392
+eog_per_channel	mean_eog_sec_0.393
+eog_per_channel	mean_eog_sec_0.394
+eog_per_channel	mean_eog_sec_0.395
+eog_per_channel	mean_eog_sec_0.396
+eog_per_channel	mean_eog_sec_0.397
+eog_per_channel	mean_eog_sec_0.398
+eog_per_channel	mean_eog_sec_0.399
+eog_per_channel	mean_eog_sec_0.4
+eog_per_channel	smoothed_mean_eog_sec_-0.2
+eog_per_channel	smoothed_mean_eog_sec_-0.199
+eog_per_channel	smoothed_mean_eog_sec_-0.198
+eog_per_channel	smoothed_mean_eog_sec_-0.197
+eog_per_channel	smoothed_mean_eog_sec_-0.196
+eog_per_channel	smoothed_mean_eog_sec_-0.195
+eog_per_channel	smoothed_mean_eog_sec_-0.194
+eog_per_channel	smoothed_mean_eog_sec_-0.193
+eog_per_channel	smoothed_mean_eog_sec_-0.192
+eog_per_channel	smoothed_mean_eog_sec_-0.191
+eog_per_channel	smoothed_mean_eog_sec_-0.19
+eog_per_channel	smoothed_mean_eog_sec_-0.189
+eog_per_channel	smoothed_mean_eog_sec_-0.188
+eog_per_channel	smoothed_mean_eog_sec_-0.187
+eog_per_channel	smoothed_mean_eog_sec_-0.186
+eog_per_channel	smoothed_mean_eog_sec_-0.185
+eog_per_channel	smoothed_mean_eog_sec_-0.184
+eog_per_channel	smoothed_mean_eog_sec_-0.183
+eog_per_channel	smoothed_mean_eog_sec_-0.182
+eog_per_channel	smoothed_mean_eog_sec_-0.181
+eog_per_channel	smoothed_mean_eog_sec_-0.18
+eog_per_channel	smoothed_mean_eog_sec_-0.179
+eog_per_channel	smoothed_mean_eog_sec_-0.178
+eog_per_channel	smoothed_mean_eog_sec_-0.177
+eog_per_channel	smoothed_mean_eog_sec_-0.176
+eog_per_channel	smoothed_mean_eog_sec_-0.175
+eog_per_channel	smoothed_mean_eog_sec_-0.174
+eog_per_channel	smoothed_mean_eog_sec_-0.173
+eog_per_channel	smoothed_mean_eog_sec_-0.172
+eog_per_channel	smoothed_mean_eog_sec_-0.171
+eog_per_channel	smoothed_mean_eog_sec_-0.17
+eog_per_channel	smoothed_mean_eog_sec_-0.169
+eog_per_channel	smoothed_mean_eog_sec_-0.168
+eog_per_channel	smoothed_mean_eog_sec_-0.167
+eog_per_channel	smoothed_mean_eog_sec_-0.166
+eog_per_channel	smoothed_mean_eog_sec_-0.165
+eog_per_channel	smoothed_mean_eog_sec_-0.164
+eog_per_channel	smoothed_mean_eog_sec_-0.163
+eog_per_channel	smoothed_mean_eog_sec_-0.162
+eog_per_channel	smoothed_mean_eog_sec_-0.161
+eog_per_channel	smoothed_mean_eog_sec_-0.16
+eog_per_channel	smoothed_mean_eog_sec_-0.159
+eog_per_channel	smoothed_mean_eog_sec_-0.158
+eog_per_channel	smoothed_mean_eog_sec_-0.157
+eog_per_channel	smoothed_mean_eog_sec_-0.156
+eog_per_channel	smoothed_mean_eog_sec_-0.155
+eog_per_channel	smoothed_mean_eog_sec_-0.154
+eog_per_channel	smoothed_mean_eog_sec_-0.153
+eog_per_channel	smoothed_mean_eog_sec_-0.152
+eog_per_channel	smoothed_mean_eog_sec_-0.151
+eog_per_channel	smoothed_mean_eog_sec_-0.15
+eog_per_channel	smoothed_mean_eog_sec_-0.149
+eog_per_channel	smoothed_mean_eog_sec_-0.148
+eog_per_channel	smoothed_mean_eog_sec_-0.147
+eog_per_channel	smoothed_mean_eog_sec_-0.146
+eog_per_channel	smoothed_mean_eog_sec_-0.145
+eog_per_channel	smoothed_mean_eog_sec_-0.144
+eog_per_channel	smoothed_mean_eog_sec_-0.143
+eog_per_channel	smoothed_mean_eog_sec_-0.142
+eog_per_channel	smoothed_mean_eog_sec_-0.141
+eog_per_channel	smoothed_mean_eog_sec_-0.14
+eog_per_channel	smoothed_mean_eog_sec_-0.139
+eog_per_channel	smoothed_mean_eog_sec_-0.138
+eog_per_channel	smoothed_mean_eog_sec_-0.137
+eog_per_channel	smoothed_mean_eog_sec_-0.136
+eog_per_channel	smoothed_mean_eog_sec_-0.135
+eog_per_channel	smoothed_mean_eog_sec_-0.134
+eog_per_channel	smoothed_mean_eog_sec_-0.133
+eog_per_channel	smoothed_mean_eog_sec_-0.132
+eog_per_channel	smoothed_mean_eog_sec_-0.131
+eog_per_channel	smoothed_mean_eog_sec_-0.13
+eog_per_channel	smoothed_mean_eog_sec_-0.129
+eog_per_channel	smoothed_mean_eog_sec_-0.128
+eog_per_channel	smoothed_mean_eog_sec_-0.127
+eog_per_channel	smoothed_mean_eog_sec_-0.126
+eog_per_channel	smoothed_mean_eog_sec_-0.125
+eog_per_channel	smoothed_mean_eog_sec_-0.124
+eog_per_channel	smoothed_mean_eog_sec_-0.123
+eog_per_channel	smoothed_mean_eog_sec_-0.122
+eog_per_channel	smoothed_mean_eog_sec_-0.121
+eog_per_channel	smoothed_mean_eog_sec_-0.12
+eog_per_channel	smoothed_mean_eog_sec_-0.119
+eog_per_channel	smoothed_mean_eog_sec_-0.118
+eog_per_channel	smoothed_mean_eog_sec_-0.117
+eog_per_channel	smoothed_mean_eog_sec_-0.116
+eog_per_channel	smoothed_mean_eog_sec_-0.115
+eog_per_channel	smoothed_mean_eog_sec_-0.114
+eog_per_channel	smoothed_mean_eog_sec_-0.113
+eog_per_channel	smoothed_mean_eog_sec_-0.112
+eog_per_channel	smoothed_mean_eog_sec_-0.111
+eog_per_channel	smoothed_mean_eog_sec_-0.11
+eog_per_channel	smoothed_mean_eog_sec_-0.109
+eog_per_channel	smoothed_mean_eog_sec_-0.108
+eog_per_channel	smoothed_mean_eog_sec_-0.107
+eog_per_channel	smoothed_mean_eog_sec_-0.106
+eog_per_channel	smoothed_mean_eog_sec_-0.105
+eog_per_channel	smoothed_mean_eog_sec_-0.104
+eog_per_channel	smoothed_mean_eog_sec_-0.103
+eog_per_channel	smoothed_mean_eog_sec_-0.102
+eog_per_channel	smoothed_mean_eog_sec_-0.101
+eog_per_channel	smoothed_mean_eog_sec_-0.1
+eog_per_channel	smoothed_mean_eog_sec_-0.099
+eog_per_channel	smoothed_mean_eog_sec_-0.098
+eog_per_channel	smoothed_mean_eog_sec_-0.097
+eog_per_channel	smoothed_mean_eog_sec_-0.096
+eog_per_channel	smoothed_mean_eog_sec_-0.095
+eog_per_channel	smoothed_mean_eog_sec_-0.094
+eog_per_channel	smoothed_mean_eog_sec_-0.093
+eog_per_channel	smoothed_mean_eog_sec_-0.092
+eog_per_channel	smoothed_mean_eog_sec_-0.091
+eog_per_channel	smoothed_mean_eog_sec_-0.09
+eog_per_channel	smoothed_mean_eog_sec_-0.089
+eog_per_channel	smoothed_mean_eog_sec_-0.088
+eog_per_channel	smoothed_mean_eog_sec_-0.087
+eog_per_channel	smoothed_mean_eog_sec_-0.086
+eog_per_channel	smoothed_mean_eog_sec_-0.085
+eog_per_channel	smoothed_mean_eog_sec_-0.084
+eog_per_channel	smoothed_mean_eog_sec_-0.083
+eog_per_channel	smoothed_mean_eog_sec_-0.082
+eog_per_channel	smoothed_mean_eog_sec_-0.081
+eog_per_channel	smoothed_mean_eog_sec_-0.08
+eog_per_channel	smoothed_mean_eog_sec_-0.079
+eog_per_channel	smoothed_mean_eog_sec_-0.078
+eog_per_channel	smoothed_mean_eog_sec_-0.077
+eog_per_channel	smoothed_mean_eog_sec_-0.076
+eog_per_channel	smoothed_mean_eog_sec_-0.075
+eog_per_channel	smoothed_mean_eog_sec_-0.074
+eog_per_channel	smoothed_mean_eog_sec_-0.073
+eog_per_channel	smoothed_mean_eog_sec_-0.072
+eog_per_channel	smoothed_mean_eog_sec_-0.071
+eog_per_channel	smoothed_mean_eog_sec_-0.07
+eog_per_channel	smoothed_mean_eog_sec_-0.069
+eog_per_channel	smoothed_mean_eog_sec_-0.068
+eog_per_channel	smoothed_mean_eog_sec_-0.067
+eog_per_channel	smoothed_mean_eog_sec_-0.066
+eog_per_channel	smoothed_mean_eog_sec_-0.065
+eog_per_channel	smoothed_mean_eog_sec_-0.064
+eog_per_channel	smoothed_mean_eog_sec_-0.063
+eog_per_channel	smoothed_mean_eog_sec_-0.062
+eog_per_channel	smoothed_mean_eog_sec_-0.061
+eog_per_channel	smoothed_mean_eog_sec_-0.06
+eog_per_channel	smoothed_mean_eog_sec_-0.059
+eog_per_channel	smoothed_mean_eog_sec_-0.058
+eog_per_channel	smoothed_mean_eog_sec_-0.057
+eog_per_channel	smoothed_mean_eog_sec_-0.056
+eog_per_channel	smoothed_mean_eog_sec_-0.055
+eog_per_channel	smoothed_mean_eog_sec_-0.054
+eog_per_channel	smoothed_mean_eog_sec_-0.053
+eog_per_channel	smoothed_mean_eog_sec_-0.052
+eog_per_channel	smoothed_mean_eog_sec_-0.051
+eog_per_channel	smoothed_mean_eog_sec_-0.05
+eog_per_channel	smoothed_mean_eog_sec_-0.049
+eog_per_channel	smoothed_mean_eog_sec_-0.048
+eog_per_channel	smoothed_mean_eog_sec_-0.047
+eog_per_channel	smoothed_mean_eog_sec_-0.046
+eog_per_channel	smoothed_mean_eog_sec_-0.045
+eog_per_channel	smoothed_mean_eog_sec_-0.044
+eog_per_channel	smoothed_mean_eog_sec_-0.043
+eog_per_channel	smoothed_mean_eog_sec_-0.042
+eog_per_channel	smoothed_mean_eog_sec_-0.041
+eog_per_channel	smoothed_mean_eog_sec_-0.04
+eog_per_channel	smoothed_mean_eog_sec_-0.039
+eog_per_channel	smoothed_mean_eog_sec_-0.038
+eog_per_channel	smoothed_mean_eog_sec_-0.037
+eog_per_channel	smoothed_mean_eog_sec_-0.036
+eog_per_channel	smoothed_mean_eog_sec_-0.035
+eog_per_channel	smoothed_mean_eog_sec_-0.034
+eog_per_channel	smoothed_mean_eog_sec_-0.033
+eog_per_channel	smoothed_mean_eog_sec_-0.032
+eog_per_channel	smoothed_mean_eog_sec_-0.031
+eog_per_channel	smoothed_mean_eog_sec_-0.03
+eog_per_channel	smoothed_mean_eog_sec_-0.029
+eog_per_channel	smoothed_mean_eog_sec_-0.028
+eog_per_channel	smoothed_mean_eog_sec_-0.027
+eog_per_channel	smoothed_mean_eog_sec_-0.026
+eog_per_channel	smoothed_mean_eog_sec_-0.025
+eog_per_channel	smoothed_mean_eog_sec_-0.024
+eog_per_channel	smoothed_mean_eog_sec_-0.023
+eog_per_channel	smoothed_mean_eog_sec_-0.022
+eog_per_channel	smoothed_mean_eog_sec_-0.021
+eog_per_channel	smoothed_mean_eog_sec_-0.02
+eog_per_channel	smoothed_mean_eog_sec_-0.019
+eog_per_channel	smoothed_mean_eog_sec_-0.018
+eog_per_channel	smoothed_mean_eog_sec_-0.017
+eog_per_channel	smoothed_mean_eog_sec_-0.016
+eog_per_channel	smoothed_mean_eog_sec_-0.015
+eog_per_channel	smoothed_mean_eog_sec_-0.014
+eog_per_channel	smoothed_mean_eog_sec_-0.013
+eog_per_channel	smoothed_mean_eog_sec_-0.012
+eog_per_channel	smoothed_mean_eog_sec_-0.011
+eog_per_channel	smoothed_mean_eog_sec_-0.01
+eog_per_channel	smoothed_mean_eog_sec_-0.009
+eog_per_channel	smoothed_mean_eog_sec_-0.008
+eog_per_channel	smoothed_mean_eog_sec_-0.007
+eog_per_channel	smoothed_mean_eog_sec_-0.006
+eog_per_channel	smoothed_mean_eog_sec_-0.005
+eog_per_channel	smoothed_mean_eog_sec_-0.004
+eog_per_channel	smoothed_mean_eog_sec_-0.003
+eog_per_channel	smoothed_mean_eog_sec_-0.002
+eog_per_channel	smoothed_mean_eog_sec_-0.001
+eog_per_channel	smoothed_mean_eog_sec_0.0
+eog_per_channel	smoothed_mean_eog_sec_0.001
+eog_per_channel	smoothed_mean_eog_sec_0.002
+eog_per_channel	smoothed_mean_eog_sec_0.003
+eog_per_channel	smoothed_mean_eog_sec_0.004
+eog_per_channel	smoothed_mean_eog_sec_0.005
+eog_per_channel	smoothed_mean_eog_sec_0.006
+eog_per_channel	smoothed_mean_eog_sec_0.007
+eog_per_channel	smoothed_mean_eog_sec_0.008
+eog_per_channel	smoothed_mean_eog_sec_0.009
+eog_per_channel	smoothed_mean_eog_sec_0.01
+eog_per_channel	smoothed_mean_eog_sec_0.011
+eog_per_channel	smoothed_mean_eog_sec_0.012
+eog_per_channel	smoothed_mean_eog_sec_0.013
+eog_per_channel	smoothed_mean_eog_sec_0.014
+eog_per_channel	smoothed_mean_eog_sec_0.015
+eog_per_channel	smoothed_mean_eog_sec_0.016
+eog_per_channel	smoothed_mean_eog_sec_0.017
+eog_per_channel	smoothed_mean_eog_sec_0.018
+eog_per_channel	smoothed_mean_eog_sec_0.019
+eog_per_channel	smoothed_mean_eog_sec_0.02
+eog_per_channel	smoothed_mean_eog_sec_0.021
+eog_per_channel	smoothed_mean_eog_sec_0.022
+eog_per_channel	smoothed_mean_eog_sec_0.023
+eog_per_channel	smoothed_mean_eog_sec_0.024
+eog_per_channel	smoothed_mean_eog_sec_0.025
+eog_per_channel	smoothed_mean_eog_sec_0.026
+eog_per_channel	smoothed_mean_eog_sec_0.027
+eog_per_channel	smoothed_mean_eog_sec_0.028
+eog_per_channel	smoothed_mean_eog_sec_0.029
+eog_per_channel	smoothed_mean_eog_sec_0.03
+eog_per_channel	smoothed_mean_eog_sec_0.031
+eog_per_channel	smoothed_mean_eog_sec_0.032
+eog_per_channel	smoothed_mean_eog_sec_0.033
+eog_per_channel	smoothed_mean_eog_sec_0.034
+eog_per_channel	smoothed_mean_eog_sec_0.035
+eog_per_channel	smoothed_mean_eog_sec_0.036
+eog_per_channel	smoothed_mean_eog_sec_0.037
+eog_per_channel	smoothed_mean_eog_sec_0.038
+eog_per_channel	smoothed_mean_eog_sec_0.039
+eog_per_channel	smoothed_mean_eog_sec_0.04
+eog_per_channel	smoothed_mean_eog_sec_0.041
+eog_per_channel	smoothed_mean_eog_sec_0.042
+eog_per_channel	smoothed_mean_eog_sec_0.043
+eog_per_channel	smoothed_mean_eog_sec_0.044
+eog_per_channel	smoothed_mean_eog_sec_0.045
+eog_per_channel	smoothed_mean_eog_sec_0.046
+eog_per_channel	smoothed_mean_eog_sec_0.047
+eog_per_channel	smoothed_mean_eog_sec_0.048
+eog_per_channel	smoothed_mean_eog_sec_0.049
+eog_per_channel	smoothed_mean_eog_sec_0.05
+eog_per_channel	smoothed_mean_eog_sec_0.051
+eog_per_channel	smoothed_mean_eog_sec_0.052
+eog_per_channel	smoothed_mean_eog_sec_0.053
+eog_per_channel	smoothed_mean_eog_sec_0.054
+eog_per_channel	smoothed_mean_eog_sec_0.055
+eog_per_channel	smoothed_mean_eog_sec_0.056
+eog_per_channel	smoothed_mean_eog_sec_0.057
+eog_per_channel	smoothed_mean_eog_sec_0.058
+eog_per_channel	smoothed_mean_eog_sec_0.059
+eog_per_channel	smoothed_mean_eog_sec_0.06
+eog_per_channel	smoothed_mean_eog_sec_0.061
+eog_per_channel	smoothed_mean_eog_sec_0.062
+eog_per_channel	smoothed_mean_eog_sec_0.063
+eog_per_channel	smoothed_mean_eog_sec_0.064
+eog_per_channel	smoothed_mean_eog_sec_0.065
+eog_per_channel	smoothed_mean_eog_sec_0.066
+eog_per_channel	smoothed_mean_eog_sec_0.067
+eog_per_channel	smoothed_mean_eog_sec_0.068
+eog_per_channel	smoothed_mean_eog_sec_0.069
+eog_per_channel	smoothed_mean_eog_sec_0.07
+eog_per_channel	smoothed_mean_eog_sec_0.071
+eog_per_channel	smoothed_mean_eog_sec_0.072
+eog_per_channel	smoothed_mean_eog_sec_0.073
+eog_per_channel	smoothed_mean_eog_sec_0.074
+eog_per_channel	smoothed_mean_eog_sec_0.075
+eog_per_channel	smoothed_mean_eog_sec_0.076
+eog_per_channel	smoothed_mean_eog_sec_0.077
+eog_per_channel	smoothed_mean_eog_sec_0.078
+eog_per_channel	smoothed_mean_eog_sec_0.079
+eog_per_channel	smoothed_mean_eog_sec_0.08
+eog_per_channel	smoothed_mean_eog_sec_0.081
+eog_per_channel	smoothed_mean_eog_sec_0.082
+eog_per_channel	smoothed_mean_eog_sec_0.083
+eog_per_channel	smoothed_mean_eog_sec_0.084
+eog_per_channel	smoothed_mean_eog_sec_0.085
+eog_per_channel	smoothed_mean_eog_sec_0.086
+eog_per_channel	smoothed_mean_eog_sec_0.087
+eog_per_channel	smoothed_mean_eog_sec_0.088
+eog_per_channel	smoothed_mean_eog_sec_0.089
+eog_per_channel	smoothed_mean_eog_sec_0.09
+eog_per_channel	smoothed_mean_eog_sec_0.091
+eog_per_channel	smoothed_mean_eog_sec_0.092
+eog_per_channel	smoothed_mean_eog_sec_0.093
+eog_per_channel	smoothed_mean_eog_sec_0.094
+eog_per_channel	smoothed_mean_eog_sec_0.095
+eog_per_channel	smoothed_mean_eog_sec_0.096
+eog_per_channel	smoothed_mean_eog_sec_0.097
+eog_per_channel	smoothed_mean_eog_sec_0.098
+eog_per_channel	smoothed_mean_eog_sec_0.099
+eog_per_channel	smoothed_mean_eog_sec_0.1
+eog_per_channel	smoothed_mean_eog_sec_0.101
+eog_per_channel	smoothed_mean_eog_sec_0.102
+eog_per_channel	smoothed_mean_eog_sec_0.103
+eog_per_channel	smoothed_mean_eog_sec_0.104
+eog_per_channel	smoothed_mean_eog_sec_0.105
+eog_per_channel	smoothed_mean_eog_sec_0.106
+eog_per_channel	smoothed_mean_eog_sec_0.107
+eog_per_channel	smoothed_mean_eog_sec_0.108
+eog_per_channel	smoothed_mean_eog_sec_0.109
+eog_per_channel	smoothed_mean_eog_sec_0.11
+eog_per_channel	smoothed_mean_eog_sec_0.111
+eog_per_channel	smoothed_mean_eog_sec_0.112
+eog_per_channel	smoothed_mean_eog_sec_0.113
+eog_per_channel	smoothed_mean_eog_sec_0.114
+eog_per_channel	smoothed_mean_eog_sec_0.115
+eog_per_channel	smoothed_mean_eog_sec_0.116
+eog_per_channel	smoothed_mean_eog_sec_0.117
+eog_per_channel	smoothed_mean_eog_sec_0.118
+eog_per_channel	smoothed_mean_eog_sec_0.119
+eog_per_channel	smoothed_mean_eog_sec_0.12
+eog_per_channel	smoothed_mean_eog_sec_0.121
+eog_per_channel	smoothed_mean_eog_sec_0.122
+eog_per_channel	smoothed_mean_eog_sec_0.123
+eog_per_channel	smoothed_mean_eog_sec_0.124
+eog_per_channel	smoothed_mean_eog_sec_0.125
+eog_per_channel	smoothed_mean_eog_sec_0.126
+eog_per_channel	smoothed_mean_eog_sec_0.127
+eog_per_channel	smoothed_mean_eog_sec_0.128
+eog_per_channel	smoothed_mean_eog_sec_0.129
+eog_per_channel	smoothed_mean_eog_sec_0.13
+eog_per_channel	smoothed_mean_eog_sec_0.131
+eog_per_channel	smoothed_mean_eog_sec_0.132
+eog_per_channel	smoothed_mean_eog_sec_0.133
+eog_per_channel	smoothed_mean_eog_sec_0.134
+eog_per_channel	smoothed_mean_eog_sec_0.135
+eog_per_channel	smoothed_mean_eog_sec_0.136
+eog_per_channel	smoothed_mean_eog_sec_0.137
+eog_per_channel	smoothed_mean_eog_sec_0.138
+eog_per_channel	smoothed_mean_eog_sec_0.139
+eog_per_channel	smoothed_mean_eog_sec_0.14
+eog_per_channel	smoothed_mean_eog_sec_0.141
+eog_per_channel	smoothed_mean_eog_sec_0.142
+eog_per_channel	smoothed_mean_eog_sec_0.143
+eog_per_channel	smoothed_mean_eog_sec_0.144
+eog_per_channel	smoothed_mean_eog_sec_0.145
+eog_per_channel	smoothed_mean_eog_sec_0.146
+eog_per_channel	smoothed_mean_eog_sec_0.147
+eog_per_channel	smoothed_mean_eog_sec_0.148
+eog_per_channel	smoothed_mean_eog_sec_0.149
+eog_per_channel	smoothed_mean_eog_sec_0.15
+eog_per_channel	smoothed_mean_eog_sec_0.151
+eog_per_channel	smoothed_mean_eog_sec_0.152
+eog_per_channel	smoothed_mean_eog_sec_0.153
+eog_per_channel	smoothed_mean_eog_sec_0.154
+eog_per_channel	smoothed_mean_eog_sec_0.155
+eog_per_channel	smoothed_mean_eog_sec_0.156
+eog_per_channel	smoothed_mean_eog_sec_0.157
+eog_per_channel	smoothed_mean_eog_sec_0.158
+eog_per_channel	smoothed_mean_eog_sec_0.159
+eog_per_channel	smoothed_mean_eog_sec_0.16
+eog_per_channel	smoothed_mean_eog_sec_0.161
+eog_per_channel	smoothed_mean_eog_sec_0.162
+eog_per_channel	smoothed_mean_eog_sec_0.163
+eog_per_channel	smoothed_mean_eog_sec_0.164
+eog_per_channel	smoothed_mean_eog_sec_0.165
+eog_per_channel	smoothed_mean_eog_sec_0.166
+eog_per_channel	smoothed_mean_eog_sec_0.167
+eog_per_channel	smoothed_mean_eog_sec_0.168
+eog_per_channel	smoothed_mean_eog_sec_0.169
+eog_per_channel	smoothed_mean_eog_sec_0.17
+eog_per_channel	smoothed_mean_eog_sec_0.171
+eog_per_channel	smoothed_mean_eog_sec_0.172
+eog_per_channel	smoothed_mean_eog_sec_0.173
+eog_per_channel	smoothed_mean_eog_sec_0.174
+eog_per_channel	smoothed_mean_eog_sec_0.175
+eog_per_channel	smoothed_mean_eog_sec_0.176
+eog_per_channel	smoothed_mean_eog_sec_0.177
+eog_per_channel	smoothed_mean_eog_sec_0.178
+eog_per_channel	smoothed_mean_eog_sec_0.179
+eog_per_channel	smoothed_mean_eog_sec_0.18
+eog_per_channel	smoothed_mean_eog_sec_0.181
+eog_per_channel	smoothed_mean_eog_sec_0.182
+eog_per_channel	smoothed_mean_eog_sec_0.183
+eog_per_channel	smoothed_mean_eog_sec_0.184
+eog_per_channel	smoothed_mean_eog_sec_0.185
+eog_per_channel	smoothed_mean_eog_sec_0.186
+eog_per_channel	smoothed_mean_eog_sec_0.187
+eog_per_channel	smoothed_mean_eog_sec_0.188
+eog_per_channel	smoothed_mean_eog_sec_0.189
+eog_per_channel	smoothed_mean_eog_sec_0.19
+eog_per_channel	smoothed_mean_eog_sec_0.191
+eog_per_channel	smoothed_mean_eog_sec_0.192
+eog_per_channel	smoothed_mean_eog_sec_0.193
+eog_per_channel	smoothed_mean_eog_sec_0.194
+eog_per_channel	smoothed_mean_eog_sec_0.195
+eog_per_channel	smoothed_mean_eog_sec_0.196
+eog_per_channel	smoothed_mean_eog_sec_0.197
+eog_per_channel	smoothed_mean_eog_sec_0.198
+eog_per_channel	smoothed_mean_eog_sec_0.199
+eog_per_channel	smoothed_mean_eog_sec_0.2
+eog_per_channel	smoothed_mean_eog_sec_0.201
+eog_per_channel	smoothed_mean_eog_sec_0.202
+eog_per_channel	smoothed_mean_eog_sec_0.203
+eog_per_channel	smoothed_mean_eog_sec_0.204
+eog_per_channel	smoothed_mean_eog_sec_0.205
+eog_per_channel	smoothed_mean_eog_sec_0.206
+eog_per_channel	smoothed_mean_eog_sec_0.207
+eog_per_channel	smoothed_mean_eog_sec_0.208
+eog_per_channel	smoothed_mean_eog_sec_0.209
+eog_per_channel	smoothed_mean_eog_sec_0.21
+eog_per_channel	smoothed_mean_eog_sec_0.211
+eog_per_channel	smoothed_mean_eog_sec_0.212
+eog_per_channel	smoothed_mean_eog_sec_0.213
+eog_per_channel	smoothed_mean_eog_sec_0.214
+eog_per_channel	smoothed_mean_eog_sec_0.215
+eog_per_channel	smoothed_mean_eog_sec_0.216
+eog_per_channel	smoothed_mean_eog_sec_0.217
+eog_per_channel	smoothed_mean_eog_sec_0.218
+eog_per_channel	smoothed_mean_eog_sec_0.219
+eog_per_channel	smoothed_mean_eog_sec_0.22
+eog_per_channel	smoothed_mean_eog_sec_0.221
+eog_per_channel	smoothed_mean_eog_sec_0.222
+eog_per_channel	smoothed_mean_eog_sec_0.223
+eog_per_channel	smoothed_mean_eog_sec_0.224
+eog_per_channel	smoothed_mean_eog_sec_0.225
+eog_per_channel	smoothed_mean_eog_sec_0.226
+eog_per_channel	smoothed_mean_eog_sec_0.227
+eog_per_channel	smoothed_mean_eog_sec_0.228
+eog_per_channel	smoothed_mean_eog_sec_0.229
+eog_per_channel	smoothed_mean_eog_sec_0.23
+eog_per_channel	smoothed_mean_eog_sec_0.231
+eog_per_channel	smoothed_mean_eog_sec_0.232
+eog_per_channel	smoothed_mean_eog_sec_0.233
+eog_per_channel	smoothed_mean_eog_sec_0.234
+eog_per_channel	smoothed_mean_eog_sec_0.235
+eog_per_channel	smoothed_mean_eog_sec_0.236
+eog_per_channel	smoothed_mean_eog_sec_0.237
+eog_per_channel	smoothed_mean_eog_sec_0.238
+eog_per_channel	smoothed_mean_eog_sec_0.239
+eog_per_channel	smoothed_mean_eog_sec_0.24
+eog_per_channel	smoothed_mean_eog_sec_0.241
+eog_per_channel	smoothed_mean_eog_sec_0.242
+eog_per_channel	smoothed_mean_eog_sec_0.243
+eog_per_channel	smoothed_mean_eog_sec_0.244
+eog_per_channel	smoothed_mean_eog_sec_0.245
+eog_per_channel	smoothed_mean_eog_sec_0.246
+eog_per_channel	smoothed_mean_eog_sec_0.247
+eog_per_channel	smoothed_mean_eog_sec_0.248
+eog_per_channel	smoothed_mean_eog_sec_0.249
+eog_per_channel	smoothed_mean_eog_sec_0.25
+eog_per_channel	smoothed_mean_eog_sec_0.251
+eog_per_channel	smoothed_mean_eog_sec_0.252
+eog_per_channel	smoothed_mean_eog_sec_0.253
+eog_per_channel	smoothed_mean_eog_sec_0.254
+eog_per_channel	smoothed_mean_eog_sec_0.255
+eog_per_channel	smoothed_mean_eog_sec_0.256
+eog_per_channel	smoothed_mean_eog_sec_0.257
+eog_per_channel	smoothed_mean_eog_sec_0.258
+eog_per_channel	smoothed_mean_eog_sec_0.259
+eog_per_channel	smoothed_mean_eog_sec_0.26
+eog_per_channel	smoothed_mean_eog_sec_0.261
+eog_per_channel	smoothed_mean_eog_sec_0.262
+eog_per_channel	smoothed_mean_eog_sec_0.263
+eog_per_channel	smoothed_mean_eog_sec_0.264
+eog_per_channel	smoothed_mean_eog_sec_0.265
+eog_per_channel	smoothed_mean_eog_sec_0.266
+eog_per_channel	smoothed_mean_eog_sec_0.267
+eog_per_channel	smoothed_mean_eog_sec_0.268
+eog_per_channel	smoothed_mean_eog_sec_0.269
+eog_per_channel	smoothed_mean_eog_sec_0.27
+eog_per_channel	smoothed_mean_eog_sec_0.271
+eog_per_channel	smoothed_mean_eog_sec_0.272
+eog_per_channel	smoothed_mean_eog_sec_0.273
+eog_per_channel	smoothed_mean_eog_sec_0.274
+eog_per_channel	smoothed_mean_eog_sec_0.275
+eog_per_channel	smoothed_mean_eog_sec_0.276
+eog_per_channel	smoothed_mean_eog_sec_0.277
+eog_per_channel	smoothed_mean_eog_sec_0.278
+eog_per_channel	smoothed_mean_eog_sec_0.279
+eog_per_channel	smoothed_mean_eog_sec_0.28
+eog_per_channel	smoothed_mean_eog_sec_0.281
+eog_per_channel	smoothed_mean_eog_sec_0.282
+eog_per_channel	smoothed_mean_eog_sec_0.283
+eog_per_channel	smoothed_mean_eog_sec_0.284
+eog_per_channel	smoothed_mean_eog_sec_0.285
+eog_per_channel	smoothed_mean_eog_sec_0.286
+eog_per_channel	smoothed_mean_eog_sec_0.287
+eog_per_channel	smoothed_mean_eog_sec_0.288
+eog_per_channel	smoothed_mean_eog_sec_0.289
+eog_per_channel	smoothed_mean_eog_sec_0.29
+eog_per_channel	smoothed_mean_eog_sec_0.291
+eog_per_channel	smoothed_mean_eog_sec_0.292
+eog_per_channel	smoothed_mean_eog_sec_0.293
+eog_per_channel	smoothed_mean_eog_sec_0.294
+eog_per_channel	smoothed_mean_eog_sec_0.295
+eog_per_channel	smoothed_mean_eog_sec_0.296
+eog_per_channel	smoothed_mean_eog_sec_0.297
+eog_per_channel	smoothed_mean_eog_sec_0.298
+eog_per_channel	smoothed_mean_eog_sec_0.299
+eog_per_channel	smoothed_mean_eog_sec_0.3
+eog_per_channel	smoothed_mean_eog_sec_0.301
+eog_per_channel	smoothed_mean_eog_sec_0.302
+eog_per_channel	smoothed_mean_eog_sec_0.303
+eog_per_channel	smoothed_mean_eog_sec_0.304
+eog_per_channel	smoothed_mean_eog_sec_0.305
+eog_per_channel	smoothed_mean_eog_sec_0.306
+eog_per_channel	smoothed_mean_eog_sec_0.307
+eog_per_channel	smoothed_mean_eog_sec_0.308
+eog_per_channel	smoothed_mean_eog_sec_0.309
+eog_per_channel	smoothed_mean_eog_sec_0.31
+eog_per_channel	smoothed_mean_eog_sec_0.311
+eog_per_channel	smoothed_mean_eog_sec_0.312
+eog_per_channel	smoothed_mean_eog_sec_0.313
+eog_per_channel	smoothed_mean_eog_sec_0.314
+eog_per_channel	smoothed_mean_eog_sec_0.315
+eog_per_channel	smoothed_mean_eog_sec_0.316
+eog_per_channel	smoothed_mean_eog_sec_0.317
+eog_per_channel	smoothed_mean_eog_sec_0.318
+eog_per_channel	smoothed_mean_eog_sec_0.319
+eog_per_channel	smoothed_mean_eog_sec_0.32
+eog_per_channel	smoothed_mean_eog_sec_0.321
+eog_per_channel	smoothed_mean_eog_sec_0.322
+eog_per_channel	smoothed_mean_eog_sec_0.323
+eog_per_channel	smoothed_mean_eog_sec_0.324
+eog_per_channel	smoothed_mean_eog_sec_0.325
+eog_per_channel	smoothed_mean_eog_sec_0.326
+eog_per_channel	smoothed_mean_eog_sec_0.327
+eog_per_channel	smoothed_mean_eog_sec_0.328
+eog_per_channel	smoothed_mean_eog_sec_0.329
+eog_per_channel	smoothed_mean_eog_sec_0.33
+eog_per_channel	smoothed_mean_eog_sec_0.331
+eog_per_channel	smoothed_mean_eog_sec_0.332
+eog_per_channel	smoothed_mean_eog_sec_0.333
+eog_per_channel	smoothed_mean_eog_sec_0.334
+eog_per_channel	smoothed_mean_eog_sec_0.335
+eog_per_channel	smoothed_mean_eog_sec_0.336
+eog_per_channel	smoothed_mean_eog_sec_0.337
+eog_per_channel	smoothed_mean_eog_sec_0.338
+eog_per_channel	smoothed_mean_eog_sec_0.339
+eog_per_channel	smoothed_mean_eog_sec_0.34
+eog_per_channel	smoothed_mean_eog_sec_0.341
+eog_per_channel	smoothed_mean_eog_sec_0.342
+eog_per_channel	smoothed_mean_eog_sec_0.343
+eog_per_channel	smoothed_mean_eog_sec_0.344
+eog_per_channel	smoothed_mean_eog_sec_0.345
+eog_per_channel	smoothed_mean_eog_sec_0.346
+eog_per_channel	smoothed_mean_eog_sec_0.347
+eog_per_channel	smoothed_mean_eog_sec_0.348
+eog_per_channel	smoothed_mean_eog_sec_0.349
+eog_per_channel	smoothed_mean_eog_sec_0.35
+eog_per_channel	smoothed_mean_eog_sec_0.351
+eog_per_channel	smoothed_mean_eog_sec_0.352
+eog_per_channel	smoothed_mean_eog_sec_0.353
+eog_per_channel	smoothed_mean_eog_sec_0.354
+eog_per_channel	smoothed_mean_eog_sec_0.355
+eog_per_channel	smoothed_mean_eog_sec_0.356
+eog_per_channel	smoothed_mean_eog_sec_0.357
+eog_per_channel	smoothed_mean_eog_sec_0.358
+eog_per_channel	smoothed_mean_eog_sec_0.359
+eog_per_channel	smoothed_mean_eog_sec_0.36
+eog_per_channel	smoothed_mean_eog_sec_0.361
+eog_per_channel	smoothed_mean_eog_sec_0.362
+eog_per_channel	smoothed_mean_eog_sec_0.363
+eog_per_channel	smoothed_mean_eog_sec_0.364
+eog_per_channel	smoothed_mean_eog_sec_0.365
+eog_per_channel	smoothed_mean_eog_sec_0.366
+eog_per_channel	smoothed_mean_eog_sec_0.367
+eog_per_channel	smoothed_mean_eog_sec_0.368
+eog_per_channel	smoothed_mean_eog_sec_0.369
+eog_per_channel	smoothed_mean_eog_sec_0.37
+eog_per_channel	smoothed_mean_eog_sec_0.371
+eog_per_channel	smoothed_mean_eog_sec_0.372
+eog_per_channel	smoothed_mean_eog_sec_0.373
+eog_per_channel	smoothed_mean_eog_sec_0.374
+eog_per_channel	smoothed_mean_eog_sec_0.375
+eog_per_channel	smoothed_mean_eog_sec_0.376
+eog_per_channel	smoothed_mean_eog_sec_0.377
+eog_per_channel	smoothed_mean_eog_sec_0.378
+eog_per_channel	smoothed_mean_eog_sec_0.379
+eog_per_channel	smoothed_mean_eog_sec_0.38
+eog_per_channel	smoothed_mean_eog_sec_0.381
+eog_per_channel	smoothed_mean_eog_sec_0.382
+eog_per_channel	smoothed_mean_eog_sec_0.383
+eog_per_channel	smoothed_mean_eog_sec_0.384
+eog_per_channel	smoothed_mean_eog_sec_0.385
+eog_per_channel	smoothed_mean_eog_sec_0.386
+eog_per_channel	smoothed_mean_eog_sec_0.387
+eog_per_channel	smoothed_mean_eog_sec_0.388
+eog_per_channel	smoothed_mean_eog_sec_0.389
+eog_per_channel	smoothed_mean_eog_sec_0.39
+eog_per_channel	smoothed_mean_eog_sec_0.391
+eog_per_channel	smoothed_mean_eog_sec_0.392
+eog_per_channel	smoothed_mean_eog_sec_0.393
+eog_per_channel	smoothed_mean_eog_sec_0.394
+eog_per_channel	smoothed_mean_eog_sec_0.395
+eog_per_channel	smoothed_mean_eog_sec_0.396
+eog_per_channel	smoothed_mean_eog_sec_0.397
+eog_per_channel	smoothed_mean_eog_sec_0.398
+eog_per_channel	smoothed_mean_eog_sec_0.399
+eog_per_channel	smoothed_mean_eog_sec_0.4
+eog_per_channel	ecg_corr_coeff
+eog_per_channel	ecg_pval
+eog_per_channel	ecg_amplitude_ratio
+eog_per_channel	ecg_similarity_score
+eog_per_channel	eog_corr_coeff
+eog_per_channel	eog_pval
+eog_per_channel	eog_amplitude_ratio
+eog_per_channel	eog_similarity_score
+eog_per_channel	Muscle
+eog_per_channel	Head
+eog_reference	EOG061
+eog_reference	event_indexes
+eog_reference	fs
+eog_reference	mean_rwave
+eog_reference	mean_rwave_time
+eog_reference	recorded_or_reconstructed
+eog_reference	signal_source
+eog_reference	signal_source_label
+eog_reference	synthetic_component_ids
+eog_reference	synthetic_component_probs
+eog_reference	n_events
+eog_reference	events_rate_per_min
+eog_reference	blink_polarity
+eog_reference	blink_amplitude_uV
+eog_reference	blink_times_noise
+eog_reference	carries_blinks
+eog_reference	channel_label
+eog_reference	channel_choice
+eog_reference	mean_rwave_shifted
+eog_reference	MEGnet_EOG
+eog_reference	agreement_precision
+eog_reference	agreement_recall
+eog_reference	agreement_tolerance_ms
+eog_reference	agreement_reference
+eog_reference	VEO
+epoch_summary	epoch
+epoch_summary	type
+epoch_summary	onset
+epoch_summary	units
+epoch_summary	std_q05
+epoch_summary	std_q25
+epoch_summary	std_q50
+epoch_summary	std_q75
+epoch_summary	std_q95
+epoch_summary	std_mean
+epoch_summary	std_top5
+epoch_summary	ptp_q05
+epoch_summary	ptp_q25
+epoch_summary	ptp_q50
+epoch_summary	ptp_q75
+epoch_summary	ptp_q95
+epoch_summary	ptp_mean
+epoch_summary	ptp_top5
+epoch_summary	std_noisy_channels_percent
+epoch_summary	std_flat_channels_percent
+epoch_summary	ptp_noisy_channels_percent
+epoch_summary	ptp_flat_channels_percent
+gqi_table	task
+gqi_table	session
+gqi_table	subject
+gqi_table	GQI
+gqi_table	STD_ts_flat_channels_mag_num
+gqi_table	STD_ts_flat_channels_mag_percentage
+gqi_table	STD_ts_flat_channels_grad_num
+gqi_table	STD_ts_flat_channels_grad_percentage
+gqi_table	STD_ts_flat_channels_eeg_num
+gqi_table	STD_ts_flat_channels_eeg_percentage
+gqi_table	STD_ts_noisy_channels_mag_num
+gqi_table	STD_ts_noisy_channels_mag_percentage
+gqi_table	STD_ts_noisy_channels_grad_num
+gqi_table	STD_ts_noisy_channels_grad_percentage
+gqi_table	STD_ts_noisy_channels_eeg_num
+gqi_table	STD_ts_noisy_channels_eeg_percentage
+gqi_table	PTP_ts_flat_channels_mag_num
+gqi_table	PTP_ts_flat_channels_mag_percentage
+gqi_table	PTP_ts_flat_channels_grad_num
+gqi_table	PTP_ts_flat_channels_grad_percentage
+gqi_table	PTP_ts_flat_channels_eeg_num
+gqi_table	PTP_ts_flat_channels_eeg_percentage
+gqi_table	PTP_ts_noisy_channels_mag_num
+gqi_table	PTP_ts_noisy_channels_mag_percentage
+gqi_table	PTP_ts_noisy_channels_grad_num
+gqi_table	PTP_ts_noisy_channels_grad_percentage
+gqi_table	PTP_ts_noisy_channels_eeg_num
+gqi_table	PTP_ts_noisy_channels_eeg_percentage
+gqi_table	STD_ep_mag_noisy_num
+gqi_table	STD_ep_mag_noisy_percentage
+gqi_table	STD_ep_mag_flat_num
+gqi_table	STD_ep_mag_flat_percentage
+gqi_table	STD_ep_grad_noisy_num
+gqi_table	STD_ep_grad_noisy_percentage
+gqi_table	STD_ep_grad_flat_num
+gqi_table	STD_ep_grad_flat_percentage
+gqi_table	STD_ep_eeg_noisy_num
+gqi_table	STD_ep_eeg_noisy_percentage
+gqi_table	STD_ep_eeg_flat_num
+gqi_table	STD_ep_eeg_flat_percentage
+gqi_table	PTP_ep_mag_noisy_num
+gqi_table	PTP_ep_mag_noisy_percentage
+gqi_table	PTP_ep_mag_flat_num
+gqi_table	PTP_ep_mag_flat_percentage
+gqi_table	PTP_ep_grad_noisy_num
+gqi_table	PTP_ep_grad_noisy_percentage
+gqi_table	PTP_ep_grad_flat_num
+gqi_table	PTP_ep_grad_flat_percentage
+gqi_table	PTP_ep_eeg_noisy_num
+gqi_table	PTP_ep_eeg_noisy_percentage
+gqi_table	PTP_ep_eeg_flat_num
+gqi_table	PTP_ep_eeg_flat_percentage
+gqi_table	ECG_mag_high_corr_num
+gqi_table	ECG_mag_high_corr_percentage
+gqi_table	ECG_mag_total_channels
+gqi_table	ECG_grad_high_corr_num
+gqi_table	ECG_grad_high_corr_percentage
+gqi_table	ECG_grad_total_channels
+gqi_table	ECG_eeg_high_corr_num
+gqi_table	ECG_eeg_high_corr_percentage
+gqi_table	ECG_eeg_total_channels
+gqi_table	EOG_mag_high_corr_num
+gqi_table	EOG_mag_high_corr_percentage
+gqi_table	EOG_mag_total_channels
+gqi_table	EOG_grad_high_corr_num
+gqi_table	EOG_grad_high_corr_percentage
+gqi_table	EOG_grad_total_channels
+gqi_table	EOG_eeg_high_corr_num
+gqi_table	EOG_eeg_high_corr_percentage
+gqi_table	EOG_eeg_total_channels
+gqi_table	PSD_noise_mag_percentage
+gqi_table	PSD_noise_grad_percentage
+gqi_table	Muscle_events_num
+gqi_table	Muscle_events_total
+gqi_table	GQI_penalty_ch
+gqi_table	GQI_penalty_corr
+gqi_table	GQI_penalty_mus
+gqi_table	GQI_penalty_psd
+gqi_table	GQI_bad_pct
+gqi_table	GQI_std_pct
+gqi_table	GQI_ptp_pct
+gqi_table	GQI_ecg_pct
+gqi_table	GQI_eog_pct
+gqi_table	GQI_muscle_pct
+gqi_table	GQI_psd_noise_pct
+gqi_table	param_std_lvl
+gqi_table	param_ptp_lvl
+gqi_table	param_std_epoch_lvl
+gqi_table	param_ptp_epoch_lvl
+gqi_table	ecg_signal_source
+gqi_table	eog_signal_source
+gqi_table	ecg_left_out_of_gqi
+gqi_table	eog_left_out_of_gqi
+gqi_table	modality
+head_motion	t
+head_motion	x
+head_motion	y
+head_motion	z
+head_motion	rot_x
+head_motion	rot_y
+head_motion	rot_z
+head_motion	displacement
+head_motion	rotation
+head_motion	fd
+head_motion	origin_x
+head_motion	origin_y
+head_motion	origin_z
+head_motion	displacement_threshold_mm
+head_motion	fd_threshold_mm
+head_motion	fd_radius_mm
+head_motion	source
+head_positions	t
+head_positions	q1
+head_positions	q2
+head_positions	q3
+head_positions	x
+head_positions	y
+head_positions	z
+head_positions	gof
+head_positions	err
+head_positions	v
+muscle	
+muscle	data_times
+muscle	scores_muscle
+muscle	high_scores_muscle_times
+muscle	high_scores_muscle
+muscle	ch_type
+muscle_profile	second
+muscle_profile	type
+muscle_profile	zscore_max
+psd_absolute_amplitude	
+psd_absolute_amplitude	delta (0.5-4 Hz)
+psd_absolute_amplitude	theta (4-8 Hz)
+psd_absolute_amplitude	alpha (8-12 Hz)
+psd_absolute_amplitude	beta (12-30 Hz)
+psd_absolute_amplitude	gamma (30-100 Hz)
+psd_amplitude_by_nfreq	
+psd_amplitude_by_nfreq	delta (0.5-4 Hz)
+psd_amplitude_by_nfreq	theta (4-8 Hz)
+psd_amplitude_by_nfreq	alpha (8-12 Hz)
+psd_amplitude_by_nfreq	beta (12-30 Hz)
+psd_amplitude_by_nfreq	gamma (30-100 Hz)
+psd_noise	noisy_freqs_grad
+psd_noise	noise_ampl_grad
+psd_noise	noise_ampl_relative_to_signal_grad
+psd_noise	total_amplitude_grad
+psd_noise	noisy_freqs_mag
+psd_noise	noise_ampl_mag
+psd_noise	noise_ampl_relative_to_signal_mag
+psd_noise	total_amplitude_mag
+psd_noise	noisy_freqs_eeg
+psd_noise	noise_ampl_eeg
+psd_noise	noise_ampl_relative_to_signal_eeg
+psd_noise	total_amplitude_eeg
+psd_per_channel	
+psd_per_channel	Name
+psd_per_channel	Type
+psd_per_channel	Lobe
+psd_per_channel	Lobe Color
+psd_per_channel	System
+psd_per_channel	Sensor_location_0
+psd_per_channel	Sensor_location_1
+psd_per_channel	Sensor_location_2
+psd_per_channel	Time series
+psd_per_channel	STD all
+psd_per_channel	STD epoch
+psd_per_channel	PtP all
+psd_per_channel	PtP epoch
+psd_per_channel	PSD_Hz_1.0
+psd_per_channel	PSD_Hz_2.0
+psd_per_channel	PSD_Hz_3.0
+psd_per_channel	PSD_Hz_4.0
+psd_per_channel	PSD_Hz_5.0
+psd_per_channel	PSD_Hz_6.0
+psd_per_channel	PSD_Hz_7.0
+psd_per_channel	PSD_Hz_8.0
+psd_per_channel	PSD_Hz_9.0
+psd_per_channel	PSD_Hz_10.0
+psd_per_channel	PSD_Hz_11.0
+psd_per_channel	PSD_Hz_12.0
+psd_per_channel	PSD_Hz_13.0
+psd_per_channel	PSD_Hz_14.0
+psd_per_channel	PSD_Hz_15.0
+psd_per_channel	PSD_Hz_16.0
+psd_per_channel	PSD_Hz_17.0
+psd_per_channel	PSD_Hz_18.0
+psd_per_channel	PSD_Hz_19.0
+psd_per_channel	PSD_Hz_20.0
+psd_per_channel	PSD_Hz_21.0
+psd_per_channel	PSD_Hz_22.0
+psd_per_channel	PSD_Hz_23.0
+psd_per_channel	PSD_Hz_24.0
+psd_per_channel	PSD_Hz_25.0
+psd_per_channel	PSD_Hz_26.0
+psd_per_channel	PSD_Hz_27.0
+psd_per_channel	PSD_Hz_28.0
+psd_per_channel	PSD_Hz_29.0
+psd_per_channel	PSD_Hz_30.0
+psd_per_channel	PSD_Hz_31.0
+psd_per_channel	PSD_Hz_32.0
+psd_per_channel	PSD_Hz_33.0
+psd_per_channel	PSD_Hz_34.0
+psd_per_channel	PSD_Hz_35.0
+psd_per_channel	PSD_Hz_36.0
+psd_per_channel	PSD_Hz_37.0
+psd_per_channel	PSD_Hz_38.0
+psd_per_channel	PSD_Hz_39.0
+psd_per_channel	PSD_Hz_40.0
+psd_per_channel	PSD_Hz_41.0
+psd_per_channel	PSD_Hz_42.0
+psd_per_channel	PSD_Hz_43.0
+psd_per_channel	PSD_Hz_44.0
+psd_per_channel	PSD_Hz_45.0
+psd_per_channel	PSD_Hz_46.0
+psd_per_channel	PSD_Hz_47.0
+psd_per_channel	PSD_Hz_48.0
+psd_per_channel	PSD_Hz_49.0
+psd_per_channel	PSD_Hz_50.0
+psd_per_channel	PSD_Hz_51.0
+psd_per_channel	PSD_Hz_52.0
+psd_per_channel	PSD_Hz_53.0
+psd_per_channel	PSD_Hz_54.0
+psd_per_channel	PSD_Hz_55.0
+psd_per_channel	PSD_Hz_56.0
+psd_per_channel	PSD_Hz_57.0
+psd_per_channel	PSD_Hz_58.0
+psd_per_channel	PSD_Hz_59.0
+psd_per_channel	PSD_Hz_60.0
+psd_per_channel	PSD_Hz_61.0
+psd_per_channel	PSD_Hz_62.0
+psd_per_channel	PSD_Hz_63.0
+psd_per_channel	PSD_Hz_64.0
+psd_per_channel	PSD_Hz_65.0
+psd_per_channel	PSD_Hz_66.0
+psd_per_channel	PSD_Hz_67.0
+psd_per_channel	PSD_Hz_68.0
+psd_per_channel	PSD_Hz_69.0
+psd_per_channel	PSD_Hz_70.0
+psd_per_channel	PSD_Hz_71.0
+psd_per_channel	PSD_Hz_72.0
+psd_per_channel	PSD_Hz_73.0
+psd_per_channel	PSD_Hz_74.0
+psd_per_channel	PSD_Hz_75.0
+psd_per_channel	PSD_Hz_76.0
+psd_per_channel	PSD_Hz_77.0
+psd_per_channel	PSD_Hz_78.0
+psd_per_channel	PSD_Hz_79.0
+psd_per_channel	PSD_Hz_80.0
+psd_per_channel	PSD_Hz_81.0
+psd_per_channel	PSD_Hz_82.0
+psd_per_channel	PSD_Hz_83.0
+psd_per_channel	PSD_Hz_84.0
+psd_per_channel	PSD_Hz_85.0
+psd_per_channel	PSD_Hz_86.0
+psd_per_channel	PSD_Hz_87.0
+psd_per_channel	PSD_Hz_88.0
+psd_per_channel	PSD_Hz_89.0
+psd_per_channel	PSD_Hz_90.0
+psd_per_channel	PSD_Hz_91.0
+psd_per_channel	PSD_Hz_92.0
+psd_per_channel	PSD_Hz_93.0
+psd_per_channel	PSD_Hz_94.0
+psd_per_channel	PSD_Hz_95.0
+psd_per_channel	PSD_Hz_96.0
+psd_per_channel	PSD_Hz_97.0
+psd_per_channel	PSD_Hz_98.0
+psd_per_channel	PSD_Hz_99.0
+psd_per_channel	PSD_Hz_100.0
+psd_per_channel	PSD_Hz_101.0
+psd_per_channel	PSD_Hz_102.0
+psd_per_channel	PSD_Hz_103.0
+psd_per_channel	PSD_Hz_104.0
+psd_per_channel	PSD_Hz_105.0
+psd_per_channel	PSD_Hz_106.0
+psd_per_channel	PSD_Hz_107.0
+psd_per_channel	PSD_Hz_108.0
+psd_per_channel	PSD_Hz_109.0
+psd_per_channel	PSD_Hz_110.0
+psd_per_channel	PSD_Hz_111.0
+psd_per_channel	PSD_Hz_112.0
+psd_per_channel	PSD_Hz_113.0
+psd_per_channel	PSD_Hz_114.0
+psd_per_channel	PSD_Hz_115.0
+psd_per_channel	PSD_Hz_116.0
+psd_per_channel	PSD_Hz_117.0
+psd_per_channel	PSD_Hz_118.0
+psd_per_channel	PSD_Hz_119.0
+psd_per_channel	PSD_Hz_120.0
+psd_per_channel	PSD_Hz_121.0
+psd_per_channel	PSD_Hz_122.0
+psd_per_channel	PSD_Hz_123.0
+psd_per_channel	PSD_Hz_124.0
+psd_per_channel	PSD_Hz_125.0
+psd_per_channel	PSD_Hz_126.0
+psd_per_channel	PSD_Hz_127.0
+psd_per_channel	PSD_Hz_128.0
+psd_per_channel	PSD_Hz_129.0
+psd_per_channel	PSD_Hz_130.0
+psd_per_channel	PSD_Hz_131.0
+psd_per_channel	PSD_Hz_132.0
+psd_per_channel	PSD_Hz_133.0
+psd_per_channel	PSD_Hz_134.0
+psd_per_channel	PSD_Hz_135.0
+psd_per_channel	PSD_Hz_136.0
+psd_per_channel	PSD_Hz_137.0
+psd_per_channel	PSD_Hz_138.0
+psd_per_channel	PSD_Hz_139.0
+psd_per_channel	PSD_Hz_140.0
+psd_per_channel	Freq_0
+psd_per_channel	Freq_1
+psd_per_channel	Freq_2
+psd_per_channel	Freq_3
+psd_per_channel	Freq_4
+psd_per_channel	Freq_5
+psd_per_channel	Freq_6
+psd_per_channel	Freq_7
+psd_per_channel	Freq_8
+psd_per_channel	Freq_9
+psd_per_channel	Freq_10
+psd_per_channel	Freq_11
+psd_per_channel	Freq_12
+psd_per_channel	Freq_13
+psd_per_channel	Freq_14
+psd_per_channel	Freq_15
+psd_per_channel	Freq_16
+psd_per_channel	Freq_17
+psd_per_channel	Freq_18
+psd_per_channel	Freq_19
+psd_per_channel	Freq_20
+psd_per_channel	Freq_21
+psd_per_channel	Freq_22
+psd_per_channel	Freq_23
+psd_per_channel	Freq_24
+psd_per_channel	Freq_25
+psd_per_channel	Freq_26
+psd_per_channel	Freq_27
+psd_per_channel	Freq_28
+psd_per_channel	Freq_29
+psd_per_channel	Freq_30
+psd_per_channel	Freq_31
+psd_per_channel	Freq_32
+psd_per_channel	Freq_33
+psd_per_channel	Freq_34
+psd_per_channel	Freq_35
+psd_per_channel	Freq_36
+psd_per_channel	Freq_37
+psd_per_channel	Freq_38
+psd_per_channel	Freq_39
+psd_per_channel	Freq_40
+psd_per_channel	Freq_41
+psd_per_channel	Freq_42
+psd_per_channel	Freq_43
+psd_per_channel	Freq_44
+psd_per_channel	Freq_45
+psd_per_channel	Freq_46
+psd_per_channel	Freq_47
+psd_per_channel	Freq_48
+psd_per_channel	Freq_49
+psd_per_channel	Freq_50
+psd_per_channel	Freq_51
+psd_per_channel	Freq_52
+psd_per_channel	Freq_53
+psd_per_channel	Freq_54
+psd_per_channel	Freq_55
+psd_per_channel	Freq_56
+psd_per_channel	Freq_57
+psd_per_channel	Freq_58
+psd_per_channel	Freq_59
+psd_per_channel	Freq_60
+psd_per_channel	Freq_61
+psd_per_channel	Freq_62
+psd_per_channel	Freq_63
+psd_per_channel	Freq_64
+psd_per_channel	Freq_65
+psd_per_channel	Freq_66
+psd_per_channel	Freq_67
+psd_per_channel	Freq_68
+psd_per_channel	Freq_69
+psd_per_channel	Freq_70
+psd_per_channel	Freq_71
+psd_per_channel	Freq_72
+psd_per_channel	Freq_73
+psd_per_channel	Freq_74
+psd_per_channel	Freq_75
+psd_per_channel	Freq_76
+psd_per_channel	Freq_77
+psd_per_channel	Freq_78
+psd_per_channel	Freq_79
+psd_per_channel	Freq_80
+psd_per_channel	Freq_81
+psd_per_channel	Freq_82
+psd_per_channel	Freq_83
+psd_per_channel	Freq_84
+psd_per_channel	Freq_85
+psd_per_channel	Freq_86
+psd_per_channel	Freq_87
+psd_per_channel	Freq_88
+psd_per_channel	Freq_89
+psd_per_channel	Freq_90
+psd_per_channel	Freq_91
+psd_per_channel	Freq_92
+psd_per_channel	Freq_93
+psd_per_channel	Freq_94
+psd_per_channel	Freq_95
+psd_per_channel	Freq_96
+psd_per_channel	Freq_97
+psd_per_channel	Freq_98
+psd_per_channel	Freq_99
+psd_per_channel	Freq_100
+psd_per_channel	Freq_101
+psd_per_channel	Freq_102
+psd_per_channel	Freq_103
+psd_per_channel	Freq_104
+psd_per_channel	Freq_105
+psd_per_channel	Freq_106
+psd_per_channel	Freq_107
+psd_per_channel	Freq_108
+psd_per_channel	Freq_109
+psd_per_channel	Freq_110
+psd_per_channel	Freq_111
+psd_per_channel	Freq_112
+psd_per_channel	Freq_113
+psd_per_channel	Freq_114
+psd_per_channel	Freq_115
+psd_per_channel	Freq_116
+psd_per_channel	Freq_117
+psd_per_channel	Freq_118
+psd_per_channel	Freq_119
+psd_per_channel	Freq_120
+psd_per_channel	Freq_121
+psd_per_channel	Freq_122
+psd_per_channel	Freq_123
+psd_per_channel	Freq_124
+psd_per_channel	Freq_125
+psd_per_channel	Freq_126
+psd_per_channel	Freq_127
+psd_per_channel	Freq_128
+psd_per_channel	Freq_129
+psd_per_channel	Freq_130
+psd_per_channel	Freq_131
+psd_per_channel	Freq_132
+psd_per_channel	Freq_133
+psd_per_channel	Freq_134
+psd_per_channel	Freq_135
+psd_per_channel	Freq_136
+psd_per_channel	Freq_137
+psd_per_channel	Freq_138
+psd_per_channel	Freq_139
+psd_per_channel	mean_ecg
+psd_per_channel	smoothed_mean_ecg
+psd_per_channel	mean_eog
+psd_per_channel	smoothed_mean_eog
+psd_per_channel	ecg_corr_coeff
+psd_per_channel	ecg_pval
+psd_per_channel	ecg_amplitude_ratio
+psd_per_channel	ecg_similarity_score
+psd_per_channel	eog_corr_coeff
+psd_per_channel	eog_pval
+psd_per_channel	eog_amplitude_ratio
+psd_per_channel	eog_similarity_score
+psd_per_channel	Muscle
+psd_per_channel	Head
+psd_profile	type
+psd_profile	frequency
+psd_profile	q05
+psd_profile	q25
+psd_profile	q50
+psd_profile	q75
+psd_profile	q95
+psd_profile	mean
+psd_profile	top5
+psd_relative_amplitude	
+psd_relative_amplitude	delta (0.5-4 Hz)
+psd_relative_amplitude	theta (4-8 Hz)
+psd_relative_amplitude	alpha (8-12 Hz)
+psd_relative_amplitude	beta (12-30 Hz)
+psd_relative_amplitude	gamma (30-100 Hz)
+psd_waves	
+psd_waves	delta (0.5-4 Hz)
+psd_waves	theta (4-8 Hz)
+psd_waves	alpha (8-12 Hz)
+psd_waves	beta (12-30 Hz)
+psd_waves	gamma (30-100 Hz)
+psd_waves	total_amplitude
+ptp_epoch_ratio	
+ptp_epoch_ratio	0
+ptp_epoch_ratio	1
+ptp_epoch_ratio	2
+ptp_epoch_ratio	3
+ptp_epoch_ratio	4
+ptp_epoch_ratio	mean
+ptp_epoch_ratio	5
+ptp_epoch_ratio	6
+ptp_epoch_ratio	7
+ptp_epoch_ratio	8
+ptp_epoch_ratio	9
+ptp_epoch_ratio	10
+ptp_epoch_ratio	11
+ptp_epoch_ratio	12
+ptp_epoch_ratio	13
+ptp_epoch_ratio	14
+ptp_epoch_ratio	15
+ptp_epoch_ratio	16
+ptp_epoch_ratio	17
+ptp_epoch_ratio	18
+ptp_epoch_ratio	19
+ptp_epoch_ratio	20
+ptp_epoch_ratio	21
+ptp_epoch_ratio	22
+ptp_epoch_ratio	23
+ptp_epoch_ratio	24
+ptp_epoch_ratio	25
+ptp_epoch_ratio	26
+ptp_epoch_ratio	27
+ptp_epoch_ratio	28
+ptp_epoch_ratio	29
+ptp_epoch_ratio	30
+ptp_epoch_ratio	31
+ptp_epoch_ratio	32
+ptp_epoch_ratio	33
+ptp_epoch_ratio	34
+ptp_epoch_ratio	35
+ptp_epoch_ratio	36
+ptp_epoch_ratio	37
+ptp_epoch_ratio	38
+ptp_epoch_ratio	39
+ptp_epoch_ratio	40
+ptp_epoch_ratio	41
+ptp_epoch_ratio	42
+ptp_epoch_ratio	43
+ptp_epoch_ratio	44
+ptp_epoch_ratio	45
+ptp_epoch_ratio	46
+ptp_epoch_ratio	47
+ptp_epoch_ratio	48
+ptp_epoch_ratio	49
+ptp_epoch_ratio	50
+ptp_epoch_ratio	51
+ptp_epoch_ratio	52
+ptp_epoch_ratio	53
+ptp_epoch_ratio	54
+ptp_epoch_ratio	55
+ptp_epoch_ratio	56
+ptp_epoch_ratio	57
+ptp_epoch_ratio	58
+ptp_epoch_ratio	59
+ptp_epoch_ratio	60
+ptp_epoch_ratio	61
+ptp_epoch_ratio	62
+ptp_epoch_ratio	63
+ptp_epoch_ratio	64
+ptp_epoch_ratio	65
+ptp_epoch_ratio	66
+ptp_epoch_ratio	67
+ptp_epoch_ratio	68
+ptp_epoch_ratio	69
+ptp_epoch_ratio	70
+ptp_epoch_ratio	71
+ptp_epoch_ratio	72
+ptp_epoch_ratio	73
+ptp_epoch_ratio	74
+ptp_epoch_ratio	75
+ptp_epoch_ratio	76
+ptp_epoch_ratio	77
+ptp_epoch_ratio	78
+ptp_epoch_ratio	79
+ptp_epoch_ratio	80
+ptp_epoch_ratio	81
+ptp_epoch_ratio	82
+ptp_epoch_ratio	83
+ptp_epoch_ratio	84
+ptp_epoch_ratio	85
+ptp_epoch_ratio	86
+ptp_epoch_ratio	87
+ptp_epoch_ratio	88
+ptp_epoch_ratio	89
+ptp_epoch_ratio	90
+ptp_epoch_ratio	91
+ptp_epoch_ratio	92
+ptp_epoch_ratio	93
+ptp_epoch_ratio	94
+ptp_epoch_ratio	95
+ptp_epoch_ratio	96
+ptp_epoch_ratio	97
+ptp_epoch_ratio	98
+ptp_epoch_ratio	99
+ptp_epoch_ratio	100
+ptp_epoch_ratio	101
+ptp_epoch_ratio	102
+ptp_epoch_ratio	103
+ptp_epoch_ratio	104
+ptp_epoch_ratio	105
+ptp_epoch_ratio	106
+ptp_epoch_ratio	107
+ptp_epoch_ratio	108
+ptp_epoch_ratio	109
+ptp_epoch_ratio	110
+ptp_epoch_ratio	111
+ptp_epoch_ratio	112
+ptp_epoch_ratio	113
+ptp_epoch_ratio	114
+ptp_epoch_ratio	115
+ptp_epoch_ratio	116
+ptp_epoch_ratio	117
+ptp_epoch_ratio	118
+ptp_epoch_ratio	119
+ptp_epoch_ratio	120
+ptp_epoch_ratio	121
+ptp_epoch_ratio	122
+ptp_epoch_ratio	123
+ptp_epoch_ratio	124
+ptp_epoch_ratio	125
+ptp_epoch_ratio	126
+ptp_epoch_ratio	127
+ptp_epoch_ratio	128
+ptp_epoch_ratio	129
+ptp_epoch_ratio	130
+ptp_epoch_ratio	131
+ptp_epoch_ratio	132
+ptp_epoch_ratio	133
+ptp_epoch_ratio	134
+ptp_epoch_ratio	135
+ptp_epoch_ratio	136
+ptp_epoch_ratio	137
+ptp_epoch_ratio	138
+ptp_epoch_ratio	139
+ptp_epoch_ratio	140
+ptp_epoch_ratio	141
+ptp_epoch_ratio	142
+ptp_epoch_ratio	143
+ptp_epoch_ratio	144
+ptp_epoch_ratio	145
+ptp_epoch_ratio	146
+ptp_epoch_ratio	147
+ptp_epoch_ratio	148
+ptp_epoch_ratio	149
+ptp_epoch_ratio	150
+ptp_epoch_ratio	151
+ptp_epoch_ratio	152
+ptp_epoch_ratio	153
+ptp_epoch_ratio	154
+ptp_epoch_ratio	155
+ptp_epoch_ratio	156
+ptp_epoch_ratio	157
+ptp_epoch_ratio	158
+ptp_epoch_ratio	159
+ptp_epoch_ratio	160
+ptp_epoch_ratio	161
+ptp_epoch_ratio	162
+ptp_epoch_ratio	163
+ptp_epoch_ratio	164
+ptp_epoch_ratio	165
+ptp_epoch_ratio	166
+ptp_epoch_ratio	167
+ptp_epoch_ratio	168
+ptp_epoch_ratio	169
+ptp_epoch_ratio	170
+ptp_epoch_ratio	171
+ptp_epoch_ratio	172
+ptp_epoch_ratio	173
+ptp_epoch_ratio	174
+ptp_epoch_ratio	175
+ptp_epoch_ratio	176
+ptp_epoch_ratio	177
+ptp_epoch_ratio	178
+ptp_epoch_ratio	179
+ptp_epoch_ratio	180
+ptp_epoch_ratio	181
+ptp_epoch_ratio	182
+ptp_epoch_ratio	183
+ptp_epoch_ratio	184
+ptp_epoch_ratio	185
+ptp_epoch_ratio	186
+ptp_epoch_ratio	187
+ptp_epoch_ratio	188
+ptp_epoch_ratio	189
+ptp_epoch_ratio	190
+ptp_epoch_ratio	191
+ptp_epoch_ratio	192
+ptp_epoch_ratio	193
+ptp_epoch_ratio	194
+ptp_epoch_ratio	195
+ptp_epoch_ratio	196
+ptp_epoch_ratio	197
+ptp_epoch_ratio	198
+ptp_epoch_ratio	199
+ptp_epoch_ratio	200
+ptp_epoch_ratio	201
+ptp_epoch_ratio	202
+ptp_epoch_ratio	203
+ptp_epoch_ratio	204
+ptp_epoch_ratio	205
+ptp_epoch_ratio	206
+ptp_epoch_ratio	207
+ptp_epoch_ratio	208
+ptp_epoch_ratio	209
+ptp_epoch_ratio	210
+ptp_epoch_ratio	211
+ptp_epoch_ratio	212
+ptp_epoch_ratio	213
+ptp_epoch_ratio	214
+ptp_epoch_ratio	215
+ptp_epoch_ratio	216
+ptp_epoch_ratio	217
+ptp_epoch_ratio	218
+ptp_epoch_ratio	219
+ptp_epoch_ratio	220
+ptp_epoch_ratio	221
+ptp_epoch_ratio	222
+ptp_epoch_ratio	223
+ptp_epoch_ratio	224
+ptp_epoch_ratio	225
+ptp_epoch_ratio	226
+ptp_epoch_ratio	227
+ptp_epoch_ratio	228
+ptp_epoch_ratio	229
+ptp_epoch_ratio	230
+ptp_epoch_ratio	231
+ptp_epoch_ratio	232
+ptp_epoch_ratio	233
+ptp_epoch_ratio	234
+ptp_epoch_ratio	235
+ptp_epoch_ratio	236
+ptp_epoch_ratio	237
+ptp_epoch_ratio	238
+ptp_epoch_ratio	239
+ptp_epoch_ratio	240
+ptp_epoch_ratio	241
+ptp_epoch_ratio	242
+ptp_epoch_ratio	243
+ptp_epoch_ratio	244
+ptp_epoch_ratio	245
+ptp_epoch_ratio	246
+ptp_epoch_ratio	247
+ptp_epoch_ratio	248
+ptp_epoch_ratio	249
+ptp_epoch_ratio	250
+ptp_epoch_ratio	251
+ptp_epoch_ratio	252
+ptp_epoch_ratio	253
+ptp_epoch_ratio	254
+ptp_epoch_ratio	255
+ptp_epoch_ratio	256
+ptp_epoch_ratio	257
+ptp_epoch_ratio	258
+ptp_epoch_ratio	259
+ptp_epoch_ratio	260
+ptp_epoch_ratio	261
+ptp_epoch_ratio	262
+ptp_epoch_ratio	263
+ptp_epoch_ratio	264
+ptp_epoch_ratio	265
+ptp_epoch_ratio	266
+ptp_epoch_ratio	267
+ptp_epoch_ratio	268
+ptp_epoch_ratio	269
+ptp_epoch_ratio	270
+ptp_epoch_ratio	271
+ptp_epoch_ratio	272
+ptp_epoch_ratio	273
+ptp_epoch_ratio	274
+ptp_epoch_ratio	275
+ptp_epoch_ratio	276
+ptp_epoch_ratio	277
+ptp_epoch_ratio	278
+ptp_epoch_ratio	279
+ptp_epoch_ratio	280
+ptp_epoch_ratio	281
+ptp_epoch_ratio	282
+ptp_epoch_ratio	283
+ptp_epoch_ratio	284
+ptp_epoch_ratio	285
+ptp_epoch_ratio	286
+ptp_epoch_ratio	287
+ptp_epoch_ratio	288
+ptp_epoch_ratio	289
+ptp_epoch_ratio	290
+ptp_epoch_ratio	291
+ptp_epoch_ratio	292
+ptp_epoch_ratio	293
+ptp_epoch_ratio	294
+ptp_epoch_ratio	295
+ptp_epoch_ratio	296
+ptp_epoch_ratio	297
+ptp_epoch_ratio	298
+ptp_epoch_ratio	299
+ptp_epoch_ratio	300
+ptp_epoch_ratio	301
+ptp_epoch_ratio	302
+ptp_epoch_ratio	303
+ptp_epoch_ratio	304
+ptp_epoch_ratio	305
+ptp_epoch_ratio	306
+ptp_epoch_ratio	307
+ptp_epoch_ratio	308
+ptp_epoch_ratio	309
+ptp_epoch_ratio	310
+ptp_epoch_ratio	311
+ptp_epoch_ratio	312
+ptp_epoch_ratio	313
+ptp_epoch_ratio	314
+ptp_epoch_ratio	315
+ptp_epoch_ratio	316
+ptp_epoch_ratio	317
+ptp_epoch_ratio	318
+ptp_epoch_ratio	319
+ptp_epoch_ratio	320
+ptp_epoch_ratio	321
+ptp_epoch_ratio	322
+ptp_epoch_ratio	323
+ptp_epoch_ratio	324
+ptp_epoch_ratio	325
+ptp_epoch_ratio	326
+ptp_epoch_ratio	327
+ptp_epoch_ratio	328
+ptp_epoch_ratio	329
+ptp_epoch_ratio	330
+ptp_epoch_ratio	331
+ptp_epoch_ratio	332
+ptp_epoch_ratio	333
+ptp_epoch_ratio	334
+ptp_epoch_ratio	335
+ptp_epoch_ratio	336
+ptp_epoch_ratio	337
+ptp_epoch_ratio	338
+ptp_epoch_ratio	339
+ptp_epoch_ratio	340
+ptp_epoch_ratio	341
+ptp_epoch_ratio	342
+ptp_epoch_ratio	343
+ptp_epoch_ratio	344
+ptp_epoch_ratio	345
+ptp_epoch_ratio	346
+ptp_epoch_ratio	347
+ptp_epoch_ratio	348
+ptp_epoch_ratio	349
+ptp_epoch_ratio	350
+ptp_epoch_ratio	351
+ptp_epoch_ratio	352
+ptp_epoch_ratio	353
+ptp_epoch_ratio	354
+ptp_epoch_ratio	355
+ptp_epoch_ratio	356
+ptp_epoch_ratio	357
+ptp_epoch_ratio	358
+ptp_epoch_ratio	359
+ptp_epoch_ratio	360
+ptp_epoch_ratio	361
+ptp_epoch_ratio	362
+ptp_epoch_ratio	363
+ptp_epoch_ratio	364
+ptp_epoch_ratio	365
+ptp_epoch_ratio	366
+ptp_epoch_ratio	367
+ptp_flat_epochs	
+ptp_flat_epochs	0
+ptp_flat_epochs	1
+ptp_flat_epochs	2
+ptp_flat_epochs	3
+ptp_flat_epochs	4
+ptp_flat_epochs	mean
+ptp_flat_epochs	5
+ptp_flat_epochs	6
+ptp_flat_epochs	7
+ptp_flat_epochs	8
+ptp_flat_epochs	9
+ptp_flat_epochs	10
+ptp_flat_epochs	11
+ptp_flat_epochs	12
+ptp_flat_epochs	13
+ptp_flat_epochs	14
+ptp_flat_epochs	15
+ptp_flat_epochs	16
+ptp_flat_epochs	17
+ptp_flat_epochs	18
+ptp_flat_epochs	19
+ptp_flat_epochs	20
+ptp_flat_epochs	21
+ptp_flat_epochs	22
+ptp_flat_epochs	23
+ptp_flat_epochs	24
+ptp_flat_epochs	25
+ptp_flat_epochs	26
+ptp_flat_epochs	27
+ptp_flat_epochs	28
+ptp_flat_epochs	29
+ptp_flat_epochs	30
+ptp_flat_epochs	31
+ptp_flat_epochs	32
+ptp_flat_epochs	33
+ptp_flat_epochs	34
+ptp_flat_epochs	35
+ptp_flat_epochs	36
+ptp_flat_epochs	37
+ptp_flat_epochs	38
+ptp_flat_epochs	39
+ptp_flat_epochs	40
+ptp_flat_epochs	41
+ptp_flat_epochs	42
+ptp_flat_epochs	43
+ptp_flat_epochs	44
+ptp_flat_epochs	45
+ptp_flat_epochs	46
+ptp_flat_epochs	47
+ptp_flat_epochs	48
+ptp_flat_epochs	49
+ptp_flat_epochs	50
+ptp_flat_epochs	51
+ptp_flat_epochs	52
+ptp_flat_epochs	53
+ptp_flat_epochs	54
+ptp_flat_epochs	55
+ptp_flat_epochs	56
+ptp_flat_epochs	57
+ptp_flat_epochs	58
+ptp_flat_epochs	59
+ptp_flat_epochs	60
+ptp_flat_epochs	61
+ptp_flat_epochs	62
+ptp_flat_epochs	63
+ptp_flat_epochs	64
+ptp_flat_epochs	65
+ptp_flat_epochs	66
+ptp_flat_epochs	67
+ptp_flat_epochs	68
+ptp_flat_epochs	69
+ptp_flat_epochs	70
+ptp_flat_epochs	71
+ptp_flat_epochs	72
+ptp_flat_epochs	73
+ptp_flat_epochs	74
+ptp_flat_epochs	75
+ptp_flat_epochs	76
+ptp_flat_epochs	77
+ptp_flat_epochs	78
+ptp_flat_epochs	79
+ptp_flat_epochs	80
+ptp_flat_epochs	81
+ptp_flat_epochs	82
+ptp_flat_epochs	83
+ptp_flat_epochs	84
+ptp_flat_epochs	85
+ptp_flat_epochs	86
+ptp_flat_epochs	87
+ptp_flat_epochs	88
+ptp_flat_epochs	89
+ptp_flat_epochs	90
+ptp_flat_epochs	91
+ptp_flat_epochs	92
+ptp_flat_epochs	93
+ptp_flat_epochs	94
+ptp_flat_epochs	95
+ptp_flat_epochs	96
+ptp_flat_epochs	97
+ptp_flat_epochs	98
+ptp_flat_epochs	99
+ptp_flat_epochs	100
+ptp_flat_epochs	101
+ptp_flat_epochs	102
+ptp_flat_epochs	103
+ptp_flat_epochs	104
+ptp_flat_epochs	105
+ptp_flat_epochs	106
+ptp_flat_epochs	107
+ptp_flat_epochs	108
+ptp_flat_epochs	109
+ptp_flat_epochs	110
+ptp_flat_epochs	111
+ptp_flat_epochs	112
+ptp_flat_epochs	113
+ptp_flat_epochs	114
+ptp_flat_epochs	115
+ptp_flat_epochs	116
+ptp_flat_epochs	117
+ptp_flat_epochs	118
+ptp_flat_epochs	119
+ptp_flat_epochs	120
+ptp_flat_epochs	121
+ptp_flat_epochs	122
+ptp_flat_epochs	123
+ptp_flat_epochs	124
+ptp_flat_epochs	125
+ptp_flat_epochs	126
+ptp_flat_epochs	127
+ptp_flat_epochs	128
+ptp_flat_epochs	129
+ptp_flat_epochs	130
+ptp_flat_epochs	131
+ptp_flat_epochs	132
+ptp_flat_epochs	133
+ptp_flat_epochs	134
+ptp_flat_epochs	135
+ptp_flat_epochs	136
+ptp_flat_epochs	137
+ptp_flat_epochs	138
+ptp_flat_epochs	139
+ptp_flat_epochs	140
+ptp_flat_epochs	141
+ptp_flat_epochs	142
+ptp_flat_epochs	143
+ptp_flat_epochs	144
+ptp_flat_epochs	145
+ptp_flat_epochs	146
+ptp_flat_epochs	147
+ptp_flat_epochs	148
+ptp_flat_epochs	149
+ptp_flat_epochs	150
+ptp_flat_epochs	151
+ptp_flat_epochs	152
+ptp_flat_epochs	153
+ptp_flat_epochs	154
+ptp_flat_epochs	155
+ptp_flat_epochs	156
+ptp_flat_epochs	157
+ptp_flat_epochs	158
+ptp_flat_epochs	159
+ptp_flat_epochs	160
+ptp_flat_epochs	161
+ptp_flat_epochs	162
+ptp_flat_epochs	163
+ptp_flat_epochs	164
+ptp_flat_epochs	165
+ptp_flat_epochs	166
+ptp_flat_epochs	167
+ptp_flat_epochs	168
+ptp_flat_epochs	169
+ptp_flat_epochs	170
+ptp_flat_epochs	171
+ptp_flat_epochs	172
+ptp_flat_epochs	173
+ptp_flat_epochs	174
+ptp_flat_epochs	175
+ptp_flat_epochs	176
+ptp_flat_epochs	177
+ptp_flat_epochs	178
+ptp_flat_epochs	179
+ptp_flat_epochs	180
+ptp_flat_epochs	181
+ptp_flat_epochs	182
+ptp_flat_epochs	183
+ptp_flat_epochs	184
+ptp_flat_epochs	185
+ptp_flat_epochs	186
+ptp_flat_epochs	187
+ptp_flat_epochs	188
+ptp_flat_epochs	189
+ptp_flat_epochs	190
+ptp_flat_epochs	191
+ptp_flat_epochs	192
+ptp_flat_epochs	193
+ptp_flat_epochs	194
+ptp_flat_epochs	195
+ptp_flat_epochs	196
+ptp_flat_epochs	197
+ptp_flat_epochs	198
+ptp_flat_epochs	199
+ptp_flat_epochs	200
+ptp_flat_epochs	201
+ptp_flat_epochs	202
+ptp_flat_epochs	203
+ptp_flat_epochs	204
+ptp_flat_epochs	205
+ptp_flat_epochs	206
+ptp_flat_epochs	207
+ptp_flat_epochs	208
+ptp_flat_epochs	209
+ptp_flat_epochs	210
+ptp_flat_epochs	211
+ptp_flat_epochs	212
+ptp_flat_epochs	213
+ptp_flat_epochs	214
+ptp_flat_epochs	215
+ptp_flat_epochs	216
+ptp_flat_epochs	217
+ptp_flat_epochs	218
+ptp_flat_epochs	219
+ptp_flat_epochs	220
+ptp_flat_epochs	221
+ptp_flat_epochs	222
+ptp_flat_epochs	223
+ptp_flat_epochs	224
+ptp_flat_epochs	225
+ptp_flat_epochs	226
+ptp_flat_epochs	227
+ptp_flat_epochs	228
+ptp_flat_epochs	229
+ptp_flat_epochs	230
+ptp_flat_epochs	231
+ptp_flat_epochs	232
+ptp_flat_epochs	233
+ptp_flat_epochs	234
+ptp_flat_epochs	235
+ptp_flat_epochs	236
+ptp_flat_epochs	237
+ptp_flat_epochs	238
+ptp_flat_epochs	239
+ptp_flat_epochs	240
+ptp_flat_epochs	241
+ptp_flat_epochs	242
+ptp_flat_epochs	243
+ptp_flat_epochs	244
+ptp_flat_epochs	245
+ptp_flat_epochs	246
+ptp_flat_epochs	247
+ptp_flat_epochs	248
+ptp_flat_epochs	249
+ptp_flat_epochs	250
+ptp_flat_epochs	251
+ptp_flat_epochs	252
+ptp_flat_epochs	253
+ptp_flat_epochs	254
+ptp_flat_epochs	255
+ptp_flat_epochs	256
+ptp_flat_epochs	257
+ptp_flat_epochs	258
+ptp_flat_epochs	259
+ptp_flat_epochs	260
+ptp_flat_epochs	261
+ptp_flat_epochs	262
+ptp_flat_epochs	263
+ptp_flat_epochs	264
+ptp_flat_epochs	265
+ptp_flat_epochs	266
+ptp_flat_epochs	267
+ptp_flat_epochs	268
+ptp_flat_epochs	269
+ptp_flat_epochs	270
+ptp_flat_epochs	271
+ptp_flat_epochs	272
+ptp_flat_epochs	273
+ptp_flat_epochs	274
+ptp_flat_epochs	275
+ptp_flat_epochs	276
+ptp_flat_epochs	277
+ptp_flat_epochs	278
+ptp_flat_epochs	279
+ptp_flat_epochs	280
+ptp_flat_epochs	281
+ptp_flat_epochs	282
+ptp_flat_epochs	283
+ptp_flat_epochs	284
+ptp_flat_epochs	285
+ptp_flat_epochs	286
+ptp_flat_epochs	287
+ptp_flat_epochs	288
+ptp_flat_epochs	289
+ptp_flat_epochs	290
+ptp_flat_epochs	291
+ptp_flat_epochs	292
+ptp_flat_epochs	293
+ptp_flat_epochs	294
+ptp_flat_epochs	295
+ptp_flat_epochs	296
+ptp_flat_epochs	297
+ptp_flat_epochs	298
+ptp_flat_epochs	299
+ptp_flat_epochs	300
+ptp_flat_epochs	301
+ptp_flat_epochs	302
+ptp_flat_epochs	303
+ptp_flat_epochs	304
+ptp_flat_epochs	305
+ptp_flat_epochs	306
+ptp_flat_epochs	307
+ptp_flat_epochs	308
+ptp_flat_epochs	309
+ptp_flat_epochs	310
+ptp_flat_epochs	311
+ptp_flat_epochs	312
+ptp_flat_epochs	313
+ptp_flat_epochs	314
+ptp_flat_epochs	315
+ptp_flat_epochs	316
+ptp_flat_epochs	317
+ptp_flat_epochs	318
+ptp_flat_epochs	319
+ptp_flat_epochs	320
+ptp_flat_epochs	321
+ptp_flat_epochs	322
+ptp_flat_epochs	323
+ptp_flat_epochs	324
+ptp_flat_epochs	325
+ptp_flat_epochs	326
+ptp_flat_epochs	327
+ptp_flat_epochs	328
+ptp_flat_epochs	329
+ptp_flat_epochs	330
+ptp_flat_epochs	331
+ptp_flat_epochs	332
+ptp_flat_epochs	333
+ptp_flat_epochs	334
+ptp_flat_epochs	335
+ptp_flat_epochs	336
+ptp_flat_epochs	337
+ptp_flat_epochs	338
+ptp_flat_epochs	339
+ptp_flat_epochs	340
+ptp_flat_epochs	341
+ptp_flat_epochs	342
+ptp_flat_epochs	343
+ptp_flat_epochs	344
+ptp_flat_epochs	345
+ptp_flat_epochs	346
+ptp_flat_epochs	347
+ptp_flat_epochs	348
+ptp_flat_epochs	349
+ptp_flat_epochs	350
+ptp_flat_epochs	351
+ptp_flat_epochs	352
+ptp_flat_epochs	353
+ptp_flat_epochs	354
+ptp_flat_epochs	355
+ptp_flat_epochs	356
+ptp_flat_epochs	357
+ptp_flat_epochs	358
+ptp_flat_epochs	359
+ptp_flat_epochs	360
+ptp_flat_epochs	361
+ptp_flat_epochs	362
+ptp_flat_epochs	363
+ptp_flat_epochs	364
+ptp_flat_epochs	365
+ptp_flat_epochs	366
+ptp_flat_epochs	367
+ptp_noisy_epochs	
+ptp_noisy_epochs	0
+ptp_noisy_epochs	1
+ptp_noisy_epochs	2
+ptp_noisy_epochs	3
+ptp_noisy_epochs	4
+ptp_noisy_epochs	mean
+ptp_noisy_epochs	5
+ptp_noisy_epochs	6
+ptp_noisy_epochs	7
+ptp_noisy_epochs	8
+ptp_noisy_epochs	9
+ptp_noisy_epochs	10
+ptp_noisy_epochs	11
+ptp_noisy_epochs	12
+ptp_noisy_epochs	13
+ptp_noisy_epochs	14
+ptp_noisy_epochs	15
+ptp_noisy_epochs	16
+ptp_noisy_epochs	17
+ptp_noisy_epochs	18
+ptp_noisy_epochs	19
+ptp_noisy_epochs	20
+ptp_noisy_epochs	21
+ptp_noisy_epochs	22
+ptp_noisy_epochs	23
+ptp_noisy_epochs	24
+ptp_noisy_epochs	25
+ptp_noisy_epochs	26
+ptp_noisy_epochs	27
+ptp_noisy_epochs	28
+ptp_noisy_epochs	29
+ptp_noisy_epochs	30
+ptp_noisy_epochs	31
+ptp_noisy_epochs	32
+ptp_noisy_epochs	33
+ptp_noisy_epochs	34
+ptp_noisy_epochs	35
+ptp_noisy_epochs	36
+ptp_noisy_epochs	37
+ptp_noisy_epochs	38
+ptp_noisy_epochs	39
+ptp_noisy_epochs	40
+ptp_noisy_epochs	41
+ptp_noisy_epochs	42
+ptp_noisy_epochs	43
+ptp_noisy_epochs	44
+ptp_noisy_epochs	45
+ptp_noisy_epochs	46
+ptp_noisy_epochs	47
+ptp_noisy_epochs	48
+ptp_noisy_epochs	49
+ptp_noisy_epochs	50
+ptp_noisy_epochs	51
+ptp_noisy_epochs	52
+ptp_noisy_epochs	53
+ptp_noisy_epochs	54
+ptp_noisy_epochs	55
+ptp_noisy_epochs	56
+ptp_noisy_epochs	57
+ptp_noisy_epochs	58
+ptp_noisy_epochs	59
+ptp_noisy_epochs	60
+ptp_noisy_epochs	61
+ptp_noisy_epochs	62
+ptp_noisy_epochs	63
+ptp_noisy_epochs	64
+ptp_noisy_epochs	65
+ptp_noisy_epochs	66
+ptp_noisy_epochs	67
+ptp_noisy_epochs	68
+ptp_noisy_epochs	69
+ptp_noisy_epochs	70
+ptp_noisy_epochs	71
+ptp_noisy_epochs	72
+ptp_noisy_epochs	73
+ptp_noisy_epochs	74
+ptp_noisy_epochs	75
+ptp_noisy_epochs	76
+ptp_noisy_epochs	77
+ptp_noisy_epochs	78
+ptp_noisy_epochs	79
+ptp_noisy_epochs	80
+ptp_noisy_epochs	81
+ptp_noisy_epochs	82
+ptp_noisy_epochs	83
+ptp_noisy_epochs	84
+ptp_noisy_epochs	85
+ptp_noisy_epochs	86
+ptp_noisy_epochs	87
+ptp_noisy_epochs	88
+ptp_noisy_epochs	89
+ptp_noisy_epochs	90
+ptp_noisy_epochs	91
+ptp_noisy_epochs	92
+ptp_noisy_epochs	93
+ptp_noisy_epochs	94
+ptp_noisy_epochs	95
+ptp_noisy_epochs	96
+ptp_noisy_epochs	97
+ptp_noisy_epochs	98
+ptp_noisy_epochs	99
+ptp_noisy_epochs	100
+ptp_noisy_epochs	101
+ptp_noisy_epochs	102
+ptp_noisy_epochs	103
+ptp_noisy_epochs	104
+ptp_noisy_epochs	105
+ptp_noisy_epochs	106
+ptp_noisy_epochs	107
+ptp_noisy_epochs	108
+ptp_noisy_epochs	109
+ptp_noisy_epochs	110
+ptp_noisy_epochs	111
+ptp_noisy_epochs	112
+ptp_noisy_epochs	113
+ptp_noisy_epochs	114
+ptp_noisy_epochs	115
+ptp_noisy_epochs	116
+ptp_noisy_epochs	117
+ptp_noisy_epochs	118
+ptp_noisy_epochs	119
+ptp_noisy_epochs	120
+ptp_noisy_epochs	121
+ptp_noisy_epochs	122
+ptp_noisy_epochs	123
+ptp_noisy_epochs	124
+ptp_noisy_epochs	125
+ptp_noisy_epochs	126
+ptp_noisy_epochs	127
+ptp_noisy_epochs	128
+ptp_noisy_epochs	129
+ptp_noisy_epochs	130
+ptp_noisy_epochs	131
+ptp_noisy_epochs	132
+ptp_noisy_epochs	133
+ptp_noisy_epochs	134
+ptp_noisy_epochs	135
+ptp_noisy_epochs	136
+ptp_noisy_epochs	137
+ptp_noisy_epochs	138
+ptp_noisy_epochs	139
+ptp_noisy_epochs	140
+ptp_noisy_epochs	141
+ptp_noisy_epochs	142
+ptp_noisy_epochs	143
+ptp_noisy_epochs	144
+ptp_noisy_epochs	145
+ptp_noisy_epochs	146
+ptp_noisy_epochs	147
+ptp_noisy_epochs	148
+ptp_noisy_epochs	149
+ptp_noisy_epochs	150
+ptp_noisy_epochs	151
+ptp_noisy_epochs	152
+ptp_noisy_epochs	153
+ptp_noisy_epochs	154
+ptp_noisy_epochs	155
+ptp_noisy_epochs	156
+ptp_noisy_epochs	157
+ptp_noisy_epochs	158
+ptp_noisy_epochs	159
+ptp_noisy_epochs	160
+ptp_noisy_epochs	161
+ptp_noisy_epochs	162
+ptp_noisy_epochs	163
+ptp_noisy_epochs	164
+ptp_noisy_epochs	165
+ptp_noisy_epochs	166
+ptp_noisy_epochs	167
+ptp_noisy_epochs	168
+ptp_noisy_epochs	169
+ptp_noisy_epochs	170
+ptp_noisy_epochs	171
+ptp_noisy_epochs	172
+ptp_noisy_epochs	173
+ptp_noisy_epochs	174
+ptp_noisy_epochs	175
+ptp_noisy_epochs	176
+ptp_noisy_epochs	177
+ptp_noisy_epochs	178
+ptp_noisy_epochs	179
+ptp_noisy_epochs	180
+ptp_noisy_epochs	181
+ptp_noisy_epochs	182
+ptp_noisy_epochs	183
+ptp_noisy_epochs	184
+ptp_noisy_epochs	185
+ptp_noisy_epochs	186
+ptp_noisy_epochs	187
+ptp_noisy_epochs	188
+ptp_noisy_epochs	189
+ptp_noisy_epochs	190
+ptp_noisy_epochs	191
+ptp_noisy_epochs	192
+ptp_noisy_epochs	193
+ptp_noisy_epochs	194
+ptp_noisy_epochs	195
+ptp_noisy_epochs	196
+ptp_noisy_epochs	197
+ptp_noisy_epochs	198
+ptp_noisy_epochs	199
+ptp_noisy_epochs	200
+ptp_noisy_epochs	201
+ptp_noisy_epochs	202
+ptp_noisy_epochs	203
+ptp_noisy_epochs	204
+ptp_noisy_epochs	205
+ptp_noisy_epochs	206
+ptp_noisy_epochs	207
+ptp_noisy_epochs	208
+ptp_noisy_epochs	209
+ptp_noisy_epochs	210
+ptp_noisy_epochs	211
+ptp_noisy_epochs	212
+ptp_noisy_epochs	213
+ptp_noisy_epochs	214
+ptp_noisy_epochs	215
+ptp_noisy_epochs	216
+ptp_noisy_epochs	217
+ptp_noisy_epochs	218
+ptp_noisy_epochs	219
+ptp_noisy_epochs	220
+ptp_noisy_epochs	221
+ptp_noisy_epochs	222
+ptp_noisy_epochs	223
+ptp_noisy_epochs	224
+ptp_noisy_epochs	225
+ptp_noisy_epochs	226
+ptp_noisy_epochs	227
+ptp_noisy_epochs	228
+ptp_noisy_epochs	229
+ptp_noisy_epochs	230
+ptp_noisy_epochs	231
+ptp_noisy_epochs	232
+ptp_noisy_epochs	233
+ptp_noisy_epochs	234
+ptp_noisy_epochs	235
+ptp_noisy_epochs	236
+ptp_noisy_epochs	237
+ptp_noisy_epochs	238
+ptp_noisy_epochs	239
+ptp_noisy_epochs	240
+ptp_noisy_epochs	241
+ptp_noisy_epochs	242
+ptp_noisy_epochs	243
+ptp_noisy_epochs	244
+ptp_noisy_epochs	245
+ptp_noisy_epochs	246
+ptp_noisy_epochs	247
+ptp_noisy_epochs	248
+ptp_noisy_epochs	249
+ptp_noisy_epochs	250
+ptp_noisy_epochs	251
+ptp_noisy_epochs	252
+ptp_noisy_epochs	253
+ptp_noisy_epochs	254
+ptp_noisy_epochs	255
+ptp_noisy_epochs	256
+ptp_noisy_epochs	257
+ptp_noisy_epochs	258
+ptp_noisy_epochs	259
+ptp_noisy_epochs	260
+ptp_noisy_epochs	261
+ptp_noisy_epochs	262
+ptp_noisy_epochs	263
+ptp_noisy_epochs	264
+ptp_noisy_epochs	265
+ptp_noisy_epochs	266
+ptp_noisy_epochs	267
+ptp_noisy_epochs	268
+ptp_noisy_epochs	269
+ptp_noisy_epochs	270
+ptp_noisy_epochs	271
+ptp_noisy_epochs	272
+ptp_noisy_epochs	273
+ptp_noisy_epochs	274
+ptp_noisy_epochs	275
+ptp_noisy_epochs	276
+ptp_noisy_epochs	277
+ptp_noisy_epochs	278
+ptp_noisy_epochs	279
+ptp_noisy_epochs	280
+ptp_noisy_epochs	281
+ptp_noisy_epochs	282
+ptp_noisy_epochs	283
+ptp_noisy_epochs	284
+ptp_noisy_epochs	285
+ptp_noisy_epochs	286
+ptp_noisy_epochs	287
+ptp_noisy_epochs	288
+ptp_noisy_epochs	289
+ptp_noisy_epochs	290
+ptp_noisy_epochs	291
+ptp_noisy_epochs	292
+ptp_noisy_epochs	293
+ptp_noisy_epochs	294
+ptp_noisy_epochs	295
+ptp_noisy_epochs	296
+ptp_noisy_epochs	297
+ptp_noisy_epochs	298
+ptp_noisy_epochs	299
+ptp_noisy_epochs	300
+ptp_noisy_epochs	301
+ptp_noisy_epochs	302
+ptp_noisy_epochs	303
+ptp_noisy_epochs	304
+ptp_noisy_epochs	305
+ptp_noisy_epochs	306
+ptp_noisy_epochs	307
+ptp_noisy_epochs	308
+ptp_noisy_epochs	309
+ptp_noisy_epochs	310
+ptp_noisy_epochs	311
+ptp_noisy_epochs	312
+ptp_noisy_epochs	313
+ptp_noisy_epochs	314
+ptp_noisy_epochs	315
+ptp_noisy_epochs	316
+ptp_noisy_epochs	317
+ptp_noisy_epochs	318
+ptp_noisy_epochs	319
+ptp_noisy_epochs	320
+ptp_noisy_epochs	321
+ptp_noisy_epochs	322
+ptp_noisy_epochs	323
+ptp_noisy_epochs	324
+ptp_noisy_epochs	325
+ptp_noisy_epochs	326
+ptp_noisy_epochs	327
+ptp_noisy_epochs	328
+ptp_noisy_epochs	329
+ptp_noisy_epochs	330
+ptp_noisy_epochs	331
+ptp_noisy_epochs	332
+ptp_noisy_epochs	333
+ptp_noisy_epochs	334
+ptp_noisy_epochs	335
+ptp_noisy_epochs	336
+ptp_noisy_epochs	337
+ptp_noisy_epochs	338
+ptp_noisy_epochs	339
+ptp_noisy_epochs	340
+ptp_noisy_epochs	341
+ptp_noisy_epochs	342
+ptp_noisy_epochs	343
+ptp_noisy_epochs	344
+ptp_noisy_epochs	345
+ptp_noisy_epochs	346
+ptp_noisy_epochs	347
+ptp_noisy_epochs	348
+ptp_noisy_epochs	349
+ptp_noisy_epochs	350
+ptp_noisy_epochs	351
+ptp_noisy_epochs	352
+ptp_noisy_epochs	353
+ptp_noisy_epochs	354
+ptp_noisy_epochs	355
+ptp_noisy_epochs	356
+ptp_noisy_epochs	357
+ptp_noisy_epochs	358
+ptp_noisy_epochs	359
+ptp_noisy_epochs	360
+ptp_noisy_epochs	361
+ptp_noisy_epochs	362
+ptp_noisy_epochs	363
+ptp_noisy_epochs	364
+ptp_noisy_epochs	365
+ptp_noisy_epochs	366
+ptp_noisy_epochs	367
+ptp_per_channel	
+ptp_per_channel	Name
+ptp_per_channel	Type
+ptp_per_channel	Lobe
+ptp_per_channel	Lobe Color
+ptp_per_channel	System
+ptp_per_channel	Sensor_location_0
+ptp_per_channel	Sensor_location_1
+ptp_per_channel	Sensor_location_2
+ptp_per_channel	Time series
+ptp_per_channel	STD all
+ptp_per_channel	STD epoch
+ptp_per_channel	PtP all
+ptp_per_channel	PtP epoch_0
+ptp_per_channel	PtP epoch_1
+ptp_per_channel	PtP epoch_2
+ptp_per_channel	PtP epoch_3
+ptp_per_channel	PtP epoch_4
+ptp_per_channel	PSD
+ptp_per_channel	Freq
+ptp_per_channel	mean_ecg
+ptp_per_channel	smoothed_mean_ecg
+ptp_per_channel	mean_eog
+ptp_per_channel	smoothed_mean_eog
+ptp_per_channel	ecg_corr_coeff
+ptp_per_channel	ecg_pval
+ptp_per_channel	ecg_amplitude_ratio
+ptp_per_channel	ecg_similarity_score
+ptp_per_channel	eog_corr_coeff
+ptp_per_channel	eog_pval
+ptp_per_channel	eog_amplitude_ratio
+ptp_per_channel	eog_similarity_score
+ptp_per_channel	Muscle
+ptp_per_channel	Head
+ptp_per_channel	PtP epoch_5
+ptp_per_channel	PtP epoch_6
+ptp_per_channel	PtP epoch_7
+ptp_per_channel	PtP epoch_8
+ptp_per_channel	PtP epoch_9
+ptp_per_channel	PtP epoch_10
+ptp_per_channel	PtP epoch_11
+ptp_per_channel	PtP epoch_12
+ptp_per_channel	PtP epoch_13
+ptp_per_channel	PtP epoch_14
+ptp_per_channel	PtP epoch_15
+ptp_per_channel	PtP epoch_16
+ptp_per_channel	PtP epoch_17
+ptp_per_channel	PtP epoch_18
+ptp_per_channel	PtP epoch_19
+ptp_per_channel	PtP epoch_20
+ptp_per_channel	PtP epoch_21
+ptp_per_channel	PtP epoch_22
+ptp_per_channel	PtP epoch_23
+ptp_per_channel	PtP epoch_24
+ptp_per_channel	PtP epoch_25
+ptp_per_channel	PtP epoch_26
+ptp_per_channel	PtP epoch_27
+ptp_per_channel	PtP epoch_28
+ptp_per_channel	PtP epoch_29
+ptp_per_channel	PtP epoch_30
+ptp_per_channel	PtP epoch_31
+ptp_per_channel	PtP epoch_32
+ptp_per_channel	PtP epoch_33
+ptp_per_channel	PtP epoch_34
+ptp_per_channel	PtP epoch_35
+ptp_per_channel	PtP epoch_36
+ptp_per_channel	PtP epoch_37
+ptp_per_channel	PtP epoch_38
+ptp_per_channel	PtP epoch_39
+ptp_per_channel	PtP epoch_40
+ptp_per_channel	PtP epoch_41
+ptp_per_channel	PtP epoch_42
+ptp_per_channel	PtP epoch_43
+ptp_per_channel	PtP epoch_44
+ptp_per_channel	PtP epoch_45
+ptp_per_channel	PtP epoch_46
+ptp_per_channel	PtP epoch_47
+ptp_per_channel	PtP epoch_48
+ptp_per_channel	PtP epoch_49
+ptp_per_channel	PtP epoch_50
+ptp_per_channel	PtP epoch_51
+ptp_per_channel	PtP epoch_52
+ptp_per_channel	PtP epoch_53
+ptp_per_channel	PtP epoch_54
+ptp_per_channel	PtP epoch_55
+ptp_per_channel	PtP epoch_56
+ptp_per_channel	PtP epoch_57
+ptp_per_channel	PtP epoch_58
+ptp_per_channel	PtP epoch_59
+ptp_per_channel	PtP epoch_60
+ptp_per_channel	PtP epoch_61
+ptp_per_channel	PtP epoch_62
+ptp_per_channel	PtP epoch_63
+ptp_per_channel	PtP epoch_64
+ptp_per_channel	PtP epoch_65
+ptp_per_channel	PtP epoch_66
+ptp_per_channel	PtP epoch_67
+ptp_per_channel	PtP epoch_68
+ptp_per_channel	PtP epoch_69
+ptp_per_channel	PtP epoch_70
+ptp_per_channel	PtP epoch_71
+ptp_per_channel	PtP epoch_72
+ptp_per_channel	PtP epoch_73
+ptp_per_channel	PtP epoch_74
+ptp_per_channel	PtP epoch_75
+ptp_per_channel	PtP epoch_76
+ptp_per_channel	PtP epoch_77
+ptp_per_channel	PtP epoch_78
+ptp_per_channel	PtP epoch_79
+ptp_per_channel	PtP epoch_80
+ptp_per_channel	PtP epoch_81
+ptp_per_channel	PtP epoch_82
+ptp_per_channel	PtP epoch_83
+ptp_per_channel	PtP epoch_84
+ptp_per_channel	PtP epoch_85
+ptp_per_channel	PtP epoch_86
+ptp_per_channel	PtP epoch_87
+ptp_per_channel	PtP epoch_88
+ptp_per_channel	PtP epoch_89
+ptp_per_channel	PtP epoch_90
+ptp_per_channel	PtP epoch_91
+ptp_per_channel	PtP epoch_92
+ptp_per_channel	PtP epoch_93
+ptp_per_channel	PtP epoch_94
+ptp_per_channel	PtP epoch_95
+ptp_per_channel	PtP epoch_96
+ptp_per_channel	PtP epoch_97
+ptp_per_channel	PtP epoch_98
+ptp_per_channel	PtP epoch_99
+ptp_per_channel	PtP epoch_100
+ptp_per_channel	PtP epoch_101
+ptp_per_channel	PtP epoch_102
+ptp_per_channel	PtP epoch_103
+ptp_per_channel	PtP epoch_104
+ptp_per_channel	PtP epoch_105
+ptp_per_channel	PtP epoch_106
+ptp_per_channel	PtP epoch_107
+ptp_per_channel	PtP epoch_108
+ptp_per_channel	PtP epoch_109
+ptp_per_channel	PtP epoch_110
+ptp_per_channel	PtP epoch_111
+ptp_per_channel	PtP epoch_112
+ptp_per_channel	PtP epoch_113
+ptp_per_channel	PtP epoch_114
+ptp_per_channel	PtP epoch_115
+ptp_per_channel	PtP epoch_116
+ptp_per_channel	PtP epoch_117
+ptp_per_channel	PtP epoch_118
+ptp_per_channel	PtP epoch_119
+ptp_per_channel	PtP epoch_120
+ptp_per_channel	PtP epoch_121
+ptp_per_channel	PtP epoch_122
+ptp_per_channel	PtP epoch_123
+ptp_per_channel	PtP epoch_124
+ptp_per_channel	PtP epoch_125
+ptp_per_channel	PtP epoch_126
+ptp_per_channel	PtP epoch_127
+ptp_per_channel	PtP epoch_128
+ptp_per_channel	PtP epoch_129
+ptp_per_channel	PtP epoch_130
+ptp_per_channel	PtP epoch_131
+ptp_per_channel	PtP epoch_132
+ptp_per_channel	PtP epoch_133
+ptp_per_channel	PtP epoch_134
+ptp_per_channel	PtP epoch_135
+ptp_per_channel	PtP epoch_136
+ptp_per_channel	PtP epoch_137
+ptp_per_channel	PtP epoch_138
+ptp_per_channel	PtP epoch_139
+ptp_per_channel	PtP epoch_140
+ptp_per_channel	PtP epoch_141
+ptp_per_channel	PtP epoch_142
+ptp_per_channel	PtP epoch_143
+ptp_per_channel	PtP epoch_144
+ptp_per_channel	PtP epoch_145
+ptp_per_channel	PtP epoch_146
+ptp_per_channel	PtP epoch_147
+ptp_per_channel	PtP epoch_148
+ptp_per_channel	PtP epoch_149
+ptp_per_channel	PtP epoch_150
+ptp_per_channel	PtP epoch_151
+ptp_per_channel	PtP epoch_152
+ptp_per_channel	PtP epoch_153
+ptp_per_channel	PtP epoch_154
+ptp_per_channel	PtP epoch_155
+ptp_per_channel	PtP epoch_156
+ptp_per_channel	PtP epoch_157
+ptp_per_channel	PtP epoch_158
+ptp_per_channel	PtP epoch_159
+ptp_per_channel	PtP epoch_160
+ptp_per_channel	PtP epoch_161
+ptp_per_channel	PtP epoch_162
+ptp_per_channel	PtP epoch_163
+ptp_per_channel	PtP epoch_164
+ptp_per_channel	PtP epoch_165
+ptp_per_channel	PtP epoch_166
+ptp_per_channel	PtP epoch_167
+ptp_per_channel	PtP epoch_168
+ptp_per_channel	PtP epoch_169
+ptp_per_channel	PtP epoch_170
+ptp_per_channel	PtP epoch_171
+ptp_per_channel	PtP epoch_172
+ptp_per_channel	PtP epoch_173
+ptp_per_channel	PtP epoch_174
+ptp_per_channel	PtP epoch_175
+ptp_per_channel	PtP epoch_176
+ptp_per_channel	PtP epoch_177
+ptp_per_channel	PtP epoch_178
+ptp_per_channel	PtP epoch_179
+ptp_per_channel	PtP epoch_180
+ptp_per_channel	PtP epoch_181
+ptp_per_channel	PtP epoch_182
+ptp_per_channel	PtP epoch_183
+ptp_per_channel	PtP epoch_184
+ptp_per_channel	PtP epoch_185
+ptp_per_channel	PtP epoch_186
+ptp_per_channel	PtP epoch_187
+ptp_per_channel	PtP epoch_188
+ptp_per_channel	PtP epoch_189
+ptp_per_channel	PtP epoch_190
+ptp_per_channel	PtP epoch_191
+ptp_per_channel	PtP epoch_192
+ptp_per_channel	PtP epoch_193
+ptp_per_channel	PtP epoch_194
+ptp_per_channel	PtP epoch_195
+ptp_per_channel	PtP epoch_196
+ptp_per_channel	PtP epoch_197
+ptp_per_channel	PtP epoch_198
+ptp_per_channel	PtP epoch_199
+ptp_per_channel	PtP epoch_200
+ptp_per_channel	PtP epoch_201
+ptp_per_channel	PtP epoch_202
+ptp_per_channel	PtP epoch_203
+ptp_per_channel	PtP epoch_204
+ptp_per_channel	PtP epoch_205
+ptp_per_channel	PtP epoch_206
+ptp_per_channel	PtP epoch_207
+ptp_per_channel	PtP epoch_208
+ptp_per_channel	PtP epoch_209
+ptp_per_channel	PtP epoch_210
+ptp_per_channel	PtP epoch_211
+ptp_per_channel	PtP epoch_212
+ptp_per_channel	PtP epoch_213
+ptp_per_channel	PtP epoch_214
+ptp_per_channel	PtP epoch_215
+ptp_per_channel	PtP epoch_216
+ptp_per_channel	PtP epoch_217
+ptp_per_channel	PtP epoch_218
+ptp_per_channel	PtP epoch_219
+ptp_per_channel	PtP epoch_220
+ptp_per_channel	PtP epoch_221
+ptp_per_channel	PtP epoch_222
+ptp_per_channel	PtP epoch_223
+ptp_per_channel	PtP epoch_224
+ptp_per_channel	PtP epoch_225
+ptp_per_channel	PtP epoch_226
+ptp_per_channel	PtP epoch_227
+ptp_per_channel	PtP epoch_228
+ptp_per_channel	PtP epoch_229
+ptp_per_channel	PtP epoch_230
+ptp_per_channel	PtP epoch_231
+ptp_per_channel	PtP epoch_232
+ptp_per_channel	PtP epoch_233
+ptp_per_channel	PtP epoch_234
+ptp_per_channel	PtP epoch_235
+ptp_per_channel	PtP epoch_236
+ptp_per_channel	PtP epoch_237
+ptp_per_channel	PtP epoch_238
+ptp_per_channel	PtP epoch_239
+ptp_per_channel	PtP epoch_240
+ptp_per_channel	PtP epoch_241
+ptp_per_channel	PtP epoch_242
+ptp_per_channel	PtP epoch_243
+ptp_per_channel	PtP epoch_244
+ptp_per_channel	PtP epoch_245
+ptp_per_channel	PtP epoch_246
+ptp_per_channel	PtP epoch_247
+ptp_per_channel	PtP epoch_248
+ptp_per_channel	PtP epoch_249
+ptp_per_channel	PtP epoch_250
+ptp_per_channel	PtP epoch_251
+ptp_per_channel	PtP epoch_252
+ptp_per_channel	PtP epoch_253
+ptp_per_channel	PtP epoch_254
+ptp_per_channel	PtP epoch_255
+ptp_per_channel	PtP epoch_256
+ptp_per_channel	PtP epoch_257
+ptp_per_channel	PtP epoch_258
+ptp_per_channel	PtP epoch_259
+ptp_per_channel	PtP epoch_260
+ptp_per_channel	PtP epoch_261
+ptp_per_channel	PtP epoch_262
+ptp_per_channel	PtP epoch_263
+ptp_per_channel	PtP epoch_264
+ptp_per_channel	PtP epoch_265
+ptp_per_channel	PtP epoch_266
+ptp_per_channel	PtP epoch_267
+ptp_per_channel	PtP epoch_268
+ptp_per_channel	PtP epoch_269
+ptp_per_channel	PtP epoch_270
+ptp_per_channel	PtP epoch_271
+ptp_per_channel	PtP epoch_272
+ptp_per_channel	PtP epoch_273
+ptp_per_channel	PtP epoch_274
+ptp_per_channel	PtP epoch_275
+ptp_per_channel	PtP epoch_276
+ptp_per_channel	PtP epoch_277
+ptp_per_channel	PtP epoch_278
+ptp_per_channel	PtP epoch_279
+ptp_per_channel	PtP epoch_280
+ptp_per_channel	PtP epoch_281
+ptp_per_channel	PtP epoch_282
+ptp_per_channel	PtP epoch_283
+ptp_per_channel	PtP epoch_284
+ptp_per_channel	PtP epoch_285
+ptp_per_channel	PtP epoch_286
+ptp_per_channel	PtP epoch_287
+ptp_per_channel	PtP epoch_288
+ptp_per_channel	PtP epoch_289
+ptp_per_channel	PtP epoch_290
+ptp_per_channel	PtP epoch_291
+ptp_per_channel	PtP epoch_292
+ptp_per_channel	PtP epoch_293
+ptp_per_channel	PtP epoch_294
+ptp_per_channel	PtP epoch_295
+ptp_per_channel	PtP epoch_296
+ptp_per_channel	PtP epoch_297
+ptp_per_channel	PtP epoch_298
+ptp_per_channel	PtP epoch_299
+ptp_per_channel	PtP epoch_300
+ptp_per_channel	PtP epoch_301
+ptp_per_channel	PtP epoch_302
+ptp_per_channel	PtP epoch_303
+ptp_per_channel	PtP epoch_304
+ptp_per_channel	PtP epoch_305
+ptp_per_channel	PtP epoch_306
+ptp_per_channel	PtP epoch_307
+ptp_per_channel	PtP epoch_308
+ptp_per_channel	PtP epoch_309
+ptp_per_channel	PtP epoch_310
+ptp_per_channel	PtP epoch_311
+ptp_per_channel	PtP epoch_312
+ptp_per_channel	PtP epoch_313
+ptp_per_channel	PtP epoch_314
+ptp_per_channel	PtP epoch_315
+ptp_per_channel	PtP epoch_316
+ptp_per_channel	PtP epoch_317
+ptp_per_channel	PtP epoch_318
+ptp_per_channel	PtP epoch_319
+ptp_per_channel	PtP epoch_320
+ptp_per_channel	PtP epoch_321
+ptp_per_channel	PtP epoch_322
+ptp_per_channel	PtP epoch_323
+ptp_per_channel	PtP epoch_324
+ptp_per_channel	PtP epoch_325
+ptp_per_channel	PtP epoch_326
+ptp_per_channel	PtP epoch_327
+ptp_per_channel	PtP epoch_328
+ptp_per_channel	PtP epoch_329
+ptp_per_channel	PtP epoch_330
+ptp_per_channel	PtP epoch_331
+ptp_per_channel	PtP epoch_332
+ptp_per_channel	PtP epoch_333
+ptp_per_channel	PtP epoch_334
+ptp_per_channel	PtP epoch_335
+ptp_per_channel	PtP epoch_336
+ptp_per_channel	PtP epoch_337
+ptp_per_channel	PtP epoch_338
+ptp_per_channel	PtP epoch_339
+ptp_per_channel	PtP epoch_340
+ptp_per_channel	PtP epoch_341
+ptp_per_channel	PtP epoch_342
+ptp_per_channel	PtP epoch_343
+ptp_per_channel	PtP epoch_344
+ptp_per_channel	PtP epoch_345
+ptp_per_channel	PtP epoch_346
+ptp_per_channel	PtP epoch_347
+ptp_per_channel	PtP epoch_348
+ptp_per_channel	PtP epoch_349
+ptp_per_channel	PtP epoch_350
+ptp_per_channel	PtP epoch_351
+ptp_per_channel	PtP epoch_352
+ptp_per_channel	PtP epoch_353
+ptp_per_channel	PtP epoch_354
+ptp_per_channel	PtP epoch_355
+ptp_per_channel	PtP epoch_356
+ptp_per_channel	PtP epoch_357
+ptp_per_channel	PtP epoch_358
+ptp_per_channel	PtP epoch_359
+ptp_per_channel	PtP epoch_360
+ptp_per_channel	PtP epoch_361
+ptp_per_channel	PtP epoch_362
+ptp_per_channel	PtP epoch_363
+ptp_per_channel	PtP epoch_364
+ptp_per_channel	PtP epoch_365
+ptp_per_channel	PtP epoch_366
+ptp_per_channel	PtP epoch_367
+reference_components	source
+reference_components	source_label
+reference_components	component
+reference_components	class
+reference_components	p_brain
+reference_components	p_blink
+reference_components	p_cardiac
+reference_components	p_saccade
+reference_components	used_for
+std_epoch_ratio	
+std_epoch_ratio	0
+std_epoch_ratio	1
+std_epoch_ratio	2
+std_epoch_ratio	3
+std_epoch_ratio	4
+std_epoch_ratio	mean
+std_epoch_ratio	5
+std_epoch_ratio	6
+std_epoch_ratio	7
+std_epoch_ratio	8
+std_epoch_ratio	9
+std_epoch_ratio	10
+std_epoch_ratio	11
+std_epoch_ratio	12
+std_epoch_ratio	13
+std_epoch_ratio	14
+std_epoch_ratio	15
+std_epoch_ratio	16
+std_epoch_ratio	17
+std_epoch_ratio	18
+std_epoch_ratio	19
+std_epoch_ratio	20
+std_epoch_ratio	21
+std_epoch_ratio	22
+std_epoch_ratio	23
+std_epoch_ratio	24
+std_epoch_ratio	25
+std_epoch_ratio	26
+std_epoch_ratio	27
+std_epoch_ratio	28
+std_epoch_ratio	29
+std_epoch_ratio	30
+std_epoch_ratio	31
+std_epoch_ratio	32
+std_epoch_ratio	33
+std_epoch_ratio	34
+std_epoch_ratio	35
+std_epoch_ratio	36
+std_epoch_ratio	37
+std_epoch_ratio	38
+std_epoch_ratio	39
+std_epoch_ratio	40
+std_epoch_ratio	41
+std_epoch_ratio	42
+std_epoch_ratio	43
+std_epoch_ratio	44
+std_epoch_ratio	45
+std_epoch_ratio	46
+std_epoch_ratio	47
+std_epoch_ratio	48
+std_epoch_ratio	49
+std_epoch_ratio	50
+std_epoch_ratio	51
+std_epoch_ratio	52
+std_epoch_ratio	53
+std_epoch_ratio	54
+std_epoch_ratio	55
+std_epoch_ratio	56
+std_epoch_ratio	57
+std_epoch_ratio	58
+std_epoch_ratio	59
+std_epoch_ratio	60
+std_epoch_ratio	61
+std_epoch_ratio	62
+std_epoch_ratio	63
+std_epoch_ratio	64
+std_epoch_ratio	65
+std_epoch_ratio	66
+std_epoch_ratio	67
+std_epoch_ratio	68
+std_epoch_ratio	69
+std_epoch_ratio	70
+std_epoch_ratio	71
+std_epoch_ratio	72
+std_epoch_ratio	73
+std_epoch_ratio	74
+std_epoch_ratio	75
+std_epoch_ratio	76
+std_epoch_ratio	77
+std_epoch_ratio	78
+std_epoch_ratio	79
+std_epoch_ratio	80
+std_epoch_ratio	81
+std_epoch_ratio	82
+std_epoch_ratio	83
+std_epoch_ratio	84
+std_epoch_ratio	85
+std_epoch_ratio	86
+std_epoch_ratio	87
+std_epoch_ratio	88
+std_epoch_ratio	89
+std_epoch_ratio	90
+std_epoch_ratio	91
+std_epoch_ratio	92
+std_epoch_ratio	93
+std_epoch_ratio	94
+std_epoch_ratio	95
+std_epoch_ratio	96
+std_epoch_ratio	97
+std_epoch_ratio	98
+std_epoch_ratio	99
+std_epoch_ratio	100
+std_epoch_ratio	101
+std_epoch_ratio	102
+std_epoch_ratio	103
+std_epoch_ratio	104
+std_epoch_ratio	105
+std_epoch_ratio	106
+std_epoch_ratio	107
+std_epoch_ratio	108
+std_epoch_ratio	109
+std_epoch_ratio	110
+std_epoch_ratio	111
+std_epoch_ratio	112
+std_epoch_ratio	113
+std_epoch_ratio	114
+std_epoch_ratio	115
+std_epoch_ratio	116
+std_epoch_ratio	117
+std_epoch_ratio	118
+std_epoch_ratio	119
+std_epoch_ratio	120
+std_epoch_ratio	121
+std_epoch_ratio	122
+std_epoch_ratio	123
+std_epoch_ratio	124
+std_epoch_ratio	125
+std_epoch_ratio	126
+std_epoch_ratio	127
+std_epoch_ratio	128
+std_epoch_ratio	129
+std_epoch_ratio	130
+std_epoch_ratio	131
+std_epoch_ratio	132
+std_epoch_ratio	133
+std_epoch_ratio	134
+std_epoch_ratio	135
+std_epoch_ratio	136
+std_epoch_ratio	137
+std_epoch_ratio	138
+std_epoch_ratio	139
+std_epoch_ratio	140
+std_epoch_ratio	141
+std_epoch_ratio	142
+std_epoch_ratio	143
+std_epoch_ratio	144
+std_epoch_ratio	145
+std_epoch_ratio	146
+std_epoch_ratio	147
+std_epoch_ratio	148
+std_epoch_ratio	149
+std_epoch_ratio	150
+std_epoch_ratio	151
+std_epoch_ratio	152
+std_epoch_ratio	153
+std_epoch_ratio	154
+std_epoch_ratio	155
+std_epoch_ratio	156
+std_epoch_ratio	157
+std_epoch_ratio	158
+std_epoch_ratio	159
+std_epoch_ratio	160
+std_epoch_ratio	161
+std_epoch_ratio	162
+std_epoch_ratio	163
+std_epoch_ratio	164
+std_epoch_ratio	165
+std_epoch_ratio	166
+std_epoch_ratio	167
+std_epoch_ratio	168
+std_epoch_ratio	169
+std_epoch_ratio	170
+std_epoch_ratio	171
+std_epoch_ratio	172
+std_epoch_ratio	173
+std_epoch_ratio	174
+std_epoch_ratio	175
+std_epoch_ratio	176
+std_epoch_ratio	177
+std_epoch_ratio	178
+std_epoch_ratio	179
+std_epoch_ratio	180
+std_epoch_ratio	181
+std_epoch_ratio	182
+std_epoch_ratio	183
+std_epoch_ratio	184
+std_epoch_ratio	185
+std_epoch_ratio	186
+std_epoch_ratio	187
+std_epoch_ratio	188
+std_epoch_ratio	189
+std_epoch_ratio	190
+std_epoch_ratio	191
+std_epoch_ratio	192
+std_epoch_ratio	193
+std_epoch_ratio	194
+std_epoch_ratio	195
+std_epoch_ratio	196
+std_epoch_ratio	197
+std_epoch_ratio	198
+std_epoch_ratio	199
+std_epoch_ratio	200
+std_epoch_ratio	201
+std_epoch_ratio	202
+std_epoch_ratio	203
+std_epoch_ratio	204
+std_epoch_ratio	205
+std_epoch_ratio	206
+std_epoch_ratio	207
+std_epoch_ratio	208
+std_epoch_ratio	209
+std_epoch_ratio	210
+std_epoch_ratio	211
+std_epoch_ratio	212
+std_epoch_ratio	213
+std_epoch_ratio	214
+std_epoch_ratio	215
+std_epoch_ratio	216
+std_epoch_ratio	217
+std_epoch_ratio	218
+std_epoch_ratio	219
+std_epoch_ratio	220
+std_epoch_ratio	221
+std_epoch_ratio	222
+std_epoch_ratio	223
+std_epoch_ratio	224
+std_epoch_ratio	225
+std_epoch_ratio	226
+std_epoch_ratio	227
+std_epoch_ratio	228
+std_epoch_ratio	229
+std_epoch_ratio	230
+std_epoch_ratio	231
+std_epoch_ratio	232
+std_epoch_ratio	233
+std_epoch_ratio	234
+std_epoch_ratio	235
+std_epoch_ratio	236
+std_epoch_ratio	237
+std_epoch_ratio	238
+std_epoch_ratio	239
+std_epoch_ratio	240
+std_epoch_ratio	241
+std_epoch_ratio	242
+std_epoch_ratio	243
+std_epoch_ratio	244
+std_epoch_ratio	245
+std_epoch_ratio	246
+std_epoch_ratio	247
+std_epoch_ratio	248
+std_epoch_ratio	249
+std_epoch_ratio	250
+std_epoch_ratio	251
+std_epoch_ratio	252
+std_epoch_ratio	253
+std_epoch_ratio	254
+std_epoch_ratio	255
+std_epoch_ratio	256
+std_epoch_ratio	257
+std_epoch_ratio	258
+std_epoch_ratio	259
+std_epoch_ratio	260
+std_epoch_ratio	261
+std_epoch_ratio	262
+std_epoch_ratio	263
+std_epoch_ratio	264
+std_epoch_ratio	265
+std_epoch_ratio	266
+std_epoch_ratio	267
+std_epoch_ratio	268
+std_epoch_ratio	269
+std_epoch_ratio	270
+std_epoch_ratio	271
+std_epoch_ratio	272
+std_epoch_ratio	273
+std_epoch_ratio	274
+std_epoch_ratio	275
+std_epoch_ratio	276
+std_epoch_ratio	277
+std_epoch_ratio	278
+std_epoch_ratio	279
+std_epoch_ratio	280
+std_epoch_ratio	281
+std_epoch_ratio	282
+std_epoch_ratio	283
+std_epoch_ratio	284
+std_epoch_ratio	285
+std_epoch_ratio	286
+std_epoch_ratio	287
+std_epoch_ratio	288
+std_epoch_ratio	289
+std_epoch_ratio	290
+std_epoch_ratio	291
+std_epoch_ratio	292
+std_epoch_ratio	293
+std_epoch_ratio	294
+std_epoch_ratio	295
+std_epoch_ratio	296
+std_epoch_ratio	297
+std_epoch_ratio	298
+std_epoch_ratio	299
+std_epoch_ratio	300
+std_epoch_ratio	301
+std_epoch_ratio	302
+std_epoch_ratio	303
+std_epoch_ratio	304
+std_epoch_ratio	305
+std_epoch_ratio	306
+std_epoch_ratio	307
+std_epoch_ratio	308
+std_epoch_ratio	309
+std_epoch_ratio	310
+std_epoch_ratio	311
+std_epoch_ratio	312
+std_epoch_ratio	313
+std_epoch_ratio	314
+std_epoch_ratio	315
+std_epoch_ratio	316
+std_epoch_ratio	317
+std_epoch_ratio	318
+std_epoch_ratio	319
+std_epoch_ratio	320
+std_epoch_ratio	321
+std_epoch_ratio	322
+std_epoch_ratio	323
+std_epoch_ratio	324
+std_epoch_ratio	325
+std_epoch_ratio	326
+std_epoch_ratio	327
+std_epoch_ratio	328
+std_epoch_ratio	329
+std_epoch_ratio	330
+std_epoch_ratio	331
+std_epoch_ratio	332
+std_epoch_ratio	333
+std_epoch_ratio	334
+std_epoch_ratio	335
+std_epoch_ratio	336
+std_epoch_ratio	337
+std_epoch_ratio	338
+std_epoch_ratio	339
+std_epoch_ratio	340
+std_epoch_ratio	341
+std_epoch_ratio	342
+std_epoch_ratio	343
+std_epoch_ratio	344
+std_epoch_ratio	345
+std_epoch_ratio	346
+std_epoch_ratio	347
+std_epoch_ratio	348
+std_epoch_ratio	349
+std_epoch_ratio	350
+std_epoch_ratio	351
+std_epoch_ratio	352
+std_epoch_ratio	353
+std_epoch_ratio	354
+std_epoch_ratio	355
+std_epoch_ratio	356
+std_epoch_ratio	357
+std_epoch_ratio	358
+std_epoch_ratio	359
+std_epoch_ratio	360
+std_epoch_ratio	361
+std_epoch_ratio	362
+std_epoch_ratio	363
+std_epoch_ratio	364
+std_epoch_ratio	365
+std_epoch_ratio	366
+std_epoch_ratio	367
+std_flat_epochs	
+std_flat_epochs	0
+std_flat_epochs	1
+std_flat_epochs	2
+std_flat_epochs	3
+std_flat_epochs	4
+std_flat_epochs	mean
+std_flat_epochs	5
+std_flat_epochs	6
+std_flat_epochs	7
+std_flat_epochs	8
+std_flat_epochs	9
+std_flat_epochs	10
+std_flat_epochs	11
+std_flat_epochs	12
+std_flat_epochs	13
+std_flat_epochs	14
+std_flat_epochs	15
+std_flat_epochs	16
+std_flat_epochs	17
+std_flat_epochs	18
+std_flat_epochs	19
+std_flat_epochs	20
+std_flat_epochs	21
+std_flat_epochs	22
+std_flat_epochs	23
+std_flat_epochs	24
+std_flat_epochs	25
+std_flat_epochs	26
+std_flat_epochs	27
+std_flat_epochs	28
+std_flat_epochs	29
+std_flat_epochs	30
+std_flat_epochs	31
+std_flat_epochs	32
+std_flat_epochs	33
+std_flat_epochs	34
+std_flat_epochs	35
+std_flat_epochs	36
+std_flat_epochs	37
+std_flat_epochs	38
+std_flat_epochs	39
+std_flat_epochs	40
+std_flat_epochs	41
+std_flat_epochs	42
+std_flat_epochs	43
+std_flat_epochs	44
+std_flat_epochs	45
+std_flat_epochs	46
+std_flat_epochs	47
+std_flat_epochs	48
+std_flat_epochs	49
+std_flat_epochs	50
+std_flat_epochs	51
+std_flat_epochs	52
+std_flat_epochs	53
+std_flat_epochs	54
+std_flat_epochs	55
+std_flat_epochs	56
+std_flat_epochs	57
+std_flat_epochs	58
+std_flat_epochs	59
+std_flat_epochs	60
+std_flat_epochs	61
+std_flat_epochs	62
+std_flat_epochs	63
+std_flat_epochs	64
+std_flat_epochs	65
+std_flat_epochs	66
+std_flat_epochs	67
+std_flat_epochs	68
+std_flat_epochs	69
+std_flat_epochs	70
+std_flat_epochs	71
+std_flat_epochs	72
+std_flat_epochs	73
+std_flat_epochs	74
+std_flat_epochs	75
+std_flat_epochs	76
+std_flat_epochs	77
+std_flat_epochs	78
+std_flat_epochs	79
+std_flat_epochs	80
+std_flat_epochs	81
+std_flat_epochs	82
+std_flat_epochs	83
+std_flat_epochs	84
+std_flat_epochs	85
+std_flat_epochs	86
+std_flat_epochs	87
+std_flat_epochs	88
+std_flat_epochs	89
+std_flat_epochs	90
+std_flat_epochs	91
+std_flat_epochs	92
+std_flat_epochs	93
+std_flat_epochs	94
+std_flat_epochs	95
+std_flat_epochs	96
+std_flat_epochs	97
+std_flat_epochs	98
+std_flat_epochs	99
+std_flat_epochs	100
+std_flat_epochs	101
+std_flat_epochs	102
+std_flat_epochs	103
+std_flat_epochs	104
+std_flat_epochs	105
+std_flat_epochs	106
+std_flat_epochs	107
+std_flat_epochs	108
+std_flat_epochs	109
+std_flat_epochs	110
+std_flat_epochs	111
+std_flat_epochs	112
+std_flat_epochs	113
+std_flat_epochs	114
+std_flat_epochs	115
+std_flat_epochs	116
+std_flat_epochs	117
+std_flat_epochs	118
+std_flat_epochs	119
+std_flat_epochs	120
+std_flat_epochs	121
+std_flat_epochs	122
+std_flat_epochs	123
+std_flat_epochs	124
+std_flat_epochs	125
+std_flat_epochs	126
+std_flat_epochs	127
+std_flat_epochs	128
+std_flat_epochs	129
+std_flat_epochs	130
+std_flat_epochs	131
+std_flat_epochs	132
+std_flat_epochs	133
+std_flat_epochs	134
+std_flat_epochs	135
+std_flat_epochs	136
+std_flat_epochs	137
+std_flat_epochs	138
+std_flat_epochs	139
+std_flat_epochs	140
+std_flat_epochs	141
+std_flat_epochs	142
+std_flat_epochs	143
+std_flat_epochs	144
+std_flat_epochs	145
+std_flat_epochs	146
+std_flat_epochs	147
+std_flat_epochs	148
+std_flat_epochs	149
+std_flat_epochs	150
+std_flat_epochs	151
+std_flat_epochs	152
+std_flat_epochs	153
+std_flat_epochs	154
+std_flat_epochs	155
+std_flat_epochs	156
+std_flat_epochs	157
+std_flat_epochs	158
+std_flat_epochs	159
+std_flat_epochs	160
+std_flat_epochs	161
+std_flat_epochs	162
+std_flat_epochs	163
+std_flat_epochs	164
+std_flat_epochs	165
+std_flat_epochs	166
+std_flat_epochs	167
+std_flat_epochs	168
+std_flat_epochs	169
+std_flat_epochs	170
+std_flat_epochs	171
+std_flat_epochs	172
+std_flat_epochs	173
+std_flat_epochs	174
+std_flat_epochs	175
+std_flat_epochs	176
+std_flat_epochs	177
+std_flat_epochs	178
+std_flat_epochs	179
+std_flat_epochs	180
+std_flat_epochs	181
+std_flat_epochs	182
+std_flat_epochs	183
+std_flat_epochs	184
+std_flat_epochs	185
+std_flat_epochs	186
+std_flat_epochs	187
+std_flat_epochs	188
+std_flat_epochs	189
+std_flat_epochs	190
+std_flat_epochs	191
+std_flat_epochs	192
+std_flat_epochs	193
+std_flat_epochs	194
+std_flat_epochs	195
+std_flat_epochs	196
+std_flat_epochs	197
+std_flat_epochs	198
+std_flat_epochs	199
+std_flat_epochs	200
+std_flat_epochs	201
+std_flat_epochs	202
+std_flat_epochs	203
+std_flat_epochs	204
+std_flat_epochs	205
+std_flat_epochs	206
+std_flat_epochs	207
+std_flat_epochs	208
+std_flat_epochs	209
+std_flat_epochs	210
+std_flat_epochs	211
+std_flat_epochs	212
+std_flat_epochs	213
+std_flat_epochs	214
+std_flat_epochs	215
+std_flat_epochs	216
+std_flat_epochs	217
+std_flat_epochs	218
+std_flat_epochs	219
+std_flat_epochs	220
+std_flat_epochs	221
+std_flat_epochs	222
+std_flat_epochs	223
+std_flat_epochs	224
+std_flat_epochs	225
+std_flat_epochs	226
+std_flat_epochs	227
+std_flat_epochs	228
+std_flat_epochs	229
+std_flat_epochs	230
+std_flat_epochs	231
+std_flat_epochs	232
+std_flat_epochs	233
+std_flat_epochs	234
+std_flat_epochs	235
+std_flat_epochs	236
+std_flat_epochs	237
+std_flat_epochs	238
+std_flat_epochs	239
+std_flat_epochs	240
+std_flat_epochs	241
+std_flat_epochs	242
+std_flat_epochs	243
+std_flat_epochs	244
+std_flat_epochs	245
+std_flat_epochs	246
+std_flat_epochs	247
+std_flat_epochs	248
+std_flat_epochs	249
+std_flat_epochs	250
+std_flat_epochs	251
+std_flat_epochs	252
+std_flat_epochs	253
+std_flat_epochs	254
+std_flat_epochs	255
+std_flat_epochs	256
+std_flat_epochs	257
+std_flat_epochs	258
+std_flat_epochs	259
+std_flat_epochs	260
+std_flat_epochs	261
+std_flat_epochs	262
+std_flat_epochs	263
+std_flat_epochs	264
+std_flat_epochs	265
+std_flat_epochs	266
+std_flat_epochs	267
+std_flat_epochs	268
+std_flat_epochs	269
+std_flat_epochs	270
+std_flat_epochs	271
+std_flat_epochs	272
+std_flat_epochs	273
+std_flat_epochs	274
+std_flat_epochs	275
+std_flat_epochs	276
+std_flat_epochs	277
+std_flat_epochs	278
+std_flat_epochs	279
+std_flat_epochs	280
+std_flat_epochs	281
+std_flat_epochs	282
+std_flat_epochs	283
+std_flat_epochs	284
+std_flat_epochs	285
+std_flat_epochs	286
+std_flat_epochs	287
+std_flat_epochs	288
+std_flat_epochs	289
+std_flat_epochs	290
+std_flat_epochs	291
+std_flat_epochs	292
+std_flat_epochs	293
+std_flat_epochs	294
+std_flat_epochs	295
+std_flat_epochs	296
+std_flat_epochs	297
+std_flat_epochs	298
+std_flat_epochs	299
+std_flat_epochs	300
+std_flat_epochs	301
+std_flat_epochs	302
+std_flat_epochs	303
+std_flat_epochs	304
+std_flat_epochs	305
+std_flat_epochs	306
+std_flat_epochs	307
+std_flat_epochs	308
+std_flat_epochs	309
+std_flat_epochs	310
+std_flat_epochs	311
+std_flat_epochs	312
+std_flat_epochs	313
+std_flat_epochs	314
+std_flat_epochs	315
+std_flat_epochs	316
+std_flat_epochs	317
+std_flat_epochs	318
+std_flat_epochs	319
+std_flat_epochs	320
+std_flat_epochs	321
+std_flat_epochs	322
+std_flat_epochs	323
+std_flat_epochs	324
+std_flat_epochs	325
+std_flat_epochs	326
+std_flat_epochs	327
+std_flat_epochs	328
+std_flat_epochs	329
+std_flat_epochs	330
+std_flat_epochs	331
+std_flat_epochs	332
+std_flat_epochs	333
+std_flat_epochs	334
+std_flat_epochs	335
+std_flat_epochs	336
+std_flat_epochs	337
+std_flat_epochs	338
+std_flat_epochs	339
+std_flat_epochs	340
+std_flat_epochs	341
+std_flat_epochs	342
+std_flat_epochs	343
+std_flat_epochs	344
+std_flat_epochs	345
+std_flat_epochs	346
+std_flat_epochs	347
+std_flat_epochs	348
+std_flat_epochs	349
+std_flat_epochs	350
+std_flat_epochs	351
+std_flat_epochs	352
+std_flat_epochs	353
+std_flat_epochs	354
+std_flat_epochs	355
+std_flat_epochs	356
+std_flat_epochs	357
+std_flat_epochs	358
+std_flat_epochs	359
+std_flat_epochs	360
+std_flat_epochs	361
+std_flat_epochs	362
+std_flat_epochs	363
+std_flat_epochs	364
+std_flat_epochs	365
+std_flat_epochs	366
+std_flat_epochs	367
+std_noisy_epochs	
+std_noisy_epochs	0
+std_noisy_epochs	1
+std_noisy_epochs	2
+std_noisy_epochs	3
+std_noisy_epochs	4
+std_noisy_epochs	mean
+std_noisy_epochs	5
+std_noisy_epochs	6
+std_noisy_epochs	7
+std_noisy_epochs	8
+std_noisy_epochs	9
+std_noisy_epochs	10
+std_noisy_epochs	11
+std_noisy_epochs	12
+std_noisy_epochs	13
+std_noisy_epochs	14
+std_noisy_epochs	15
+std_noisy_epochs	16
+std_noisy_epochs	17
+std_noisy_epochs	18
+std_noisy_epochs	19
+std_noisy_epochs	20
+std_noisy_epochs	21
+std_noisy_epochs	22
+std_noisy_epochs	23
+std_noisy_epochs	24
+std_noisy_epochs	25
+std_noisy_epochs	26
+std_noisy_epochs	27
+std_noisy_epochs	28
+std_noisy_epochs	29
+std_noisy_epochs	30
+std_noisy_epochs	31
+std_noisy_epochs	32
+std_noisy_epochs	33
+std_noisy_epochs	34
+std_noisy_epochs	35
+std_noisy_epochs	36
+std_noisy_epochs	37
+std_noisy_epochs	38
+std_noisy_epochs	39
+std_noisy_epochs	40
+std_noisy_epochs	41
+std_noisy_epochs	42
+std_noisy_epochs	43
+std_noisy_epochs	44
+std_noisy_epochs	45
+std_noisy_epochs	46
+std_noisy_epochs	47
+std_noisy_epochs	48
+std_noisy_epochs	49
+std_noisy_epochs	50
+std_noisy_epochs	51
+std_noisy_epochs	52
+std_noisy_epochs	53
+std_noisy_epochs	54
+std_noisy_epochs	55
+std_noisy_epochs	56
+std_noisy_epochs	57
+std_noisy_epochs	58
+std_noisy_epochs	59
+std_noisy_epochs	60
+std_noisy_epochs	61
+std_noisy_epochs	62
+std_noisy_epochs	63
+std_noisy_epochs	64
+std_noisy_epochs	65
+std_noisy_epochs	66
+std_noisy_epochs	67
+std_noisy_epochs	68
+std_noisy_epochs	69
+std_noisy_epochs	70
+std_noisy_epochs	71
+std_noisy_epochs	72
+std_noisy_epochs	73
+std_noisy_epochs	74
+std_noisy_epochs	75
+std_noisy_epochs	76
+std_noisy_epochs	77
+std_noisy_epochs	78
+std_noisy_epochs	79
+std_noisy_epochs	80
+std_noisy_epochs	81
+std_noisy_epochs	82
+std_noisy_epochs	83
+std_noisy_epochs	84
+std_noisy_epochs	85
+std_noisy_epochs	86
+std_noisy_epochs	87
+std_noisy_epochs	88
+std_noisy_epochs	89
+std_noisy_epochs	90
+std_noisy_epochs	91
+std_noisy_epochs	92
+std_noisy_epochs	93
+std_noisy_epochs	94
+std_noisy_epochs	95
+std_noisy_epochs	96
+std_noisy_epochs	97
+std_noisy_epochs	98
+std_noisy_epochs	99
+std_noisy_epochs	100
+std_noisy_epochs	101
+std_noisy_epochs	102
+std_noisy_epochs	103
+std_noisy_epochs	104
+std_noisy_epochs	105
+std_noisy_epochs	106
+std_noisy_epochs	107
+std_noisy_epochs	108
+std_noisy_epochs	109
+std_noisy_epochs	110
+std_noisy_epochs	111
+std_noisy_epochs	112
+std_noisy_epochs	113
+std_noisy_epochs	114
+std_noisy_epochs	115
+std_noisy_epochs	116
+std_noisy_epochs	117
+std_noisy_epochs	118
+std_noisy_epochs	119
+std_noisy_epochs	120
+std_noisy_epochs	121
+std_noisy_epochs	122
+std_noisy_epochs	123
+std_noisy_epochs	124
+std_noisy_epochs	125
+std_noisy_epochs	126
+std_noisy_epochs	127
+std_noisy_epochs	128
+std_noisy_epochs	129
+std_noisy_epochs	130
+std_noisy_epochs	131
+std_noisy_epochs	132
+std_noisy_epochs	133
+std_noisy_epochs	134
+std_noisy_epochs	135
+std_noisy_epochs	136
+std_noisy_epochs	137
+std_noisy_epochs	138
+std_noisy_epochs	139
+std_noisy_epochs	140
+std_noisy_epochs	141
+std_noisy_epochs	142
+std_noisy_epochs	143
+std_noisy_epochs	144
+std_noisy_epochs	145
+std_noisy_epochs	146
+std_noisy_epochs	147
+std_noisy_epochs	148
+std_noisy_epochs	149
+std_noisy_epochs	150
+std_noisy_epochs	151
+std_noisy_epochs	152
+std_noisy_epochs	153
+std_noisy_epochs	154
+std_noisy_epochs	155
+std_noisy_epochs	156
+std_noisy_epochs	157
+std_noisy_epochs	158
+std_noisy_epochs	159
+std_noisy_epochs	160
+std_noisy_epochs	161
+std_noisy_epochs	162
+std_noisy_epochs	163
+std_noisy_epochs	164
+std_noisy_epochs	165
+std_noisy_epochs	166
+std_noisy_epochs	167
+std_noisy_epochs	168
+std_noisy_epochs	169
+std_noisy_epochs	170
+std_noisy_epochs	171
+std_noisy_epochs	172
+std_noisy_epochs	173
+std_noisy_epochs	174
+std_noisy_epochs	175
+std_noisy_epochs	176
+std_noisy_epochs	177
+std_noisy_epochs	178
+std_noisy_epochs	179
+std_noisy_epochs	180
+std_noisy_epochs	181
+std_noisy_epochs	182
+std_noisy_epochs	183
+std_noisy_epochs	184
+std_noisy_epochs	185
+std_noisy_epochs	186
+std_noisy_epochs	187
+std_noisy_epochs	188
+std_noisy_epochs	189
+std_noisy_epochs	190
+std_noisy_epochs	191
+std_noisy_epochs	192
+std_noisy_epochs	193
+std_noisy_epochs	194
+std_noisy_epochs	195
+std_noisy_epochs	196
+std_noisy_epochs	197
+std_noisy_epochs	198
+std_noisy_epochs	199
+std_noisy_epochs	200
+std_noisy_epochs	201
+std_noisy_epochs	202
+std_noisy_epochs	203
+std_noisy_epochs	204
+std_noisy_epochs	205
+std_noisy_epochs	206
+std_noisy_epochs	207
+std_noisy_epochs	208
+std_noisy_epochs	209
+std_noisy_epochs	210
+std_noisy_epochs	211
+std_noisy_epochs	212
+std_noisy_epochs	213
+std_noisy_epochs	214
+std_noisy_epochs	215
+std_noisy_epochs	216
+std_noisy_epochs	217
+std_noisy_epochs	218
+std_noisy_epochs	219
+std_noisy_epochs	220
+std_noisy_epochs	221
+std_noisy_epochs	222
+std_noisy_epochs	223
+std_noisy_epochs	224
+std_noisy_epochs	225
+std_noisy_epochs	226
+std_noisy_epochs	227
+std_noisy_epochs	228
+std_noisy_epochs	229
+std_noisy_epochs	230
+std_noisy_epochs	231
+std_noisy_epochs	232
+std_noisy_epochs	233
+std_noisy_epochs	234
+std_noisy_epochs	235
+std_noisy_epochs	236
+std_noisy_epochs	237
+std_noisy_epochs	238
+std_noisy_epochs	239
+std_noisy_epochs	240
+std_noisy_epochs	241
+std_noisy_epochs	242
+std_noisy_epochs	243
+std_noisy_epochs	244
+std_noisy_epochs	245
+std_noisy_epochs	246
+std_noisy_epochs	247
+std_noisy_epochs	248
+std_noisy_epochs	249
+std_noisy_epochs	250
+std_noisy_epochs	251
+std_noisy_epochs	252
+std_noisy_epochs	253
+std_noisy_epochs	254
+std_noisy_epochs	255
+std_noisy_epochs	256
+std_noisy_epochs	257
+std_noisy_epochs	258
+std_noisy_epochs	259
+std_noisy_epochs	260
+std_noisy_epochs	261
+std_noisy_epochs	262
+std_noisy_epochs	263
+std_noisy_epochs	264
+std_noisy_epochs	265
+std_noisy_epochs	266
+std_noisy_epochs	267
+std_noisy_epochs	268
+std_noisy_epochs	269
+std_noisy_epochs	270
+std_noisy_epochs	271
+std_noisy_epochs	272
+std_noisy_epochs	273
+std_noisy_epochs	274
+std_noisy_epochs	275
+std_noisy_epochs	276
+std_noisy_epochs	277
+std_noisy_epochs	278
+std_noisy_epochs	279
+std_noisy_epochs	280
+std_noisy_epochs	281
+std_noisy_epochs	282
+std_noisy_epochs	283
+std_noisy_epochs	284
+std_noisy_epochs	285
+std_noisy_epochs	286
+std_noisy_epochs	287
+std_noisy_epochs	288
+std_noisy_epochs	289
+std_noisy_epochs	290
+std_noisy_epochs	291
+std_noisy_epochs	292
+std_noisy_epochs	293
+std_noisy_epochs	294
+std_noisy_epochs	295
+std_noisy_epochs	296
+std_noisy_epochs	297
+std_noisy_epochs	298
+std_noisy_epochs	299
+std_noisy_epochs	300
+std_noisy_epochs	301
+std_noisy_epochs	302
+std_noisy_epochs	303
+std_noisy_epochs	304
+std_noisy_epochs	305
+std_noisy_epochs	306
+std_noisy_epochs	307
+std_noisy_epochs	308
+std_noisy_epochs	309
+std_noisy_epochs	310
+std_noisy_epochs	311
+std_noisy_epochs	312
+std_noisy_epochs	313
+std_noisy_epochs	314
+std_noisy_epochs	315
+std_noisy_epochs	316
+std_noisy_epochs	317
+std_noisy_epochs	318
+std_noisy_epochs	319
+std_noisy_epochs	320
+std_noisy_epochs	321
+std_noisy_epochs	322
+std_noisy_epochs	323
+std_noisy_epochs	324
+std_noisy_epochs	325
+std_noisy_epochs	326
+std_noisy_epochs	327
+std_noisy_epochs	328
+std_noisy_epochs	329
+std_noisy_epochs	330
+std_noisy_epochs	331
+std_noisy_epochs	332
+std_noisy_epochs	333
+std_noisy_epochs	334
+std_noisy_epochs	335
+std_noisy_epochs	336
+std_noisy_epochs	337
+std_noisy_epochs	338
+std_noisy_epochs	339
+std_noisy_epochs	340
+std_noisy_epochs	341
+std_noisy_epochs	342
+std_noisy_epochs	343
+std_noisy_epochs	344
+std_noisy_epochs	345
+std_noisy_epochs	346
+std_noisy_epochs	347
+std_noisy_epochs	348
+std_noisy_epochs	349
+std_noisy_epochs	350
+std_noisy_epochs	351
+std_noisy_epochs	352
+std_noisy_epochs	353
+std_noisy_epochs	354
+std_noisy_epochs	355
+std_noisy_epochs	356
+std_noisy_epochs	357
+std_noisy_epochs	358
+std_noisy_epochs	359
+std_noisy_epochs	360
+std_noisy_epochs	361
+std_noisy_epochs	362
+std_noisy_epochs	363
+std_noisy_epochs	364
+std_noisy_epochs	365
+std_noisy_epochs	366
+std_noisy_epochs	367
+std_per_channel	
+std_per_channel	Name
+std_per_channel	Type
+std_per_channel	Lobe
+std_per_channel	Lobe Color
+std_per_channel	System
+std_per_channel	Sensor_location_0
+std_per_channel	Sensor_location_1
+std_per_channel	Sensor_location_2
+std_per_channel	Time series
+std_per_channel	STD all
+std_per_channel	STD epoch_0
+std_per_channel	STD epoch_1
+std_per_channel	STD epoch_2
+std_per_channel	STD epoch_3
+std_per_channel	STD epoch_4
+std_per_channel	PtP all
+std_per_channel	PtP epoch
+std_per_channel	PSD
+std_per_channel	Freq
+std_per_channel	mean_ecg
+std_per_channel	smoothed_mean_ecg
+std_per_channel	mean_eog
+std_per_channel	smoothed_mean_eog
+std_per_channel	ecg_corr_coeff
+std_per_channel	ecg_pval
+std_per_channel	ecg_amplitude_ratio
+std_per_channel	ecg_similarity_score
+std_per_channel	eog_corr_coeff
+std_per_channel	eog_pval
+std_per_channel	eog_amplitude_ratio
+std_per_channel	eog_similarity_score
+std_per_channel	Muscle
+std_per_channel	Head
+std_per_channel	STD epoch_5
+std_per_channel	STD epoch_6
+std_per_channel	STD epoch_7
+std_per_channel	STD epoch_8
+std_per_channel	STD epoch_9
+std_per_channel	STD epoch_10
+std_per_channel	STD epoch_11
+std_per_channel	STD epoch_12
+std_per_channel	STD epoch_13
+std_per_channel	STD epoch_14
+std_per_channel	STD epoch_15
+std_per_channel	STD epoch_16
+std_per_channel	STD epoch_17
+std_per_channel	STD epoch_18
+std_per_channel	STD epoch_19
+std_per_channel	STD epoch_20
+std_per_channel	STD epoch_21
+std_per_channel	STD epoch_22
+std_per_channel	STD epoch_23
+std_per_channel	STD epoch_24
+std_per_channel	STD epoch_25
+std_per_channel	STD epoch_26
+std_per_channel	STD epoch_27
+std_per_channel	STD epoch_28
+std_per_channel	STD epoch_29
+std_per_channel	STD epoch_30
+std_per_channel	STD epoch_31
+std_per_channel	STD epoch_32
+std_per_channel	STD epoch_33
+std_per_channel	STD epoch_34
+std_per_channel	STD epoch_35
+std_per_channel	STD epoch_36
+std_per_channel	STD epoch_37
+std_per_channel	STD epoch_38
+std_per_channel	STD epoch_39
+std_per_channel	STD epoch_40
+std_per_channel	STD epoch_41
+std_per_channel	STD epoch_42
+std_per_channel	STD epoch_43
+std_per_channel	STD epoch_44
+std_per_channel	STD epoch_45
+std_per_channel	STD epoch_46
+std_per_channel	STD epoch_47
+std_per_channel	STD epoch_48
+std_per_channel	STD epoch_49
+std_per_channel	STD epoch_50
+std_per_channel	STD epoch_51
+std_per_channel	STD epoch_52
+std_per_channel	STD epoch_53
+std_per_channel	STD epoch_54
+std_per_channel	STD epoch_55
+std_per_channel	STD epoch_56
+std_per_channel	STD epoch_57
+std_per_channel	STD epoch_58
+std_per_channel	STD epoch_59
+std_per_channel	STD epoch_60
+std_per_channel	STD epoch_61
+std_per_channel	STD epoch_62
+std_per_channel	STD epoch_63
+std_per_channel	STD epoch_64
+std_per_channel	STD epoch_65
+std_per_channel	STD epoch_66
+std_per_channel	STD epoch_67
+std_per_channel	STD epoch_68
+std_per_channel	STD epoch_69
+std_per_channel	STD epoch_70
+std_per_channel	STD epoch_71
+std_per_channel	STD epoch_72
+std_per_channel	STD epoch_73
+std_per_channel	STD epoch_74
+std_per_channel	STD epoch_75
+std_per_channel	STD epoch_76
+std_per_channel	STD epoch_77
+std_per_channel	STD epoch_78
+std_per_channel	STD epoch_79
+std_per_channel	STD epoch_80
+std_per_channel	STD epoch_81
+std_per_channel	STD epoch_82
+std_per_channel	STD epoch_83
+std_per_channel	STD epoch_84
+std_per_channel	STD epoch_85
+std_per_channel	STD epoch_86
+std_per_channel	STD epoch_87
+std_per_channel	STD epoch_88
+std_per_channel	STD epoch_89
+std_per_channel	STD epoch_90
+std_per_channel	STD epoch_91
+std_per_channel	STD epoch_92
+std_per_channel	STD epoch_93
+std_per_channel	STD epoch_94
+std_per_channel	STD epoch_95
+std_per_channel	STD epoch_96
+std_per_channel	STD epoch_97
+std_per_channel	STD epoch_98
+std_per_channel	STD epoch_99
+std_per_channel	STD epoch_100
+std_per_channel	STD epoch_101
+std_per_channel	STD epoch_102
+std_per_channel	STD epoch_103
+std_per_channel	STD epoch_104
+std_per_channel	STD epoch_105
+std_per_channel	STD epoch_106
+std_per_channel	STD epoch_107
+std_per_channel	STD epoch_108
+std_per_channel	STD epoch_109
+std_per_channel	STD epoch_110
+std_per_channel	STD epoch_111
+std_per_channel	STD epoch_112
+std_per_channel	STD epoch_113
+std_per_channel	STD epoch_114
+std_per_channel	STD epoch_115
+std_per_channel	STD epoch_116
+std_per_channel	STD epoch_117
+std_per_channel	STD epoch_118
+std_per_channel	STD epoch_119
+std_per_channel	STD epoch_120
+std_per_channel	STD epoch_121
+std_per_channel	STD epoch_122
+std_per_channel	STD epoch_123
+std_per_channel	STD epoch_124
+std_per_channel	STD epoch_125
+std_per_channel	STD epoch_126
+std_per_channel	STD epoch_127
+std_per_channel	STD epoch_128
+std_per_channel	STD epoch_129
+std_per_channel	STD epoch_130
+std_per_channel	STD epoch_131
+std_per_channel	STD epoch_132
+std_per_channel	STD epoch_133
+std_per_channel	STD epoch_134
+std_per_channel	STD epoch_135
+std_per_channel	STD epoch_136
+std_per_channel	STD epoch_137
+std_per_channel	STD epoch_138
+std_per_channel	STD epoch_139
+std_per_channel	STD epoch_140
+std_per_channel	STD epoch_141
+std_per_channel	STD epoch_142
+std_per_channel	STD epoch_143
+std_per_channel	STD epoch_144
+std_per_channel	STD epoch_145
+std_per_channel	STD epoch_146
+std_per_channel	STD epoch_147
+std_per_channel	STD epoch_148
+std_per_channel	STD epoch_149
+std_per_channel	STD epoch_150
+std_per_channel	STD epoch_151
+std_per_channel	STD epoch_152
+std_per_channel	STD epoch_153
+std_per_channel	STD epoch_154
+std_per_channel	STD epoch_155
+std_per_channel	STD epoch_156
+std_per_channel	STD epoch_157
+std_per_channel	STD epoch_158
+std_per_channel	STD epoch_159
+std_per_channel	STD epoch_160
+std_per_channel	STD epoch_161
+std_per_channel	STD epoch_162
+std_per_channel	STD epoch_163
+std_per_channel	STD epoch_164
+std_per_channel	STD epoch_165
+std_per_channel	STD epoch_166
+std_per_channel	STD epoch_167
+std_per_channel	STD epoch_168
+std_per_channel	STD epoch_169
+std_per_channel	STD epoch_170
+std_per_channel	STD epoch_171
+std_per_channel	STD epoch_172
+std_per_channel	STD epoch_173
+std_per_channel	STD epoch_174
+std_per_channel	STD epoch_175
+std_per_channel	STD epoch_176
+std_per_channel	STD epoch_177
+std_per_channel	STD epoch_178
+std_per_channel	STD epoch_179
+std_per_channel	STD epoch_180
+std_per_channel	STD epoch_181
+std_per_channel	STD epoch_182
+std_per_channel	STD epoch_183
+std_per_channel	STD epoch_184
+std_per_channel	STD epoch_185
+std_per_channel	STD epoch_186
+std_per_channel	STD epoch_187
+std_per_channel	STD epoch_188
+std_per_channel	STD epoch_189
+std_per_channel	STD epoch_190
+std_per_channel	STD epoch_191
+std_per_channel	STD epoch_192
+std_per_channel	STD epoch_193
+std_per_channel	STD epoch_194
+std_per_channel	STD epoch_195
+std_per_channel	STD epoch_196
+std_per_channel	STD epoch_197
+std_per_channel	STD epoch_198
+std_per_channel	STD epoch_199
+std_per_channel	STD epoch_200
+std_per_channel	STD epoch_201
+std_per_channel	STD epoch_202
+std_per_channel	STD epoch_203
+std_per_channel	STD epoch_204
+std_per_channel	STD epoch_205
+std_per_channel	STD epoch_206
+std_per_channel	STD epoch_207
+std_per_channel	STD epoch_208
+std_per_channel	STD epoch_209
+std_per_channel	STD epoch_210
+std_per_channel	STD epoch_211
+std_per_channel	STD epoch_212
+std_per_channel	STD epoch_213
+std_per_channel	STD epoch_214
+std_per_channel	STD epoch_215
+std_per_channel	STD epoch_216
+std_per_channel	STD epoch_217
+std_per_channel	STD epoch_218
+std_per_channel	STD epoch_219
+std_per_channel	STD epoch_220
+std_per_channel	STD epoch_221
+std_per_channel	STD epoch_222
+std_per_channel	STD epoch_223
+std_per_channel	STD epoch_224
+std_per_channel	STD epoch_225
+std_per_channel	STD epoch_226
+std_per_channel	STD epoch_227
+std_per_channel	STD epoch_228
+std_per_channel	STD epoch_229
+std_per_channel	STD epoch_230
+std_per_channel	STD epoch_231
+std_per_channel	STD epoch_232
+std_per_channel	STD epoch_233
+std_per_channel	STD epoch_234
+std_per_channel	STD epoch_235
+std_per_channel	STD epoch_236
+std_per_channel	STD epoch_237
+std_per_channel	STD epoch_238
+std_per_channel	STD epoch_239
+std_per_channel	STD epoch_240
+std_per_channel	STD epoch_241
+std_per_channel	STD epoch_242
+std_per_channel	STD epoch_243
+std_per_channel	STD epoch_244
+std_per_channel	STD epoch_245
+std_per_channel	STD epoch_246
+std_per_channel	STD epoch_247
+std_per_channel	STD epoch_248
+std_per_channel	STD epoch_249
+std_per_channel	STD epoch_250
+std_per_channel	STD epoch_251
+std_per_channel	STD epoch_252
+std_per_channel	STD epoch_253
+std_per_channel	STD epoch_254
+std_per_channel	STD epoch_255
+std_per_channel	STD epoch_256
+std_per_channel	STD epoch_257
+std_per_channel	STD epoch_258
+std_per_channel	STD epoch_259
+std_per_channel	STD epoch_260
+std_per_channel	STD epoch_261
+std_per_channel	STD epoch_262
+std_per_channel	STD epoch_263
+std_per_channel	STD epoch_264
+std_per_channel	STD epoch_265
+std_per_channel	STD epoch_266
+std_per_channel	STD epoch_267
+std_per_channel	STD epoch_268
+std_per_channel	STD epoch_269
+std_per_channel	STD epoch_270
+std_per_channel	STD epoch_271
+std_per_channel	STD epoch_272
+std_per_channel	STD epoch_273
+std_per_channel	STD epoch_274
+std_per_channel	STD epoch_275
+std_per_channel	STD epoch_276
+std_per_channel	STD epoch_277
+std_per_channel	STD epoch_278
+std_per_channel	STD epoch_279
+std_per_channel	STD epoch_280
+std_per_channel	STD epoch_281
+std_per_channel	STD epoch_282
+std_per_channel	STD epoch_283
+std_per_channel	STD epoch_284
+std_per_channel	STD epoch_285
+std_per_channel	STD epoch_286
+std_per_channel	STD epoch_287
+std_per_channel	STD epoch_288
+std_per_channel	STD epoch_289
+std_per_channel	STD epoch_290
+std_per_channel	STD epoch_291
+std_per_channel	STD epoch_292
+std_per_channel	STD epoch_293
+std_per_channel	STD epoch_294
+std_per_channel	STD epoch_295
+std_per_channel	STD epoch_296
+std_per_channel	STD epoch_297
+std_per_channel	STD epoch_298
+std_per_channel	STD epoch_299
+std_per_channel	STD epoch_300
+std_per_channel	STD epoch_301
+std_per_channel	STD epoch_302
+std_per_channel	STD epoch_303
+std_per_channel	STD epoch_304
+std_per_channel	STD epoch_305
+std_per_channel	STD epoch_306
+std_per_channel	STD epoch_307
+std_per_channel	STD epoch_308
+std_per_channel	STD epoch_309
+std_per_channel	STD epoch_310
+std_per_channel	STD epoch_311
+std_per_channel	STD epoch_312
+std_per_channel	STD epoch_313
+std_per_channel	STD epoch_314
+std_per_channel	STD epoch_315
+std_per_channel	STD epoch_316
+std_per_channel	STD epoch_317
+std_per_channel	STD epoch_318
+std_per_channel	STD epoch_319
+std_per_channel	STD epoch_320
+std_per_channel	STD epoch_321
+std_per_channel	STD epoch_322
+std_per_channel	STD epoch_323
+std_per_channel	STD epoch_324
+std_per_channel	STD epoch_325
+std_per_channel	STD epoch_326
+std_per_channel	STD epoch_327
+std_per_channel	STD epoch_328
+std_per_channel	STD epoch_329
+std_per_channel	STD epoch_330
+std_per_channel	STD epoch_331
+std_per_channel	STD epoch_332
+std_per_channel	STD epoch_333
+std_per_channel	STD epoch_334
+std_per_channel	STD epoch_335
+std_per_channel	STD epoch_336
+std_per_channel	STD epoch_337
+std_per_channel	STD epoch_338
+std_per_channel	STD epoch_339
+std_per_channel	STD epoch_340
+std_per_channel	STD epoch_341
+std_per_channel	STD epoch_342
+std_per_channel	STD epoch_343
+std_per_channel	STD epoch_344
+std_per_channel	STD epoch_345
+std_per_channel	STD epoch_346
+std_per_channel	STD epoch_347
+std_per_channel	STD epoch_348
+std_per_channel	STD epoch_349
+std_per_channel	STD epoch_350
+std_per_channel	STD epoch_351
+std_per_channel	STD epoch_352
+std_per_channel	STD epoch_353
+std_per_channel	STD epoch_354
+std_per_channel	STD epoch_355
+std_per_channel	STD epoch_356
+std_per_channel	STD epoch_357
+std_per_channel	STD epoch_358
+std_per_channel	STD epoch_359
+std_per_channel	STD epoch_360
+std_per_channel	STD epoch_361
+std_per_channel	STD epoch_362
+std_per_channel	STD epoch_363
+std_per_channel	STD epoch_364
+std_per_channel	STD epoch_365
+std_per_channel	STD epoch_366
+std_per_channel	STD epoch_367
+stimulus	STI101
+stimulus	STI201
+stimulus	STI301
+stimulus	time
+stimulus	STI001
+stimulus	STI002
+stimulus	STI003
+stimulus	STI004
+stimulus	STI005
+stimulus	STI006
+stimulus	STI007
+stimulus	STI008
+stimulus	STI009
+stimulus	STI010
+stimulus	STI011
+stimulus	STI012
+stimulus	STI013
+stimulus	STI014
+stimulus	UDIO001
+stimulus	UPPT001
+stimulus	UPPT002
+timings	subject
+timings	recording
+timings	stage
+timings	started
+timings	seconds
+timings	process

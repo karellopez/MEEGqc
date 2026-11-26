@@ -176,6 +176,9 @@ Updates page.
   `run_plotting_module.py` take the dataset, the output folder and the other choices on their
   command line (`python run_calculation_module.py <dataset> --output <folder>`); they held the
   paths of one developer's computer.
+- The subject report's Global Quality Index card says its rows come from the Global Quality
+  Index tables (one per attempt and modality) instead of spelling out the folder pattern
+  `summary_reports/group_metrics/{meg,eeg}/...`, which named one output layout's places.
 
 ### Removed
 

@@ -62,12 +62,13 @@ def test_external_bids_layout_keeps_existing_tree(tmp_path):
 
     assert Path(output_root) == external_root / dataset_path.name
     assert Path(derivatives_root) == Path(output_root) / "derivatives"
+
+    _write_test_derivative(dataset_path, external_root, "bids")
+    # The analysis made for writing gives the folder the raw description.
     copied = json.loads(
         (Path(output_root) / "dataset_description.json").read_text(encoding="utf-8")
     )
     assert copied["Name"] == "original"
-
-    _write_test_derivative(dataset_path, external_root, "bids")
     assert (Path(derivatives_root) / "MEEGqc" / WRITTEN).is_file()
     assert not (dataset_path / "derivatives").exists()
 

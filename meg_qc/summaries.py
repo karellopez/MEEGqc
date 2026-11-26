@@ -5,7 +5,7 @@ calculation (roadmap 2.3, MEEGQC_NEXT_ROUND_PLAN section 13).
 A recording's summaries are written by the recording's worker right after its
 metrics, from the metric files it has just written:
 
-* ``desc-ChannelSummary`` (:data:`COLUMNS`): one row per channel, what the
+* ``desc-ChannelSummary``: one row per channel, what the
   reports draw per channel (STD and PtP over epochs, line noise, ECG and EOG
   correlation, how often a channel's epochs were flagged);
 * ``desc-EpochSummary``: one row per channel type and epoch, the quantiles
@@ -65,6 +65,7 @@ import meg_qc
 from meg_qc.outputs import (
     Analysis, Found, Inventory, Recording, listed_as, newest_first, read, scan, select, write, write_beside,
 )
+from meg_qc.outputs.columns import names as column_names
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, MODALITIES, fill
 from meg_qc.outputs.kinds import kind as output_kind
 from meg_qc.outputs.names import recording_from_raw
@@ -1404,196 +1405,9 @@ def gqi_measures(data: dict) -> Dict[str, Optional[float]]:
 
 
 # --------------------------------------------------------------------------- #
-# The summary files: their columns
+# The summary files: their columns (described in meg_qc.outputs.columns, the
+# one place that describes every column of every MEEGqc table)
 # --------------------------------------------------------------------------- #
-#: Every column of every summary table, with what it holds (roadmap 2.4 turns
-#: these into the tables' JSON sidecars). "Display units": the table's
-#: ``units`` column (fT, fT/cm or µV, :func:`amplitude_scale_unit`).
-COLUMNS: Dict[str, Dict[str, str]] = {
-    "channel_summary": {
-        "name": "Channel name.",
-        "type": "Channel type: mag, grad or eeg.",
-        "lobe": "Brain area the channel is over, as the metric tables name it.",
-        "x": "Sensor position, x (m, device coordinates), from the metric tables.",
-        "y": "Sensor position, y (m).",
-        "z": "Sensor position, z (m).",
-        "units": "Units of the STD and PtP columns.",
-        "std_median": "Median over epochs of the channel's STD (what the dataset STD topography averages).",
-        "std_mean": "Mean over epochs of the channel's STD.",
-        "std_q95": "95th percentile over epochs of the channel's STD.",
-        "ptp_q95": "95th percentile over epochs of the channel's peak-to-peak amplitude "
-                   "(what the dataset PtP topography averages).",
-        "ptp_mean": "Mean over epochs of the channel's peak-to-peak amplitude.",
-        "ptp_q99": "99th percentile over epochs of the channel's peak-to-peak amplitude.",
-        "std_noisy_epochs_percent": "Percent of epochs in which the channel's STD was unusually high "
-                                    "(NoisyEpochsOnSTDBase table).",
-        "std_flat_epochs_percent": "Percent of epochs in which the channel's STD was unusually low "
-                                   "(FlatEpochsOnSTDBase table).",
-        "ptp_noisy_epochs_percent": "Percent of epochs in which the channel's PtP was unusually high.",
-        "ptp_flat_epochs_percent": "Percent of epochs in which the channel's PtP was unusually low.",
-        "mains_ratio": "Share of the channel's power within 1 Hz of the mains frequency (50 or 60 Hz, "
-                       "from the median PSD), 0 to 1 (what the dataset PSD topography averages).",
-        "mains_harmonics_ratio": "Share of the channel's power within 1 Hz of the mains harmonics, 0 to 1.",
-        "mains_peak_ratio": "PSD at the mains peak (45 to 65 Hz) over the channel's median PSD from 1 "
-                            "to 40 Hz (what the recording's PSD topography shows).",
-        "ecg_abs_r": "Absolute correlation of the channel with the ECG reference (or its similarity score).",
-        "eog_abs_r": "Absolute correlation of the channel with the EOG reference (or its similarity score).",
-    },
-    "epoch_summary": {
-        "epoch": "Epoch number, as in the metric tables (n/a: the recording was not epoched and the "
-                 "row is the whole recording).",
-        "type": "Channel type: mag, grad or eeg.",
-        "onset": "Epoch onset (s from the start of the analyzed signal), from the event summary; n/a "
-                 "when not recorded.",
-        "units": "Units of the STD and PtP columns.",
-        "std_q05": "5th percentile over channels of the epoch's STD.",
-        "std_q25": "25th percentile over channels of the epoch's STD.",
-        "std_q50": "Median over channels of the epoch's STD.",
-        "std_q75": "75th percentile over channels of the epoch's STD.",
-        "std_q95": "95th percentile over channels of the epoch's STD.",
-        "std_mean": "Mean over channels of the epoch's STD.",
-        "std_top5": "Mean of the five largest channel STDs of the epoch.",
-        "ptp_q05": "5th percentile over channels of the epoch's peak-to-peak amplitude.",
-        "ptp_q25": "25th percentile over channels of the epoch's peak-to-peak amplitude.",
-        "ptp_q50": "Median over channels of the epoch's peak-to-peak amplitude.",
-        "ptp_q75": "75th percentile over channels of the epoch's peak-to-peak amplitude.",
-        "ptp_q95": "95th percentile over channels of the epoch's peak-to-peak amplitude.",
-        "ptp_mean": "Mean over channels of the epoch's peak-to-peak amplitude.",
-        "ptp_top5": "Mean of the five largest channel peak-to-peak amplitudes of the epoch.",
-        "std_noisy_channels_percent": "Percent of channels whose STD was unusually high in the epoch, "
-                                      "as the STD metric computed it (NoisyEpochsOnSTDBase table).",
-        "std_flat_channels_percent": "Percent of channels whose STD was unusually low in the epoch.",
-        "ptp_noisy_channels_percent": "Percent of channels whose PtP was unusually high in the epoch.",
-        "ptp_flat_channels_percent": "Percent of channels whose PtP was unusually low in the epoch.",
-    },
-    "muscle_profile": {
-        "second": "Second of the analyzed signal (s from its start): the row covers [second, second + 1).",
-        "type": "Channel type the muscle z-scores were computed on.",
-        "zscore_max": "Highest muscle z-score in that second; n/a when none was computed.",
-    },
-    "psd_profile": {
-        "type": "Channel type: mag, grad or eeg.",
-        "frequency": "Frequency (Hz) of the PSDs table's column.",
-        "q05": "5th percentile over channels of the PSD at that frequency (in the PSDs table's units).",
-        "q25": "25th percentile over channels of the PSD.",
-        "q50": "Median over channels of the PSD.",
-        "q75": "75th percentile over channels of the PSD.",
-        "q95": "95th percentile over channels of the PSD.",
-        "mean": "Mean over channels of the PSD.",
-        "top5": "Mean of the five largest channel PSDs at that frequency.",
-    },
-    "dataset_recordings": {
-        "run_key": "The recording's name: its entities, as its outputs are named.",
-        "subject": "Subject label.",
-        "session": "Session label (n/a: none).",
-        "task": "Task label (n/a: none).",
-        "run": "Run label (n/a: none).",
-        "condition": "The acq, proc or recording label (n/a: none).",
-        "acquisition": "acq label (n/a: none).",
-        "recording": "recording label (n/a: none).",
-        "processing": "proc label (n/a: none).",
-        "channel_type": "Channel type of the row's values: mag, grad or eeg.",
-        "condition_label": "What the dataset report groups the recording by: its task, or "
-                           "\"all recordings\" without one.",
-        "units": "Units of the STD and PtP columns.",
-        "n_channels": "Channels of this type.",
-        "std_n_epochs": "Epochs of the STD table (columns of its channels x epochs matrix).",
-        "ptp_n_epochs": "Epochs of the PtP table.",
-        "metrics": "The metrics with values of this channel type (std, ptp, psd, ecg, eog, muscle), "
-                   "comma separated (n/a: none).",
-        "std_mean": "Mean over channels of each channel's mean STD over epochs.",
-        "std_median": "Median over channels of each channel's median STD over epochs.",
-        "std_upper_tail": "95th percentile over channels of each channel's 95th percentile STD over epochs.",
-        "std_median_norm": "Median of the channels' median STD, robustly normalized within the recording.",
-        "std_upper_tail_norm": "95th percentile of the channels' median STD, robustly normalized.",
-        "ptp_mean": "Mean over channels of each channel's mean PtP over epochs.",
-        "ptp_median": "Median over channels of each channel's 95th percentile PtP over epochs.",
-        "ptp_upper_tail": "95th percentile over channels of each channel's 99th percentile PtP over epochs.",
-        "ptp_median_norm": "Median of the channels' 95th percentile PtP, robustly normalized.",
-        "ptp_upper_tail_norm": "95th percentile of the channels' 95th percentile PtP, robustly normalized.",
-        "mains_ratio": "Mean over channels of the share of power at the mains frequency.",
-        "mains_harmonics_ratio": "Mean over channels of the share of power at the mains harmonics.",
-        "ecg_mean_abs_corr": "Mean over channels of |r| with the ECG reference.",
-        "ecg_p95_abs_corr": "95th percentile over channels of |r| with the ECG reference.",
-        "eog_mean_abs_corr": "Mean over channels of |r| with the EOG reference.",
-        "eog_p95_abs_corr": "95th percentile over channels of |r| with the EOG reference.",
-        "muscle_mean": "Mean muscle z-score over the recording's samples.",
-        "muscle_median": "Median muscle z-score over the recording's samples.",
-        "muscle_p95": "95th percentile muscle z-score over the recording's samples.",
-        "ecg_signal_source": "Where the ECG reference came from: recorded, mne_reconstructed or a "
-                             "plugin's name (n/a: not recorded).",
-        "eog_signal_source": "Where the EOG reference came from.",
-        "ecg_signal_source_label": "The plugin's display name, when a plugin gave the ECG reference.",
-        "eog_signal_source_label": "The plugin's display name, when a plugin gave the EOG reference.",
-        "plugin_references": "Plugins whose own reference was analyzed: source:label, comma separated.",
-        "head_max_displacement": "Largest head displacement from the start (mm).",
-        "head_fd_mean": "Mean framewise displacement (mm per second).",
-        "head_fd_percent": "Percent of seconds with a framewise displacement above its threshold.",
-        "head_max_rotation": "Largest head rotation from the start (degrees).",
-        "head_origin_x": "Mean head origin in the device, x (m).",
-        "head_origin_y": "Mean head origin in the device, y (m).",
-        "head_origin_z": "Mean head origin in the device, z (m).",
-        "plugin_agreement": "Each plugin reference's agreement with the recording's own: "
-                            "source:metric:precision:recall, semicolon separated.",
-        "duration_s": "Seconds of signal the muscle z-scores cover (n/a: no muscle metric).",
-        "ecg_n_events": "Heartbeats found on the ECG reference.",
-        "ecg_events_rate_per_min": "Heartbeats per minute.",
-        "eog_n_events": "Eye events found on the EOG reference.",
-        "eog_events_rate_per_min": "Eye events per minute.",
-        "muscle_n_events": "Muscle events (z-score peaks above the threshold).",
-        "gqi_bad_pct": "GQI measure: mean of the STD and PtP percent of noisy and flat channels.",
-        "gqi_std_pct": "GQI measure: mean percent of noisy and flat channels by STD.",
-        "gqi_ptp_pct": "GQI measure: mean percent of noisy and flat channels by PtP.",
-        "gqi_ecg_pct": "GQI measure: percent of channels with |r| above 0.8 with the ECG, mean over types.",
-        "gqi_eog_pct": "GQI measure: percent of channels with |r| above 0.8 with the EOG, mean over types.",
-        "gqi_muscle_pct": "GQI measure: muscle events per scored sample, in percent.",
-        "gqi_psd_noise_pct": "GQI measure: percent of power in noise frequencies, mean over types.",
-        "meegqc_version": "MEEGqc version that computed the recording's metrics.",
-        "settings_sha256": "SHA-256 of the settings snapshot the recording was computed with.",
-    },
-    "dataset_channels": {
-        "task": "Task label (n/a: recordings without one).",
-        "type": "Channel type: mag, grad or eeg.",
-        "name": "Channel name.",
-        "x": "Sensor position, x (m), of the first recording (in name order) that has the channel.",
-        "y": "Sensor position, y (m).",
-        "z": "Sensor position, z (m).",
-        "units": "Units of the STD and PtP columns.",
-        **{f"{value}_{stat}": text.format(value=value)
-           for value in ("std_median", "ptp_q95", "mains_ratio", "ecg_abs_r", "eog_abs_r")
-           for stat, text in (
-               ("mean", "Mean over the task's recordings of the channel's {value} (the dataset "
-                        "topography's value)."),
-               ("recordings", "Recordings with a value of {value} for the channel."),
-               ("q05", "5th percentile over recordings of {value}."),
-               ("q25", "25th percentile over recordings of {value}."),
-               ("q50", "Median over recordings of {value}."),
-               ("q75", "75th percentile over recordings of {value}."),
-               ("q95", "95th percentile over recordings of {value}."))},
-    },
-    "dataset_muscle_profile": {
-        "scope": "task: the recordings of one task; dataset: every recording of the modality.",
-        "task": "Task label (n/a: every recording, or recordings without a task).",
-        "type": "Channel type the muscle z-scores were computed on.",
-        "second": "Second of the analyzed signal (s from its start).",
-        "recordings": "Recordings with a value in that second.",
-        "q05": "5th percentile over recordings of the second's highest muscle z-score.",
-        "q25": "25th percentile over recordings.",
-        "q50": "Median over recordings.",
-        "q75": "75th percentile over recordings.",
-        "q95": "95th percentile over recordings.",
-    },
-    "dataset_matrix": {
-        "type": "Channel type: mag, grad or eeg.",
-        "name": "Channel name.",
-        "statistic": "Over the task's recordings, per channel and epoch: median, mean or q95 (95th "
-                     "percentile) of the recordings' values.",
-        "units": "Units of the epoch columns.",
-        "epoch_<n>": "Epoch n of each recording (recordings with fewer epochs are left out of the "
-                     "later columns).",
-    },
-}
-
 #: The keys of a recording's Summary (JSON).
 SUMMARY_KEYS: Dict[str, str] = {
     "recording": "The recording's name: its entities, as its outputs are named.",
@@ -1846,7 +1660,7 @@ def channel_summary(record: RunRecord, tables: RecordingTables, values: Dict[str
                          "units": units, **cells[name]})
     if not rows:
         return None
-    return _table(rows, list(COLUMNS["channel_summary"]))
+    return _table(rows, column_names("channel_summary"))
 
 
 def epoch_summary(record: RunRecord, values: Dict[str, TypeValues],
@@ -1874,7 +1688,7 @@ def epoch_summary(record: RunRecord, values: Dict[str, TypeValues],
             rows.append(row)
     if not rows:
         return None
-    return _table(rows, list(COLUMNS["epoch_summary"]))
+    return _table(rows, column_names("epoch_summary"))
 
 
 def _not_epoched(record: RunRecord, v: TypeValues) -> bool:
@@ -1898,7 +1712,7 @@ def muscle_profile(tables: RecordingTables) -> Optional[pd.DataFrame]:
         return None
     rows = [{"second": seconds.first + i, "type": seconds.ch_type, "zscore_max": value}
             for i, value in enumerate(seconds.maxima)]
-    return _table(rows, list(COLUMNS["muscle_profile"]))
+    return _table(rows, column_names("muscle_profile"))
 
 
 def psd_profile(values: Dict[str, TypeValues]) -> Optional[pd.DataFrame]:
@@ -1914,7 +1728,7 @@ def psd_profile(values: Dict[str, TypeValues]) -> Optional[pd.DataFrame]:
                          **{name: v.psd.profile[name][i] for name in PROFILE_FIELDS}})
     if not rows:
         return None
-    return _table(rows, list(COLUMNS["psd_profile"]))
+    return _table(rows, column_names("psd_profile"))
 
 
 def metrics_of(v: TypeValues) -> List[str]:
@@ -2053,9 +1867,9 @@ def _sources(inventory: Inventory, recording: Recording) -> Dict[str, Optional[s
 
 def _channel_table(found: Optional[Found]) -> pd.DataFrame:
     if found is None:
-        return pd.DataFrame(columns=list(COLUMNS["channel_summary"]))
+        return pd.DataFrame(columns=column_names("channel_summary"))
     return numbers(read(found, verbatim=True),
-                   [c for c in COLUMNS["channel_summary"] if c not in ("name", "type", "lobe", "units")])
+                   [c for c in column_names("channel_summary") if c not in ("name", "type", "lobe", "units")])
 
 
 def _task_of(record: RunRecord) -> str:
@@ -2093,7 +1907,7 @@ def dataset_recordings(summaries: List[dict]) -> pd.DataFrame:
                 continue
             rows.append({**base, "channel_type": ch_type, **values,
                          "metrics": ",".join(values.get("metrics") or [])})
-    return _table(rows, list(COLUMNS["dataset_recordings"]))
+    return _table(rows, column_names("dataset_recordings"))
 
 
 def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame],
@@ -2173,7 +1987,7 @@ def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame],
                 rows.append(row)
     if not rows:
         return None
-    return _table(rows, list(COLUMNS["dataset_channels"]))
+    return _table(rows, column_names("dataset_channels"))
 
 
 def _muscle_seconds(found: Optional[Found]) -> Optional[Tuple[str, int, np.ndarray]]:
@@ -2213,7 +2027,7 @@ def dataset_muscle_profile(records: List[RunRecord],
             rows.append(row)
     if not rows:
         return None
-    return _table(rows, list(COLUMNS["dataset_muscle_profile"]))
+    return _table(rows, column_names("dataset_muscle_profile"))
 
 
 def dataset_matrices(records: List[RunRecord]) -> Dict[Tuple[str, str], pd.DataFrame]:
