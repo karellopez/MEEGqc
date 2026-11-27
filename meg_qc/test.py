@@ -35,7 +35,7 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
                              else given["assume_expansion"]),
     }
 
-from meg_qc.timing import Laps, end_log_with_timings, format_duration
+from meg_qc.timing import Laps, Run, end_log_with_timings, format_duration, use_duration_format
 from meg_qc.derivative_description import write_description
 from meg_qc.logs import utf8_console
 from meg_qc.outputs import Analysis, analysis_for, find, scan
@@ -260,9 +260,13 @@ def run_calculation_dispatch(
 
     Returns the analyses written into, one per dataset: where the results
     are (``Analysis.root``: the MEEGqc folder, or its profile's folder).
+
+    The datasets are one run: the last dataset's log records the whole run's
+    elapsed time beside its datasets' (:class:`meg_qc.timing.Run`).
     """
     from meg_qc.calculation.meg_qc_pipeline import make_derivative_meg_qc
 
+    use_duration_format()
     ds_list = _normalize_dataset_paths(dataset_paths)
     if not ds_list:
         raise ValueError("No dataset paths provided for calculation.")
@@ -282,7 +286,7 @@ def run_calculation_dispatch(
         calc_analysis_id = timestamp_analysis_id()
         logger(f"[Calculation] Generated shared analysis_id: {calc_analysis_id}")
 
-    total_start = time.time()
+    run = Run(len(ds_list))
     analyses: List[Analysis] = []
     for idx, dataset_path in enumerate(ds_list, start=1):
         dataset_output = dataset_derivatives_output(
@@ -323,6 +327,7 @@ def run_calculation_dispatch(
             interactive_prompts=interactive_prompts,
             keep_temp_on_error=keep_temp_on_error,
             output_layout=output_layout,
+            run=run,
         )
         analyses.extend(written or [])
         logger(
@@ -330,7 +335,7 @@ def run_calculation_dispatch(
             f"{format_duration(time.time() - ds_start)}: {dataset_path}"
         )
 
-    logger(f"[Calculation] All datasets finished in {format_duration(time.time() - total_start)}.")
+    logger(f"[Calculation] All datasets finished: {run.sentence()}.")
     return analyses
 
 
@@ -458,6 +463,10 @@ def run_plotting_dispatch(
     """
     Shared plotting dispatcher used by CLI and GUI.
 
+    Each report writes its log and timings; together they are one run, whose
+    last log records the whole run's elapsed time beside its reports'
+    (:class:`meg_qc.timing.Run`).
+
     Returns the normalized mode dictionary used for execution.
     """
     from meg_qc.plotting.meg_qc_plots import make_plots_meg_qc
@@ -472,6 +481,9 @@ def run_plotting_dispatch(
         LEGACY_DERIVATIVES_HINT,
     )
 
+    use_duration_format()
+    # Its number of reports is known once the datasets are checked (below).
+    run = Run(0, noun="report")
     ds_list = _normalize_dataset_paths(dataset_paths)
     output_layout = normalize_output_layout(output_layout)
     validate_literal_dataset_names(ds_list, output_layout)
@@ -594,33 +606,45 @@ def run_plotting_dispatch(
             modes["qa_multi_dataset"] = False
             modes["qc_multi_dataset"] = False
 
+    run.expected = (len(ds_list) * (int(modes["qa_subject"]) + int(modes["qa_dataset"]) + int(modes["qc_dataset"]))
+                    + int(modes["qa_multi_dataset"]) + int(modes["qc_multi_dataset"]))
+
+    def _name(ds):
+        return os.path.basename(os.path.normpath(ds))
+
     @contextlib.contextmanager
     def logged(ds, kind):
-        """The plotting log of a dataset (logs/<time>_<kind>.log), ending
-        with how long the reports took."""
+        """The plotting log of a dataset (logs/<time>_<kind>.log; a
+        multi-dataset report's in the first dataset's logs), ending with how
+        long the report took: its timings, one report of the run. The block
+        puts its subjects' rows in ``timed``."""
+        label = _REPORT_KINDS.get(kind, kind)
+        multi = kind.endswith("multi")
         with meegqc_logs.run_log(roots[ds], kind, {"Dataset": ds, "Jobs": njobs}) as log_file:
             clock = Laps()
-            yield log_file, clock
-            print(f"___MEGqc___: {_REPORT_KINDS.get(kind, kind)} took "
-                  f"{format_duration(clock.elapsed())}.")
-            if not kind.endswith("multi"):
-                label = _REPORT_KINDS.get(kind, kind)
+            timed = {"rows": [], "workers": None}
+            yield log_file, timed
+            if not multi:
                 write_description(roots[ds], label[:1].lower() + label[1:])
+            print(f"___MEGqc___: {label} took {format_duration(clock.elapsed())}.")
+            name = ", ".join(_name(d) for d in ds_list) if multi else _name(ds)
+            end_log_with_timings(roots[ds], log_file, timed["rows"], span=clock.span(), name=name,
+                                 level="datasets" if multi else "dataset", workers=timed["workers"],
+                                 unit="report", run=run, part=label if multi else f"{label}, {name}")
 
     if modes["qa_subject"]:
         for ds in ds_list:
             logger(f"Running QA subject plotting for dataset: {ds}")
-            with logged(ds, "plotting-subject") as (log_file, clock):
-                rows = make_plots_meg_qc(
+            with logged(ds, "plotting-subject") as (log_file, timed):
+                timed["rows"] = make_plots_meg_qc(
                     ds,
                     n_jobs=njobs,
                     derivatives_base=dataset_outputs[ds],
                     analysis_mode=effective_mode,
                     analysis_id=effective_id,
                     output_layout=output_layout,
-                )
-                end_log_with_timings(roots[ds], log_file, rows or [], wall_seconds=clock.elapsed(),
-                                     workers=njobs if njobs > 0 else os.cpu_count(), unit="report")
+                ) or []
+                timed["workers"] = njobs if njobs > 0 else os.cpu_count()
 
     if modes["qa_dataset"]:
         for ds in ds_list:
@@ -697,6 +721,8 @@ def run_plotting_dispatch(
                 output_layout=output_layout,
             )
 
+    if run.parts:
+        logger(f"[Plotting] All reports finished: {run.sentence()}.")
     return modes
 
 
@@ -933,6 +959,10 @@ def run_megqc():
     args = dataset_path_parser.parse_args()
     if args.analysis_mode in ("reuse", "reuse-profile") and not args.analysis_id:
         dataset_path_parser.error("analysis_mode='reuse-profile' requires --analysis_id.")
+    try:
+        use_duration_format()
+    except ValueError as exc:
+        dataset_path_parser.error(str(exc))
 
     install_dir = _megqc_installation_dir()
     cfg_paths = _default_config_paths(install_dir)
@@ -1273,13 +1303,16 @@ def run_gqi_dispatch(
     logger: Callable[[str], None] = print,
     output_layout: str = "bids",
 ) -> None:
-    """Shared dispatcher for GQI regeneration over one or multiple datasets."""
+    """Shared dispatcher for GQI regeneration over one or multiple datasets.
+    Each dataset's GQI log ends with its timings; the last one records the
+    whole run's elapsed time (:class:`meg_qc.timing.Run`)."""
     from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
     from meg_qc.outputs.location import (
         has_only_legacy_derivatives,
         LEGACY_DERIVATIVES_HINT,
     )
 
+    use_duration_format()
     ds_list = _normalize_dataset_paths(dataset_paths)
     if not ds_list:
         raise ValueError("No dataset paths provided for GQI.")
@@ -1339,7 +1372,7 @@ def run_gqi_dispatch(
     for cfg_path in dict.fromkeys(cfg_paths.values()):
         _read_settings(cfg_path)
 
-    total_start = time.time()
+    run = Run(len(ds_list))
     for idx, dataset_path in enumerate(ds_list, start=1):
         cfg_path = cfg_paths[dataset_path]
         analysis = analysis_for(dataset_path, dataset_outputs[dataset_path], output_layout,
@@ -1350,13 +1383,16 @@ def run_gqi_dispatch(
         )
         ds_start = time.time()
         from meg_qc import logs as meegqc_logs
-        with meegqc_logs.run_log(analysis, "gqi", {"Dataset": dataset_path, "Settings": cfg_path}):
+        with meegqc_logs.run_log(analysis, "gqi", {"Dataset": dataset_path, "Settings": cfg_path}) as log_file:
+            clock = Laps()
             generate_gqi_summary(analysis, cfg_path)
+            end_log_with_timings(analysis, log_file, [], span=clock.span(),
+                                 name=os.path.basename(os.path.normpath(dataset_path)), run=run)
         logger(
             f"[GQI] Dataset {idx}/{len(ds_list)} finished in "
             f"{format_duration(time.time() - ds_start)}: {dataset_path}"
         )
-    logger(f"[GQI] All datasets finished in {format_duration(time.time() - total_start)}.")
+    logger(f"[GQI] All datasets finished: {run.sentence()}.")
 
 
 def run_all_dispatch(
@@ -1510,6 +1546,10 @@ def run_gqi():
     args = parser.parse_args()
     if args.analysis_mode in ("reuse", "reuse-profile") and not args.analysis_id:
         parser.error("analysis_mode='reuse-profile' requires --analysis_id.")
+    try:
+        use_duration_format()
+    except ValueError as exc:
+        parser.error(str(exc))
 
     install_path = _megqc_installation_dir()
     default_config = os.path.join(install_path, "settings", "settings.ini")
@@ -1558,6 +1598,10 @@ def run_summarize(argv: Optional[Sequence[str]] = None) -> int:
         help="Write every recording's summaries again, also those already written.",
     )
     args = parser.parse_args(argv)
+    try:
+        use_duration_format()
+    except ValueError as exc:
+        parser.error(str(exc))
 
     from meg_qc import summaries
     from meg_qc.outputs import analyses_in

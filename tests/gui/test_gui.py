@@ -539,15 +539,65 @@ def test_megnet_combine_settings_follow_their_switch(qapp, tmp_path, monkeypatch
         dlg.close()
 
 
-def test_active_tasks_show_their_time_at_a_fixed_width(main_window):
+def test_active_tasks_show_their_time_in_the_chosen_format(main_window):
     import time
+    from meg_qc import timing
     w = main_window
     w.task_started_at = {"calc": time.time() - 65.2}
+    w._refresh_elapsed_label()
+    assert w.elapsed_label.text() == "Active tasks: calc 1 min 05 s"       # compact, the default
+    timing.use_duration_format("fixed")
     w._refresh_elapsed_label()
     assert w.elapsed_label.text() == "Active tasks: calc 0 d 00 h 01 min 05 s"
     w.task_started_at = {}
     w._refresh_elapsed_label()
     assert w.elapsed_label.text() == "Active tasks: none"
+
+
+def test_the_gui_settings_choose_how_every_command_writes_durations(main_window, qapp):
+    """The choice is the preference every command reads (meg_qc.preferences),
+    kept in the session's folder, and the window follows it at once."""
+    import time
+    from meg_qc import preferences, timing
+    from meg_qc.miscellaneous.GUI.megqcGUI import GUISettingsDialog, MainWindow
+    w = main_window
+    dialog = GUISettingsDialog(w, themes=w.themes, active_theme="Ocean", cpu_count=1, total_gb=1.0,
+                               duration_format=timing.current_duration_format())
+    try:
+        combo = dialog.duration_combo
+        assert [combo.itemText(i) for i in range(combo.count())] == ["Compact (6 min 13 s)",
+                                                                    "Fixed width (0 d 00 h 06 min 13 s)"]
+        assert combo.currentData() == "compact" and combo.toolTip()
+        combo.setCurrentIndex(combo.findData("fixed"))
+        w._apply_gui_settings(dialog)
+    finally:
+        dialog.close()
+    path = preferences.preferences_path()
+    assert os.path.realpath(path).startswith(os.path.realpath(os.environ["MEEGQC_SETTINGS_DIR"]))
+    assert timing.chosen_duration_format() == "fixed"          # what a command run in a terminal reads
+    w.task_started_at = {"calc": time.time() - 65.2}
+    w._refresh_elapsed_label()
+    assert w.elapsed_label.text() == "Active tasks: calc 0 d 00 h 01 min 05 s"
+    w.task_started_at = {}
+    timing.use_duration_format("compact")
+    other = MainWindow()                                       # the next start reads it too
+    try:
+        assert timing.current_duration_format() == "fixed"
+    finally:
+        other.close()
+
+
+def test_a_preference_that_names_no_format_is_said_and_durations_stay_compact(qapp):
+    from meg_qc import preferences, timing
+    from meg_qc.miscellaneous.GUI.megqcGUI import MainWindow
+    preferences.write("display", "duration_format", "long")
+    w = MainWindow()
+    try:
+        text = w.log_panel.visible_text()
+        assert "'long'" in text and "is not a duration format" in text and "compact" in text
+        assert timing.current_duration_format() == "compact"
+    finally:
+        w.close()
 
 
 def test_a_running_task_does_not_widen_the_window(main_window, qapp):
@@ -592,7 +642,7 @@ def test_the_active_tasks_text_is_whole_with_room_and_elided_without(main_window
     w.task_started_at = {"calc": time.time() - 373.2}
     w._refresh_elapsed_label()
     qapp.processEvents()
-    text = "Active tasks: calc 0 d 00 h 06 min 13 s"
+    text = "Active tasks: calc 6 min 13 s"
     assert label.text() == text and label.toolTip() == text
     assert label.width() < label.sizeHint().width()   # no room at the minimum width
     shown = label.shown_text()

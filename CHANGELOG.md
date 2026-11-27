@@ -296,9 +296,22 @@ Updates page.
 - A command, `meegqc-summarize <folder>`, writes these summaries for outputs of earlier
   versions from their metric files, without computing any metric again; nothing else in the
   folder changes. `--rebuild` writes them all again.
-- Timings: every calculation and subject-report log ends with a table of how long each stage,
-  recording and subject took, also written as `logs/<log>_timings.tsv`. Durations read
-  `0 d 00 h 06 min 13 s`.
+- Timings: every calculation, report and Global Quality Index log ends with a table of how long
+  the work took, also written as `logs/<log>_timings.tsv`, one row per level and stage. Every
+  level has its elapsed time, measured on the clock from its first start to its last end, so
+  recordings computed at the same time are not added up: each recording, each subject (from its
+  first recording's start to its last one's end), the dataset (its summaries and BIDS files
+  included), each subject's report and the subject reports together, the dataset and
+  multi-dataset reports, the Global Quality Index, and a whole run over several datasets or
+  reports (in the run's last log). Beside it stands the time of its parts added up, which shows
+  how much the parallel workers saved.
+- Durations show only the units they need (`42 s`, `6 min 13 s`, `2 h 05 min 03 s`,
+  `1 d 03 h 00 min 12 s`), in the terminal, the logs and the GUI. Every unit at a fixed width
+  (`0 d 00 h 06 min 13 s`) is an option: GUI Settings, Durations, Fixed width. The choice holds
+  for the commands run in a terminal too. Without the GUI, write `duration_format = fixed` under
+  `[display]` in MEEGqc's preferences file (`~/Library/Application Support/MEEGqc/preferences.ini`
+  on macOS, `%APPDATA%\MEEGqc\preferences.ini` on Windows, `~/.config/MEEGqc/preferences.ini` on
+  Linux). Any other value is refused when a command starts, with a sentence naming the two.
 - Code-quality checks for contributors: ruff, codespell, a quality workflow, pre-commit hooks
   and `CONTRIBUTING.md`.
 - For contributors: `scripts/golden_runs.py` runs five whole analyses (calculation, Global

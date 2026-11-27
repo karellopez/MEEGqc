@@ -269,7 +269,14 @@ from meg_qc.calculation.resource_budget import (
     usable_bytes,
 )
 from meg_qc import __version__ as MEGQC_VERSION
-from meg_qc.timing import format_duration
+from meg_qc.timing import (
+    DURATION_FORMATS,
+    chosen_duration_format,
+    current_duration_format,
+    format_duration,
+    save_duration_format,
+    use_duration_format,
+)
 # Output monitoring: live terminal streaming + CLI launcher
 from .output_monitoring import LiveTerminalDialog, open_cli_terminal
 from .log_panel import LogPanel
@@ -1270,10 +1277,17 @@ class SettingsEditorDialog(QDialog):
         super().accept()
 
 
-class GUISettingsDialog(QDialog):
-    """Popup window for GUI-only preferences (theme, system info)."""
+#: How the duration formats read in the GUI Settings (meg_qc.timing).
+_DURATION_FORMAT_NAMES = {"compact": "Compact", "fixed": "Fixed width"}
 
-    def __init__(self, parent, themes: Dict[str, QPalette], active_theme: str, cpu_count: int, total_gb: float):
+
+class GUISettingsDialog(QDialog):
+    """Popup window for preferences (theme, how durations are written) and
+    system info. The duration format is the preference every MEEGqc command
+    reads too (meg_qc.preferences), so the terminal follows the choice."""
+
+    def __init__(self, parent, themes: Dict[str, QPalette], active_theme: str, cpu_count: int, total_gb: float,
+                 duration_format: str = "compact"):
         super().__init__(parent)
         self.setWindowTitle("GUI Settings")
         self.resize(420, 220)
@@ -1286,6 +1300,17 @@ class GUISettingsDialog(QDialog):
         if active_theme in themes:
             self.theme_combo.setCurrentText(active_theme)
         form.addRow("Theme:", self.theme_combo)
+        self.duration_combo = QComboBox()
+        for style in DURATION_FORMATS:
+            self.duration_combo.addItem(f"{_DURATION_FORMAT_NAMES[style]} ({format_duration(373, style)})", style)
+        self.duration_combo.setCurrentIndex(max(0, self.duration_combo.findData(duration_format)))
+        self.duration_combo.setToolTip(
+            "How MEEGqc writes how long its work took: here, in the run logs and in the "
+            "terminal. Compact shows only the units needed; fixed width shows every unit, "
+            "so durations line up. Lengths of signal keep their own form.")
+        durations_label = QLabel("Durations:")
+        durations_label.setToolTip(self.duration_combo.toolTip())
+        form.addRow(durations_label, self.duration_combo)
         form.addRow("CPUs:", QLabel(str(cpu_count)))
         form.addRow("Total RAM (GB):", QLabel(f"{total_gb:.1f}"))
         lay.addLayout(form)
@@ -1608,8 +1633,8 @@ class _ElidingLabel(QLabel):
 
     A QLabel asks for the width of its whole text, so a longer text raises
     the window's minimum width: the window widened when a task started
-    ("Active tasks: calc 0 d 00 h 06 min 13 s") and could widen again as the
-    digits changed. This label shows its text whole when there is room and
+    ("Active tasks: calc 6 min 13 s") and could widen again as its time
+    grew. This label shows its text whole when there is room and
     elided at the start when there is not, so the task and its time stay in
     view; the whole text is in its tooltip. As its minimum width it asks for
     an ellipsis, whatever the text.
@@ -1726,6 +1751,15 @@ class MainWindow(QMainWindow):
         if saved_theme not in self.themes:
             saved_theme = "Ocean"
         self.apply_theme(saved_theme, persist=False)
+
+        # Durations as the user chose them (the preferences file every
+        # command reads). One that names no format is said here; a run
+        # started with it refuses to start, with the same sentence.
+        try:
+            use_duration_format()
+        except ValueError as exc:
+            self._log(f"Warning: {exc} Durations are shown compact until it is corrected "
+                      f"(GUI Settings, Durations).")
 
         # Open with room for what the window shows: the "Active tasks" label
         # elides rather than setting the minimum width, so the 700 px asked
@@ -2132,9 +2166,27 @@ class MainWindow(QMainWindow):
             active_theme=active_theme,
             cpu_count=self.cpu_count,
             total_gb=self.total_ram_gb,
+            duration_format=current_duration_format(),
         )
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.apply_theme(dialog.theme_combo.currentText(), persist=True)
+            self._apply_gui_settings(dialog)
+
+    def _apply_gui_settings(self, dialog: "GUISettingsDialog") -> None:
+        """What the GUI Settings chose: the theme, and the duration format,
+        kept in the preferences every MEEGqc command reads."""
+        self.apply_theme(dialog.theme_combo.currentText(), persist=True)
+        style = dialog.duration_combo.currentData()
+        try:
+            saved = chosen_duration_format()
+        except ValueError:
+            saved = None  # a value that is no format: replaced by the choice
+        if style != saved:
+            try:
+                save_duration_format(style)
+            except (OSError, ValueError) as exc:
+                self._log(f"Warning: the duration format could not be saved: {exc}")
+        use_duration_format(style)
+        self._refresh_elapsed_label()
 
     def _animate_spinner(self) -> None:
         if not self.task_started_at:

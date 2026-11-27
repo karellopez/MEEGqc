@@ -50,6 +50,23 @@ def pytest_unconfigure(config):
         shutil.rmtree(_SETTINGS_DIR, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def _default_duration_format():
+    """Every test starts and ends with durations in the default format and no
+    preferences file: the format is a process-wide choice (meg_qc.timing),
+    the file is the session's (MEEGQC_SETTINGS_DIR), and a test that chose
+    either must not hand it to the next."""
+    from meg_qc import preferences, timing
+
+    def reset():
+        timing.use_duration_format(timing.DEFAULT_DURATION_FORMAT)
+        preferences.preferences_path().unlink(missing_ok=True)
+
+    reset()
+    yield
+    reset()
+
+
 def pytest_generate_tests(metafunc):
     """Parametrize any test asking for any_dataset / meg_dataset / eeg_dataset."""
     mapping = {

@@ -338,7 +338,8 @@ def test_descriptions_and_logs_are_written_the_same_in_every_layout(tmp_path, re
             with logs.recording_log(log.path, REC.stem):
                 print("___MEGqc___: Starting ECG...")
             timing.end_log_with_timings(analysis, run_file, [{"subject": "sub-009", "recording": REC.stem,
-                                                              "stage": "STD", "seconds": 1.0}], wall_seconds=1.0)
+                                                              "stage": "STD", "seconds": 1.0}],
+                                        span=timing.Span(0.0, 1.0), name="ds")
         inventory = scan(analysis)
         (run,) = select(inventory, "run_log")
         (timings,) = select(inventory, "timings")

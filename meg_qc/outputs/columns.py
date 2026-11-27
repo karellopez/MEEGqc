@@ -530,12 +530,33 @@ COLUMNS: Dict[str, Dict[str, str]] = {
                      "later columns).",
     },
     "timings": {
-        "subject": "Subject, as sub-<label> (empty for a row of the whole run).",
-        "recording": "The recording's name (empty for a row of the whole run or of a subject).",
-        "stage": "What was timed: a metric, a step of a recording, or a phase of the run.",
-        "started": "When it started (local time, ISO 8601).",
-        "seconds": "How long it took (s).",
-        "process": "Process id of the worker that did it.",
+        "subject": "Subject, as sub-<label>; n/a for a row of the run, of the dataset or of one of its phases.",
+        "recording": "The recording's name; n/a for a row that is not a recording's or one of its stages (a "
+                     "subject's report names no recording).",
+        "stage": "For a stage row, the stage of the recording's (or report's) processing that was timed: "
+                 "initial_processing, a metric (STD, PSD, PTP_manual, ECG, EOG, Head, Muscle), references "
+                 "(a plugin's), write, summaries, bids_files, report or other (setup and cleanup, the time in no "
+                 "stage); for a phase row, the step the dataset did itself: setup, computing, dataset_summaries, "
+                 "run_files, gqi_tables or finish; n/a for a level row.",
+        "started": "When it started (local time, ISO 8601, to the millisecond): a level's first start.",
+        "seconds": "A stage's or phase's duration (s); for a level (recording, subject, dataset, datasets, run), "
+                   "its ELAPSED time: from its first start to its last end on the clock (ended - started), never "
+                   "the sum of parts that ran at the same time.",
+        "process": "Process id of the worker that did it (of the run itself for the dataset and its phases); n/a "
+                   "for a subject of several recordings and for the run.",
+        "level": "What the row is: run (a command over several datasets or reports, in its last log only), "
+                 "datasets (a report of several datasets), dataset (everything the log covers for its dataset), "
+                 "phase (a step of the dataset's own), subject (its recordings, or its report), recording, or "
+                 "stage (one part of a recording's or report's processing).",
+        "ended": "When it ended (local time, ISO 8601, to the millisecond): a level's last end.",
+        "summed_seconds": "For a level, the SUMMED time of its parts (s): their times added up, plus, for a "
+                          "dataset or a run, the time it spent outside them; what the work would take one part "
+                          "after another, so summed_seconds - seconds is what running parts at once saved. n/a "
+                          "for a stage or a phase, and for a level whose parts were not timed (a dataset or "
+                          "multi-dataset report, the GQI).",
+        "parts": "How many parts summed_seconds adds up: stages of a recording or report, recordings of a "
+                 "subject, recordings (or subjects' reports) of a dataset, datasets or reports of a run; n/a "
+                 "for a stage, a phase or a level whose parts were not timed.",
     },
 }
 

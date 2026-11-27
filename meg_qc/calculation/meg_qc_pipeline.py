@@ -33,7 +33,16 @@ from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (ECG_meg_qc, EOG_meg_qc,)
 from meg_qc.calculation.references import component_tables, prepare_references, recording_as_recorded
 from meg_qc import logs as meegqc_logs
 from meg_qc.derivative_description import write_column_descriptions, write_description
-from meg_qc.timing import Laps, StageTimer, end_log_with_timings, format_duration, rows_from_results
+from meg_qc.timing import (
+    Laps,
+    Run,
+    StageTimer,
+    current_duration_format,
+    end_log_with_timings,
+    format_duration,
+    rows_from_results,
+    use_duration_format,
+)
 from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
 from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
 
@@ -610,7 +619,8 @@ def _time_references(timer, stage, references, timed: set) -> None:
 
 
 def _print_finished(label: str, stage) -> None:
-    """``Finished <label> in 0 d 00 h 00 min 03 s.`` for a timed stage."""
+    """``Finished <label> in 3 s.`` for a timed stage (in the run's
+    duration format)."""
     print(f'___MEGqc___: Finished {label} in {format_duration(stage.seconds)}.')
 
 
@@ -1231,13 +1241,16 @@ def _recording_log(analysis: Optional[Analysis], run_log: Optional[str], data_fi
     return found_for(analysis, "recording_log", recording, run_log=run_log)
 
 
-def process_one_recording_safe(run_log: Optional[str] = None, **kwargs):
+def process_one_recording_safe(run_log: Optional[str] = None, duration_format: Optional[str] = None, **kwargs):
     """:func:`process_one_recording` with a catch-all, so one bad recording
     cannot take down the pool, and with its own log written by the process
     that computes it (``run_log``: the run's name, ``kinds.RUN_NAME``). The
     result holds the log (``log``, its :class:`meg_qc.outputs.Found`) and
     the process that wrote it, so the run's log can take in the logs other
-    processes wrote."""
+    processes wrote. ``duration_format``: the run's (a worker process writes
+    its durations as the run that started it does)."""
+    if duration_format:
+        use_duration_format(duration_format)
     data_file = kwargs.get('data_file')
     log = _recording_log(kwargs.get('analysis'), run_log, data_file)
     if log is None:
@@ -1252,11 +1265,14 @@ def process_one_recording_safe(run_log: Optional[str] = None, **kwargs):
 
 def _process_one_recording_caught(**kwargs):
     """:func:`process_one_recording`, whatever happens, with how long each of
-    its stages took (``timings``) and the process that did the work."""
+    its stages took (``timings``), when it started and ended (``span``,
+    wall-clock times, comparable with every other process's) and the process
+    that did the work."""
     timer = StageTimer()
     result = _process_one_recording_guarded(timer, **kwargs)
     result = dict(result or {})
     result['timings'] = timer.records()
+    result['span'] = timer.span()
     result['process'] = os.getpid()
     print(f"___MEGqc___: {meegqc_logs.recording_label(kwargs.get('data_file') or '')} "
           f"took {format_duration(timer.elapsed())}.")
@@ -1450,6 +1466,7 @@ def make_derivative_meg_qc(
         mem_reserve_gb: Optional[float] = None,
         assume_expansion: float = DEFAULT_EXPANSION,
         output_layout: str = "bids",
+        run: Optional[Run] = None,
 ):
     """Run MEGqc calculation for one or more datasets.
 
@@ -1482,6 +1499,15 @@ def make_derivative_meg_qc(
         How permissive the guard is: the share of available RAM a run may use,
         the RAM always left free (``None``: the default level's reserve on this
         machine) and the RAM per recording as a multiple of its file size.
+    run
+        The run this call is part of (:class:`meg_qc.timing.Run`), when a
+        command calculates several datasets one call at a time (the
+        dispatcher): each dataset's log adds its span to it and the last one
+        records the whole run. None: this call is the run.
+
+    Durations are written in the user's format (``duration_format``,
+    :mod:`meg_qc.preferences`); a value that is not a format stops the run
+    with a ValueError that names the accepted ones.
 
     A settings file that cannot be read stops the run with a ValueError that
     names it and says why: the file given before any dataset starts (it is
@@ -1492,11 +1518,14 @@ def make_derivative_meg_qc(
     are (``Analysis.root``).
     """
     meegqc_logs.utf8_console()
+    use_duration_format()
     run_clock = Laps()
 
     ds_paths = check_ds_paths(ds_paths)
     output_layout = normalize_output_layout(output_layout)
     validate_literal_dataset_names(ds_paths, output_layout)
+    # The datasets of this call are one run, unless a caller's run holds them.
+    run = run if run is not None else Run(len(ds_paths))
     internal_qc_params = get_internal_config_params(internal_config_file_path)
     given_qc_params = _read_settings(default_config_file_path)
 
@@ -1505,6 +1534,9 @@ def make_derivative_meg_qc(
     analyses: List[Analysis] = []
 
     for dataset_path in ds_paths:
+        # The dataset's span starts here: everything until its log ends is
+        # its time, the listing and the summaries included (meg_qc.timing).
+        laps = Laps()
         dataset_derivatives_base = dataset_derivatives_output(
             derivatives_base,
             dataset_path,
@@ -1534,9 +1566,8 @@ def make_derivative_meg_qc(
             'Memory guard': 'on' if memory_guard else 'off',
         }))
 
-        # The run's phases and every recording's stages are timed; the log
-        # ends with the table (see meg_qc.timing).
-        laps = Laps()
+        # The dataset's phases and every recording's stages are timed; the
+        # log ends with the table (see meg_qc.timing).
         results, workers = [], None
 
         # Ensure temporary intermediates are cleaned deterministically. On
@@ -1616,7 +1647,7 @@ def make_derivative_meg_qc(
                       % (_total_recordings - len(_work), _total_recordings,
                          len(_work)))
 
-            laps.lap('Settings and the list of recordings')
+            laps.lap('setup')
             if not _work:
                 print('___MEGqc___: ', 'Nothing left to process for this dataset.')
                 results = []
@@ -1642,6 +1673,7 @@ def make_derivative_meg_qc(
                 results = Parallel(n_jobs=_eff_jobs)(
                     delayed(process_one_recording_safe)(
                         run_log=run_file.run,
+                        duration_format=current_duration_format(),
                         sub=_s,
                         data_file=_f,
                         analysis=analysis,
@@ -1658,7 +1690,7 @@ def make_derivative_meg_qc(
             meegqc_logs.append_recording_logs(run_file, [
                 _r['log'] for _r in results
                 if _r and _r.get('log') and _r.get('log_pid') != os.getpid()])
-            laps.lap('Computing the recordings')
+            laps.lap('computing')
 
             # The summaries a recording lacks (one computed by an earlier run
             # or version, one whose summaries failed), then the dataset's,
@@ -1692,7 +1724,7 @@ def make_derivative_meg_qc(
             except Exception as exc:
                 print(f'___MEGqc___: The column descriptions could not be written: '
                       f'{type(exc).__name__}: {exc}')
-            laps.lap('Recording and dataset summaries')
+            laps.lap('dataset_summaries')
 
             # ---------------------------------------------------------------
             # Aggregate per recording results back into the per-subject shape
@@ -1812,14 +1844,14 @@ def make_derivative_meg_qc(
                     + f"\n  Detailed errors → {excl_json_path}"
                 )
 
-            laps.lap('Settings snapshot, description and error files')
+            laps.lap('run_files')
 
             # Generate Global Quality Index reports and group table
             try:
                 generate_gqi_summary(analysis, config_file_path)
             except Exception as e:
                 print("___MEGqc___: Failed to create global quality reports", e)
-            laps.lap('Global Quality Index tables')
+            laps.lap('gqi_tables')
             write_description(analysis, 'calculation', calculation=True)
 
             dataset_succeeded = True
@@ -1831,17 +1863,20 @@ def make_derivative_meg_qc(
                     "___MEGqc___: keep_temp_on_error=True, preserving temporary "
                     f"files under {os.path.join(analysis.root, TEMPORARY)}"
                 )
-            print(f'___MEGqc___: Calculation of {os.path.basename(os.path.normpath(dataset_path))} '
-                  f'took {format_duration(laps.elapsed())}.')
+            laps.lap('finish')
+            dataset_name = os.path.basename(os.path.normpath(dataset_path))
+            print(f'___MEGqc___: Calculation of {dataset_name} took {format_duration(laps.elapsed())}.')
             try:
                 end_log_with_timings(
-                    analysis, run_file, rows_from_results(results), wall_seconds=laps.elapsed(),
-                    workers=workers, phases=laps.phases)
+                    analysis, run_file, rows_from_results(results), span=laps.span(), name=dataset_name,
+                    workers=workers, phases=laps.phases, run=run)
             except Exception as exc:
                 print(f'___MEGqc___: Warning: the timings could not be written: {exc}')
             log_stack.__exit__(*sys.exc_info())
 
     print("---------------------------------------------------------------")
     print(f"CALCULATION MODULE FINISHED in {format_duration(run_clock.elapsed())}.")
+    if len(ds_paths) > 1:
+        print(f"___MEGqc___: The {len(ds_paths)} datasets: {run.sentence()}.")
 
     return analyses

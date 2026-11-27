@@ -36,7 +36,7 @@ shows the total and each file in its summary.
 ## Writing code
 
 - Engine code (`meg_qc/calculation`, `meg_qc/plotting`, `meg_qc/timing.py`,
-  `meg_qc/logs.py`) imports no Qt; only `meg_qc/miscellaneous/GUI` does.
+  `meg_qc/preferences.py`, `meg_qc/logs.py`) imports no Qt; only `meg_qc/miscellaneous/GUI` does.
 - Output paths are named, found, read and written only through
   `meg_qc.outputs`: ask it for a kind (`path_for`, `scan` and `select`,
   `read`, `write`), never build, glob or parse a path of an analysis folder
@@ -65,7 +65,11 @@ shows the total and each file in its summary.
 - A renamed setting, function or file is renamed everywhere; old names are not
   kept as aliases. An old setting value is refused with a sentence that names
   the accepted ones.
-- Durations are written with `meg_qc.timing.format_duration`.
+- Durations are written with `meg_qc.timing.format_duration`, in the user's format
+  (`duration_format` in `meg_qc.preferences`: compact by default, or fixed). A command
+  reads it once with `use_duration_format()` and hands it to its worker processes. A
+  level's elapsed time is its span on the clock (`timing.span_of`, wall-clock starts and
+  ends), never the sum of parts that ran at the same time.
 - Messages say what happened and what to do, in plain sentences.
 - Every change a user can notice gets a line in `CHANGELOG.md` under
   "Unreleased" (Fixed, Changed or Added): what a user sees and, for a fix, what

@@ -8,7 +8,14 @@ import re
 import uuid
 from typing import Any, Dict, List, Sequence
 from dataclasses import dataclass
-from meg_qc.timing import Laps, StageTimer, format_duration, rows_from_results
+from meg_qc.timing import (
+    Laps,
+    StageTimer,
+    current_duration_format,
+    format_duration,
+    rows_from_results,
+    use_duration_format,
+)
 from typing import Tuple, Optional
 
 import plotly.graph_objects as go
@@ -2807,14 +2814,19 @@ def _write_subject_metric_log(
           f"{n_err} errors, {n_skip} skipped -> {folders_str}")
 
 
-def _timed_subject_report(sub: str, **kwargs) -> dict:
+def _timed_subject_report(sub: str, duration_format: Optional[str] = None, **kwargs) -> dict:
     """:func:`process_subject`, timed: what one worker returns for the run's
-    timings (one ``report`` stage per subject)."""
+    timings (one ``report`` stage per subject, and when the report started
+    and ended). ``duration_format``: the run's (a worker writes its durations
+    as the run that started it does)."""
+    if duration_format:
+        use_duration_format(duration_format)
     timer = StageTimer()
     with timer.stage("report"):
         process_subject(sub=sub, **kwargs)
     print(f"___MEGqc___: Report for sub-{sub} took {format_duration(timer.elapsed())}.")
-    return {"sub": sub, "recording": "", "timings": timer.records(), "process": os.getpid()}
+    return {"sub": sub, "recording": "", "timings": timer.records(), "span": timer.span(),
+            "process": os.getpid()}
 
 
 def process_subject(
@@ -3240,6 +3252,7 @@ def make_plots_meg_qc(
     (:mod:`meg_qc.timing`), for the run's log.
     """
 
+    use_duration_format()
     run_clock = Laps()
 
 
@@ -3295,6 +3308,7 @@ def make_plots_meg_qc(
         results = Parallel(n_jobs=n_jobs)(
             delayed(_timed_subject_report)(
                 sub=sub,
+                duration_format=current_duration_format(),
                 derivs_to_plot=inputs.get(sub, []),
                 metrics=metrics,
                 plot_settings=plot_settings,
