@@ -29,16 +29,19 @@ def test_calculation_writes_bids_valid_derivatives(any_dataset, isolated_dataset
     # ses-<label> folder (and no derivative should sit in a bare ses- folder
     # without the matching filename entity). This exercises both the nested and
     # the flat (non-session) layouts without needing to know the dataset upfront.
+    # (calculation/sub-X/ses-Y/<mod>/ since 2.4a+, the subject first.)
     for f in calc.rglob("*_desc-*.*"):
         m_ses = re.search(r"_ses-([A-Za-z0-9]+)_", f.name)
-        parent = f.parent.name
+        sessions = [part for part in f.relative_to(calc).parts[:-1] if part.startswith("ses-")]
         if m_ses:
-            assert parent == f"ses-{m_ses.group(1)}", (
+            assert sessions == [f"ses-{m_ses.group(1)}"], (
                 f"{name}: {f.name} carries ses-{m_ses.group(1)} but is not nested "
-                f"under that session folder (parent={parent})")
+                f"under that session folder (folders {sessions})")
         else:
-            assert not parent.startswith("ses-"), (
-                f"{name}: {f.name} has no session entity but sits in {parent}")
+            assert not sessions, f"{name}: {f.name} has no session entity but sits in {sessions}"
+    for f in calc.rglob("sub-*_desc-*.*"):
+        assert f.parent.name in ("meg", "eeg") and f.parent.parent.name.startswith(("sub-", "ses-")), (
+            f"{name}: {f.relative_to(calc)} is not in calculation/sub-X/[ses-Y/]<mod>/")
 
     # every derivative desc label must be BIDS-valid (alphanumeric, no underscores)
     bad = []

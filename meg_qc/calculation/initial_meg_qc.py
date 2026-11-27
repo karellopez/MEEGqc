@@ -2085,10 +2085,10 @@ def save_meg_with_suffix(
     temporary copy of it (the muscle metric filters the filtered copy again),
     whose steps are kept in front of ``final_suffix``
     (``..._FILTERED_MUSCLE_FILTERED.fif``). The BIDS ``split`` entity is left
-    out: MNE reads a split recording's parts as one.
+    out, as in every output name: MNE reads a split recording's parts as one.
     """
     name = re.sub(r"_split-\d+", "", os.path.splitext(os.path.basename(os.fspath(file_path)))[0])
-    made = f"{recording.unsplit}_{recording.modality}_"
+    made = f"{recording.stem}_{recording.modality}_"
     steps = f"{name[len(made):]}_{final_suffix}" if name.startswith(made) else final_suffix
     new_file_path = os.path.abspath(path_for(analysis, "temp_recording", recording, step=steps))
     output_dir = os.path.dirname(new_file_path)

@@ -53,7 +53,7 @@ ACQ = recording_from_raw("sub-020_task-rest_acq-x_meg.fif")
 #: A value for every value a kind's name has.
 VALUES = {"ch": "Mag", "source": "", "metric": "ECG", "attempt": "1", "stamp": "Date20261126Time101010",
           "started": "2026-11-26_101010", "run": "calculation", "n": "", "subject": "009", "modality": "meg",
-          "run_log": "2026-11-26_101010_calculation", "task": "deduction", "matrix": "STDs"}
+          "run_log": "2026-11-26_101010_calculation", "task": "deduction", "matrix": "STDs", "table": "STDs"}
 #: Kinds this proof writes: every kind of today's, except those neither
 #: layout writes (README, .bidsignore, the retired kinds), the temporary
 #: files and the external folder's description (kept where the MEEGqc
@@ -142,12 +142,13 @@ BEYOND_MEEGQC = sorted(layout_meegqc.NOT_WRITTEN)
 
 
 def test_the_third_layout_places_what_only_the_bids_layout_writes():
-    """The READMEs, .bidsignore files and column descriptions have a place
-    here too (another than the BIDS layout's), so what writes them is proven
-    not to depend on where a file lives; the MEEGqc folder's sit where an
-    analysis's of the same name do, as its description does."""
-    assert BEYOND_MEEGQC == ["bidsignore", "column_descriptions", "holder_bidsignore", "holder_readme", "readme"]
-    for name in BEYOND_MEEGQC:
+    """The READMEs and .bidsignore files have a place here too (another than
+    the BIDS layout's), as the column descriptions have (which both other
+    layouts write, 14e), so what writes them is proven not to depend on
+    where a file lives; the MEEGqc folder's sit where an analysis's of the
+    same name do, as its description does."""
+    assert BEYOND_MEEGQC == ["bidsignore", "holder_bidsignore", "holder_readme", "readme"]
+    for name in BEYOND_MEEGQC + ["column_descriptions"]:
         params = {"table": "STDs", "modality": "meg"} if name == "column_descriptions" else {}
         mine = third.relpath(name, None, params)
         assert mine != layout_bids.relpath(name, None, params) and mine.split("/")[0] in ("run-info", "overview")

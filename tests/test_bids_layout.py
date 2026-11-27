@@ -1,9 +1,9 @@
 """The BIDS layout holds a whole run (MEEGQC_NEXT_ROUND_PLAN 2.4a), on
 synthetic content: every kind written through it, the descriptions, READMEs,
 ``.bidsignore`` files and column descriptions, checked against MEEGqc's own
-BIDS rules (tests/fixtures/bids_rules.py); the MEEGqc layout gets none of
-the new files. The same on real recordings, calculation to dataset reports:
-tests/realdata/test_bids_layout.py.
+BIDS rules (tests/fixtures/bids_rules.py); the MEEGqc layout gets the column
+descriptions and none of the other new files. The same on real recordings,
+calculation to dataset reports: tests/realdata/test_bids_layout.py.
 """
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ import pandas as pd
 import pytest
 
 from meg_qc import derivative_description as dd
-from meg_qc.outputs import Analysis, analysis_for, columns, path_for, read, recording_from_raw, scan, select, write
+from meg_qc.outputs import (Analysis, analysis_for, columns, header, path_for, read, recording_from_raw, scan, select,
+                            write)
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs.location import holds_calculation
 
@@ -39,6 +40,8 @@ rules = _load("bids_rules", REPO / "tests" / "fixtures" / "bids_rules.py")
 REC = recording_from_raw("sub-009_ses-1_task-deduction_run-1_meg.fif")
 FLAT = recording_from_raw("sub-012_task-rest_meg.fif")
 EEG = recording_from_raw("sub-01_ses-eeg_task-action_run-01_eeg.set")
+#: A MaxFiltered recording beside the raw one (proc kept in its names, 14e).
+PROC = recording_from_raw("sub-009_ses-1_task-deduction_run-1_proc-sss_meg.fif")
 #: A value for every ``{value}`` of a column template (meg_qc.outputs.columns).
 _SAMPLE = {"n": "0", "frequency": "1.0", "seconds": "-0.08", "low": "0.5", "high": "4", "band": "delta",
            "type": "mag", "metric": "STD", "flag": "noisy", "reference": "ECG", "part": "ch",
@@ -84,9 +87,9 @@ _WRITTEN = [k.name for k in K.KINDS if k.until is None and k.level != "temporary
 
 
 def _write_run(analysis, tmp_path):
-    """Every kind of a run, for three recordings (MEG with and without a
-    session, EEG), then the descriptions and the column descriptions as the
-    calculation writes them at its end."""
+    """Every kind of a run, for four recordings (MEG with and without a
+    session, one MaxFiltered, EEG), then the descriptions and the column
+    descriptions as the calculation writes them at its end."""
     dd.write_description(analysis, "calculation", calculation=True)
     for name in _WRITTEN:
         k = K.kind(name)
@@ -94,7 +97,7 @@ def _write_run(analysis, tmp_path):
         if name == "reference_components":
             values["source"] = "megnet"
         if k.level == "recording":
-            for recording in (REC, FLAT, EEG):
+            for recording in (REC, FLAT, PROC, EEG):
                 if name == "head_motion" and recording.modality != "meg":
                     continue
                 write(analysis, name, _content(name, tmp_path), recording=recording, **values)
@@ -128,6 +131,14 @@ def test_a_whole_run_in_the_bids_layout_follows_meegqc_s_bids_rules(tmp_path, pr
     written = _write_run(analysis, tmp_path)
     assert rules.dataset_problems(root / "calculation") == []
     assert rules.meegqc_folder_problems(holder) == []
+    # The MaxFiltered recording's motion file is outside the motion rule (its
+    # proc), so .bidsignore lists it; the raw one's is the rule's.
+    motion = sorted(p.name for p in (root / "calculation").rglob("*_motion.tsv"))
+    assert motion == ["sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.tsv",
+                      "sub-009_ses-1_task-deduction_tracksys-chpi_run-1_proc-sss_motion.tsv",
+                      "sub-012_task-rest_tracksys-chpi_motion.tsv"]
+    ignore = (root / "calculation" / ".bidsignore").read_text(encoding="utf-8").splitlines()
+    assert [rules._ignored(f"sub-009/ses-1/motion/{name}", ignore) for name in motion] == [False, True, False]
     inventory = scan(analysis)
     assert inventory.unknown == () and inventory.duplicates == ()
     # One column description per kind of table and modality, at the top of
@@ -168,24 +179,52 @@ def test_the_readmes_name_the_folders_the_layout_writes(tmp_path):
     assert (root / ".bidsignore").read_text(encoding="utf-8").splitlines()[1:3] == ["profiles/", "calculation/"]
 
 
-def test_the_meegqc_layout_gets_none_of_the_new_files(tmp_path):
-    """Its outputs stay what CBRAIN and earlier versions read: descriptions
-    only, no README, .bidsignore or column description."""
+def test_the_meegqc_layout_describes_its_columns_and_writes_no_readme_or_bidsignore(tmp_path):
+    """The MEEGqc layout gets the column descriptions too (14e: "we should
+    describe the columns"): one JSON per kind of table at the top of
+    calculation/, which applies by BIDS inheritance to every table of that
+    desc below (the layout is subject first), holding what the BIDS layout's
+    holds; and still no README or .bidsignore."""
     dataset = _dataset(tmp_path)
-    for profile in (None, "p1"):
-        holder = tmp_path / str(profile) / "MEEGqc"
-        root = holder / "profiles" / profile if profile else holder
-        analysis = Analysis(root=root, source=root, dataset=dataset, holder=holder if profile else None,
-                            profile=profile)
-        assert _write_run(analysis, tmp_path) == []
-        names = {p.name for p in holder.rglob("*")}
-        assert "README" not in names and ".bidsignore" not in names
-        assert sorted(p.name for p in (root / "calculation").glob("*.json")) == \
-            ["desc-DatasetSummaryIndex_eeg.json", "desc-DatasetSummaryIndex_meg.json"]
-        inventory = scan(analysis)
-        assert not select(inventory, "column_descriptions") and inventory.unknown == ()
-        assert sorted(f.kind for f in inventory.found if f.kind.endswith("description")) == \
-            ["description"] + (["holder_description"] if profile else [])
+    described = {}
+    for layout in ("meegqc", "bids"):
+        for profile in (None, "p1"):
+            holder = tmp_path / layout / str(profile) / "MEEGqc"
+            root = holder / "profiles" / profile if profile else holder
+            analysis = Analysis(root=root, source=root, dataset=dataset, holder=holder if profile else None,
+                                profile=profile, layout=layout)
+            written = _write_run(analysis, tmp_path)
+            inventory = scan(analysis)
+            assert inventory.unknown == () and inventory.duplicates == ()
+            found = select(inventory, "column_descriptions")
+            assert sorted(Path(p) for p in written) == sorted(Path(f.path) for f in found)
+            described[layout, profile] = {(f.param("table"), f.param("modality")): read(f) for f in found}
+            if layout == "bids":
+                continue
+            names = {p.name for p in holder.rglob("*")}
+            assert "README" not in names and ".bidsignore" not in names
+            assert sorted(f.kind for f in inventory.found if f.kind.endswith("description")) == \
+                ["description"] + (["holder_description"] if profile else [])
+            # Every table's columns, described by the JSONs that apply to it by
+            # BIDS inheritance (tests/fixtures/bids_rules.py's rule).
+            calculation = root / "calculation"
+            top = {}
+            for path in calculation.glob("*.json"):
+                if path.name != "dataset_description.json":
+                    entities, suffix, _extension, _problems = rules.parse(path.name)
+                    top[path.name] = (entities or [], suffix)
+            tables = [f for f in inventory.found if f.kind in K.RESULT_TABLES]
+            assert tables
+            for table in tables:
+                rel = Path(table.path).relative_to(calculation).as_posix()
+                sidecars = rules._sidecar_for(rel, top)
+                assert sidecars, rel
+                columns_of = set().union(*(json.loads((calculation / n).read_text()) for n in sidecars))
+                assert set(header(table)) <= columns_of, rel
+            assert path_for(analysis, "column_descriptions", table="HeadMotion", modality="meg").name == \
+                "desc-HeadMotion_meg.json"
+    assert described["meegqc", None] == described["bids", None] == described["meegqc", "p1"] == \
+        described["bids", "p1"]
 
 
 def test_a_report_apart_from_the_calculation_makes_no_results_folder(tmp_path, monkeypatch):

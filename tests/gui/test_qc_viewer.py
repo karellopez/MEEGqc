@@ -152,7 +152,8 @@ def viewer(qapp, widgets):
 # Found in every placement
 # --------------------------------------------------------------------------- #
 def test_a_split_recording_with_acq_and_proc_in_a_session_is_found(qapp, viewer, tmp_path):
-    """F5 and F9: ds005356's split-01, with every entity, in calculation/meg/sub-X/ses-Y."""
+    """F5 and F9: ds005356's split-01, with every entity, in
+    calculation/sub-X/ses-Y/meg/, named as one recording (no split, 14e)."""
     ds = tmp_path / "ds"
     raw = raw_file(ds, SPLIT)
     write_results(analysis(ds), SPLIT)
@@ -162,7 +163,48 @@ def test_a_split_recording_with_acq_and_proc_in_a_session_is_found(qapp, viewer,
     assert flagged(viewer) == {CHANNEL[SPLIT]}
     assert viewer._annot_checkboxes["std_noisy"].isEnabled()
     assert viewer._annot_checkboxes["muscle"].isEnabled()
-    assert viewer._annot_status_label.text().startswith(f"Annotations of {SPLIT} from the MEEGqc folder ")
+    assert viewer._annot_status_label.text().startswith(
+        f"Annotations of {SPLIT.replace('_split-01', '')} from the MEEGqc folder ")
+
+
+def _write_1_2_0(ds, stem, channel):
+    """A recording's results as MEEGqc 1.2.0 wrote them: the modality's folder
+    first (calculation/meg/sub-X/ses-Y/), a split recording's names with its
+    split-01."""
+    from meg_qc.outputs import recording_from_raw
+    rec = recording_from_raw(f"{stem}_meg.fif")
+    folder = ds / "derivatives" / "MEEGqc" / "calculation" / "meg" / f"sub-{rec.subject}" / f"ses-{rec.session}"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{stem}_desc-SimpleMetrics_meg.json").write_text(
+        '{"STD": {"STD_all_time_series": {"mag": {"details": {"noisy_ch": {"%s": 1.0}}}}}}' % channel)
+    return folder
+
+
+@pytest.mark.parametrize("part", ["split-01", "split-02"])
+def test_1_2_0_s_results_of_a_split_recording_are_found_from_any_part(qapp, viewer, tmp_path, part):
+    """1.2.0 put the modality first and kept split-01 in the names; either
+    part of the raw recording opens them (MNE reads the parts as one)."""
+    ds = tmp_path / "ds"
+    _write_1_2_0(ds, SPLIT, "MEG0111")
+    _write_1_2_0(ds, FIRST, "MEG0121")
+    raw = raw_file(ds, SPLIT.replace("split-01", part))
+    viewer.find_annotations(str(raw))
+    searched(qapp, viewer)
+    assert flagged(viewer) == {"MEG0111"}
+
+
+def test_load_annotations_takes_a_subject_folder_of_1_2_0(qapp, viewer, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QFileDialog, QInputDialog
+    ds = tmp_path / "ds"
+    folder = _write_1_2_0(ds, SPLIT, "MEG0111").parent          # calculation/meg/sub-01
+    _write_1_2_0(ds, FIRST, "MEG0121")
+    raw = raw_file(ds, SPLIT)
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(folder)))
+    monkeypatch.setattr(QInputDialog, "getItem", staticmethod(lambda *a, **k: pytest.fail("asked to choose")))
+    viewer.set_current_filepath(str(raw))
+    viewer._load_annotations_dialog()
+    searched(qapp, viewer)
+    assert flagged(viewer) == {"MEG0111"}
 
 
 def test_an_unreadable_simple_metrics_file_is_skipped_and_said(qapp, viewer, tmp_path):
@@ -353,7 +395,7 @@ def test_load_annotations_takes_each_kind_of_folder(qapp, viewer, tmp_path, monk
         write_results(a, stem)
     raw = raw_file(ds, SESSION_2)
     calc = a.root / "calculation"
-    folder = {"subject": calc / "meg" / "sub-02", "session": calc / "meg" / "sub-02" / "ses-2",
+    folder = {"subject": calc / "sub-02", "session": calc / "sub-02" / "ses-2",
               "calculation": calc, "meegqc": a.root, "profiles": a.root.parent, "dataset": ds}[picked]
     asked = []
     monkeypatch.setattr(QFileDialog, "getExistingDirectory",
@@ -382,7 +424,7 @@ def test_load_annotations_offers_the_recordings_of_a_folder_when_none_is_open(qa
         offered.append(list(items))
         return items[1], True
 
-    subject = str(a.root / "calculation" / "meg" / "sub-02")
+    subject = str(a.root / "calculation" / "sub-02")
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *args, **kw: subject))
     monkeypatch.setattr(QInputDialog, "getItem", staticmethod(choose))
     viewer._load_annotations_dialog()

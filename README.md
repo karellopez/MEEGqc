@@ -190,7 +190,8 @@ Default output tree inside the BIDS dataset's `derivatives/`:
 
 ```
 derivatives/MEEGqc/
-  calculation/        per-recording QA + QC derivatives (TSV + JSON), by modality and subject
+  calculation/        per-recording QA + QC derivatives (TSV + JSON), by subject and modality,
+                      and one JSON per kind of table describing its columns
   config/             the settings.ini each run used
   reports/            interactive HTML reports (one per subject, plus dataset reports)
   summary_reports/    GQI tables and their settings, versioned via attempt files

@@ -85,6 +85,53 @@ def test_every_entry_point_makes_a_windows_console_utf8(target, monkeypatch):
     assert os.environ.get("PYTHONIOENCODING") == "utf-8"
 
 
+#: The console scripts with a command line, each with the names it is
+#: installed under (pyproject's [project.scripts]).
+_COMMAND_LINES = {
+    "meg_qc.test:run_megqc": ("run-megqc", "run-meegqc"),
+    "meg_qc.test:get_plots": ("run-megqc-plotting", "run-meegqc-plotting"),
+    "meg_qc.test:get_config": ("get-megqc-config", "get-meegqc-config"),
+    "meg_qc.test:run_gqi": ("globalqualityindex",),
+    "meg_qc.test:run_summarize": ("meegqc-summarize",),
+    "meg_qc.plugins.cli:main": ("meegqc-plugins",),
+}
+
+
+def test_every_command_line_is_known_with_the_names_it_is_installed_under():
+    text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    section = text.split("[project.scripts]", 1)[1].split("\n[", 1)[0]
+    installed = {}
+    for name, target in re.findall(r'^([\w-]+) = "([\w.]+:\w+)"', section, re.M):
+        installed.setdefault(target, []).append(name)
+    assert {t: tuple(n) for t, n in installed.items() if "GUI" not in t} == _COMMAND_LINES
+
+
+@pytest.mark.parametrize("target, name", [(t, n) for t, names in _COMMAND_LINES.items() for n in names],
+                         ids=[n for names in _COMMAND_LINES.values() for n in names])
+def test_every_command_line_names_itself_as_typed(target, name, monkeypatch, capsys):
+    """Python 3.14's argparse names a program run with ``-m`` after the module
+    (``python -m meg_qc``) instead of ``sys.argv[0]``, which the help of
+    ``python -m meg_qc`` showed: every parser is given its name. Here every
+    parser made without one gets what 3.14 would give, on any Python."""
+    import argparse
+
+    made = argparse.ArgumentParser.__init__
+
+    def as_python_3_14(self, *args, **kwargs):
+        if kwargs.get("prog") is None and not args:
+            kwargs["prog"] = "python -m meg_qc"
+        made(self, *args, **kwargs)
+
+    module_name, function = target.split(":")
+    module = importlib.import_module(module_name)
+    monkeypatch.setattr(argparse.ArgumentParser, "__init__", as_python_3_14)
+    monkeypatch.setattr(sys, "argv", [f"/env/bin/{name}", "--help"])
+    with pytest.raises(SystemExit) as stopped:
+        getattr(module, function)()
+    assert stopped.value.code == 0
+    assert capsys.readouterr().out.startswith(f"usage: {name} "), name
+
+
 @pytest.mark.parametrize("module", [
     "meg_qc.plotting.meg_qc_plots", "meg_qc.plotting.meg_qc_dataset_plots",
     "meg_qc.plotting.meg_qc_dataset_qc_plots", "meg_qc.plotting.meg_qc_multi_dataset_plots",

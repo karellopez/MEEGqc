@@ -295,15 +295,16 @@ def _prompt_and_launch_update(
     reopens on the next launch if the user is still on an older version.
 
     When the release needs a newer Python, the dialog says the update moves
-    the installation to it, which takes longer than an ordinary update.
+    the installation to the Python of the plan (the installers' when the
+    release runs on it), which takes longer than an ordinary update.
     """
     latest = plan.version
     move = ""
     if plan.move_to_python:
         move = (
-            f"MEEGqc {latest} needs Python {plan.move_to_python} or newer, "
-            "so the update also moves this installation to it, plugins "
-            "included. That takes a few minutes longer. Your settings, "
+            f"MEEGqc {latest} needs a newer Python than this installation has, "
+            f"so the update also moves this installation to Python {plan.move_to_python}, "
+            "plugins included. That takes a few minutes longer. Your settings, "
             "datasets and results are not touched.\n\n"
         )
     while True:

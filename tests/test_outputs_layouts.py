@@ -43,11 +43,17 @@ def test_the_fixture_lists_every_golden_file():
     rows = golden_rows()
     per_variant = {g: sum(1 for r in rows if r[0] == g) for g in ("G1", "G2", "G3", "G4", "G5")}
     # The design's counts (MEEGQC_NEXT_ROUND_PLAN M2.2 section 6), with the
-    # summaries of 2.3a (G1 +14, G2 +10, G3 +20, G4 +14, G5 +28) and no
-    # stimulus file for G4's two EEG recordings without a stimulus channel.
-    assert per_variant == {"G1": 119, "G2": 78, "G3": 188, "G4": 90, "G5": 248}
+    # summaries of 2.3a (G1 +14, G2 +10, G3 +20, G4 +14, G5 +28), no
+    # stimulus file for G4's two EEG recordings without a stimulus channel,
+    # and the column descriptions of 2.4a+ (G1 +41, G2 +46, G3 +52, G4 +27,
+    # G5 +92).
+    assert per_variant == {"G1": 160, "G2": 124, "G3": 240, "G4": 117, "G5": 340}
     assert {r[1] for r in rows} == {"in-dataset", "external", "literal"}
     assert not any(r[4].startswith("/") or ":" in r[4] for r in rows)
+    # Subject first, no split in any name (14e): G5's split recording too.
+    assert not any("split" in r[4] for r in rows)
+    assert not any(r[4].startswith(("calculation/meg/", "calculation/eeg/")) for r in rows)
+    assert any("sub-M87100058_ses-01_task-pst_run-1_desc-" in r[4] for r in rows)
 
 
 def test_every_golden_file_is_a_kind_and_its_path_is_built_back(tmp_path):
@@ -67,7 +73,7 @@ def test_every_golden_file_is_a_kind_and_its_path_is_built_back(tmp_path):
         rebuilt = path_for(analysis, found.kind, found.recording, **dict(found.params))
         assert rebuilt == analysis.root.joinpath(*rel.split("/")), rel
         kinds_seen.add(found.kind)
-    assert len(kinds_seen) == 58  # 48 and the ten summary kinds
+    assert len(kinds_seen) == 59  # 48, the ten summary kinds and the column descriptions
 
 
 def test_a_scan_of_the_golden_trees_finds_every_file_and_nothing_unknown(tmp_path):
@@ -92,6 +98,7 @@ def test_a_scan_of_the_golden_trees_finds_every_file_and_nothing_unknown(tmp_pat
 # --------------------------------------------------------------------------- #
 _STEM = "sub-009_ses-1_task-deduction_run-1"
 _FLAT = "sub-CC320904_task-smt"
+_SPLIT = "sub-M87100058_ses-01_task-pst_run-1_split-01"
 #: (generation, path relative to <M>, kind, values, where the name comes from).
 RELEASED = (
     # calculation/sub-X/ (no modality folder), up to 0.7.9
@@ -119,8 +126,23 @@ RELEASED = (
      {"ch": "Mag"}, "51a3bcce meg_qc_pipeline.py:1589 (modality_folder / sub-X, no ses)"),
     ("1.0.8", f"calculation/meg/sub-009/{_STEM}_desc-ECGchannel_meg.tsv", "ecg_reference", {"source": ""},
      "768c7d3c"),
-    # ...which for a recording without a session is today's form
-    ("1.1.1", f"calculation/meg/sub-CC320904/{_FLAT}_desc-STDs_meg.tsv", "std_per_channel", {}, "today"),
+    # ...which for a recording without a session is 1.1.1's form
+    ("1.1.1", f"calculation/meg/sub-CC320904/{_FLAT}_desc-STDs_meg.tsv", "std_per_channel", {},
+     "b16857e1 to e8d87520"),
+    # the modality before the subject, with ses-Y/, 1.1.1 to 1.2.0 (08089eda to e8d87520)
+    ("1.1.1", f"calculation/meg/sub-009/ses-1/{_STEM}_desc-STDs_meg.tsv", "std_per_channel", {},
+     "e8d87520 output_paths.py (calculation/<mod>/sub-X/ses-Y)"),
+    ("1.1.1", "calculation/eeg/sub-01/ses-eeg/sub-01_ses-eeg_task-action_run-01_desc-PSDnoiseEeg_eeg.tsv",
+     "psd_noise", {"ch": "Eeg"}, "e8d87520"),
+    # a split recording's names with split-01, 1.1.1 to 1.2.0 (finding F11)
+    ("1.1.1", f"calculation/meg/sub-M87100058/ses-01/{_SPLIT}_desc-STDs_meg.tsv", "std_per_channel", {},
+     "e8d87520 meg_qc_pipeline.py (_raw_entities: the raw labels, split-01 kept)"),
+    ("0.9.0", f"calculation/meg/sub-M87100058/{_SPLIT}_desc-abs_ampl_grad_meg.tsv", "psd_absolute_amplitude",
+     {"ch": "Grad"}, "dd42ece4"),
+    ("1.1.1", f"summary_reports/global_quality_index_1/sub-M87100058/{_SPLIT}_desc-GlobalSummaryReportAttempt1_meg.json",
+     "gqi_recording", {"attempt": "1"}, "e8d87520 summary_report_GQI.py"),
+    ("1.1.1", f"logs/2026-11-26_122821_calculation/{_SPLIT}_meg.log", "recording_log",
+     {"run_log": "2026-11-26_122821_calculation"}, "e8d87520 logs.py"),
     # the GQI
     ("0.9.0", f"summary_reports/global_quality_index_1/sub-009/{_STEM}_desc-GlobalSummaryReport_attempt1_meg.json",
      "gqi_recording", {"attempt": "1"}, "751ba29e to 43de63d5 summary_report_GQI.py (GlobalSummaryReport_attempt)"),
@@ -137,8 +159,8 @@ RELEASED = (
      {"stamp": "Date20260306Time101010"}, "a66c6c50 meg_qc_pipeline.py:184 (suffix 'meg')"),
     ("0.7.0", "config/desc-UsedSettingsDate20260306Time101010_meg.json", "used_settings_recordings",
      {"stamp": "Date20260306Time101010"}, "9f217b50 meg_qc_pipeline.py:526"),
-    ("1.1.1", "config/desc-UsedSettingsDate20260402Time101010_settings.ini", "used_settings",
-     {"stamp": "Date20260402Time101010"}, "dd42ece4 meg_qc_pipeline.py:652 (suffix 'settings')"),
+    ("M2.4", "config/desc-UsedSettingsDate20260402Time101010_settings.ini", "used_settings",
+     {"stamp": "Date20260402Time101010"}, "dd42ece4 meg_qc_pipeline.py:652 (suffix 'settings'), today"),
     # subject reports
     ("0.9.0", "reports/meg/sub-009/sub-009_desc-subject_qa_report_meg.html", "subject_report",
      {"subject": "009", "modality": "meg"}, "43de63d5 meg_qc_plots.py:3309"),
@@ -147,7 +169,11 @@ RELEASED = (
     ("0.9.0", "reports/sub-009/sub-009_desc-subject_qa_report_meg.html", "subject_report",
      {"subject": "009", "modality": ""}, "12a387f6 meg_qc_plots.py:2226, 43de63d5:3349"),
     ("1.1.1", "reports/meg/sub-009/sub-009_desc-MetricLog_meg.json", "metric_log",
-     {"subject": "009", "modality": "meg"}, "dd42ece4 meg_qc_plots.py:2850"),
+     {"subject": "009", "modality": "meg"}, "dd42ece4 meg_qc_plots.py:2850, to e8d87520"),
+    ("1.1.1", "reports/eeg/sub-01/sub-01_desc-MetricLog_meg.txt", "metric_log_text",
+     {"subject": "01", "modality": "eeg"}, "dd42ece4 to e8d87520 (always _meg)"),
+    ("1.1.1", "reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html", "subject_report",
+     {"subject": "009", "modality": "meg"}, "305d1f88 to e8d87520 meg_qc_plots.py (modality folder first)"),
     # dataset and multi-dataset reports
     ("0.9.0", "reports/meg/QA_group_report_ds_meg_example_1_meg.html", "dataset_qa_report", {"modality": "meg"},
      "dd42ece4 meg_qc_group_plots.py:8083"),
@@ -171,8 +197,8 @@ RELEASED = (
     ("0.6.1", f"reports/sub-009/{_STEM}_desc-summary_qc_report_meg.html", "summary_qc_report", {},
      "751ba29e meg_qc_plots.py:660"),
     # files whose name never changed
-    ("1.1.1", "profile_manifest.json", "profile_manifest", {}, "12a387f6 meg_qc_pipeline.py:579"),
-    ("1.1.1", "excluded_subjects", "excluded_subjects", {}, "a66c6c50 meg_qc_pipeline.py:1137"),
+    ("M2.4", "profile_manifest.json", "profile_manifest", {}, "12a387f6 meg_qc_pipeline.py:579"),
+    ("M2.4", "excluded_subjects", "excluded_subjects", {}, "a66c6c50 meg_qc_pipeline.py:1137"),
 )
 
 
@@ -183,19 +209,57 @@ def test_a_released_version_s_file_is_read_as_its_kind(generation, rel, kind, va
     assert found is not None, f"{rel} ({where})"
     assert (found.kind, found.variant) == (kind, generation), where
     assert dict(found.params) == {p: values.get(p, "") for p in K.kind(kind).params}
+    if found.recording is not None:
+        # A split recording's names of 1.2.0 are the recording's, as today's
+        # names without split are (14e).
+        assert found.recording.entity("split") is None
+        assert f"/{found.recording.stem}_" in "/" + rel.replace("_split-01", "")
+
+
+@pytest.mark.parametrize("old, new", [
+    (f"calculation/meg/sub-009/ses-1/{_STEM}_desc-STDs_meg.tsv",
+     f"calculation/sub-009/ses-1/meg/{_STEM}_desc-STDs_meg.tsv"),
+    (f"calculation/meg/sub-M87100058/ses-01/{_SPLIT}_desc-ECGchannel_meg.tsv",
+     "calculation/sub-M87100058/ses-01/meg/sub-M87100058_ses-01_task-pst_run-1_desc-ECGchannel_meg.tsv"),
+    ("calculation/eeg/sub-01/ses-eeg/sub-01_ses-eeg_task-action_run-01_desc-STDs_eeg.tsv",
+     "calculation/sub-01/ses-eeg/eeg/sub-01_ses-eeg_task-action_run-01_desc-STDs_eeg.tsv"),
+    ("reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html", "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html"),
+    ("reports/eeg/sub-01/sub-01_desc-MetricLog_meg.json", "reports/sub-01/eeg/sub-01_desc-MetricLog_meg.json"),
+    (f"summary_reports/global_quality_index_2/sub-M87100058/{_SPLIT}_desc-GlobalSummaryReportAttempt2_meg.json",
+     "summary_reports/global_quality_index_2/sub-M87100058/"
+     "sub-M87100058_ses-01_task-pst_run-1_desc-GlobalSummaryReportAttempt2_meg.json"),
+], ids=["session", "split", "eeg", "subject report", "metric log", "gqi split"])
+def test_1_2_0_s_names_are_the_same_kind_recording_and_values_as_today_s(old, new):
+    """1.2.0 put the modality first and kept split-01; today's form puts the
+    subject first and names no split. Both are read as the same file."""
+    was, now = layout_meegqc.match(old), layout_meegqc.match(new)
+    assert (was.kind, was.recording, was.params, was.variant) == (now.kind, now.recording, now.params, "1.1.1")
+    assert now.variant == K.CURRENT
+    assert layout_meegqc.relpath(now.kind, now.recording, dict(now.params)) == new
 
 
 @pytest.mark.parametrize("rel", [
     # an underscore name in a ses-Y folder: no version wrote that
     f"calculation/meg/sub-009/ses-1/{_STEM}_desc-Noisy_epochs_on_std_base_mag_meg.tsv",
+    f"calculation/sub-009/ses-1/meg/{_STEM}_desc-Noisy_epochs_on_std_base_mag_meg.tsv",
     f"calculation/meg/sub-012/ses-1/{_STEM}_desc-STDs_meg.tsv",      # another subject's folder
+    f"calculation/sub-012/ses-1/meg/{_STEM}_desc-STDs_meg.tsv",
     f"calculation/eeg/sub-009/ses-1/{_STEM}_desc-STDs_meg.tsv",      # another modality's folder
+    f"calculation/sub-009/ses-1/eeg/{_STEM}_desc-STDs_meg.tsv",
     f"calculation/meg/sub-009/ses-2/{_STEM}_desc-STDs_meg.tsv",      # another session's folder
+    f"calculation/sub-009/ses-2/meg/{_STEM}_desc-STDs_meg.tsv",
+    f"calculation/sub-009/meg/{_STEM}_desc-STDs_meg.tsv",            # today's order without its ses-Y
+    f"calculation/sub-009/meg/ses-1/{_STEM}_desc-STDs_meg.tsv",      # the session after the modality
+    "calculation/sub-CC320904/ses-1/meg/sub-CC320904_task-smt_desc-STDs_meg.tsv",  # a session it has not
+    # today's order names no part of a split recording
+    f"calculation/sub-M87100058/ses-01/meg/{_SPLIT}_desc-STDs_meg.tsv",
+    "calculation/meg/sub-M87100058/ses-01/sub-M87100058_ses-01_task-pst_split-01_run-1_desc-STDs_meg.tsv",
     "calculation/meg/sub-009/ses-1/sub-009_task-x_ses-1_desc-STDs_meg.tsv",  # not in ENTITY_ORDER
     "calculation/meg/sub-009/sub-009_foo-1_desc-STDs_meg.tsv",       # an entity no schema has
     f"calculation/meg/sub-009/ses-1/{_STEM}_desc-STDs_meg.json",     # another extension
     f"calculation/meg/sub-009/ses-1/{_STEM}_desc-Unknown_meg.tsv",
     f"summary_reports/global_quality_index_2/sub-009/{_STEM}_desc-GlobalSummaryReportAttempt1_meg.json",
+    "calculation/desc-Unknown_meg.json",                             # a column description of no table
     "calculation/notes.txt",
 ])
 def test_names_no_version_wrote_are_not_read(rel):
@@ -213,6 +277,7 @@ def test_detect_names_the_forms_a_folder_holds(tmp_path):
     rels = [r[1] for r in RELEASED]
     _tree(tmp_path / "ds" / "derivatives" / "MEEGqc", rels)
     expected = {("meegqc", r[0]) for r in RELEASED}
+    assert ("meegqc", K.CURRENT) in expected and ("meegqc", "1.1.1") in expected
     assert detect(tmp_path / "ds") == expected                       # from the dataset
     assert detect(tmp_path / "ds" / "derivatives" / "MEEGqc") == expected
     # A profile of an external output folder is found from its top.
@@ -232,17 +297,25 @@ def test_a_folder_named_meg_qc_holds_versions_before_1_0_8(tmp_path):
 
 
 def test_an_older_copy_beside_today_s_is_a_duplicate(tmp_path):
-    """1.0.8 wrote sub-009's results without the ses-1 folder; a re-run with
-    today's version writes them in ses-1/. The newest file is the one found."""
+    """1.0.8 wrote sub-009's results without the ses-1 folder and 1.2.0 with
+    the modality first; a re-run with today's version writes them in
+    sub-009/ses-1/meg/. The newest file is the one found, the others are
+    older copies of the same file (a split recording's too)."""
     root = tmp_path / "MEEGqc"
     old = f"calculation/meg/sub-009/{_STEM}_desc-STDs_meg.tsv"
-    new = f"calculation/meg/sub-009/ses-1/{_STEM}_desc-STDs_meg.tsv"
-    _tree(root, [old, new])
+    released = f"calculation/meg/sub-009/ses-1/{_STEM}_desc-STDs_meg.tsv"
+    new = f"calculation/sub-009/ses-1/meg/{_STEM}_desc-STDs_meg.tsv"
+    split_old = f"calculation/meg/sub-M87100058/ses-01/{_SPLIT}_desc-STDs_meg.tsv"
+    split_new = "calculation/sub-M87100058/ses-01/meg/sub-M87100058_ses-01_task-pst_run-1_desc-STDs_meg.tsv"
+    _tree(root, [old, released, new, split_old, split_new])
     os.utime(root / old, (1_000_000_000, 1_000_000_000))
+    os.utime(root / released, (1_000_000_100, 1_000_000_100))
+    os.utime(root / split_old, (1_000_000_000, 1_000_000_000))
     inventory = scan(Analysis(root=root, source=root, dataset=tmp_path))
-    assert [f.relpath for f in inventory.found] == [new]
-    assert [(f.relpath, f.variant) for f in inventory.duplicates] == [(old, "1.0.8")]
-    assert inventory.layouts == {("meegqc", "1.1.1"), ("meegqc", "1.0.8")}
+    assert [f.relpath for f in inventory.found] == [new, split_new]
+    assert sorted((f.relpath, f.variant) for f in inventory.duplicates) == \
+        sorted([(old, "1.0.8"), (released, "1.1.1"), (split_old, "1.1.1")])
+    assert inventory.layouts == {("meegqc", K.CURRENT), ("meegqc", "1.1.1"), ("meegqc", "1.0.8")}
 
 
 # --------------------------------------------------------------------------- #
@@ -282,6 +355,9 @@ _DECIDED_14D = [
      "calculation/sub-A2004/motion/sub-A2004_task-auditory_tracksys-chpi_motion.tsv"),
     ("head_motion", recording_from_raw("sub-1_ses-2_task-x_acq-y_run-3_proc-sss_meg.fif"), {},
      "calculation/sub-1/ses-2/motion/sub-1_ses-2_task-x_tracksys-chpi_acq-y_run-3_proc-sss_motion.tsv"),
+    # proc and recording kept, split not (14e)
+    ("head_motion", recording_from_raw("sub-1_task-x_run-3_split-01_recording-b_meg.fif"), {},
+     "calculation/sub-1/motion/sub-1_task-x_tracksys-chpi_run-3_recording-b_motion.tsv"),
     ("subject_report", None, {"subject": "009", "modality": "meg"},
      "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html"),
     ("metric_log", None, {"subject": "01", "modality": "eeg"}, "reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.json"),
@@ -395,7 +471,10 @@ def test_every_kind_has_a_place_in_the_bids_layout(tmp_path):
 
 _BIDS_RECORDINGS = [_REC, recording_from_raw("sub-CC320904_task-smt_meg.fif"),
                     recording_from_raw("sub-01_ses-eeg_task-action_run-01_eeg.set"),
-                    recording_from_raw("sub-1_task-x_acq-y_run-3_split-01_meg.fif")]
+                    recording_from_raw("sub-1_task-x_acq-y_run-3_split-01_meg.fif"),
+                    # proc and recording stay in a name (they mark other data, 14e)
+                    recording_from_raw("sub-1_task-x_run-3_proc-sss_meg.fif"),
+                    recording_from_raw("sub-2_ses-a_task-x_recording-b_meg.fif")]
 
 
 def _every_bids_name():
@@ -419,28 +498,45 @@ def _every_bids_name():
                              ("DatasetRecordings", "eeg"), ("HeadMotion", "meg"), ("ECGcomponentsmegnet", "meg"))]
             if k.name == "dataset_matrix":
                 variants.append({**_values(k.name), "task": ""})
+            if k.level == "subject" and "modality" in k.params:
+                variants.append({**_values(k.name), "subject": "01", "modality": "eeg"})
             for values in variants:
                 out.append((layout_bids.relpath(k.name, recording, values), k.name, recording,
                             {p: str(values.get(p, "")) for p in k.params}))
     return out
 
 
+def _meegqc_relpath(name, recording, values):
+    try:
+        return layout_meegqc.relpath(name, recording, values)
+    except K.NotInLayout:
+        return None
+
+
 def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
     """Every name, read by the layouts in the order a scan offers them
     (the MEEGqc layout first: the names both layouts write are its), gives
     back its kind, recording and values; a name only the BIDS layout writes
-    is not read as a MEEGqc-layout file."""
-    rels = []
+    is not read as a MEEGqc-layout file. Since the MEEGqc layout is subject
+    first too (14e), the two differ only by what the BIDS layout adds or
+    places otherwise: the head motion and its column description, EEG's
+    metric logs, the dataset reports, and the derivative dataset's and the
+    MEEGqc folder's own files."""
+    rels, apart = [], set()
     for rel, name, recording, values in _every_bids_name():
         found = files._match(rel)
         assert found is not None, rel
         expected_kind = "description" if name == "holder_description" else name
         assert (found.kind, found.recording, dict(found.params)) == (expected_kind, recording, values), rel
-        if name not in layout_bids.SAME_AS_MEEGQC and not (name in ("subject_report", "metric_log", "metric_log_text")
-                                                          and not values.get("modality")):
-            assert layout_meegqc.match(rel) is None or name == "holder_description", rel
-            assert found.layout == "bids" or name == "holder_description", rel
+        if _meegqc_relpath(name, recording, values) == rel:
+            assert found.layout == "meegqc", rel
+        elif name != "holder_description":
+            assert layout_meegqc.match(rel) is None and found.layout == "bids", rel
+            apart.add(name)
         rels.append(rel)
+    assert apart == {"head_motion", "column_descriptions", "metric_log", "metric_log_text", "dataset_qa_report",
+                     "dataset_qc_report", "description", "readme", "bidsignore", "holder_readme",
+                     "holder_bidsignore"}
     root = tmp_path / "MEEGqc"
     _tree(root, rels)
     inventory = scan(Analysis(root=root, source=root, dataset=tmp_path, layout="bids"))
@@ -465,18 +561,52 @@ def test_the_bids_layout_s_bidsignore_lists_every_meegqc_file_and_no_bids_one():
     lines = dataset_files.bidsignore_lines("bids")
     assert lines and all("/" not in line for line in lines), "name patterns, matched at any depth"
     kept = {"description", "readme", "bidsignore", "head_motion"}
+    motion_names = {}
     for rel, name, recording, values in _every_bids_name():
         if not rel.startswith("calculation/"):
             continue
         base = rel.rsplit("/", 1)[-1]
         ignored = any(fnmatch.fnmatchcase(base, line) for line in lines)
         bids_named = name in kept or (name == "column_descriptions" and values["table"] == "HeadMotion")
+        if name == "head_motion":
+            # A motion file is the motion rule's only when its name carries
+            # nothing else: a recording's proc or recording puts it outside.
+            bids_named = {key for key, _ in recording.entities} <= set(layout_bids.MOTION_ENTITIES)
+            motion_names[base] = ignored
         assert ignored != bids_named, (rel, ignored)
+    assert motion_names == {
+        "sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.tsv": False,
+        "sub-CC320904_task-smt_tracksys-chpi_motion.tsv": False,
+        "sub-1_task-x_tracksys-chpi_acq-y_run-3_motion.tsv": False,
+        "sub-1_task-x_tracksys-chpi_run-3_proc-sss_motion.tsv": True,
+        "sub-2_ses-a_task-x_tracksys-chpi_recording-b_motion.tsv": True}
+    # Generated from the motion rule: one line per entity it lacks, none for
+    # those it has, nor for desc and split (in no name).
+    motion_lines = [line for line in lines if line.endswith("_motion.tsv")]
+    assert "*_proc-*_motion.tsv" in motion_lines and "*_recording-*_motion.tsv" in motion_lines
+    assert not any(f"_{key}-" in line for line in motion_lines
+                   for key in layout_bids.MOTION_ENTITIES + ("desc", "split"))
     holder = dataset_files.bidsignore_lines("bids", "holder_bidsignore")
     assert holder[0] == "profiles/" and "calculation/" in holder and "reports/" in holder
     assert not any(line.startswith(".") for line in holder)
     for name in ("dataset_description.json", "README", ".bidsignore"):
         assert not any(fnmatch.fnmatchcase(name, line.rstrip("/")) for line in holder), name
+
+
+@pytest.mark.parametrize("table, modality, expected", [
+    ("NoisyEpochsOnSTDBaseMag", "meg", "calculation/desc-NoisyEpochsOnSTDBaseMag_meg.json"),
+    ("DatasetSTDs", "eeg", "calculation/desc-DatasetSTDs_eeg.json"),
+    ("HeadMotion", "meg", "calculation/desc-HeadMotion_meg.json"),
+    ("ECGchannelmegnet", "meg", "calculation/desc-ECGchannelmegnet_meg.json"),
+])
+def test_the_meegqc_layout_describes_the_columns_at_the_top_of_calculation(table, modality, expected):
+    """One JSON per kind of table (14e: the MEEGqc layout describes its
+    columns too), where BIDS inheritance applies it to every table of that
+    desc below (both layouts are subject first); read back as its kind."""
+    values = {"table": table, "modality": modality}
+    assert layout_meegqc.relpath("column_descriptions", None, values) == expected
+    found = layout_meegqc.match(expected)
+    assert (found.kind, dict(found.params), found.variant) == ("column_descriptions", values, K.CURRENT)
 
 
 def test_the_meegqc_layout_writes_no_readme():

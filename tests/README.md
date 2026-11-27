@@ -135,8 +135,9 @@ reports of G1 and G4 in both layouts, pairs every file with its counterpart
 --strict-order`: any difference is a caller that still builds or parses a
 path. A new caller that reads or writes outputs should keep both passing.
 The third layout also places the files only the BIDS layout writes (READMEs,
-`.bidsignore`, column descriptions), so their writer is proven too
-(`tests/fixtures/layout_runs.py` runs a layout's whole run).
+`.bidsignore`) and the column descriptions both other layouts write, so their
+writers are proven too (`tests/fixtures/layout_runs.py` runs a layout's whole
+run).
 
 ## The BIDS layout: a whole run, and MEEGqc's own BIDS rules
 
@@ -151,9 +152,9 @@ folder> [<MEEGqc folder>]`). `tests/test_bids_layout.py` writes a whole run
 through the BIDS layout (no data) and checks those rules;
 `tests/realdata/test_bids_layout.py` runs G1 and G4 in the MEEGqc and the
 BIDS layout and checks that every MEEGqc-layout file has an equal BIDS
-counterpart (`compare_outputs.py --strict-order`, the reports included),
-that the BIDS layout adds only descriptions, READMEs, `.bidsignore` files and
-column descriptions, and the rules. `tests/fixtures/golden_table_headers.tsv`
+counterpart (`compare_outputs.py --strict-order`, the reports and the
+column descriptions included), that the BIDS layout adds only descriptions,
+READMEs and `.bidsignore` files, and the rules. `tests/fixtures/golden_table_headers.tsv`
 holds every column name of the golden outputs' tables (made by
 `make_golden_headers.py`): a column `meg_qc/outputs/columns.py` does not
 describe fails `test_every_column_of_the_golden_tables_is_described`.

@@ -17,7 +17,8 @@ checked against an independent statement of the rules:
   of the table's, with the same suffix), and it describes every column of
   the table;
 * a README; the ``.bidsignore`` leaves out every file no BIDS rule defines
-  and none that one defines;
+  (a motion file whose name carries an entity the motion rule lacks
+  included) and none that one defines;
 * the MEEGqc folder: its own description, README and ``.bidsignore``, which
   leaves out everything else at its top.
 
@@ -43,6 +44,10 @@ ENTITY_ORDER = ("sub", "tpl", "ses", "cohort", "sample", "task", "tracksys", "ac
 DATATYPES = ("meg", "eeg", "motion")
 #: The suffixes a BIDS rule defines in those datatypes (validated, not ignored).
 BIDS_SUFFIXES = ("motion", "channels", "events", "physio")
+#: The entities a suffix's rule allows, where MEEGqc's names may carry others
+#: (schema 1.11.1, ``rules.files.raw.motion.motion``): a file whose name has
+#: another is outside the rule, so ignored.
+RULE_ENTITIES = {"motion": ("sub", "ses", "task", "tracksys", "acq", "run")}
 #: A derivative dataset's description: REQUIRED, and what GeneratedBy needs.
 REQUIRED_KEYS = ("Name", "BIDSVersion", "DatasetType", "GeneratedBy")
 GENERATED_BY_KEYS = ("Name", "Version", "CodeURL")
@@ -187,7 +192,7 @@ def dataset_problems(folder) -> List[str]:
                 problems.append(f"{rel}: suffix {suffix} in the {folders[-1]} folder")
             elif folders[-1] == "motion" and suffix != "motion":
                 problems.append(f"{rel}: suffix {suffix} in the motion folder")
-        bids_defined = suffix in BIDS_SUFFIXES
+        bids_defined = suffix in BIDS_SUFFIXES and set(keys) <= set(RULE_ENTITIES.get(suffix, keys))
         if _ignored(rel, ignore) == bids_defined:
             problems.append(f"{rel}: {'ignored' if bids_defined else 'not ignored'} by .bidsignore")
         if extension == ".tsv":

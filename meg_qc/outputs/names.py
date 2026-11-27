@@ -1,9 +1,13 @@
 """What a recording is called, and what a file name says.
 
 An output of a recording is named after the recording's raw file: its BIDS
-entities, labels verbatim (``run-01`` stays ``run-01``, a split part keeps
-``split-01``), in :data:`ENTITY_ORDER`, then ``desc-<what>`` and the modality
-(``sub-009_ses-1_task-deduction_run-1_desc-STDs_meg.tsv``). This module turns
+entities, labels verbatim (``run-01`` stays ``run-01``), in
+:data:`ENTITY_ORDER`, then ``desc-<what>`` and the modality
+(``sub-009_ses-1_task-deduction_run-1_desc-STDs_meg.tsv``). ``split`` is not
+one of them: a FIF recording saved in parts (``split-01``, ``split-02``) is
+one recording, which MNE reads as one, so its outputs are named without it
+(MEEGQC_NEXT_ROUND_PLAN 14e). Versions up to 1.2.0 kept ``split-01`` in the
+names; the layouts read those names as the same recording. This module turns
 a raw file into a :class:`Recording` and a file name into its parts; it does
 no I/O.
 """
@@ -43,10 +47,14 @@ class UnknownEntity(KeyError):
         return str(self.args[0]) if self.args else ""
 
 
+#: The entity of a recording saved in parts, which no output name carries.
+SPLIT = "split"
+
+
 @dataclass(frozen=True)
 class Recording:
     """One recording, as its outputs are named: its entities (labels verbatim,
-    in :data:`ENTITY_ORDER`, without ``desc``) and its modality."""
+    in :data:`ENTITY_ORDER`, without ``desc`` and ``split``) and its modality."""
 
     entities: Tuple[Tuple[str, str], ...]
     #: "meg" or "eeg": the folder and suffix of its outputs (an EEG-typed
@@ -73,18 +81,14 @@ class Recording:
         """``sub-009_ses-1_task-deduction_run-1``: the entities as a name."""
         return "_".join(f"{k}-{v}" for k, v in self.entities)
 
-    @property
-    def unsplit(self) -> str:
-        """:attr:`stem` without ``split``: the temporary copies' name (MNE
-        reads a split recording's parts as one)."""
-        return "_".join(f"{k}-{v}" for k, v in self.entities if k != "split")
-
 
 def ordered(entities, modality: str) -> Recording:
-    """A :class:`Recording` from ``(key, label)`` pairs in any order;
-    :class:`UnknownEntity` for a key outside :data:`ENTITY_ORDER`."""
+    """A :class:`Recording` from ``(key, label)`` pairs in any order, without
+    ``desc`` and ``split`` (:data:`SPLIT`: the parts of a recording are one
+    recording); :class:`UnknownEntity` for a key outside :data:`ENTITY_ORDER`."""
     pairs = dict(entities)
     pairs.pop("desc", None)
+    pairs.pop(SPLIT, None)
     unknown = [k for k in pairs if k not in _RANK]
     if unknown:
         raise UnknownEntity(
@@ -99,7 +103,8 @@ def recording_from_raw(raw_path, modality: Optional[str] = None) -> Recording:
     """The recording of the raw file ``raw_path`` (a FIF, a CTF ``.ds``
     folder, an EEG file): its entities from its name, labels verbatim; a
     ``desc`` in a raw name is not kept (the output's desc replaces it, as
-    ancpbids did). :class:`UnknownEntity` (a ``KeyError``, as ancpbids
+    ancpbids did), nor ``split`` (every part of a split recording is the
+    same recording). :class:`UnknownEntity` (a ``KeyError``, as ancpbids
     raised) for a key no schema has.
 
     ``modality`` is "meg" or "eeg"; None takes the raw name's BIDS suffix
@@ -113,6 +118,20 @@ def recording_from_raw(raw_path, modality: Optional[str] = None) -> Recording:
             raise ValueError(f"the raw file name {name!r} ends in neither _meg nor _eeg, "
                              "so it says no modality")
     return ordered(_RAW_ENTITY.findall(stem), modality)
+
+
+def in_order(pairs) -> bool:
+    """True when the ``(key, label)`` pairs of a name are each a key of
+    :data:`ENTITY_ORDER`, once, in its order (``split`` included: where
+    versions up to 1.2.0 put it)."""
+    ranks = [_RANK.get(key) for key, _label in pairs]
+    return None not in ranks and all(a < b for a, b in zip(ranks, ranks[1:]))
+
+
+def has_split(pairs) -> bool:
+    """True when the ``(key, label)`` pairs of a name hold :data:`SPLIT`: a
+    name of a version up to 1.2.0 (no name carries it since)."""
+    return any(key == SPLIT for key, _label in pairs)
 
 
 @dataclass(frozen=True)

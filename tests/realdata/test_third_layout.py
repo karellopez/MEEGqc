@@ -15,9 +15,10 @@ place, every page text. A difference is a caller that still depends on where
 a file lives.
 
 The third layout also places what the MEEGqc layout does not write and the
-BIDS layout does (roadmap 2.4a): the README, the ``.bidsignore`` and the
-column descriptions must be there too, each column description holding
-every column of its tables, found wherever the layout put them.
+BIDS layout does (roadmap 2.4a): the README and the ``.bidsignore`` must be
+there too. The column descriptions, which the MEEGqc layout writes as well
+(2.4a+), are paired and compared like every other file, and each holds
+every column of its tables in both runs, found wherever the layout put them.
 
 Needs the fixture bundle (``MEEGQC_TEST_DATA``). Each variant takes about
 two (G4) to four (G1) minutes, the two layouts side by side.
@@ -61,12 +62,12 @@ def test_every_output_written_through_a_third_layout_equals_the_meegqc_layout_s(
                              layout=layout) for ds, layout in ((meegqc_ds, "meegqc"), (third_ds, "third"))]
         paired = work / "out_paired" / variant / third_ds.name / "derivatives"
         problems, beyond = third.pair(analyses[0], analyses[1], paired / "MEEGqc")
-        beyond_problems = runs.column_descriptions_problems(scan(analyses[1]), beyond)
+        columns_problems = [runs.column_descriptions_problems(scan(a)) for a in analyses]
     finally:
         del files.LAYOUTS[third.LAYOUT]
     assert not any(problems.values()), problems
-    assert {f.kind for f in beyond} == {"readme", "bidsignore", "column_descriptions"}, sorted({f.kind for f in beyond})
-    assert beyond_problems == []
+    assert {f.kind for f in beyond} == {"readme", "bidsignore"}, sorted({f.kind for f in beyond})
+    assert columns_problems == [[], []]
     report = work / f"compare_{variant}.json"
     assert compare.main([str(meegqc_ds / "derivatives"), str(paired), "--strict-order", "--work", str(work),
                          "--json-out", str(report)]) == 0, f"see {report}"

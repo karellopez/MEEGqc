@@ -30,4 +30,4 @@ def test_run_calculation_and_plotting_dispatch(one_meg, isolated_dataset, fast_c
 
     run_plotting_dispatch(dataset_paths=[str(ds)], qa_subject=True,
                           analysis_mode="non-profile")
-    assert list((ds / "derivatives" / "MEEGqc" / "reports").glob("*/sub-*/*subjectQaReport*.html"))
+    assert list((ds / "derivatives" / "MEEGqc" / "reports").glob("sub-*/*/*subjectQaReport*.html"))

@@ -136,7 +136,8 @@ def test_the_prompt_says_the_update_moves_python_and_yes_asks_for_the_move(windo
                         lambda parent, move: launched.append(move))
     update_widgets._prompt_and_launch_update(
         window, "1.1.2", updater.UpdatePlan(version="1.3.0", move_to_python="3.13"))
-    assert "needs Python 3.13 or newer, so the update also moves this installation" in texts[0]
+    assert ("needs a newer Python than this installation has, so the update also moves this installation "
+            "to Python 3.13") in texts[0]
     assert "plugins included" in texts[0]
     assert "PyPI:        1.3.0" in texts[0]
     assert launched == ["3.13"]

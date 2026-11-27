@@ -43,7 +43,7 @@ def test_latest_profile_resolves_newest_profile(one_meg, isolated_dataset, fast_
     r2 = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject",
               "--analysis_mode", "latest-profile"])
     assert r2.returncode == 0, r2.stdout[-3000:]
-    assert list((_profiles(ds) / "p1" / "reports").glob("*/sub-*/*subjectQaReport*.html")), \
+    assert list((_profiles(ds) / "p1" / "reports").glob("sub-*/*/*subjectQaReport*.html")), \
         "latest-profile did not render into the newest profile 'p1'"
 
 
@@ -62,7 +62,7 @@ def test_skip_skips_processed_subjects_and_rerun_overwrites(one_meg, isolated_da
 
     r1 = cli(run)
     assert r1.returncode == 0
-    assert {p.name for p in _calc(ds).glob("*/sub-*")}, "first run produced no subjects"
+    assert {p.name for p in _calc(ds).glob("sub-*")}, "first run produced no subjects"
 
     # default re-run (skip): must NOT crash and must NOT reprocess
     r2 = cli(run)

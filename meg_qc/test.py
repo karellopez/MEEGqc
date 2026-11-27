@@ -66,7 +66,9 @@ def _invocation_name(fallback: str) -> str:
     pairs) dispatch to the same Python function. The argparse description
     + examples should reflect whichever name the user invoked, so
     ``--help`` is internally consistent. Falls back to *fallback* when
-    ``sys.argv[0]`` is empty (e.g. inside a test harness).
+    ``sys.argv[0]`` is empty (e.g. inside a test harness). Every parser is
+    given it as ``prog``: Python 3.14's argparse names a program run with
+    ``-m`` itself (``python -m meg_qc``) and no longer reads ``sys.argv[0]``.
     """
     if not sys.argv or not sys.argv[0]:
         return fallback
@@ -710,6 +712,7 @@ def run_megqc():
     cmd = _invocation_name("run-megqc")
     plot_cmd = _plotting_invocation(cmd)
     dataset_path_parser = argparse.ArgumentParser(
+        prog=cmd,
         description=(
             "Command-line argument parser for MEEGqc calculation.\n"
             "--inputdata (required): one or more BIDS dataset paths.\n"
@@ -1043,6 +1046,7 @@ def get_config():
     """
     utf8_console()
     target_directory_parser = argparse.ArgumentParser(
+        prog=_invocation_name("get-megqc-config"),
         description="parser for MEEGqc get_config: "
                     "--target_directory (mandatory) path/to/directory to store the config"
     )
@@ -1091,6 +1095,7 @@ def get_plots():
     utf8_console()
     cmd = _invocation_name("run-megqc-plotting")
     dataset_path_parser = argparse.ArgumentParser(
+        prog=cmd,
         description=(
             f"MEEGqc plotting dispatcher for QA/QC reports.\n\n"
             f"Use explicit flags to choose report scope:\n"
@@ -1447,6 +1452,7 @@ def run_gqi():
     """Recalculate Global Quality Index reports using existing metrics."""
     utf8_console()
     parser = argparse.ArgumentParser(
+        prog=_invocation_name("globalqualityindex"),
         description="Recompute Global Quality Index using previously calculated metrics"
     )
     parser.add_argument(

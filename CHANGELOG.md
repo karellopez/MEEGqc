@@ -42,7 +42,7 @@ Updates page.
 - The Global Quality Index tables list the recordings in sorted order, not in the order the
   file system happened to return them.
 - Subject reports name the files they were drawn from relative to MEEGqc's output folder
-  (`calculation/meg/sub-01/...`), not by an absolute path of the computer that made them.
+  (`calculation/sub-01/meg/...`), not by an absolute path of the computer that made them.
 - Reports can again be written to a folder apart from the calculation, from the command line
   and from the GUI: with the calculation in the dataset and `--derivatives_output` (or the
   GUI's output folder) set to another folder, the subject, dataset QA and dataset QC reports
@@ -50,7 +50,7 @@ Updates page.
   calculated results", and wrote a `dataset_description.json` into the folder while refusing;
   a dataset that cannot be reported now leaves the folder as it found it.
 - The dataset QA, dataset QC and multi-dataset reports name their sources relative to the
-  dataset's MEEGqc folder (`calculation/meg/sub-01/...`,
+  dataset's MEEGqc folder (`calculation/sub-01/meg/...`,
   `summary_reports/group_metrics/meg/...`), and the datasets of a multi-dataset report by
   their folder names, not by absolute paths of the computer that made them.
 - The dataset QA report gives the same result with any number of jobs. With several jobs it
@@ -83,7 +83,12 @@ Updates page.
   mode is given: they stopped with "Invalid analysis_mode 'legacy'". Their default is now
   `non-profile`, as on the command line.
 - `python -m meg_qc` runs the calculation's command line, the same as `run-meegqc`. It
-  stopped with "No module named 'meg_qc.calculating'".
+  stopped with "No module named 'meg_qc.calculating'". On Python 3.14 its help names the
+  program `run-meegqc` (it said `python -m meg_qc`), and every command's help names that
+  command as it was typed.
+- The comments of the `[PTP_manual]` settings name `ptp_thresh_lvl` and say what it and
+  `max_pair_dist_sec` do (the comment named `thresh_lvl` and said the distance was not
+  decided yet).
 - The dataset QC report draws the table given with `--input_tsv`. When the analysis held a
   Global Quality Index table of the same attempt (or, for a name without an attempt, any
   table), the report showed the analysis's table while naming the given one.
@@ -144,6 +149,22 @@ Updates page.
 
 ### Changed
 
+- Results are kept in a folder per subject first, then the modality:
+  `calculation/sub-01/[ses-1/]meg/` (up to 1.2.0 `calculation/meg/sub-01/[ses-1/]`), and a
+  subject's report and metric logs in `reports/sub-01/meg/` (up to 1.2.0 `reports/meg/sub-01/`).
+  A dataset's reports stay in `reports/meg/`. This is the order BIDS has, so the folders read
+  the same in the MEEGqc and the BIDS output layout. Tools that read MEEGqc's results by their
+  path, such as CBRAIN, need the new folders for results computed with this release. MEEGqc
+  itself still reads results of earlier versions in the old order: the reports, the Global
+  Quality Index, `meegqc-summarize` and the QC Viewer work on them as before, and a summary
+  written for them goes beside them.
+- A recording saved in parts (`split-01`, `split-02`) is one recording, as MNE reads it, so its
+  results are named without `split`: `sub-01_task-rest_desc-STDs_meg.tsv`, up to 1.2.0
+  `sub-01_task-rest_split-01_desc-STDs_meg.tsv`. The same goes for its log, its Global Quality
+  Index summary and its name in the summaries' tables and the QC Viewer. Results of earlier
+  versions named with `split-01` are read as that recording, and the QC Viewer finds them from
+  any part of the recording. `proc` and `recording` stay in the names, since they mark other
+  data (a MaxFiltered copy, one of several setups recorded at once).
 - MEEGqc runs on Python 3.11 to 3.14. Python 3.10 reached its end of life in October 2026,
   and the libraries MEEGqc now uses need 3.11 or newer.
 - The installers (installer 2.1.0) install Python 3.12. Run over an installation on Python
@@ -153,7 +174,9 @@ Updates page.
   release, but pip keeps 1.1.2 (it cannot run on Python 3.10) and the offer comes back at
   the next start. Run installer 2.1.0, or install MEEGqc into an environment with Python
   3.11 or newer. From this release on, the update button moves an installer installation to
-  the Python a new release needs by itself.
+  Python 3.12, the installers' Python, by itself when a new release needs a newer Python than
+  the installation has (to the first Python the release runs on, when that is newer still),
+  so running the installer afterwards keeps the environment instead of building it again.
 - Every library moves to its newest release: MNE 1.13.2, NumPy 2.5 (2.4 on Python 3.11),
   SciPy 1.18 (1.17 on Python 3.11), pandas 3.1, plotly 7.2 (the reports carry plotly.js 4.1),
   matplotlib 3.11, joblib 1.6 and ancpbids 0.4. NumPy and SciPy are declared, since MEEGqc
@@ -253,6 +276,10 @@ Updates page.
 
 ### Added
 
+- Every table's columns are described: at the top of `calculation/`, one JSON file per kind of
+  table (`desc-STDs_meg.json` for the `desc-STDs` tables, `_eeg` for EEG) says what each
+  column of those tables holds, with its unit. BIDS applies such a file to every table of that
+  name below it. Written at the end of every calculation.
 - The calculation stores the summaries its reports derive: for each recording, one row per
   channel (`desc-ChannelSummary`), one row per channel type and epoch (`desc-EpochSummary`),
   the highest muscle z-score of each second (`desc-MuscleProfile`), the PSD over channels at

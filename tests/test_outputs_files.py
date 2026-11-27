@@ -28,6 +28,8 @@ from meg_qc.outputs import (
     write,
 )
 from meg_qc.outputs import files as F
+from meg_qc.outputs import kinds as K
+from meg_qc.outputs import layout_meegqc
 from meg_qc.outputs import location
 
 RAW = "sub-01_ses-02_task-rest_acq-x_run-01_proc-sss_split-01_meg.fif"
@@ -94,8 +96,11 @@ def _written_through_ancpbids(dataset, raw, derivs):
 
 def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
     """The calculation's writer (meg_qc_pipeline._write_recording, through
-    ``write``) against what 1.2.0 wrote through ancpbids: the same names
-    (risk R1, an entity order and labels kept verbatim) and the same bytes."""
+    ``write``) against what 1.2.0 wrote through ancpbids: the same files
+    (risk R1, an entity order and labels kept verbatim; 1.2.0's names, the
+    modality's folder first and the raw file's split-01 kept, read as the same
+    kinds, recording and values as today's, the subject's folder first and
+    no split, 14e) and the same bytes."""
     import ancpbids
     from meg_qc.calculation.meg_qc_pipeline import _write_recording
     from meg_qc.calculation.objects import QC_derivative
@@ -120,9 +125,19 @@ def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
     written = sorted(p for p in mine.rglob("*") if p.is_file())
     theirs_files = sorted(p.relative_to(theirs).as_posix() for p in theirs.rglob("*") if p.is_file())
     assert sorted(f.path for f in founds) == written
-    assert [p.relative_to(mine).as_posix() for p in written] == theirs_files
+    assert all("_split-01_" in rel and rel.startswith("calculation/meg/sub-01/ses-02/") for rel in theirs_files)
+    assert all("split" not in p.name and p.relative_to(mine).as_posix().startswith("calculation/sub-01/ses-02/meg/")
+               for p in written)
+
+    def key(rel):
+        m = layout_meegqc.match(rel)
+        return m.kind, m.recording, m.params
+
+    old_form = {key(rel): rel for rel in theirs_files}
+    assert {layout_meegqc.match(rel).variant for rel in theirs_files} == {"1.1.1"}
+    assert sorted(old_form) == sorted(key(p.relative_to(mine).as_posix()) for p in written)
     for path in written:
-        other = theirs / path.relative_to(mine)
+        other = theirs / old_form[key(path.relative_to(mine).as_posix())]
         if path.suffix == ".fif":  # MNE writes a file id with the time: compare the Info
             a, b = mne.io.read_info(path, verbose="ERROR"), mne.io.read_info(other, verbose="ERROR")
             assert a["ch_names"] == b["ch_names"] and a["sfreq"] == b["sfreq"]
@@ -222,7 +237,7 @@ def test_the_other_writers_options(tmp_path):
         json.dump(log, fh, indent=2, ensure_ascii=False)
     got = write(mine, "metric_log", log, subject="009", modality="meg")
     assert got.read_bytes() == (expected / "log.json").read_bytes()
-    assert got.as_posix().endswith("reports/meg/sub-009/sub-009_desc-MetricLog_meg.json")
+    assert got.as_posix().endswith("reports/sub-009/meg/sub-009_desc-MetricLog_meg.json")
     # meg_qc_pipeline.make_derivative_meg_qc: excluded_subjects_errors.json
     errors = [{"subject": "01", "failure_type": "total", "error_message": "ä"}]
     with open(expected / "errors.json", "w", encoding="utf-8") as fh:
@@ -596,6 +611,33 @@ def test_beside_names_another_kind_of_the_same_recording(tmp_path):
     assert channel.path.name == "sub-03_task-rest_desc-ECGchannel_meg.tsv" and channel.variant == "1.1.1"
     with pytest.raises(ValueError):
         beside(found[table.name], "gqi_table", attempt=1, modality="meg")
+
+
+def test_beside_a_split_recording_s_file_of_1_2_0_and_today_s(tmp_path):
+    """1.2.0 named a split recording's files with split-01: the other file
+    beside one is that version's name (what it wrote there, read), and what
+    is written beside it today gets today's name, without split; in today's
+    form both are today's names, the subject first."""
+    from meg_qc.outputs import beside, write_beside
+    root = tmp_path / "MEEGqc"
+    old = root / "calculation" / "meg" / "sub-05" / "ses-1" / "sub-05_ses-1_task-rest_split-01_desc-ECGs_meg.tsv"
+    today = root / "calculation" / "sub-06" / "ses-1" / "meg" / "sub-06_ses-1_task-rest_desc-ECGs_meg.tsv"
+    for path in (old, today):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("a\n1\n")
+    found = {f.path: f for f in scan(Analysis(root=root, source=root, dataset=tmp_path)).found}
+    assert found[old].recording == recording_from_raw("sub-05_ses-1_task-rest_split-02_meg.fif")
+    assert (found[old].variant, found[today].variant) == ("1.1.1", K.CURRENT)
+    channel = beside(found[old], "ecg_reference", source="")
+    assert channel.path == old.with_name("sub-05_ses-1_task-rest_split-01_desc-ECGchannel_meg.tsv")
+    assert (channel.variant, channel.recording) == ("1.1.1", found[old].recording)
+    summary = pd.DataFrame({"name": ["MEG0111"]})
+    assert write_beside(found[old], "channel_summary", summary) == \
+        old.with_name("sub-05_ses-1_task-rest_desc-ChannelSummary_meg.tsv")
+    assert beside(found[today], "ecg_reference", source="").path == \
+        today.with_name("sub-06_ses-1_task-rest_desc-ECGchannel_meg.tsv")
+    assert write_beside(found[today], "channel_summary", summary) == \
+        today.with_name("sub-06_ses-1_task-rest_desc-ChannelSummary_meg.tsv")
 
 
 def test_found_for_is_what_a_reader_reads_back(tmp_path):

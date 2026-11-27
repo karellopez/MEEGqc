@@ -12,7 +12,7 @@ pytestmark = pytest.mark.realdata
 
 def _subjects(ds):
     calc = ds / "derivatives" / "MEEGqc" / "calculation"
-    return {p.name for p in calc.glob("*/sub-*")}
+    return {p.name for p in calc.glob("sub-*")}
 
 
 def test_parallel_calculation_two_jobs(two_subject_dataset, isolated_dataset, fast_config, cli):
@@ -41,5 +41,5 @@ def test_parallel_plotting_njobs(two_subject_dataset, isolated_dataset, fast_con
     assert rc.returncode == 0, rc.stdout[-3000:]
     rp = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject", "--njobs", "2"])
     assert rp.returncode == 0, (rp.stdout[-4000:] + "\n--STDERR--\n" + rp.stderr[-2000:])
-    reports = list((ds / "derivatives" / "MEEGqc" / "reports").glob("*/sub-*/*subjectQaReport*.html"))
+    reports = list((ds / "derivatives" / "MEEGqc" / "reports").glob("sub-*/*/*subjectQaReport*.html"))
     assert len(reports) >= 2, f"{name}: expected a subject report per subject"

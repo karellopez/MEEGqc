@@ -86,14 +86,15 @@ def _with_outputs(path: Path, listing) -> int:
             continue
         for rel in value:
             rec = recording_from_raw(rel)
-            folder = out / "calculation" / rec.modality / f"sub-{rec.subject}"
+            folder = out / "calculation" / f"sub-{rec.subject}"
             if rec.session:
                 folder = folder / f"ses-{rec.session}"
+            folder = folder / rec.modality
             folder.mkdir(parents=True, exist_ok=True)
             for desc, ext in DESCS:
                 (folder / f"{rec.stem}_desc-{desc}_{rec.modality}{ext}").write_text("{}" if ext == ".json" else "")
                 written += 1
-    extra = out / "calculation" / "meg" / "sub-zz99"
+    extra = out / "calculation" / "sub-zz99" / "meg"
     extra.mkdir(parents=True)
     (extra / "sub-zz99_task-rest_desc-STDs_meg.tsv").write_text("")
     other = path / "derivatives" / "otherpipeline" / "sub-zz98" / "meg"

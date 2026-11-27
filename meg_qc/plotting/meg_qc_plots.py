@@ -3001,8 +3001,8 @@ def process_subject(
                 )
 
     # ── Determine which BIDS modalities are present ─────────────────────
-    # Use the folder-based BIDS modality from derivatives (calculation/meg/
-    # vs calculation/eeg/) rather than channel-type inference from figure names.
+    # Use the recording's BIDS modality (its outputs' meg or eeg folder and
+    # suffix) rather than channel-type inference from figure names.
     # This correctly distinguishes:
     #   Scenario 1: MEG-only datasets → only 'meg' folder exists
     #   Scenario 2: MEG recordings with embedded EEG channels → only 'meg' folder,

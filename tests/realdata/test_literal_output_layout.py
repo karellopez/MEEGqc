@@ -53,7 +53,7 @@ def test_literal_output_calculation_and_plotting(
     plotting = cli(["run-meegqc-plotting", *common, "--qa-subject"])
     assert plotting.returncode == 0, (plotting.stdout + plotting.stderr)[-3000:]
     reports = root / "reports"
-    assert list(reports.glob("*/sub-*/*subjectQaReport*.html"))
+    assert list(reports.glob("sub-*/*/*subjectQaReport*.html"))
 
 
 def test_literal_multi_dataset_profile_reports(one_meg, fast_config, cli, tmp_path):
@@ -86,5 +86,5 @@ def test_literal_multi_dataset_profile_reports(one_meg, fast_config, cli, tmp_pa
     ])
     assert plotting.returncode == 0, (plotting.stdout + plotting.stderr)[-3000:]
     for root in roots:
-        assert list((root / "reports").glob("*/sub-*/*subjectQaReport*.html"))
+        assert list((root / "reports").glob("sub-*/*/*subjectQaReport*.html"))
     assert list((roots[0] / "reports").rglob("*multiDataset*.html"))

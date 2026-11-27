@@ -33,7 +33,7 @@ from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 from . import kinds as K
 from . import layout_bids, layout_meegqc
 from .location import MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, DERIVATIVES_FOLDER, Analysis
-from .names import Matched, Recording
+from .names import Matched, Recording, parse_name
 
 #: The layouts, by name: each a module with ``relpath``, ``match``,
 #: ``LAYOUT``, ``VARIANT``, ``RESULTS_FOLDER`` and ``BIDS_DEFINED`` (see
@@ -161,9 +161,17 @@ def beside(found: Found, kind, **params) -> Optional[Found]:
     """The file of ``kind`` (a kind of a recording's calculation folder) of
     the recording ``found`` is an output of, where ``found``'s layout puts
     it: a per-channel table's reference table, for example. A file of a
-    released form (an older MEEGqc layout) gets today's name in its own
-    folder, where that version wrote its other files. None when ``found`` is
-    not a recording's output. No I/O: the file may not exist."""
+    released form (an older MEEGqc layout) gives the name that form gives
+    the other file, in its own folder, where that version wrote its other
+    files: today's name with the entities as ``found``'s name spells them
+    (a split recording's ``split-01`` of 1.2.0). None when ``found`` is not a
+    recording's output. No I/O: the file may not exist."""
+    return _beside(found, kind, params, as_written=True)
+
+
+def _beside(found: Found, kind, params, *, as_written: bool) -> Optional[Found]:
+    """:func:`beside`; ``as_written`` False names a file of a released form's
+    folder as today's version names it (what it writes there)."""
     k = K.kind(kind)
     if k.name not in K.IN_RECORDING_FOLDER:
         raise ValueError(f"{k.name} is not written into a recording's calculation folder")
@@ -178,6 +186,9 @@ def beside(found: Found, kind, **params) -> Optional[Found]:
         return Found(k.name, base.joinpath(*rel.split("/")), rel, found.recording, _values(k, params),
                      found.layout, found.variant)
     name = layout_meegqc.relpath(k, found.recording, params).rsplit("/", 1)[-1]
+    spelled = _entities_spelled(found)
+    if as_written and spelled is not None and spelled != found.recording.stem:
+        name = spelled + name[len(found.recording.stem):]
     folder, _, _ = found.relpath.rpartition("/")
     rel = f"{folder}/{name}" if folder else name
     # The form of that name in that folder (another than ``found``'s when
@@ -186,6 +197,15 @@ def beside(found: Found, kind, **params) -> Optional[Found]:
     variant = m.variant if m is not None and m.kind == k.name else found.variant
     return Found(k.name, Path(found.path).with_name(name), rel, found.recording, _values(k, params),
                  found.layout, variant)
+
+
+def _entities_spelled(found: Found) -> Optional[str]:
+    """The entities of ``found``'s file name as it spells them
+    (``sub-1_task-x_split-01``); None when the name does not begin with them."""
+    parts = parse_name(found.relpath.rpartition("/")[2])
+    if parts is None or not parts.entities:
+        return None
+    return "_".join(f"{key}-{label}" for key, label in parts.entities)
 
 
 def listed_as(found: Found) -> str:
@@ -678,10 +698,11 @@ def write(analysis: Analysis, kind, content, *, recording: Optional[Recording] =
 
 def write_beside(found: Found, kind, content, **params) -> Path:
     """Write ``content`` as ``kind`` (a kind of a recording's calculation
-    folder) where :func:`beside` names it: beside ``found``, a file of the
-    same recording, in the folder its other results are in, whichever
-    layout or released form wrote them. Returns the path."""
-    other = beside(found, kind, **params)
+    folder) beside ``found``, a file of the same recording, in the folder its
+    other results are in, whichever layout or released form wrote them,
+    under the name today's version gives it (a split recording's file
+    without ``split``, beside 1.2.0's that have it). Returns the path."""
+    other = _beside(found, kind, params, as_written=False)
     if other is None:
         raise ValueError(f"{found.relpath} is not a recording's output, so nothing is written beside it")
     return _write_at(K.kind(kind), content, Path(other.path))

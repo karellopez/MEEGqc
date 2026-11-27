@@ -50,8 +50,12 @@ def _stem(sub, ses):
 
 
 def _folder(root: Path, sub, ses, mod, form: str) -> Path:
-    """A recording's calculation folder in today's form (1.1.1) or in the
-    form of 1.0.8 to 1.1.0 (no ses-Y folder)."""
+    """A recording's calculation folder in today's form (M2.4: the subject
+    first), in the form of 1.1.1 to 1.2.0 (the modality first) or in that of
+    1.0.8 to 1.1.0 (the modality first, no ses-Y folder)."""
+    if form == "M2.4":
+        folder = root / "calculation" / f"sub-{sub}"
+        return (folder / f"ses-{ses}" if ses else folder) / mod
     folder = root / "calculation" / mod / f"sub-{sub}"
     return folder / f"ses-{ses}" if ses and form == "1.1.1" else folder
 
@@ -75,7 +79,7 @@ def _content(desc: str, ext: str, stem: str) -> str:
     return "a\tb\n1\t2\n"
 
 
-def _analysis_folder(dataset: Path, form: str = "1.1.1") -> Analysis:
+def _analysis_folder(dataset: Path, form: str = "M2.4") -> Analysis:
     (dataset / "sub-01").mkdir(parents=True)
     (dataset / "dataset_description.json").write_text('{"Name": "ds", "BIDSVersion": "1.8.0"}')
     root = dataset / "derivatives" / "MEEGqc"
@@ -152,14 +156,16 @@ def test_each_subject_gets_only_its_own_files_by_metric_and_name(tmp_path):
     assert {d.bids_modality for d in eeg} == {"eeg"} and {d.raw_entity_name for d in eeg} == {"sub-03_task-rest"}
 
 
-def test_a_folder_written_by_1_0_8_to_1_1_0_is_read_alike(tmp_path):
-    """No ses-Y folder (released 1.0.8 to 1.1.0): the same files, metrics and
-    order; only the folders differ."""
+@pytest.mark.parametrize("form", ["1.1.1", "1.0.8"])
+def test_a_folder_written_by_an_earlier_version_is_read_alike(tmp_path, form):
+    """The modality first (1.1.1 to 1.2.0), and without the ses-Y folder
+    (1.0.8 to 1.1.0): the same files, metrics and order as today's subject
+    first; only the folders differ."""
     _, today = _inputs(_analysis_folder(tmp_path / "today"))
-    _, older = _inputs(_analysis_folder(tmp_path / "older", form="1.0.8"))
+    _, older = _inputs(_analysis_folder(tmp_path / "older", form=form))
     assert {s: _named(d) for s, d in older.items()} == {s: _named(d) for s, d in today.items()}
-    assert {d.found.variant for d in older["01"]} == {"1.0.8"}
-    assert {d.found.variant for d in today["01"]} == {"1.1.1"}
+    assert {d.found.variant for d in older["01"]} == {form}
+    assert {d.found.variant for d in today["01"]} == {"M2.4"}
 
 
 def test_the_settings_shown_are_the_newest_by_their_stamp(tmp_path):
@@ -224,12 +230,12 @@ def test_an_analysis_reached_through_a_link_lists_each_file_once(tmp_path):
 _LISTED = re.compile(r"<li><code>([^<]*)</code></li>")
 
 
-@pytest.mark.parametrize("form", ["1.1.1", "1.0.8"])
+@pytest.mark.parametrize("form", ["M2.4", "1.1.1", "1.0.8"])
 def test_a_report_names_its_sources_relative_and_posix(tmp_path, form):
     dataset = tmp_path / "ds"
     analysis = _analysis_folder(dataset, form)
     plots.make_plots_meg_qc(str(dataset), n_jobs=1, analysis_mode="non-profile")
-    report = Path(analysis.root, "reports", "meg", "sub-01", "sub-01_desc-subjectQaReport_meg.html")
+    report = Path(analysis.root, "reports", "sub-01", "meg", "sub-01_desc-subjectQaReport_meg.html")
     text = report.read_text(encoding="utf-8")
     for where in ("Machine-readable inputs", "Derivative sources", "Source file paths", "Raw info source",
                   "<summary>Sources</summary>"):
@@ -248,7 +254,7 @@ def test_a_report_names_its_sources_relative_and_posix(tmp_path, form):
     for log in Path(analysis.root, "reports").rglob("*_desc-MetricLog_meg.*"):
         assert str(tmp_path.resolve()) not in log.read_text(encoding="utf-8")
         assert str(tmp_path) not in log.read_text(encoding="utf-8")
-    eeg = Path(analysis.root, "reports", "eeg", "sub-03")
+    eeg = Path(analysis.root, "reports", "sub-03", "eeg")
     assert sorted(p.name for p in eeg.iterdir()) == [
         "sub-03_desc-MetricLog_meg.json", "sub-03_desc-MetricLog_meg.txt", "sub-03_desc-subjectQaReport_eeg.html"]
 

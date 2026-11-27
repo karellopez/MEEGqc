@@ -502,9 +502,10 @@ def holds_calculation(folder) -> bool:
 def results_depth() -> int:
     """How many folders a recording's results lie below the results folder,
     in the layout that nests them deepest (:func:`results_folders`): 3 in the
-    MEEGqc layout (``calculation/<mod>/sub-X/ses-Y/``) and in the BIDS
-    layout (``calculation/sub-X/ses-Y/<mod>/``, ``.../motion/``). Asked of
-    the layouts, so a layout nesting deeper is searched as deep."""
+    MEEGqc and the BIDS layout (``calculation/sub-X/ses-Y/<mod>/``, the BIDS
+    layout's ``.../motion/``; 1.2.0's ``calculation/<mod>/sub-X/ses-Y/`` as
+    deep). Asked of the layouts, so a layout nesting deeper is searched as
+    deep."""
     from .files import LAYOUTS  # files imports this module
     from .kinds import IN_RECORDING_FOLDER, NotInLayout
     from .names import ordered

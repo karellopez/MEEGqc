@@ -439,7 +439,7 @@ def thread_caps(jobs: int) -> dict:
     n = str(max(1, (os.cpu_count() or 1) // jobs))
     return {k: n for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                            "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
-                           "VECLIB_MAXIMUM_THREADS", "NUMBA_NUM_THREADS")}
+                           "VECLIB_MAXIMUM_THREADS")}
 
 
 #: Signs that a run itself broke, as opposed to one step catching an error.

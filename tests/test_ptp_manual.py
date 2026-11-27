@@ -203,9 +203,31 @@ def test_the_settings_have_no_numba_version_and_an_old_file_is_told(tmp_path, ca
     assert "numba_version" not in params["PTP_manual"]
 
 
+def test_every_setting_s_comment_names_its_key_and_the_ptp_ones_state_the_method():
+    """A ``# <key> (type) - ...`` comment stands above that key (the PtP
+    threshold's named ``thresh_lvl``), and the two PtP comments say what the
+    module computes (its docstring: the threshold, the pair distance)."""
+    lines = (Path(meg_qc.__file__).parent / "settings" / "settings.ini").read_text(encoding="utf-8").splitlines()
+    named = {}
+    for i, line in enumerate(lines):
+        found = re.match(r"#\s*(\w+)\s*\(", line)
+        if not found:
+            continue
+        below = next(other for other in lines[i + 1:] if other.strip() and not other.startswith("#"))
+        assert below.split("=")[0].strip() == found.group(1), (i + 1, line)
+        named[found.group(1)] = line
+    method = " ".join((ptp.__doc__ or "").split()).replace("``", "")
+    assert "(largest value - smallest value) / ptp_thresh_lvl" in method
+    assert "(largest value - smallest value) / ptp_thresh_lvl" in named["ptp_thresh_lvl"]
+    assert "max_pair_dist_sec / 2" in method and "max_pair_dist_sec / 2" in named["max_pair_dist_sec"]
+    assert "hard code" not in named["max_pair_dist_sec"] and " eaks " not in named["ptp_thresh_lvl"]
+
+
 def test_meegqc_needs_no_numba():
     pyproject = (REPO / "pyproject.toml").read_text()
     assert not re.search(r'^\s*"numba', pyproject, re.M)
     imports = [path for path in (REPO / "meg_qc").rglob("*.py")
                if re.search(r"^\s*(import|from)\s+numba\b", path.read_text(encoding="utf-8"), re.M)]
     assert imports == []
+    # Nor caps the testbench numba's threads (an inert NUMBA_NUM_THREADS).
+    assert "numba" not in (REPO / "tests" / "testbench" / "testbench.py").read_text(encoding="utf-8").lower()

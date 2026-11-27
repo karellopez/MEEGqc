@@ -47,8 +47,9 @@ shows the total and each file in its summary.
   file lives. ancpbids reads only the raw dataset, through
   `meg_qc/raw_dataset.py`.
 - Every column of every MEEGqc table is described once, in
-  `meg_qc/outputs/columns.py` (the BIDS layout writes the descriptions as
-  the tables' JSON sidecars); a new column gets its sentence there, and
+  `meg_qc/outputs/columns.py` (both layouts write the descriptions as the
+  tables' JSON sidecars, one per kind of table at the top of
+  `calculation/`); a new column gets its sentence there, and
   `tests/test_bids_layout.py` fails on a column of the golden outputs it
   does not describe.
 - A number a report derives from the metric files is computed in

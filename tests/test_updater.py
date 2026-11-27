@@ -166,30 +166,42 @@ def test_a_release_this_python_runs_is_offered_as_is():
 
 
 def test_a_release_needing_a_newer_python_names_it_and_offers_the_last_that_runs():
+    """Newer than the installers' Python: the move goes to the first Python
+    the release runs on."""
     payload = _payload("1.3.0", {
         "1.1.2": _release(">=3.10,<3.15"),
         "1.2.0": _release(">=3.10,<3.15"),
         "1.3.0": _release(">=3.13"),
     })
     latest = updater.latest_from(payload, "3.12.7")
-    assert latest == updater.Latest(version="1.2.0", newest="1.3.0", needs_python="3.13")
+    assert latest == updater.Latest(version="1.2.0", newest="1.3.0", needs_python="3.13", move_to_python="3.13")
+    # A release the installers' Python cannot run: the first it runs on.
+    capped = _payload("1.3.0", {"1.2.0": _release(">=3.10"), "1.3.0": _release(">=3.11,<3.12")})
+    assert updater.latest_from(capped, "3.10.19").move_to_python == "3.11"
+    # Up to the installers' patch level: ">=3.12.4" still runs on 3.12.
+    patched = _payload("1.3.0", {"1.2.0": _release(">=3.10"), "1.3.0": _release(">=3.12.4")})
+    assert updater.latest_from(patched, "3.10.19").move_to_python == "3.12"
 
 
-def test_an_installation_on_python_3_10_moves_to_3_11_for_a_release_that_needs_it():
+def test_an_installation_on_python_3_10_moves_to_the_installers_python_for_a_release_that_needs_3_11():
     """The first release that needs Python 3.11 (3.10 reached its end of
     life in October 2026), as PyPI will list it beside today's releases. An
-    installer installation on 3.10 is offered it with a move to 3.11 first;
-    any other installation on 3.10 is offered nothing at start (Check updates
-    says why), never an update pip would answer with "already satisfied"."""
+    installer installation on 3.10 is offered it with a move to the
+    installers' Python (3.12) first, not to the 3.11 the release needs at
+    least: an installer run later keeps 3.12, and would build 3.11 again.
+    Any other installation on 3.10 is offered nothing at start (Check updates
+    says why: 3.11 or newer), never an update pip would answer with "already
+    satisfied"."""
+    assert updater.INSTALLERS_PYTHON == "3.12"
     payload = _payload("1.3.0", {
         "1.1.2": _release("<3.15,>=3.10"),
         "1.2.0": _release("<3.15,>=3.10"),
         "1.3.0": _release("<3.15,>=3.11"),
     })
     latest = updater.latest_from(payload, "3.10.19")
-    assert latest == updater.Latest(version="1.2.0", newest="1.3.0", needs_python="3.11")
+    assert latest == updater.Latest(version="1.2.0", newest="1.3.0", needs_python="3.11", move_to_python="3.12")
     assert updater.plan_update(latest, "1.2.0", can_move_python=True) == (
-        updater.UpdatePlan(version="1.3.0", move_to_python="3.11"))
+        updater.UpdatePlan(version="1.3.0", move_to_python="3.12"))
     assert updater.plan_update(latest, "1.2.0", can_move_python=False) is None
     assert updater.plan_update(latest, "1.1.2", can_move_python=False) == updater.UpdatePlan("1.2.0")
     # On 3.11 and later nothing needs to move.

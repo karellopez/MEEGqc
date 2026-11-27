@@ -16,7 +16,7 @@ from meg_qc.outputs.location import (
 )
 
 RAW = "sub-01_task-rest_meg.fif"
-WRITTEN = "calculation/meg/sub-01/sub-01_task-rest_desc-STDs_meg.tsv"
+WRITTEN = "calculation/sub-01/meg/sub-01_task-rest_desc-STDs_meg.tsv"
 
 
 def _make_dataset(path: Path, name: str = "source") -> Path:

@@ -9,52 +9,65 @@ released version wrote (``Matched.variant``: the generation,
 :data:`meg_qc.outputs.kinds.GENERATIONS`); :data:`LAYOUT` is its name,
 :data:`VARIANT` the form :func:`relpath` names, :data:`RESULTS_FOLDER` the
 folder that holds the recordings' results, :data:`BIDS_DEFINED` the kinds
-whose names follow a rule of BIDS (never in a ``.bidsignore``).
+whose names follow a rule of BIDS, with the entities the rule allows (in a
+``.bidsignore`` only when a name carries another).
 
-Today's form, relative to ``<M>``:
+Today's form, relative to ``<M>`` (``<stem>``: the recording's entities,
+without ``split``, :mod:`meg_qc.outputs.names`):
 
-* a recording's results: ``calculation/<mod>/sub-X/[ses-Y/]<stem>_desc-<desc>_<mod><ext>``;
+* a recording's results: ``calculation/sub-X/[ses-Y/]<mod>/<stem>_desc-<desc>_<mod><ext>``;
 * the GQI: ``summary_reports/global_quality_index_<N>/sub-X/<stem>_desc-GlobalSummaryReportAttempt<N>_<mod>.json``,
   ``summary_reports/group_metrics/<mod>/desc-GlobalQualityIndexAttempt<N>_<mod>.tsv``,
   ``summary_reports/config/desc-GlobalQualityIndexAttempt<N>_settings.ini``;
 * a dataset's summaries: ``calculation/desc-Dataset{Recordings,Channels,MuscleProfile}_<mod>.tsv``,
   ``calculation/[task-<task>_]desc-Dataset{STDs,PtPsManual}_<mod>.tsv``,
   ``calculation/desc-DatasetSummaryIndex_<mod>.json``;
-* the reports: ``reports/<mod>/sub-X/sub-X_desc-subjectQaReport_<mod>.html`` (and
+* what each column of a kind of table holds: ``calculation/desc-<the table's desc>_<mod>.json``
+  (BIDS applies it to every table of that name below);
+* the reports: ``reports/sub-X/<mod>/sub-X_desc-subjectQaReport_<mod>.html`` (and
   the metric logs beside it, always ``_meg``), ``reports/<mod>/desc-datasetQaReport_<mod>.html``,
   ``desc-datasetQcReport[Attempt<N>]``, ``desc-multiDatasetQaReport<stamp>``,
-  ``desc-multiDatasetQcReport[Attempt<N>]<stamp>``;
+  ``desc-multiDatasetQcReport[Attempt<N>]<stamp>`` (a dataset's reports keep
+  the modality's folder);
 * the run: ``config/desc-UsedSettings<stamp>_settings.{ini,json}``,
   ``logs/<started>_<run>[-<n>].log``, ``logs/<run log>/<stem>_<mod>.log``,
   ``logs/<run log>_timings.tsv``, ``.progress/sub-X.jsonl``,
   ``dataset_description.json``, ``profile_manifest.json``, ``excluded_subjects``,
   ``excluded_subjects_errors.json``;
-* temporary: ``.tmp/sub-X/<stem without split>_<mod>_<step>.fif``,
+* temporary: ``.tmp/sub-X/<stem>_<mod>_<step>.fif``,
   ``.tmp/plugins/recording_<hash>_raw.fif``, ``.tmp/<plugin>_cache/``.
+
+Up to 1.2.0 (generation ``1.1.1``) the modality came before the subject
+(``calculation/<mod>/sub-X/[ses-Y/]``, ``reports/<mod>/sub-X/``) and a split
+recording's names kept its ``split-01``: :func:`match` reads those as the
+same kinds and recordings, as it reads every older form.
 """
 from __future__ import annotations
 
 from typing import Dict, List, Mapping, Optional, Tuple
 
 from . import kinds as K
-from .kinds import NotInLayout, compiled, fill, generation_of, kind_for_desc, kind_for_old_desc, values_of
-from .names import Matched, Recording, UnknownEntity, ordered, parse_name
+from .kinds import (NotInLayout, compiled, fill, generation_of, kind_for_desc, kind_for_old_desc, table_for_desc,
+                    values_of)
+from .names import Matched, Recording, UnknownEntity, has_split, in_order, ordered, parse_name
 
 LAYOUT = "meegqc"
 #: The form :func:`relpath` names: today's generation.
 VARIANT = K.CURRENT
 #: The folder every recording's results are in.
 RESULTS_FOLDER = K.CALCULATION
-#: Kinds whose names follow a rule of BIDS (the BIDS layout's head motion):
-#: none here.
-BIDS_DEFINED: frozenset = frozenset()
+#: Kinds whose names follow a rule of BIDS, with the entities the rule
+#: allows (the BIDS layout's head motion): none here.
+BIDS_DEFINED: Mapping[str, Tuple[str, ...]] = {}
 
 
 def _join(*parts: str) -> str:
     return "/".join(parts)
 
 
-_SUBJECT_REPORTS = (_join(K.REPORTS, "{modality}", "sub-{subject}"), _join(K.REPORTS, "sub-{subject}"))
+_SUBJECT_REPORTS = (_join(K.REPORTS, "sub-{subject}", "{modality}"), _join(K.REPORTS, "sub-{subject}"))
+#: A subject's report folder up to 1.2.0: the modality first.
+_OLD_SUBJECT_REPORTS = _join(K.REPORTS, "{modality}", "sub-{subject}")
 
 #: Today's name of every kind outside a recording's calculation folder,
 #: relative to the folder the kind lives in (``<M>``; the holder or the
@@ -82,6 +95,9 @@ PATHS: Dict[str, object] = {
     "dataset_muscle_profile": _join(K.CALCULATION, "desc-{DESC}_{modality}.tsv"),
     "dataset_matrix": _join(K.CALCULATION, "[task-{task}_]desc-{DESC}_{modality}.tsv"),
     "dataset_summary_index": _join(K.CALCULATION, "desc-{DESC}_{modality}.json"),
+    # What each column of a kind of table holds, by the table's desc
+    # (matched only for a desc of a table, see _match_column_descriptions).
+    "column_descriptions": _join(K.CALCULATION, "desc-{table}_{modality}.json"),
     "description": K.DESCRIPTION_FILE,
     "holder_description": K.DESCRIPTION_FILE,
     "used_settings": _join(K.CONFIG, "desc-{DESC}_settings.ini"),
@@ -94,20 +110,19 @@ PATHS: Dict[str, object] = {
     "external_root_description": K.DESCRIPTION_FILE,
     "multi_qa_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
     "multi_qc_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
-    "temp_recording": _join(K.TEMPORARY, "sub-{sub}", "{unsplit}_{mod}_{step}.fif"),
+    "temp_recording": _join(K.TEMPORARY, "sub-{sub}", "{stem}_{mod}_{step}.fif"),
     "temp_plugin_recording": _join(K.TEMPORARY, K.PLUGIN_RECORDINGS, "recording_{hash}_raw.fif"),
     "temp_plugin_cache": _join(K.TEMPORARY, K.PLUGIN_CACHE),
 }
 
 #: Kinds this layout does not write: what makes a folder a BIDS dataset
-#: beyond its description, which the BIDS layout writes (the MEEGqc layout's
-#: files stay what CBRAIN and earlier versions read).
+#: beyond its description and its column descriptions, which the BIDS
+#: layout writes.
 NOT_WRITTEN = {
     "readme": "the MEEGqc layout writes no README (the BIDS layout does)",
     "bidsignore": "the MEEGqc layout writes no .bidsignore (the BIDS layout does)",
     "holder_readme": "the MEEGqc layout writes no README (the BIDS layout does)",
     "holder_bidsignore": "the MEEGqc layout writes no .bidsignore (the BIDS layout does)",
-    "column_descriptions": "the MEEGqc layout writes no column descriptions (the BIDS layout does)",
 }
 
 #: The forms released versions wrote and today's does not, read by
@@ -134,9 +149,16 @@ OLD_PATHS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
     # (create_config_artifact, a66c6c50 to 9f217b50).
     (_join(K.CONFIG, "desc-UsedSettings{stamp}_meg.ini"), "used_settings", "0.7.0", {}),
     (_join(K.CONFIG, "desc-UsedSettings{stamp}_meg.json"), "used_settings_recordings", "0.7.0", {}),
+    # A subject's reports and metric logs with the modality's folder first,
+    # 1.0.8 to 1.2.0 (meg_qc_plots, e8d87520): today's names (the metric
+    # logs since 0.9.0).
+    (_OLD_SUBJECT_REPORTS + "/sub-{subject}_desc-subjectQaReport_{modality}.html", "subject_report",
+     "1.1.1", {}),
+    (_OLD_SUBJECT_REPORTS + "/sub-{subject}_desc-MetricLog_meg.json", "metric_log", "1.1.1", {}),
+    (_OLD_SUBJECT_REPORTS + "/sub-{subject}_desc-MetricLog_meg.txt", "metric_log_text", "1.1.1", {}),
     # Subject reports, 12a387f6 to 43de63d5 (meg_qc_plots.process_subject);
     # the folder without a modality is also 1.0.7's fallback.
-    (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-subject_qa_report_{modality}.html",
+    (_OLD_SUBJECT_REPORTS + "/sub-{subject}_desc-subject_qa_report_{modality}.html",
      "subject_report", "0.9.0", {}),
     (_SUBJECT_REPORTS[1] + "/sub-{subject}_desc-subject_qa_report_meg.html",
      "subject_report", "0.9.0", {"modality": ""}),
@@ -183,7 +205,7 @@ def _need_recording(recording: Optional[Recording], kind: K.Kind) -> Recording:
 
 def _recording_values(recording: Recording) -> Dict[str, str]:
     return {"sub": recording.subject, "ses": recording.session or "", "stem": recording.stem,
-            "unsplit": recording.unsplit, "mod": recording.modality}
+            "mod": recording.modality}
 
 
 def relpath(kind, recording: Optional[Recording] = None, params: Optional[Mapping] = None) -> str:
@@ -196,12 +218,12 @@ def relpath(kind, recording: Optional[Recording] = None, params: Optional[Mappin
         raise NotInLayout(NOT_WRITTEN[k.name])
     if k.name in K.IN_RECORDING_FOLDER:
         rec = _need_recording(recording, k)
-        folder = [K.CALCULATION, rec.modality, f"sub-{rec.subject}"]
+        folder = [K.CALCULATION, f"sub-{rec.subject}"]
         if rec.session:
             folder.append(f"ses-{rec.session}")
-        return _join(*folder, f"{rec.stem}_desc-{fill(k.desc, values)}_{rec.modality}{k.extension}")
+        return _join(*folder, rec.modality, f"{rec.stem}_desc-{fill(k.desc, values)}_{rec.modality}{k.extension}")
     template = _template(k, values)
-    if "{stem}" in template or "{sub}" in template or "{unsplit}" in template:
+    if "{stem}" in template or "{sub}" in template:
         values.update(_recording_values(_need_recording(recording, k)))
     return fill(template, values)
 
@@ -236,19 +258,39 @@ def _rules() -> Dict[str, List[Tuple[object, K.Kind, str, Mapping[str, str]]]]:
 _RULES = _rules()
 
 
-def _recording_from(stem: str, modality: str) -> Optional[Recording]:
+def _recording_from(stem: str, modality: str) -> Tuple[Optional[Recording], bool]:
     """The recording a name's entities describe, or None when they are not a
-    name MEEGqc writes (unknown entity, not in ENTITY_ORDER)."""
+    name MEEGqc writes (unknown entity, not in ENTITY_ORDER); and whether the
+    name carries ``split`` (a name of 1.2.0 or earlier)."""
     pairs = [tuple(token.split("-", 1)) for token in stem.split("_")]
     try:
         rec = ordered(pairs, modality)
     except UnknownEntity:
-        return None
-    return rec if list(rec.entities) == pairs else None
+        return None, False
+    return (rec if in_order(pairs) else None), has_split(pairs)
 
 
 def _older(variant: str, other: str) -> str:
     return min(variant, other, key=K.GENERATIONS.index)
+
+
+def _calculation_variant(folders: List[str], rec: Recording, of_today: bool) -> Optional[str]:
+    """The generation of a recording's results in ``calculation/<folders>/``
+    (None for folders no version used): today's subject first, the modality
+    first of 0.9.0 to 1.2.0, the subject alone up to 0.7.9."""
+    subject = f"sub-{rec.subject}"
+    session = [f"ses-{rec.session}"] if rec.session else []
+    if folders == [subject, *session, rec.modality]:
+        return K.CURRENT if of_today else None  # calculation/sub-X/[ses-Y/]<mod>/: today
+    if folders == [subject]:
+        return "0.7.0"  # calculation/sub-X/: up to 0.7.9
+    if folders == [rec.modality, subject, *session] and session:
+        return "1.1.1" if of_today else None  # calculation/<mod>/sub-X/ses-Y/: 1.1.1 to 1.2.0
+    if folders == [rec.modality, subject]:
+        if not of_today:
+            return "0.9.0"  # underscore names: 0.9.0 to 1.0.7
+        return "1.0.8" if rec.session else "1.1.1"  # a session without its folder: 1.0.8 to 1.1.0
+    return None
 
 
 def _match_calculation(parts: List[str]) -> Optional[Matched]:
@@ -264,24 +306,15 @@ def _match_calculation(parts: List[str]) -> Optional[Matched]:
         rec = ordered(found.entities, found.suffix)
     except UnknownEntity:
         return None
-    if list(rec.entities) != list(found.entities):
+    if not in_order(found.entities):
         return None
-    folders = parts[1:-1]
-    if folders == [f"sub-{rec.subject}"]:
-        variant = "0.7.0"  # calculation/sub-X/: up to 0.7.9
-    elif folders[:2] == [rec.modality, f"sub-{rec.subject}"] and len(folders) in (2, 3):
-        if len(folders) == 3:  # calculation/<mod>/sub-X/ses-Y/: 1.1.1 on
-            if not of_today or folders[2] != f"ses-{rec.session}":
-                return None
-            variant = K.CURRENT
-        elif not of_today:
-            variant = "0.9.0"  # underscore names: 0.9.0 to 1.0.7
-        elif rec.session:
-            variant = "1.0.8"  # a session without its folder: 1.0.8 to 1.1.0
-        else:
-            variant = K.CURRENT
-    else:
+    variant = _calculation_variant(parts[1:-1], rec, of_today)
+    if variant is None:
         return None
+    if has_split(found.entities):
+        if variant == K.CURRENT:
+            return None  # today's form names no part of a recording
+        variant = _older(variant, K.SPLIT_NAMES_UNTIL)
     if k.until is not None:
         variant = _older(variant, generation_of(k.until))
     return Matched(k.name, rec, tuple((p, values.get(p, "")) for p in k.params), LAYOUT, variant)
@@ -300,12 +333,16 @@ def match(relpath: str) -> Optional[Matched]:
             continue
         values = values_of(found)
         values.update(fixed)
+        if k.name == "column_descriptions" and table_for_desc(values["table"]) is None:
+            continue
         rec = None
-        stem = values.get("stem") or values.get("unsplit")
+        stem = values.get("stem")
         if stem is not None:
-            rec = _recording_from(stem, values["mod"])
+            rec, split = _recording_from(stem, values["mod"])
             if rec is None or ("sub" in values and values["sub"] != rec.subject):
                 continue
+            if split:
+                variant = _older(variant, K.SPLIT_NAMES_UNTIL)
         if k.until is not None:
             variant = _older(variant, generation_of(k.until))
         return Matched(k.name, rec, tuple((p, values.get(p, "")) for p in k.params), LAYOUT, variant)

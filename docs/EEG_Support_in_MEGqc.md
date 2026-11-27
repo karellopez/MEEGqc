@@ -302,9 +302,11 @@ This means:
 
 Derivatives are stored under:
 ```
-<dataset>/derivatives/meg_qc/calculation/eeg/sub-XXX/   ← EEG
-<dataset>/derivatives/meg_qc/calculation/meg/sub-XXX/   ← MEG
+<dataset>/derivatives/MEEGqc/calculation/sub-XXX/[ses-YYY/]eeg/   ← EEG
+<dataset>/derivatives/MEEGqc/calculation/sub-XXX/[ses-YYY/]meg/   ← MEG
 ```
+(MEEGqc up to 1.2.0 put the modality first: `calculation/meg/sub-XXX/`. Those
+outputs are still read.)
 
 Intermediate filtered/resampled files (stored in `.tmp/`) are always saved as FIF regardless of the original EEG format, since MNE cannot write back to native EEG formats (EDF, BDF, etc.).
 
@@ -341,9 +343,9 @@ if has_eeg:
     eeg_html = _build_report_html(...)
 ```
 
-Modality detection in dataset reports uses path-based inference:
-- Files under `calculation/eeg/` → `modality = 'eeg'`
-- Files with `_eeg` in the name → `modality = 'eeg'`
+Modality detection in dataset reports uses the recording's modality, which
+its outputs carry in their folder (`calculation/sub-XXX/eeg/`) and their
+`_eeg` suffix.
 
 ---
 

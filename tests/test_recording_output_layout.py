@@ -38,7 +38,7 @@ def test_recording_derivative_output_layout(tmp_path, output_layout, profile):
     root = output / source.name / "derivatives" if output_layout == "bids" else output
     segments = ["profiles", profile] if profile else []
     target = (
-        root / "MEEGqc" / Path(*segments) / "calculation" / "meg" / "sub-01"
+        root / "MEEGqc" / Path(*segments) / "calculation" / "sub-01" / "meg"
         / "sub-01_task-rest_run-01_desc-STDs_meg.tsv"
     )
     assert [f.path for f in written] == [target]
@@ -56,7 +56,7 @@ def test_the_data_decides_the_modality_of_the_results(tmp_path):
               "QC_derivs": {"STD": [QC_derivative(pd.DataFrame({"a": [1]}), "STDs", "df")]}}
     _write_recording(result, analysis, recording_from_raw("sub-01_task-x_meg.fif"))
     assert [p.relative_to(analysis.root).as_posix() for p in analysis.root.rglob("*.tsv")] == [
-        "calculation/eeg/sub-01/sub-01_task-x_desc-STDs_eeg.tsv"]
+        "calculation/sub-01/eeg/sub-01_task-x_desc-STDs_eeg.tsv"]
 
 
 @pytest.mark.parametrize("name, content_type", [("STDsByMoon", "df"), ("STDs", "json"), ("STDs", "plain")])

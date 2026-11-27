@@ -29,7 +29,7 @@ from typing import Dict, Mapping, Optional, Tuple
 # --------------------------------------------------------------------------- #
 # Folders and files of an analysis folder (MEEGqc layout)
 # --------------------------------------------------------------------------- #
-#: Per-recording results: ``calculation/<modality>/sub-X/[ses-Y/]``.
+#: Per-recording results: ``calculation/sub-X/[ses-Y/]<modality>/``.
 CALCULATION = "calculation"
 #: The Global Quality Index: attempts, group tables and their settings.
 SUMMARY_REPORTS = "summary_reports"
@@ -82,19 +82,31 @@ CHANNEL_TYPES = ("Mag", "Grad", "Eeg")
 #:   folder; desc names with underscores (renamed in ``305d1f88``).
 #: * ``1.0.8``: 1.0.8 to 1.1.0 (``51a3bcce``, ``768c7d3c``). Today's names, no
 #:   ``ses-Y`` folder (added in ``08089eda``).
-#: * ``1.1.1``: 1.1.1 on (``b16857e1``): today's form.
-GENERATIONS = ("0.6.1", "0.7.0", "0.9.0", "1.0.8", "1.1.1")
+#: * ``1.1.1``: 1.1.1 to 1.2.0 (``b16857e1``, ``e8d87520``): the modality
+#:   before the subject (``calculation/<mod>/sub-X/[ses-Y/]``,
+#:   ``reports/<mod>/sub-X/``), a split recording's names with its
+#:   ``split-01``.
+#: * ``M2.4``: today's form, not released yet (named by the roadmap step that
+#:   made it, MEEGQC_NEXT_ROUND_PLAN 14e; the release that ships it renames
+#:   it): the subject first (``calculation/sub-X/[ses-Y/]<mod>/``,
+#:   ``reports/sub-X/<mod>/``), no ``split`` in any name.
+GENERATIONS = ("0.6.1", "0.7.0", "0.9.0", "1.0.8", "1.1.1", "M2.4")
 #: Today's generation.
 CURRENT = GENERATIONS[-1]
+#: The newest generation whose names carry a split recording's ``split``
+#: (meg_qc.outputs.names.SPLIT): a name with it is at most that old.
+SPLIT_NAMES_UNTIL = "1.1.1"
 
 
 def generation_of(release: str) -> str:
-    """The generation (:data:`GENERATIONS`) release ``release`` belongs to."""
+    """The generation (:data:`GENERATIONS`) release ``release`` belongs to
+    (a released one: a generation named by a roadmap step holds no release
+    yet)."""
     def number(text):
         return tuple(int(p) for p in re.findall(r"\d+", text)[:3])
     found = GENERATIONS[0]
     for start in GENERATIONS:
-        if number(release) >= number(start):
+        if start[0].isdigit() and number(release) >= number(start):
             found = start
     return found
 
@@ -138,7 +150,6 @@ PATTERNS: Dict[str, str] = {
     "subject": r"[a-zA-Z0-9]+",
     "ses": r"[a-zA-Z0-9]+",
     "stem": r"[a-zA-Z]+-[a-zA-Z0-9]+(?:_[a-zA-Z]+-[a-zA-Z0-9]+)*",
-    "unsplit": r"[a-zA-Z]+-[a-zA-Z0-9]+(?:_[a-zA-Z]+-[a-zA-Z0-9]+)*",
     "step": r"[A-Z]+(?:_[A-Z]+)*",
     "hash": r"[0-9a-f]{12}",
     "task": r"[a-zA-Z0-9]+",

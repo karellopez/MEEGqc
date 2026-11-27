@@ -16,7 +16,7 @@ from typing import Dict, Iterator, List
 from . import kinds as K
 from .files import LAYOUTS
 from .location import PROFILES_FOLDER
-from .names import Recording
+from .names import ENTITY_ORDER, SPLIT, Recording
 
 #: The derivative dataset's own files, and the MEEGqc folder's.
 OWN_FILES = ("description", "readme", "bidsignore")
@@ -25,6 +25,8 @@ MEEGQC_FOLDER_FILES = ("holder_description", "holder_readme", "holder_bidsignore
 _AROUND = frozenset(MEEGQC_FOLDER_FILES + ("external_root_description",))
 
 _WILDCARD = "*"
+#: Entities no output's name carries.
+_NEVER_NAMED = ("desc", SPLIT)
 
 
 def _relpaths(layout, k: K.Kind, wildcard: str, recordings) -> Iterator[str]:
@@ -55,7 +57,11 @@ def bidsignore_lines(layout_name: str, kind: str = "bidsignore") -> List[str]:
     the dataset's folder or below, except the dataset's own description,
     README and ``.bidsignore`` and the files a BIDS rule defines
     (``BIDS_DEFINED``): every MEEGqc table, JSON file and recording
-    information, and the column descriptions. ``holder_bidsignore``, the
+    information, and the column descriptions; and, for a kind a BIDS rule
+    defines, a pattern for its name with each entity that rule does not
+    allow (``*_proc-*_motion.tsv``: a recording's ``proc`` kept in its
+    motion file's name), since such a file is outside the rule. ``split``
+    and ``desc`` are in no recording's name. ``holder_bidsignore``, the
     MEEGqc folder's: the profiles' folder and every folder and file an
     analysis puts at its top (without profiles the MEEGqc folder is the
     analysis folder), so that a BIDS validator reads the MEEGqc folder as
@@ -74,6 +80,15 @@ def bidsignore_lines(layout_name: str, kind: str = "bidsignore") -> List[str]:
                 if posixpath.dirname(rel) == home or rel.startswith(home + "/"):
                     pattern = posixpath.basename(rel)
                     if pattern not in lines:
+                        lines.append(pattern)
+        for name, allowed in defined.items():
+            for rel in _relpaths(layout, K.kind(name), _WILDCARD, _wild_recordings(_WILDCARD)):
+                if not (posixpath.dirname(rel) == home or rel.startswith(home + "/")):
+                    continue
+                suffix = posixpath.basename(rel).rpartition("_")[2]
+                for key in ENTITY_ORDER:
+                    pattern = f"{_WILDCARD}_{key}-{_WILDCARD}_{suffix}"
+                    if key not in allowed and key not in _NEVER_NAMED and pattern not in lines:
                         lines.append(pattern)
         return lines
     if kind != "holder_bidsignore":

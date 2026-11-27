@@ -12,9 +12,10 @@ golden runs do: once in the MEEGqc layout, once in the BIDS layout. Then:
     --strict-order`` finds the two equal: every number, every row in order,
     every figure, every page text, the reports included;
 (b) the BIDS layout's other files are exactly the descriptions (MEEGqc's
-    own, in the MEEGqc folder), the READMEs, the ``.bidsignore`` files and
-    the column descriptions, and each column description describes every
-    column of the tables of its kind;
+    own, in the MEEGqc folder), the READMEs and the ``.bidsignore`` files;
+    the column descriptions, which the MEEGqc layout writes too (2.4a+), are
+    paired and compared in (a), and in both runs each describes every column
+    of the tables of its kind;
 (c) MEEGqc's own BIDS rules (tests/fixtures/bids_rules.py) hold for the
     derivative dataset ``calculation/`` and for the MEEGqc folder.
 
@@ -38,8 +39,7 @@ FIXTURES = REPO / "tests" / "fixtures"
 #: What the BIDS layout writes and the MEEGqc layout does not (without
 #: profiles: the MEEGqc folder is the analysis folder, so its own
 #: description is another file than the derivative dataset's).
-BEYOND_MEEGQC = {"readme", "bidsignore", "column_descriptions", "holder_description", "holder_readme",
-                 "holder_bidsignore"}
+BEYOND_MEEGQC = {"readme", "bidsignore", "holder_description", "holder_readme", "holder_bidsignore"}
 
 
 def _load(name: str, path: Path):
@@ -72,10 +72,10 @@ def test_a_whole_run_in_the_bids_layout_equals_the_meegqc_layout_s_and_follows_b
                          "--json-out", str(report)]) == 0, f"see {report}"
     counts = json.loads(report.read_text())["counts"]
     assert counts.get("equal", 0) > 60 and set(counts) <= {"equal", "present"}, counts
-    # (b) and nothing else but the descriptions, READMEs, .bidsignore files
-    # and column descriptions.
+    # (b) and nothing else but the descriptions, READMEs and .bidsignore
+    # files; the column descriptions complete in both layouts.
     assert {f.kind for f in beyond} == BEYOND_MEEGQC, sorted({f.kind for f in beyond})
-    assert runs.column_descriptions_problems(scan(bids), beyond) == []
+    assert [runs.column_descriptions_problems(scan(a)) for a in (meegqc, bids)] == [[], []]
     # (c) MEEGqc's own BIDS rules.
     assert rules.dataset_problems(bids.root / "calculation") == []
     assert rules.meegqc_folder_problems(bids.root) == []

@@ -52,10 +52,11 @@ def run(golden, work: Path, bundle: Path, tag: str, variant: str) -> Path:
     return dataset
 
 
-def column_descriptions_problems(inventory, beyond):
-    """What the column descriptions of an analysis miss: one per kind of
-    table (desc and modality) its results hold, each holding every column of
-    those tables, in the order they first appear, with the registry's text."""
+def column_descriptions_problems(inventory):
+    """What the column descriptions of an analysis (its scan) miss: one per
+    kind of table (desc and modality) its results hold, each holding every
+    column of those tables, in the order they first appear, with the
+    registry's text. Every layout writes them (roadmap 2.4a+)."""
     from meg_qc.outputs import columns, header, read
     from meg_qc.outputs import kinds as K
     expected = {}
@@ -65,7 +66,8 @@ def column_descriptions_problems(inventory, beyond):
             modality = found.recording.modality if found.recording else found.param("modality")
             kind_name, names = expected.setdefault((K.fill(k.desc, dict(found.params)), modality), (k.name, []))
             names += [c for c in header(found) if c not in names]
-    written = {(f.param("table"), f.param("modality")): f for f in beyond if f.kind == "column_descriptions"}
+    written = {(f.param("table"), f.param("modality")): f for f in inventory.found
+               if f.kind == "column_descriptions"}
     problems = [f"no column description for {key}" for key in expected if key not in written]
     problems += [f"a column description without a table: {key}" for key in written if key not in expected]
     for key, (kind_name, names) in expected.items():

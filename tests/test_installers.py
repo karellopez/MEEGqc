@@ -184,10 +184,13 @@ def test_an_update_keeps_an_environment_on_the_requested_python_or_newer(have, w
 @pytest.mark.parametrize("path", ALL, ids=lambda p: p.name)
 def test_every_installer_uses_python_3_12_by_default(path):
     """MEEGqc runs on Python 3.11 to 3.14 (3.10 reached its end of life in
-    October 2026); the installers default to 3.12."""
+    October 2026); the installers default to 3.12, the Python the update
+    button moves an installation to (updater.INSTALLERS_PYTHON: one value)."""
+    from meg_qc.miscellaneous.GUI import updater
+
     pattern = (r"^\$PythonVersion = Setting 'MEEGQC_PYTHON' '([^']+)'" if path == WINDOWS
                else r'^PYTHON_VERSION="\$\{MEEGQC_PYTHON:-([^}]+)\}"')
-    assert re.search(pattern, _text(path), re.M).group(1) == "3.12"
+    assert re.search(pattern, _text(path), re.M).group(1) == updater.INSTALLERS_PYTHON == "3.12"
 
 
 def test_the_mac_app_starts_natively_on_apple_silicon():

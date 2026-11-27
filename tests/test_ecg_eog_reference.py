@@ -66,9 +66,14 @@ def _reference_tsv(folder: Path, desc: str, source: str) -> None:
 
 
 def test_qc_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
-    """From the recording's Summary, which records both references."""
+    """From the recording's Summary, which records both references. The
+    plugin's label ("MEGnet") comes from the installed plugin, which loads
+    only with MEGnet's libraries (the extra ``megnet``)."""
     from meg_qc import summaries
     from meg_qc.plotting.meg_qc_dataset_qc_plots import _attach_signal_provenance
+    from meg_qc.plugins.registry import find
+    if find("megnet") is None:
+        pytest.skip("MEGnet's libraries (megnet-neuro) are not installed here")
     calc = tmp_path / "calculation" / "meg" / "sub-01"
     calc.mkdir(parents=True)
     _reference_tsv(calc, "ECGchannel", "recorded")

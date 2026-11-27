@@ -29,8 +29,8 @@ caller's: the temporary files (a run's scratch space in ``.tmp``, which no
 caller reads through a scan and the run deletes at its end), and the
 external output folder's description (the MEEGqc layout keeps it only for
 earlier versions, decision D5). The kinds the MEEGqc layout does not write
-and the BIDS layout does (the READMEs, the ``.bidsignore`` files and the
-column descriptions) have a place here too, in ``run-info/`` and
+and the BIDS layout does (the READMEs and the ``.bidsignore`` files) have a
+place here too, in ``run-info/``, as the column descriptions have in
 ``overview/``, so that what writes them is proven not to depend on where a
 file lives either; the retired kinds are written nowhere.
 
@@ -53,7 +53,7 @@ from meg_qc.outputs.names import Matched, Recording, UnknownEntity, ordered
 LAYOUT = "third"
 VARIANT = "test"
 RESULTS_FOLDER = "qc-results"
-BIDS_DEFINED: frozenset = frozenset()
+BIDS_DEFINED: dict = {}
 
 #: Kinds placed exactly where the MEEGqc layout places them (see the module docstring).
 SAME_AS_MEEGQC = frozenset({"temp_recording", "temp_plugin_recording", "temp_plugin_cache",
@@ -117,11 +117,7 @@ def relpath(kind, recording: Optional[Recording] = None, params: Optional[Mappin
     """Where ``kind`` goes, POSIX, relative to the folder it lives in."""
     k = K.kind(kind)
     values = {key: value for key, value in dict(params or {}).items() if value is not None}
-    if k.name in layout_meegqc.NOT_WRITTEN:
-        # What the BIDS layout writes and the MEEGqc layout does not.
-        if k.name == "column_descriptions" and not (values.get("table") and values.get("modality")):
-            raise KeyError(f"{k.name} needs a table and a modality")
-    else:
+    if k.name not in layout_meegqc.NOT_WRITTEN:  # else: what the BIDS layout writes and the MEEGqc layout does not
         # The MEEGqc layout's refusals and its demands (a recording, a value
         # its name cannot do without) are this layout's too.
         meegqc = layout_meegqc.relpath(k, recording, values)

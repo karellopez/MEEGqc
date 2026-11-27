@@ -35,8 +35,10 @@ environment, as before. Plugins are installed the same way
 
 A release can need a newer Python than the environment has. The update
 then offers the newest release this Python can run, or, for an installer
-installation, moves the environment to the Python the newest release
-needs, taking the plugins along.
+installation, moves the environment to the installers' Python
+(:data:`INSTALLERS_PYTHON`) when the newest release runs on it, else to the
+first Python it runs on, taking the plugins along. Running the installer
+again then keeps the environment instead of building it once more.
 
 Multi-distribution awareness
 ============================
@@ -83,6 +85,9 @@ PYPI_PACKAGE = "meg_qc"
 PYPI_URL = f"https://pypi.org/pypi/{PYPI_PACKAGE}/json"
 USER_AGENT = "MEEGqc-GUI-update-check"
 MANIFEST_NAME = "installation.json"
+#: The Python the installers install (their ``MEEGQC_PYTHON`` default;
+#: tests/test_installers.py keeps every installer equal to it).
+INSTALLERS_PYTHON = "3.12"
 
 
 @dataclass(frozen=True)
@@ -91,12 +96,17 @@ class Latest:
 
     ``version`` is the newest release this Python can install, ``newest``
     the newest release of all. They differ only when a release needs a
-    newer Python, and then ``needs_python`` names it (``"3.13"``).
+    newer Python, and then ``needs_python`` names the first it runs on
+    (``"3.13"``) and ``move_to_python`` the Python an installer installation
+    moves to for it: the installers' (:data:`INSTALLERS_PYTHON`) when the
+    newest release runs on that and it is newer than this one, else
+    ``needs_python`` (also when left empty).
     """
 
     version: str
     newest: str
     needs_python: str = ""
+    move_to_python: str = ""
 
 
 @dataclass(frozen=True)
@@ -293,7 +303,21 @@ def latest_from(payload: dict, python: str) -> Optional[Latest]:
     )
     needs_python = "" if _runs_on(newest_needs, python) else (
         minimum_python(newest_needs, python) or newest_needs)
-    return Latest(version=installable, newest=newest, needs_python=needs_python)
+    move_to = ""
+    if needs_python:
+        move_to = needs_python
+        if _minor(INSTALLERS_PYTHON) > _minor(python) and any(
+                _runs_on(newest_needs, f"{INSTALLERS_PYTHON}.{patch}") for patch in range(30)):
+            move_to = INSTALLERS_PYTHON
+    return Latest(version=installable, newest=newest, needs_python=needs_python, move_to_python=move_to)
+
+
+def _minor(python: str) -> tuple:
+    """``"3.12.7"`` as ``(3, 12)``; ``()`` when it is not a version."""
+    try:
+        return tuple(int(part) for part in python.split(".")[:2])
+    except ValueError:
+        return ()
 
 
 def is_newer(latest: str, current: str) -> bool:
@@ -314,14 +338,14 @@ def is_newer(latest: str, current: str) -> bool:
 def plan_update(latest: Latest, current: str, *, can_move_python: bool) -> Optional[UpdatePlan]:
     """The update to offer, or ``None`` when there is none to offer.
 
-    An installer installation can move to the Python the newest release
-    needs, so it is offered the newest release. Any other installation
-    is offered the newest release its own Python can run: offering one
-    it cannot install would report success, change nothing and ask
-    again at every start.
+    An installer installation can move to a Python the newest release
+    runs on (``Latest.move_to_python``: the installers' when it can), so it
+    is offered the newest release. Any other installation is offered the
+    newest release its own Python can run: offering one it cannot install
+    would report success, change nothing and ask again at every start.
     """
     if latest.needs_python and can_move_python and is_newer(latest.newest, current):
-        return UpdatePlan(version=latest.newest, move_to_python=latest.needs_python)
+        return UpdatePlan(version=latest.newest, move_to_python=latest.move_to_python or latest.needs_python)
     if is_newer(latest.version, current):
         return UpdatePlan(version=latest.version)
     return None
@@ -452,6 +476,7 @@ __all__ = [
     "Latest",
     "PYPI_PACKAGE",
     "UpdatePlan",
+    "INSTALLERS_PYTHON",
     "fetch_latest",
     "find_installation",
     "installed_distribution_name",

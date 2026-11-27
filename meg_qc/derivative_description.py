@@ -1,6 +1,6 @@
 """The files that describe MEEGqc's output, written in one place: every
-``dataset_description.json``, and in the BIDS layout the READMEs, the
-``.bidsignore`` files and the column descriptions of the tables.
+``dataset_description.json``, the column descriptions of the tables, and in
+the BIDS layout the READMEs and the ``.bidsignore`` files.
 
 BIDS asks every derivative dataset for a description: its ``Name``, the
 ``BIDSVersion`` it follows, ``DatasetType`` ``"derivative"`` and
@@ -23,12 +23,13 @@ are not kept; the raw dataset's DOI becomes ``SourceDatasets``. No output is
 written through ancpbids any more (roadmap M2.2, decision D1).
 
 Where each file goes is the analysis's layout's to say (MEEGQC_NEXT_ROUND_PLAN
-14d). The MEEGqc layout writes the descriptions only, as earlier versions
-did. The BIDS layout makes the analysis's ``calculation/`` the derivative
-dataset (its description, README and ``.bidsignore``, and one column
-description per kind of table, :func:`write_column_descriptions`) and gives
-the MEEGqc folder MEEGqc's own description, a README and a ``.bidsignore``
-leaving out the profiles. The README texts name the folders the layout
+14d, 14e). Both layouts write one column description per kind of table at
+the top of ``calculation/`` (:func:`write_column_descriptions`). The MEEGqc
+layout writes besides the descriptions only, as earlier versions did. The
+BIDS layout makes the analysis's ``calculation/`` the derivative dataset (its
+description, README and ``.bidsignore``) and gives the MEEGqc folder
+MEEGqc's own description, a README and a ``.bidsignore`` leaving out the
+profiles. The README texts name the folders the layout
 writes (:func:`meg_qc.outputs.dataset_files.places`), the ``.bidsignore``
 lines are the layout's names of every MEEGqc file
 (:func:`meg_qc.outputs.dataset_files.bidsignore_lines`), and the column
@@ -324,9 +325,9 @@ def write_description(analysis: Analysis, step: str = "", *, calculation: bool =
 def write_column_descriptions(analysis: Analysis) -> List[Path]:
     """One column description per kind of table the analysis's results hold
     (:data:`meg_qc.outputs.kinds.RESULT_TABLES`, by desc and modality), where
-    its layout puts them (the BIDS layout: at the top of ``calculation/``,
-    applied by BIDS to every table of that name below); none in a layout
-    without them (the MEEGqc layout).
+    its layout puts them (the MEEGqc and the BIDS layout: at the top of
+    ``calculation/``, applied by BIDS to every table of that name below);
+    none in a layout without them.
 
     Each holds every column of the tables of its kind, in the order they
     first appear (the files in the order MEEGqc lists them), with what it

@@ -339,8 +339,9 @@ def get_files_list(sid: str, recordings: RawRecordings, m_or_g_chosen: list = No
     # ``_split-02``). MNE stitches them automatically when reading the first
     # part, so we must ignore the later chunks to avoid treating them as
     # separate recordings. We keep only the first path encountered for each
-    # base recording; its outputs keep the ``split-01`` of its name (the
-    # MEEGqc layout's names since 1.1.1, MEEGQC_NEXT_ROUND_PLAN finding F11).
+    # base recording; its outputs are named without ``split``, as one
+    # recording (MEEGQC_NEXT_ROUND_PLAN 14e; up to 1.2.0 they kept the
+    # ``split-01`` of its name).
     filtered_files = []
     seen_recordings = set()
 
@@ -1659,8 +1660,8 @@ def make_derivative_meg_qc(
             except Exception as exc:
                 print(f'___MEGqc___: The dataset summaries could not be written: '
                       f'{type(exc).__name__}: {exc}')
-            # What each column of the tables holds, where the layout has a
-            # place for it (the BIDS layout's derivative dataset).
+            # What each column of the tables holds, at the top of the
+            # results folder (in both layouts).
             try:
                 write_column_descriptions(analysis)
             except Exception as exc:

@@ -1,34 +1,38 @@
 """The BIDS layout: every kind at the place MEEGQC_NEXT_ROUND_PLAN decided
 (sections 14, 14b, 14c and the 2.4 decisions of 14d).
 
-The same two functions and three names as :mod:`meg_qc.outputs.layout_meegqc`.
+The same two functions and four names as :mod:`meg_qc.outputs.layout_meegqc`.
 ``calculation/`` is the analysis's BIDS derivative dataset (a profile's, or
 the MEEGqc folder's without profiles):
 
 * a recording's results and their summaries:
   ``calculation/sub-X/[ses-Y/]<mod>/<stem>_desc-<desc>_<mod><ext>``, today's
-  names and contents;
+  names and contents, where the MEEGqc layout puts them;
 * its head motion in the motion datatype:
   ``calculation/sub-X/[ses-Y/]motion/<stem with tracksys-chpi>_motion.tsv``
-  (entities in BIDS order). Roadmap 2.4a writes the MEEGqc table there as
-  it is; 2.4b gives it the motion datatype's form (no header row, its
-  ``_motion.json`` and ``_channels.tsv``);
+  (entities in BIDS order; a recording's ``proc`` or ``recording``, which
+  the motion rule lacks, are kept, since they mark other data, and such a
+  file is listed in ``.bidsignore``). Roadmap 2.4a writes the MEEGqc table
+  there as it is; 2.4b gives it the motion datatype's form (no header row,
+  its ``_motion.json`` and ``_channels.tsv``);
 * the dataset's summaries at its top, as in the MEEGqc layout;
 * one column description per kind of table at its top,
-  ``desc-<the table's desc>_<mod>.json`` (the head motion table's
-  ``tracksys-chpi_motion.json``), which BIDS applies to every table of that
-  name below;
+  ``desc-<the table's desc>_<mod>.json`` as in the MEEGqc layout (the head
+  motion table's ``tracksys-chpi_motion.json``), which BIDS applies to every
+  table of that name below;
 * its ``dataset_description.json``, ``README`` and ``.bidsignore``.
 
-Beside it the profile hierarchy is the MEEGqc layout's, with the reports in
-subject-first order like ``calculation/``:
+Beside it the profile hierarchy is the MEEGqc layout's, the reports in
+subject-first order as there:
 ``reports/sub-X/<mod>/sub-X_desc-subjectQaReport_<mod>.html``, the metric
-logs beside it with the modality's suffix, and the dataset reports at the
-top of ``reports/`` (``desc-datasetQaReport_<mod>.html``,
-``desc-datasetQcReport[Attempt<N>]_<mod>.html``). The MEEGqc folder (above a
-profile, or the analysis folder itself without profiles) holds MEEGqc's own
-description, a README and a ``.bidsignore``. An external output folder gets
-no description (decision D5).
+logs beside it with the modality's suffix (the MEEGqc layout's are always
+``_meg``), and the dataset reports at the top of ``reports/``
+(``desc-datasetQaReport_<mod>.html``,
+``desc-datasetQcReport[Attempt<N>]_<mod>.html``; the MEEGqc layout keeps
+them in ``reports/<mod>/``). The MEEGqc folder (above a profile, or the
+analysis folder itself without profiles) holds MEEGqc's own description, a
+README and a ``.bidsignore``. An external output folder gets no description
+(decision D5).
 """
 from __future__ import annotations
 
@@ -51,9 +55,15 @@ RESULTS_FOLDER = K.CALCULATION
 MOTION = "motion"
 TRACKSYS = "chpi"
 
-#: Kinds whose names follow a rule of BIDS, which a validator checks: never
-#: listed in ``.bidsignore``.
-BIDS_DEFINED = frozenset({"head_motion"})
+#: The entities a name of the motion datatype may carry (BIDS 1.11.1, the
+#: motion rule of ``rules.files.raw``).
+MOTION_ENTITIES = ("sub", "ses", "task", "tracksys", "acq", "run")
+
+#: Kinds whose names follow a rule of BIDS, which a validator checks, each
+#: with the entities that rule allows: a file whose name carries no other is
+#: never listed in ``.bidsignore``; one that carries another (a recording's
+#: ``proc`` or ``recording`` in a motion file's name) always is.
+BIDS_DEFINED: Mapping[str, Tuple[str, ...]] = {"head_motion": MOTION_ENTITIES}
 
 
 class NotDecided(NotInLayout):

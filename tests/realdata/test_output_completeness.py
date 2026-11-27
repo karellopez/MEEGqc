@@ -44,7 +44,7 @@ def test_full_output_produced(
     """Run the common metrics and assert every expected output file exists.
 
     ``rglob`` is used throughout so session-nested derivatives
-    (calculation/<mod>/sub-XXX/ses-YYY/..., issue #132) are matched too."""
+    (calculation/sub-XXX/ses-YYY/<mod>/..., issue #132) are matched too."""
     path = named_dataset(ds_name)
     ds = isolated_dataset(path)
     rc = cli(["run-meegqc", "--inputdata", str(ds), "--config", str(full_config), "--n_jobs", "1"])

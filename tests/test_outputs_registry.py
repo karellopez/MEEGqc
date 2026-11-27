@@ -200,10 +200,13 @@ def test_a_compiled_template_matches_exactly_the_names_it_gives():
 
 
 def test_generations():
-    assert K.CURRENT == "1.1.1"
+    """Today's form (subject first, no split) is a generation of its own, not
+    released yet, so no release belongs to it; 1.1.1 to 1.2.0 wrote the
+    modality first and the split names."""
+    assert K.CURRENT == "M2.4" and K.GENERATIONS[-2] == K.SPLIT_NAMES_UNTIL == "1.1.1"
     assert [K.generation_of(r) for r in ("<=0.6.2", "0.6.4", "0.7.9", "0.9.5", "1.0.7", "1.0.8",
-                                         "1.1.0", "1.1.1", "1.2.0")] == \
-        ["0.6.1", "0.6.1", "0.7.0", "0.9.0", "0.9.0", "1.0.8", "1.0.8", "1.1.1", "1.1.1"]
+                                         "1.1.0", "1.1.1", "1.2.0", "2.4.0")] == \
+        ["0.6.1", "0.6.1", "0.7.0", "0.9.0", "0.9.0", "1.0.8", "1.0.8", "1.1.1", "1.1.1", "1.1.1"]
 
 
 # --------------------------------------------------------------------------- #
@@ -212,7 +215,9 @@ def test_generations():
 @pytest.mark.parametrize("raw, stem", [
     ("/data/sub-009/ses-1/meg/sub-009_ses-1_task-deduction_run-1_meg.fif", "sub-009_ses-1_task-deduction_run-1"),
     ("sub-01_ses-eeg_task-action_run-01_eeg.set", "sub-01_ses-eeg_task-action_run-01"),  # run-01 verbatim
-    ("sub-M87100058_ses-01_task-pst_run-1_split-01_meg.fif", "sub-M87100058_ses-01_task-pst_run-1_split-01"),
+    # A split recording is one recording: its name holds no split (14e).
+    ("sub-M87100058_ses-01_task-pst_run-1_split-01_meg.fif", "sub-M87100058_ses-01_task-pst_run-1"),
+    ("sub-M87100058_ses-01_task-pst_run-1_split-02_meg.fif", "sub-M87100058_ses-01_task-pst_run-1"),
     ("/data/sub-A2004/meg/sub-A2004_task-auditory_meg.ds/", "sub-A2004_task-auditory"),  # a CTF folder
     (Path("sub-01_task-rest_acq-x_proc-sss_meg.fif"), "sub-01_task-rest_acq-x_proc-sss"),
 ])
@@ -225,10 +230,11 @@ def test_a_recording_is_named_after_its_raw_file(raw, stem):
 def test_a_recording_keeps_the_raw_labels_verbatim_in_entity_order():
     """The labels are the raw name's, character for character (``run-01``
     stays ``run-01``, where ancpbids typed it as the number 1 and the
-    calculation used to put the label back), in ENTITY_ORDER."""
+    calculation used to put the label back), in ENTITY_ORDER; ``proc`` and
+    ``recording`` kept (they mark other data), ``split`` not (one recording)."""
     for raw, labels in (
-            ("sub-01_ses-02_task-rest_acq-x_run-01_proc-sss_split-01_meg.fif",
-             {"sub": "01", "ses": "02", "task": "rest", "acq": "x", "run": "01", "proc": "sss", "split": "01"}),
+            ("sub-01_ses-02_task-rest_acq-x_run-01_proc-sss_split-01_recording-a_meg.fif",
+             {"sub": "01", "ses": "02", "task": "rest", "acq": "x", "run": "01", "proc": "sss", "recording": "a"}),
             ("sub-CC320904_task-smt_meg.fif", {"sub": "CC320904", "task": "smt"}),
             ("sub-01_run-007_task-x_meg.fif", {"sub": "01", "task": "x", "run": "007"})):
         rec = recording_from_raw(raw, "meg")
@@ -253,11 +259,20 @@ def test_an_entity_no_schema_knows_is_refused_with_a_sentence():
     assert "'foo' is not a BIDS entity" in str(caught.value)
 
 
-def test_session_and_unsplit():
+def test_session_and_no_split():
     rec = recording_from_raw("sub-1_ses-a_task-t_run-2_split-02_meg.fif", "meg")
     assert rec.session == "a" and rec.entity("run") == "2" and rec.entity("acq") is None
-    assert rec.unsplit == "sub-1_ses-a_task-t_run-2"
+    assert rec.entity("split") is None and rec.stem == "sub-1_ses-a_task-t_run-2"
+    assert rec == recording_from_raw("sub-1_ses-a_task-t_run-2_meg.fif", "meg")
     assert recording_from_raw("sub-1_task-t_meg.fif", "meg").session is None
+
+
+def test_entity_order_and_split_of_a_name():
+    from meg_qc.outputs.names import has_split, in_order
+    assert in_order([("sub", "1"), ("task", "x"), ("run", "1"), ("split", "01")])
+    assert not in_order([("sub", "1"), ("split", "01"), ("run", "1")])
+    assert not in_order([("sub", "1"), ("foo", "1")]) and not in_order([("sub", "1"), ("sub", "2")])
+    assert has_split([("sub", "1"), ("split", "01")]) and not has_split([("sub", "1")])
 
 
 @pytest.mark.parametrize("name, parts", [

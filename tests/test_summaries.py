@@ -362,7 +362,7 @@ def test_the_dataset_summaries_are_rebuilt_when_stale(calculated):
     (summary,) = select(scan(calculated), "recording_summary", recording=rec)
     assert json.loads(summary.path.read_text())["gqi_measures"]["muscle_pct"] == 100.0 * 9 / 8000
     # A recording removed.
-    shutil.rmtree(calculated.root / "calculation" / "meg" / "sub-05")
+    shutil.rmtree(calculated.root / "calculation" / "sub-05")
     assert "no longer there" in S.dataset_stale(scan(calculated), "meg")
     S.summarize(calculated)
     # A dataset summary file deleted.
@@ -384,7 +384,7 @@ def test_the_dataset_summaries_are_rebuilt_when_stale(calculated):
 def test_a_task_no_recording_has_any_more_loses_its_matrices(calculated):
     S.summarize(calculated)
     assert select(scan(calculated), "dataset_matrix", task="other")
-    shutil.rmtree(calculated.root / "calculation" / "meg" / "sub-03")
+    shutil.rmtree(calculated.root / "calculation" / "sub-03")
     S.summarize(calculated)
     assert not select(scan(calculated), "dataset_matrix", task="other")
     assert select(scan(calculated), "dataset_matrix", task="rest", matrix="STDs", modality="meg")
@@ -408,16 +408,20 @@ def _old_desc(desc: str) -> str:
 def _write_released(root: Path, generation: str, raw: str, files: dict) -> None:
     """``files`` as a released version wrote them: the 0.7.0 folders
     (``calculation/sub-X/``), the 0.9.0 names (underscores) in
-    ``calculation/<mod>/sub-X/``, the 1.0.8 folders (no ``ses-Y``)."""
+    ``calculation/<mod>/sub-X/``, the 1.0.8 folders (no ``ses-Y``), the
+    1.1.1 folders (``calculation/<mod>/sub-X/ses-Y/``, the raw name's
+    ``split-01`` kept)."""
     rec = recording_from_raw(raw)
     folder = {"0.7.0": root / "calculation" / f"sub-{rec.subject}",
               "0.9.0": root / "calculation" / rec.modality / f"sub-{rec.subject}",
-              "1.0.8": root / "calculation" / rec.modality / f"sub-{rec.subject}"}[generation]
+              "1.0.8": root / "calculation" / rec.modality / f"sub-{rec.subject}",
+              "1.1.1": root / "calculation" / rec.modality / f"sub-{rec.subject}" / f"ses-{rec.session}"}[generation]
+    stem = raw.rpartition("_")[0] if generation == "1.1.1" else rec.stem
     folder.mkdir(parents=True, exist_ok=True)
     for desc, content in files.items():
         name = _old_desc(desc) if generation in ("0.7.0", "0.9.0") else desc
         kind, _ = kind_for_desc(desc)
-        path = folder / f"{rec.stem}_desc-{name}_{rec.modality}{kind.extension}"
+        path = folder / f"{stem}_desc-{name}_{rec.modality}{kind.extension}"
         if isinstance(content, pd.DataFrame):
             content.to_csv(path, sep="\t", index=not isinstance(content.index, pd.RangeIndex))
         else:
@@ -425,10 +429,14 @@ def _write_released(root: Path, generation: str, raw: str, files: dict) -> None:
 
 
 @pytest.mark.parametrize("generation, folder_name", [
-    ("1.0.8", "MEEGqc"), ("0.9.0", "MEEGqc"), ("0.7.0", "MEEGqc"), ("0.9.0", "Meg_QC")])
+    ("1.1.1", "MEEGqc"), ("1.0.8", "MEEGqc"), ("0.9.0", "MEEGqc"), ("0.7.0", "MEEGqc"), ("0.9.0", "Meg_QC")])
 def test_summarize_reads_a_released_form_and_adds_only_its_files(tmp_path, generation, folder_name):
+    """The summaries go beside a released version's results, in their folder,
+    under today's names (a split recording's of 1.2.0 without split)."""
     root = tmp_path / "ds" / "derivatives" / folder_name
     raws = ["sub-01_ses-1_task-rest_meg.fif", "sub-02_ses-1_task-rest_meg.fif"]
+    if generation == "1.1.1":
+        raws[0] = "sub-01_ses-1_task-rest_split-01_meg.fif"
     for i, raw in enumerate(raws):
         _write_released(root, generation, raw, contents(seed=i, order=MAG if i else MAG[::-1]))
     before = _files(root)
@@ -439,7 +447,7 @@ def test_summarize_reads_a_released_form_and_adds_only_its_files(tmp_path, gener
     assert {k: v for k, v in after.items() if k in before} == before, "an existing file changed"
     added = sorted(set(after) - set(before))
     folder = {"0.7.0": "calculation/sub-{s}", "0.9.0": "calculation/meg/sub-{s}",
-              "1.0.8": "calculation/meg/sub-{s}"}[generation]
+              "1.0.8": "calculation/meg/sub-{s}", "1.1.1": "calculation/meg/sub-{s}/ses-1"}[generation]
     expected = sorted(
         [f"{folder.format(s=s)}/sub-{s}_ses-1_task-rest_desc-{d}_meg.{e}"
          for s in ("01", "02")
