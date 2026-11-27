@@ -57,13 +57,6 @@ dependencies = [
     "pyqt6>=6.5,<=6.11.0",
     "PyQt6-WebEngine>=6.5,<=6.11.0",
     "pyqtgraph>=0.13,<=0.14.0",
-    # Optional at run time: without it the peak-to-peak metric runs its plain
-    # Python version. Intel Macs: numba 0.63 and later publish no build for
-    # them and fail to build from source, so they get 0.62.1, the last with
-    # one (Python 3.11 to 3.13; it holds NumPy below 2.4 there), and no numba
-    # on Python 3.14.
-    "numba>=0.61,<=0.68.1; sys_platform != 'darwin' or platform_machine != 'x86_64'",
-    "numba>=0.61,<=0.62.1; sys_platform == 'darwin' and platform_machine == 'x86_64' and python_version < '3.14'",
     # MEGnet is part of MEEGqc (meg_qc/plugins/megnet) but its libraries are
     # optional: the "megnet" extra below, installed with `meegqc-plugins
     # install megnet`, the GUI's Plugins window or `pip install meg_qc[megnet]`.

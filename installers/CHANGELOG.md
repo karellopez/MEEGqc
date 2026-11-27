@@ -17,7 +17,7 @@ checks it.
   than 3.12 is kept as it is.
 - Intel Macs install for real now. numba publishes no build for them since
   0.63, and building it failed, so installer 2.0.0 stopped at step 4;
-  MEEGqc now asks there for numba 0.62.1, the last release with one.
+  MEEGqc no longer needs numba.
 
 ## 2.0.0 (2026-11-16)
 

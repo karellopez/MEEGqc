@@ -1,87 +1,290 @@
+"""Peak-to-peak amplitude ("PtP manual") of every channel, over the whole
+recording and in every epoch.
+
+The amplitude of one stretch of signal (a channel over the recording, or a
+channel in one epoch):
+
+1. The threshold is (largest value - smallest value) / ``ptp_thresh_lvl``
+   (samples that are not a number are left out of both).
+2. Positive peaks are the samples that stand out from their surroundings by
+   at least the threshold: their prominence (``scipy.signal.find_peaks``)
+   is at least the threshold. The prominence of a peak is how far the signal
+   falls from it, on both sides, before it rises above the peak again (the
+   smaller of the two falls), so the signal's offset from zero plays no part.
+   Negative peaks: the same on the inverted signal.
+3. Each positive peak is paired with the nearest negative peak (the earlier
+   one when two are equally near) if that one is at most
+   ``max_pair_dist_sec / 2`` seconds away. The amplitude is the mean of
+   positive minus negative peak over the pairs.
+4. With no pair that near: the highest positive peak minus the lowest
+   negative peak. With no positive or no negative peak (a flat channel): 0.
+
+How it is computed. SciPy's ``find_peaks(x, prominence=threshold)`` finds
+every local maximum's prominence by walking along the signal until it meets
+a higher sample: slow on a long recording, the more so where the signal
+drifts. The same peaks are found here with NumPy:
+
+- The stretches (channels, or channels of the epochs) are put end to end,
+  each followed by +inf, in blocks of about 8 MB: +inf is higher than any
+  sample, so every search ends inside its own stretch.
+- SciPy finds the local maxima of a block (``find_peaks`` with no
+  condition). A local maximum's prominence needs the nearest higher local
+  maximum on each side and the lowest sample in between; both are looked up
+  in sparse tables (the highest, and the lowest, value of every run of 2**k
+  neighbors). Before that, the local maxima whose higher neighbor already
+  shows them to fall short of the threshold are left out.
+- The prominence is computed as SciPy computes it, so the peaks are exactly
+  those of one ``find_peaks`` per stretch (a stretch holding a sample that is
+  not a number goes through ``find_peaks`` itself).
+- The nearest negative peak of each positive one is found with
+  ``np.searchsorted``, and the means are taken over the same values in the
+  same order as one ``np.mean`` per stretch: every amplitude equals that of
+  one stretch at a time to the last digit.
+"""
+import copy
+import warnings
+from typing import List
+
+import mne
 import numpy as np
 import pandas as pd
-import mne
-from typing import List
 from scipy.signal import find_peaks
+
 from meg_qc.plotting.universal_plots import assign_epoched_std_ptp_to_channels
 from meg_qc.plotting.universal_html_report import simple_metric_basic
 from meg_qc.calculation.metrics.STD_meg_qc import make_dict_global_std_ptp, make_dict_local_std_ptp, \
     get_big_small_std_ptp_all_data, get_noisy_flat_std_ptp_epochs
 from meg_qc.calculation.initial_meg_qc import chs_dict_to_csv
 from meg_qc.calculation.initial_meg_qc import load_data
-import copy
+
+#: Samples put end to end at once (8 MB of float64): bounds the memory the
+#: computation needs beside the data.
+BLOCK_SAMPLES = 1 << 20
 
 
-# The manual PtP version.
+def _table(values: np.ndarray, levels: int, op) -> list:
+    """Sparse table: ``table[k][i]`` is ``op`` (np.maximum or np.minimum)
+    over ``values[i:i + 2**k]``."""
+    table = [values]
+    for level in range(1, levels):
+        span = 1 << (level - 1)
+        previous = table[-1]
+        if previous.size <= span:
+            break
+        table.append(op(previous[:-span], previous[span:]))
+    return table
 
-def neighbor_peak_amplitude(max_pair_dist_sec: float, sfreq: int, pos_peak_locs: np.ndarray, neg_peak_locs: np.ndarray,
-                             pos_peak_magnitudes: np.ndarray, neg_peak_magnitudes: np.ndarray):
+
+def _lowest(table: list, first: np.ndarray, last: np.ndarray) -> np.ndarray:
+    """The lowest value of ``values[first:last + 1]`` for every pair, from
+    the minimum table of ``values``: two runs of 2**k that cover the range."""
+    level = np.frexp((last - first + 1).astype(np.float64))[1] - 1
+    lowest = np.empty(first.size)
+    for k in np.unique(level):
+        rows = np.flatnonzero(level == k)
+        lowest[rows] = np.minimum(table[k][first[rows]], table[k][last[rows] - (1 << int(k)) + 1])
+    return lowest
+
+
+def _prominent_peaks(flat: np.ndarray, stride: int, thresholds: np.ndarray) -> np.ndarray:
+    """Indices in ``flat`` of the peaks whose prominence is at least the
+    threshold of their stretch: for every stretch, what
+    ``find_peaks(stretch, prominence=threshold)`` finds.
+
+    ``flat`` holds finite stretches of ``stride - 1`` samples, each followed
+    by +inf; ``thresholds`` has one value per stretch.
+
+    SciPy's prominence of a peak p: the lowest sample on each side between p
+    and the nearest sample higher than p (or the end), and p minus the higher
+    of those two lows. The nearest higher sample on a side is reached by
+    climbing to the nearest local maximum higher than p, so the low of that
+    side is the lowest sample between p and that local maximum.
     """
-    Find a pair: positive + negative peak and calculates the amplitude between them. 
-    If no neighbor is found within given distance - this peak is skipped. 
-    If several neighbors are found - several pairs are created. 
-    As the result a mean peak-to-peak distance is calculated over all detected pairs for given chunk of data
+    local = find_peaks(flat)[0]  # local maxima, plateaus by their middle sample
+    count = local.size
+    if count == 0:
+        return local
+    height = flat[local]
+    # low[0]: lowest sample before the first local maximum; low[j + 1]:
+    # lowest from local maximum j to local maximum j + 1 (or the end).
+    low = np.empty(count + 1)
+    low[0] = flat[:local[0]].min()
+    low[1:] = np.minimum.reduceat(flat, local)
+    # The +inf after a stretch is a local maximum too (between two stretches):
+    # it ends every search and is never a peak.
+    stretch = local // stride
+    end_mark = local - stretch * stride == stride - 1
+    need = np.where(end_mark, -np.inf, thresholds[stretch])
 
-    Parameters:
-    -----------
+    # Leave out the local maxima a higher neighbor shows to be too small: the
+    # low on that side is at least the lowest sample between the two, so the
+    # prominence is at most the peak minus that. Twice: the neighbors left
+    # are higher ones.
+    candidates = np.arange(count)
+    for _ in range(2):
+        if candidates.size < 2:
+            break
+        top = height[candidates]
+        between = np.minimum.reduceat(low, candidates + 1)[:-1]
+        too_small = np.zeros(candidates.size, dtype=bool)
+        too_small[1:] |= (top[1:] < top[:-1]) & (top[1:] - between < need[candidates[1:]])
+        too_small[:-1] |= (top[:-1] < top[1:]) & (top[:-1] - between < need[candidates[:-1]])
+        if not too_small.any():
+            break
+        candidates = candidates[~too_small]
+    candidates = candidates[~end_mark[candidates]]
+    if candidates.size == 0:
+        return local[candidates]
+
+    # The nearest higher local maximum is never past the +inf at the end of
+    # the stretch: tables as deep as the most local maxima in one stretch.
+    widest = int(np.diff(np.concatenate(([-1], np.flatnonzero(end_mark), [count]))).max()) + 1
+    highest = _table(height, widest.bit_length(), np.maximum)
+    top = height[candidates]
+    # Binary lifting: extend [start, p) left, and (p, stop) right, by runs of
+    # 2**k local maxima none of which is higher than p.
+    start = candidates.copy()
+    for k in range(len(highest) - 1, -1, -1):
+        step = start - (1 << k)
+        fits = step >= 0
+        fits &= highest[k][np.where(fits, step, 0)] <= top
+        start[fits] = step[fits]
+    stop = candidates + 1
+    for k in range(len(highest) - 1, -1, -1):
+        fits = stop < highest[k].size
+        fits &= highest[k][np.where(fits, stop, 0)] <= top
+        stop[fits] += 1 << k
+    lowest = _table(low, widest.bit_length(), np.minimum)
+    left = _lowest(lowest, start, candidates)  # low[start:p + 1]: from the higher one before (or the start)
+    right = _lowest(lowest, candidates + 1, stop)  # low[p + 1:stop + 1]: to the higher one after (or the end)
+    prominences = top - np.maximum(left, right)
+    return local[candidates[need[candidates] <= prominences]]
+
+
+def _peaks(block: np.ndarray, thresholds: np.ndarray, finite: np.ndarray, sign: int):
+    """Keys (stretch * stride + sample) and values of the positive
+    (``sign`` 1) or negative (``sign`` -1) peaks of every row of ``block``,
+    sorted by key."""
+    n_rows, n_times = block.shape
+    stride = n_times + 1
+    buffer = np.empty((n_rows, stride))
+    buffer[:, n_times] = np.inf
+    if sign == 1:
+        buffer[:, :n_times] = block
+    else:
+        np.negative(block, out=buffer[:, :n_times])
+    others = np.flatnonzero(~finite)
+    # A row holding NaN or an infinite value would let a search leave its
+    # row: it is searched alone (a constant row has no peak).
+    buffer[others, :n_times] = 0.0
+    flat = buffer.ravel()
+    keys = _prominent_peaks(flat, stride, thresholds)
+    values = flat[keys] if sign == 1 else -flat[keys]
+    if others.size:
+        keys, values = [keys], [values]
+        for row in others:
+            signal = block[row] if sign == 1 else -block[row]
+            found = find_peaks(signal, prominence=thresholds[row])[0]
+            keys.append(row * stride + found)
+            values.append(block[row][found])
+        keys, values = np.concatenate(keys), np.concatenate(values)
+        order = np.argsort(keys, kind='stable')
+        keys, values = keys[order], values[order]
+    return keys, values
+
+
+def _block_amplitudes(block: np.ndarray, ptp_thresh_lvl: float, half_window: float):
+    """PtP amplitude of every row of ``block``, and how many rows had a
+    positive and a negative peak but no pair within ``half_window`` samples."""
+    n_rows, n_times = block.shape
+    stride = n_times + 1
+    finite = np.isfinite(block).all(axis=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)  # a row with no number in it
+        thresholds = (np.nanmax(block, axis=1) - np.nanmin(block, axis=1)) / ptp_thresh_lvl
+    pos_keys, pos_values = _peaks(block, thresholds, finite, 1)
+    neg_keys, neg_values = _peaks(block, thresholds, finite, -1)
+    amplitudes = np.zeros(n_rows)
+    if pos_keys.size == 0 or neg_keys.size == 0:
+        return amplitudes, 0
+    pos_rows, neg_rows = pos_keys // stride, neg_keys // stride
+    # The nearest negative peak of each positive one, in its own row: the
+    # one before it or the one after it (a sample is never both).
+    after = np.searchsorted(neg_keys, pos_keys)
+    before = np.maximum(after - 1, 0)
+    next_one = np.minimum(after, neg_keys.size - 1)
+    dist_before = np.where((after > 0) & (neg_rows[before] == pos_rows),
+                           pos_keys - neg_keys[before], np.inf)
+    dist_after = np.where((after < neg_keys.size) & (neg_rows[next_one] == pos_rows),
+                          neg_keys[next_one] - pos_keys, np.inf)
+    earlier = dist_before <= dist_after
+    nearest = np.where(earlier, before, next_one)
+    paired = np.where(earlier, dist_before, dist_after) <= half_window
+    pair_amplitudes = pos_values[paired] - neg_values[nearest[paired]]
+    counts = np.bincount(pos_rows[paired], minlength=n_rows)
+    starts = np.cumsum(counts) - counts
+    # One np.mean per number of pairs, over the rows with that many: the
+    # same sums as one np.mean per row.
+    for count in np.unique(counts[counts > 0]):
+        rows = np.flatnonzero(counts == count)
+        amplitudes[rows] = np.mean(pair_amplitudes[starts[rows, None] + np.arange(count)], axis=1)
+    with_both = np.zeros(n_rows, dtype=bool)
+    with_both[np.intersect1d(pos_rows, neg_rows)] = True
+    unpaired = np.flatnonzero(with_both & (counts == 0))
+    if unpaired.size:
+        top = np.full(n_rows, np.nan)
+        rows, first = np.unique(pos_rows, return_index=True)
+        top[rows] = np.maximum.reduceat(pos_values, first)
+        bottom = np.full(n_rows, np.nan)
+        rows, first = np.unique(neg_rows, return_index=True)
+        bottom[rows] = np.minimum.reduceat(neg_values, first)
+        amplitudes[unpaired] = top[unpaired] - bottom[unpaired]
+    return amplitudes, unpaired.size
+
+
+def peak_to_peak_amplitudes(rows: np.ndarray, sfreq: float, ptp_thresh_lvl: float, max_pair_dist_sec: float):
+    """PtP amplitude of every row of ``rows`` (one stretch of signal per
+    row; see the module's description).
+
+    Parameters
+    ----------
+    rows : np.ndarray
+        2-D: stretches x samples.
+    sfreq : float
+        Sampling frequency of the data, in Hz.
+    ptp_thresh_lvl : float
+        The threshold is (max - min) / ptp_thresh_lvl: a higher value finds
+        more peaks.
     max_pair_dist_sec : float
-        Maximum distance in seconds which is allowed for negative+positive peaks to be detected as a pair
-    sfreq : int
-        Sampling frequency of data. Attention to which data is used! original or resampled.
-    pos_peak_locs : np.ndarray
-        Output of peak_finder function - positions of detected Positive peaks
-    neg_peak_locs : np.ndarray
-        Output of peak_finder function - positions of detected Negative peaks
-    pos_peak_magnitudes : np.ndarray
-        Output of peak_finder function - magnitudes of detected Positive peaks
-    neg_peak_magnitudes : np.ndarray
-        Output of peak_finder function - magnitudes of detected Negative peaks
+        A positive and a negative peak at most half this many seconds apart
+        are a pair.
 
-    Returns:
-    --------
-    mean_amplitude : float
-        Mean value over all detected peak pairs for this chunk of data.
-    amplitude : np.ndarray
-        Array of all detected peak pairs for this chunk of data.
-
+    Returns
+    -------
+    amplitudes : np.ndarray
+        One value per row.
+    unpaired : int
+        How many rows had peaks but no pair, and got the highest positive
+        minus the lowest negative peak.
     """
+    rows = np.asarray(rows, dtype=np.float64)
+    n_rows, n_times = rows.shape
+    half_window = max_pair_dist_sec * sfreq / 2
+    per_block = max(1, BLOCK_SAMPLES // (n_times + 1))
+    amplitudes = np.empty(n_rows)
+    unpaired = 0
+    for start in range(0, n_rows, per_block):
+        stop = min(start + per_block, n_rows)
+        amplitudes[start:stop], count = _block_amplitudes(rows[start:stop], ptp_thresh_lvl, half_window)
+        unpaired += count
+    return amplitudes, unpaired
 
-    if len(pos_peak_locs) < 1 or len(neg_peak_locs) < 1:
-        return 0, None
 
-    pair_dist = max_pair_dist_sec * sfreq
-    pairs_magnitudes = []
-    pairs_locs = []
-
-    # Looping over all positive peaks
-    for posit_peak_ind, posit_peak_loc in enumerate(pos_peak_locs):
-
-        # Finding the value in neg_peak_locs which is closest to posit_peak_loc
-        closest_negative_peak_index = np.abs(neg_peak_locs - posit_peak_loc).argmin()
-
-        # Check if the closest negative peak is within the given distance
-        if np.abs(neg_peak_locs[closest_negative_peak_index] - posit_peak_loc) <= pair_dist / 2:
-            pairs_locs.append([pos_peak_locs[posit_peak_ind], neg_peak_locs[closest_negative_peak_index]])
-            pairs_magnitudes.append(
-                [pos_peak_magnitudes[posit_peak_ind], neg_peak_magnitudes[closest_negative_peak_index]])
-
-    # if no positive+negative pairs were found (no corresponding peaks at given distance to each other) ->
-    # - give the difference between min and max value of the data + a note that no pairs were found
-
-    if len(pairs_magnitudes) == 0:
-        pairs_magnitudes.append([max(pos_peak_magnitudes), min(neg_peak_magnitudes)])
-        print('___MEGqc___: ',
-              'No pairs found with the given distance between peaks. The amplitude is calculated as the difference between the max and min value of the entire data. \nConsider changing the distance between peaks in the config file.')
-
-    amplitude = np.zeros(len(pairs_magnitudes), )
-    # print('___MEGqc___: ', 'Number of peaks pairs used for for PtP calculation: ', len(pairs_magnitudes))
-    # TODO: think of: sometimes we get only a few pairs, like 1-2-3, this is not enough for an accurate estimation of the mean amplitude.
-    # Set minimum of pairs or another approach?
-
-    for i, pair in enumerate(pairs_magnitudes):
-        amplitude[i] = pair[0] - pair[1]
-
-    return np.mean(amplitude), amplitude
+def _say_unpaired(unpaired: int, total: int, what: str, max_pair_dist_sec: float) -> None:
+    if unpaired:
+        print('___MEGqc___: ', f'Peak-to-peak: in {unpaired} of {total} {what} no negative peak is within '
+              f'{max_pair_dist_sec / 2:g} s of a positive one; there the amplitude is the highest positive '
+              'minus the lowest negative peak. A larger max_pair_dist_sec in the settings pairs them.')
 
 
 def get_ptp_all_data(data: mne.io.Raw, channels: List, sfreq: int, ptp_thresh_lvl: float, max_pair_dist_sec: float):
@@ -108,33 +311,10 @@ def get_ptp_all_data(data: mne.io.Raw, channels: List, sfreq: int, ptp_thresh_lv
         Peak-to-peak amplitude values for each channel.
 
     """
-
-    data_channels = data.get_data(picks=channels)
-
-    peak_ampl_channels = []
-    for one_ch_data in data_channels:
-        thresh = (max(one_ch_data) - min(one_ch_data)) / ptp_thresh_lvl
-        # can also change the whole thresh to a single number setting
-
-        # mne.preprocessing.peak_finder() gives error if there are no peaks detected. We use scipy.signal.find_peaks() instead here:
-        pos_peak_locs, _ = find_peaks(one_ch_data,
-                                      prominence=thresh)  # assume there are no peaks within 0.5 seconds from each other.
-        pos_peak_magnitudes = one_ch_data[pos_peak_locs]
-
-        neg_peak_locs, _ = find_peaks(-one_ch_data,
-                                      prominence=thresh)  # assume there are no peaks within 0.5 seconds from each other.
-        neg_peak_magnitudes = one_ch_data[neg_peak_locs]
-
-        pp_ampl, _ = neighbor_peak_amplitude(max_pair_dist_sec, sfreq, pos_peak_locs, neg_peak_locs,
-                                              pos_peak_magnitudes, neg_peak_magnitudes)
-        peak_ampl_channels.append(pp_ampl)
-
-    # add channel name for every std value:
-    peak_ampl_channels_named = {}
-    for i, ch in enumerate(channels):
-        peak_ampl_channels_named[ch] = peak_ampl_channels[i]
-
-    return peak_ampl_channels_named
+    amplitudes, unpaired = peak_to_peak_amplitudes(data.get_data(picks=channels), sfreq,
+                                                   ptp_thresh_lvl, max_pair_dist_sec)
+    _say_unpaired(unpaired, len(channels), 'channels', max_pair_dist_sec)
+    return dict(zip(channels, amplitudes))
 
 
 def get_ptp_epochs(channels: List, epochs_mg: mne.Epochs, sfreq: int, ptp_thresh_lvl: float, max_pair_dist_sec: float):
@@ -161,33 +341,19 @@ def get_ptp_epochs(channels: List, epochs_mg: mne.Epochs, sfreq: int, ptp_thresh
         Dataframe containing the mean peak-to-peak amplitude for each epoch for each channel
 
     """
-    dict_ep = {}
-
-    # get 1 epoch, 1 channel and calculate PtP on its data:
-    for ep in range(0, len(epochs_mg)):
-        peak_ampl_epoch = []
-        for ch_name in channels:
-            data_ch_epoch = epochs_mg[ep].get_data(picks=ch_name)[0][0]
-            # [0][0] is because get_data creates array in array in array, it expects several epochs, several channels, but we only need  one.
-
-            thresh = (max(data_ch_epoch) - min(data_ch_epoch)) / ptp_thresh_lvl
-            # can also change the whole thresh to a single number setting
-
-            pos_peak_locs, _ = find_peaks(data_ch_epoch,
-                                          prominence=thresh)  # assume there are no peaks within 0.5 seconds from each other.
-            pos_peak_magnitudes = data_ch_epoch[pos_peak_locs]
-
-            neg_peak_locs, _ = find_peaks(-data_ch_epoch,
-                                          prominence=thresh)  # assume there are no peaks within 0.5 seconds from each other.
-            neg_peak_magnitudes = data_ch_epoch[neg_peak_locs]
-
-            pp_ampl, _ = neighbor_peak_amplitude(max_pair_dist_sec, sfreq, pos_peak_locs, neg_peak_locs,
-                                                  pos_peak_magnitudes, neg_peak_magnitudes)
-            peak_ampl_epoch.append(pp_ampl)
-
-        dict_ep[ep] = peak_ampl_epoch
-
-    return pd.DataFrame(dict_ep, index=channels)
+    n_epochs, n_times = len(epochs_mg), len(epochs_mg.times)
+    amplitudes = np.empty((len(channels), n_epochs))
+    # A few epochs at a time: never a copy of all the epochs' data.
+    per_part = max(1, BLOCK_SAMPLES // (max(len(channels), 1) * (n_times + 1)))
+    unpaired = 0
+    for start in range(0, n_epochs, per_part):
+        part = epochs_mg.get_data(picks=channels, item=slice(start, start + per_part))
+        values, count = peak_to_peak_amplitudes(part.reshape(-1, n_times), sfreq,
+                                                ptp_thresh_lvl, max_pair_dist_sec)
+        amplitudes[:, start:start + len(part)] = values.reshape(len(part), len(channels)).T
+        unpaired += count
+    _say_unpaired(unpaired, len(channels) * n_epochs, 'channel epochs', max_pair_dist_sec)
+    return pd.DataFrame(amplitudes, index=channels)
 
 
 def make_simple_metric_ptp_manual(ptp_manual_params: dict, big_ptp_with_value_all_data: dict,
@@ -228,7 +394,7 @@ def make_simple_metric_ptp_manual(ptp_manual_params: dict, big_ptp_with_value_al
     if metric_local:
         metric_local_description = 'Peak-to-peak deviation of the data over stimulus-based epochs. The epoch is counted as noisy (or flat) if the percentage of noisy (or flat) channels in this epoch is over allow_percent_noisy_flat. this percent is set by user, default=70%. Hence, if no epochs have over 70% of noisy channels - total number of noisy epochs will be 0. Definition of a noisy channel inside of epoch: 1)Take Peak-to-Peak amplitude (PtP) of data of THIS channel in THIS epoch. 2) Take PtP of the data of THIS channel for ALL epochs and get mean of it. 3) If (1) is higher than (2)*noisy_channel_multiplier - this channel is noisy.  If (1) is lower than (2)*flat_multiplier - this channel is flat. '
     else:
-        metric_local_description = 'Not calculated. Ne epochs found'
+        metric_local_description = 'Not calculated. No epochs found'
 
     metric_global_content = {'mag': None, 'grad': None, 'eeg': None}
     metric_local_content = {'mag': None, 'grad': None, 'eeg': None}

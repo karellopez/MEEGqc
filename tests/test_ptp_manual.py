@@ -1,0 +1,211 @@
+"""Peak-to-peak amplitude (PtP manual): one implementation of the documented
+rule. Peaks are the samples that stand out from the signal around them by the
+threshold, whatever the signal's offset from zero; each positive peak is
+paired with the nearest negative one. Up to 1.2.0 the default (numba,
+``numba_version = True``) measured the threshold from zero, so a channel away
+from zero got 0.0 and other channels other values.
+"""
+import contextlib
+import io
+import re
+from pathlib import Path
+
+import mne
+import numpy as np
+import pytest
+from scipy.signal import find_peaks
+
+import meg_qc
+from meg_qc.calculation.metrics import Peaks_manual_meg_qc as ptp
+
+SFREQ = 1000.0
+REPO = Path(__file__).resolve().parents[1]
+
+
+def reference(x, sfreq=SFREQ, lvl=10.0, dist=20.0):
+    """The rule for one stretch, one peak at a time (the module's original
+    loop: find_peaks on the signal and on its inverse, argmin pairing)."""
+    thresh = (np.nanmax(x) - np.nanmin(x)) / lvl
+    pos = find_peaks(x, prominence=thresh)[0]
+    neg = find_peaks(-x, prominence=thresh)[0]
+    if pos.size == 0 or neg.size == 0:
+        return 0.0
+    pairs = []
+    for p in pos:
+        k = np.abs(neg - p).argmin()
+        if abs(neg[k] - p) <= dist * sfreq / 2:
+            pairs.append(x[p] - x[neg[k]])
+    if not pairs:
+        return x[pos].max() - x[neg].min()
+    return np.mean(np.array(pairs))
+
+
+def quiet(function, *args, **kwargs):
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        result = function(*args, **kwargs)
+    return result, out.getvalue()
+
+
+def raw_of(rows, ch_type="eeg"):
+    info = mne.create_info([f"C{i:03d}" for i in range(len(rows))], SFREQ, ch_type)
+    return mne.io.RawArray(np.asarray(rows, dtype=float), info, verbose="ERROR")
+
+
+def epochs_of(data, ch_type="eeg"):
+    info = mne.create_info([f"C{i:03d}" for i in range(data.shape[1])], SFREQ, ch_type)
+    return mne.EpochsArray(np.asarray(data, dtype=float), info, verbose="ERROR")
+
+
+def sine(amplitude, offset, seconds=10.0, freq=10.0):
+    """A sine whose samples hit its crests and troughs exactly (10 Hz at 1 kHz)."""
+    t = np.arange(int(seconds * SFREQ)) / SFREQ
+    return offset + amplitude * np.sin(2 * np.pi * freq * t)
+
+
+@pytest.mark.parametrize("offset", [0.0, 1000.0, -1000.0], ids=["zero", "positive only", "negative only"])
+@pytest.mark.parametrize("ch_type, amplitude", [("eeg", 20e-6), ("mag", 1e-12), ("grad", 5e-11)])
+def test_a_sine_away_from_zero_gets_its_peak_to_peak(offset, ch_type, amplitude):
+    """The case the numba version got 0.0: a signal entirely above (or below)
+    zero has no samples below minus the threshold."""
+    x = sine(amplitude, offset * amplitude)
+    raw = raw_of([x, x * 0.5], ch_type)
+    values, _ = quiet(ptp.get_ptp_all_data, raw, raw.ch_names, SFREQ, 10.0, 20.0)
+    assert values["C000"] == pytest.approx(2 * amplitude, rel=1e-9)
+    assert values["C001"] == pytest.approx(amplitude, rel=1e-9)
+    epochs = epochs_of(x.reshape(5, 1, -1), ch_type)
+    table, _ = quiet(ptp.get_ptp_epochs, epochs.ch_names, epochs, SFREQ, 10.0, 20.0)
+    assert table.shape == (1, 5)
+    assert np.allclose(table.values, 2 * amplitude, rtol=1e-9, atol=0)
+
+
+def test_a_flat_channel_gets_zero():
+    raw = raw_of([np.full(5000, 3e-5), sine(1e-5, 0.0, seconds=5.0)])
+    values, _ = quiet(ptp.get_ptp_all_data, raw, raw.ch_names, SFREQ, 10.0, 20.0)
+    assert values["C000"] == 0.0 and isinstance(values["C000"], float)
+    assert values["C001"] == pytest.approx(2e-5, rel=1e-9)
+
+
+def test_a_single_spike_has_no_negative_peak_and_gets_zero():
+    x = np.full(5000, 7e-6)
+    x[2500] += 1e-4
+    amplitudes, _ = ptp.peak_to_peak_amplitudes(x[None], SFREQ, 10.0, 20.0)
+    assert amplitudes[0] == 0.0
+
+
+def test_a_spike_and_a_dip_are_a_pair():
+    x = np.full(5000, 7e-6)
+    x[2500] += 3e-5
+    x[2550] -= 2e-5
+    amplitudes, _ = ptp.peak_to_peak_amplitudes(x[None], SFREQ, 10.0, 20.0)
+    assert amplitudes[0] == pytest.approx(5e-5, rel=1e-12)
+
+
+def test_the_earlier_negative_peak_is_taken_when_two_are_equally_near():
+    x = np.zeros(1000)
+    x[500] = 10.0
+    x[400], x[600] = -2.0, -6.0  # 100 samples either side
+    amplitudes, _ = ptp.peak_to_peak_amplitudes(x[None], SFREQ, 10.0, 20.0)
+    assert amplitudes[0] == 12.0
+    assert amplitudes[0] == reference(x)
+
+
+def test_a_peak_whose_low_is_thousands_of_local_maxima_away():
+    """The peak at 5 stands out by 15: its low on the left (-10) lies behind
+    3000 small waves, and the search for it must reach that far."""
+    waves = 0.1 * np.sin(2 * np.pi * np.arange(3000 * 20) / 20)
+    x = np.concatenate(([0.0, -10.0], waves, [5.0, -12.0, 0.0]))
+    amplitudes, _ = ptp.peak_to_peak_amplitudes(x[None], SFREQ, 2.0, 20.0)
+    assert amplitudes[0] == 17.0 == reference(x, lvl=2.0)
+
+
+def test_without_a_pair_within_the_distance_the_highest_minus_the_lowest_peak():
+    x = np.zeros(10000)
+    x[1000], x[9000] = 5.0, -4.0  # 8 s apart
+    rows = np.stack([x, 0.5 * x, np.zeros(10000)])
+    amplitudes, unpaired = ptp.peak_to_peak_amplitudes(rows, SFREQ, 10.0, 1.0)
+    assert list(amplitudes) == [9.0, 4.5, 0.0] and unpaired == 2
+    assert [reference(row, dist=1.0) for row in rows] == [9.0, 4.5, 0.0]
+    # Within 10 s they are a pair.
+    amplitudes, unpaired = ptp.peak_to_peak_amplitudes(rows, SFREQ, 10.0, 20.0)
+    assert list(amplitudes) == [9.0, 4.5, 0.0] and unpaired == 0
+    raw = raw_of(rows)
+    _, out = quiet(ptp.get_ptp_all_data, raw, raw.ch_names, SFREQ, 10.0, 1.0)
+    assert out.count("Peak-to-peak") == 1
+    assert "in 2 of 3 channels no negative peak is within 0.5 s of a positive one" in out
+    _, out = quiet(ptp.get_ptp_all_data, raw, raw.ch_names, SFREQ, 10.0, 20.0)
+    assert "Peak-to-peak" not in out
+
+
+def test_samples_that_are_not_a_number_are_left_out():
+    """NaN is left out of the threshold and ends a peak's surroundings, as in
+    find_peaks; also in the first sample, which Python's max() read as NaN."""
+    rng = np.random.default_rng(3)
+    rows = np.cumsum(rng.standard_normal((4, 3000)), axis=1)
+    rows[0, 1200:1210] = np.nan
+    rows[1, 0] = np.nan
+    rows[2, :] = np.nan
+    amplitudes, _ = ptp.peak_to_peak_amplitudes(rows, SFREQ, 10.0, 20.0)
+    assert amplitudes[0] == reference(rows[0]) and amplitudes[0] > 0
+    assert amplitudes[1] == reference(rows[1]) and amplitudes[1] > 0
+    assert amplitudes[2] == 0.0
+    assert amplitudes[3] == reference(rows[3])
+
+
+KINDS = ["noise", "drift", "steps", "sines"]
+
+
+def _signals(rng, kind, n_rows, n_times):
+    if kind == "noise":
+        return rng.standard_normal((n_rows, n_times)) * 1e-12
+    if kind == "drift":
+        return np.cumsum(rng.standard_normal((n_rows, n_times)), axis=1) * 1e-6 + 4e-3
+    if kind == "steps":  # equal values: ties and plateaus
+        return np.round(np.cumsum(rng.standard_normal((n_rows, n_times)), axis=1) / 3)
+    t = np.arange(n_times) / SFREQ
+    return (np.sin(2 * np.pi * rng.uniform(1, 30, (n_rows, 1)) * t) + 0.2 * rng.standard_normal((n_rows, n_times))
+            + rng.uniform(-50, 50, (n_rows, 1)))
+
+
+@pytest.mark.parametrize("block", [64, 5000, ptp.BLOCK_SAMPLES])
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_value_equals_one_stretch_at_a_time(monkeypatch, block, kind):
+    """To the last digit, however the stretches are put end to end."""
+    monkeypatch.setattr(ptp, "BLOCK_SAMPLES", block)
+    rng = np.random.default_rng([block, KINDS.index(kind)])
+    for n_times, dist in ((7, 20.0), (1201, 20.0), (1201, 0.004), (20000, 20.0), (20000, 0.05)):
+        rows = _signals(rng, kind, 9, n_times)
+        (amplitudes, _), _ = quiet(ptp.peak_to_peak_amplitudes, rows, SFREQ, 10.0, dist)
+        expected = np.array([reference(row, dist=dist) for row in rows])
+        assert np.array_equal(amplitudes, expected), (n_times, dist)
+
+
+def test_the_epochs_table_equals_each_epoch_and_channel_alone(monkeypatch):
+    monkeypatch.setattr(ptp, "BLOCK_SAMPLES", 3000)  # several parts of the epochs
+    rng = np.random.default_rng(5)
+    data = np.cumsum(rng.standard_normal((13, 6, 600)), axis=2) * 1e-6 + rng.uniform(-1e-3, 1e-3, (1, 6, 1))
+    epochs = epochs_of(data)
+    table, _ = quiet(ptp.get_ptp_epochs, epochs.ch_names, epochs, SFREQ, 10.0, 20.0)
+    assert list(table.index) == epochs.ch_names and list(table.columns) == list(range(13))
+    expected = np.array([[reference(data[e, c]) for e in range(13)] for c in range(6)])
+    assert np.array_equal(table.values, expected)
+
+
+def test_the_settings_have_no_numba_version_and_an_old_file_is_told(tmp_path, capsys):
+    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    text = (Path(meg_qc.__file__).parent / "settings" / "settings.ini").read_text()
+    assert "numba" not in text.lower()
+    old = tmp_path / "settings.ini"
+    old.write_text(text.replace("[PTP_manual]\n", "[PTP_manual]\nnumba_version = True\n"))
+    params = get_all_config_params(str(old))
+    out = capsys.readouterr().out
+    assert "These settings are not used by this MEEGqc and are ignored: [PTP_manual] numba_version." in out
+    assert out.count("numba_version") == 1
+    assert "numba_version" not in params["PTP_manual"]
+
+
+def test_meegqc_needs_no_numba():
+    pyproject = (REPO / "pyproject.toml").read_text()
+    assert not re.search(r'^\s*"numba', pyproject, re.M)
+    imports = [path for path in (REPO / "meg_qc").rglob("*.py")
+               if re.search(r"^\s*(import|from)\s+numba\b", path.read_text(encoding="utf-8"), re.M)]
+    assert imports == []

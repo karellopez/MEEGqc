@@ -8,10 +8,21 @@ Updates page.
 
 ### Fixed
 
+- The peak-to-peak amplitude (PtP manual) follows the documented method again. The default,
+  `numba_version = True`, counted a sample as a peak when it was above its two neighbors and
+  above the threshold measured from zero (a negative peak: below minus the threshold). A
+  channel whose signal sits away from zero therefore had no peaks on one side and got 0.0:
+  most EEG channels and nearly every CTF gradiometer (on MEEGqc's test recordings 902 of
+  1,286 EEG channels and 1,626 of 1,630 CTF gradiometers). Every other channel got another
+  value too, since every small wiggle above the threshold counted. Peaks are now the samples
+  that stand out from the signal around them by the threshold, for every channel type, as
+  `numba_version = False` computed them. Results computed with `numba_version = True` (the
+  default until now) should be computed again: the peak-to-peak tables, the noisy and flat
+  channels and epochs found from them, the summaries, the reports and the Global Quality
+  Index.
 - MEEGqc installs on Intel Macs. numba publishes no build for them since 0.63 and failed to
-  build, so `pip install meg-qc` and installer 2.0.0 stopped there. Intel Macs now get numba
-  0.62.1, the last release with one (Python 3.11 to 3.13, with NumPy 2.3); on Python 3.14
-  they run without numba.
+  build, so `pip install meg-qc` and installer 2.0.0 stopped there. MEEGqc no longer needs
+  numba.
 - The PSD noise pie chart no longer shows an "other frequencies: 0" slice. Its parts add up
   to 100 % by construction, and on Python 3.12 and later the sum can land 1e-14 % short.
 - The dataset report's topographies and channel-by-epoch maps now show each channel's own
@@ -145,9 +156,19 @@ Updates page.
   the Python a new release needs by itself.
 - Every library moves to its newest release: MNE 1.13.2, NumPy 2.5 (2.4 on Python 3.11),
   SciPy 1.18 (1.17 on Python 3.11), pandas 3.1, plotly 7.2 (the reports carry plotly.js 4.1),
-  matplotlib 3.11, joblib 1.6, numba 0.68 and ancpbids 0.4. NumPy and SciPy are declared,
-  since MEEGqc uses them directly. PyQt6 and PyQt6-WebEngine stay at 6.11: their next
-  releases run on macOS 14 and later only.
+  matplotlib 3.11, joblib 1.6 and ancpbids 0.4. NumPy and SciPy are declared, since MEEGqc
+  uses them directly. PyQt6 and PyQt6-WebEngine stay at 6.11: their next releases run on
+  macOS 14 and later only.
+- numba is no longer needed. The peak-to-peak metric has one computation, with NumPy and
+  SciPy, which finds the documented peaks (see Fixed). On a 20-minute MEGIN recording (306
+  channels, 368 epochs) it takes 16 s, against 55 s with numba and 274 s without; on a
+  9-minute one 8 s, against 5 s and 123 s. It no longer copies all the epochs of a recording
+  at once. The `numba_version` setting is no longer read: a settings file that still has it
+  gets "These settings are not used by this MEEGqc and are ignored: [PTP_manual]
+  numba_version.", and the Settings editor no longer shows it. Without numba, MNE computes
+  head positions with NumPy instead of numba's faster arithmetic: on MEEGqc's CTF test
+  recordings the head-motion values move by up to 6e-10 relative, and rotations that are zero
+  up to rounding (about 1e-16 rad) read differently.
 - Results agree with those of the earlier libraries to 1e-9 relative, most to 1e-15, and
   no flag, count or index changes on the test datasets. The largest moves come from SciPy
   1.18's FFT, which MNE's filters use: muscle z-scores, reconstructed ECG and EOG traces and
