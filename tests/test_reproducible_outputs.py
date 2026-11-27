@@ -52,7 +52,8 @@ def _std_table(root: Path, run_key: str, rows) -> Path:
                "STD all": float(np.mean(epochs))}
         rec.update({f"STD epoch_{i}": v for i, v in enumerate(epochs)})
         records.append(rec)
-    folder = root / "calculation" / "meg" / run_key.split("_")[0]
+    parts = run_key.split("_")
+    folder = root.joinpath("calculation", parts[0], *[q for q in parts if q.startswith("ses-")], "meg")
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{run_key}_desc-STDs_meg.tsv"
     pd.DataFrame(records).to_csv(path, sep="\t", index=False)
@@ -248,7 +249,7 @@ def test_a_table_at_the_top_of_the_calculation_folder_is_no_recording(tmp_path):
     found = run_records(inventory)
     assert sorted(found) == sorted(records) == ["sub-01_task-rest_meg"]
     assert found["sub-01_task-rest_meg"].found["STDs"].relpath == \
-        "calculation/meg/sub-01/sub-01_task-rest_desc-STDs_meg.tsv"
+        "calculation/sub-01/meg/sub-01_task-rest_desc-STDs_meg.tsv"
 
 
 def test_mag_and_grad_of_one_recording_are_stacked_together(tmp_path, report_reference):
@@ -559,12 +560,12 @@ def test_the_gqi_table_lists_the_recordings_in_order(tmp_path, monkeypatch, reve
     raw = tmp_path / "ds"
     raw.mkdir()
     (raw / "dataset_description.json").write_text(json.dumps({"Name": "Study", "BIDSVersion": "1.9.0"}))
-    calc = tmp_path / "MEEGqc" / "calculation" / "meg"
+    calc = tmp_path / "MEEGqc" / "calculation"
     names = ["sub-02_task-rest", "sub-01_ses-2_task-rest", "sub-01_ses-1_task-rest", "sub-03_task-a"]
     for name in names:
         sub = name.split("_")[0]
         ses = [p for p in name.split("_") if p.startswith("ses-")]
-        _simple_metrics(calc / sub / (ses[0] if ses else ""), name)
+        _simple_metrics(calc.joinpath(sub, *ses, "meg"), name)
     # Whatever order the file system lists them in.
     real_scandir = os.scandir
     monkeypatch.setattr(os, "scandir", lambda path: sorted(real_scandir(path), key=lambda e: e.name,

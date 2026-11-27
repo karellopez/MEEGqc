@@ -7,19 +7,24 @@ the MEEGqc folder's without profiles):
 
 * a recording's results and their summaries:
   ``calculation/sub-X/[ses-Y/]<mod>/<stem>_desc-<desc>_<mod><ext>``, today's
-  names and contents, where the MEEGqc layout puts them;
-* its head motion in the motion datatype:
+  names and contents, where the MEEGqc layout puts them (the head motion
+  table too);
+* beside them, the files a BIDS rule defines (14b), written from those
+  tables (:mod:`meg_qc.bids_files`) so that other tools read MEEGqc's
+  results: ``<stem>_desc-meegqc_channels.tsv`` and ``_events.tsv``, a
+  plugin's synthetic ECG and EOG ``<stem with recording-<plugin>>_physio.tsv.gz``
+  (``desc`` is not allowed on physio, ``recording`` is), each with its JSON;
+* a MEG recording's head motion in the motion datatype (14c):
   ``calculation/sub-X/[ses-Y/]motion/<stem with tracksys-chpi>_motion.tsv``
-  (entities in BIDS order; a recording's ``proc`` or ``recording``, which
-  the motion rule lacks, are kept, since they mark other data, and such a
-  file is listed in ``.bidsignore``). Roadmap 2.4a writes the MEEGqc table
-  there as it is; 2.4b gives it the motion datatype's form (no header row,
-  its ``_motion.json`` and ``_channels.tsv``);
+  (no header row), ``_motion.json``, ``_channels.tsv`` and ``_channels.json``,
+  entities in BIDS order;
+* a recording's entities that a file's BIDS rule lacks (a recording's
+  ``proc`` or ``recording`` kept in its motion file's name, since they mark
+  other data, 14e) put that file outside the rule: ``.bidsignore`` lists it;
 * the dataset's summaries at its top, as in the MEEGqc layout;
 * one column description per kind of table at its top,
-  ``desc-<the table's desc>_<mod>.json`` as in the MEEGqc layout (the head
-  motion table's ``tracksys-chpi_motion.json``), which BIDS applies to every
-  table of that name below;
+  ``desc-<the table's desc>_<mod>.json`` as in the MEEGqc layout, which BIDS
+  applies to every table of that name below;
 * its ``dataset_description.json``, ``README`` and ``.bidsignore``.
 
 Beside it the profile hierarchy is the MEEGqc layout's, the reports in
@@ -55,15 +60,51 @@ RESULTS_FOLDER = K.CALCULATION
 MOTION = "motion"
 TRACKSYS = "chpi"
 
-#: The entities a name of the motion datatype may carry (BIDS 1.11.1, the
-#: motion rule of ``rules.files.raw``).
+#: The entities each BIDS-defined file's rule allows (BIDS 1.11.1,
+#: ``rules.files``: ``raw.motion.motion`` and ``raw.channels.channels__motion``,
+#: the derivative rules ``channels_channels__meg_common``,
+#: ``channels_channels_common`` and ``events_common`` (which allow ``desc``),
+#: and ``raw.task.timeseries__meg`` and ``timeseries`` for physio, which
+#: allow ``recording`` and no ``desc``).
 MOTION_ENTITIES = ("sub", "ses", "task", "tracksys", "acq", "run")
+_CHANNELS_MEG = ("sub", "ses", "task", "acq", "run", "proc", "desc")
+_CHANNELS_EEG = ("sub", "ses", "task", "acq", "run", "desc")
+_EVENTS = ("sub", "ses", "task", "acq", "run", "desc")
+_PHYSIO_MEG = ("sub", "ses", "task", "acq", "run", "proc", "recording")
+_PHYSIO_EEG = ("sub", "ses", "task", "acq", "run", "recording")
 
-#: Kinds whose names follow a rule of BIDS, which a validator checks, each
-#: with the entities that rule allows: a file whose name carries no other is
-#: never listed in ``.bidsignore``; one that carries another (a recording's
-#: ``proc`` or ``recording`` in a motion file's name) always is.
-BIDS_DEFINED: Mapping[str, Tuple[str, ...]] = {"head_motion": MOTION_ENTITIES}
+#: Kinds whose names follow a rule of BIDS, which a validator checks: for
+#: each modality whose recordings have them, the entities that rule allows.
+#: A file whose name carries no other is never listed in ``.bidsignore``;
+#: one that carries another (a recording's ``proc`` or ``recording`` in a
+#: motion file's name) always is.
+BIDS_DEFINED: Mapping[str, Mapping[str, Tuple[str, ...]]] = {
+    "bids_channels": {"meg": _CHANNELS_MEG, "eeg": _CHANNELS_EEG},
+    "bids_channels_sidecar": {"meg": _CHANNELS_MEG, "eeg": _CHANNELS_EEG},
+    "bids_events": {"meg": _EVENTS, "eeg": _EVENTS},
+    "bids_events_sidecar": {"meg": _EVENTS, "eeg": _EVENTS},
+    "bids_physio": {"meg": _PHYSIO_MEG, "eeg": _PHYSIO_EEG},
+    "bids_physio_sidecar": {"meg": _PHYSIO_MEG, "eeg": _PHYSIO_EEG},
+    "bids_motion": {"meg": MOTION_ENTITIES},
+    "bids_motion_sidecar": {"meg": MOTION_ENTITIES},
+    "bids_motion_channels": {"meg": MOTION_ENTITIES},
+    "bids_motion_channels_sidecar": {"meg": MOTION_ENTITIES},
+}
+
+#: The suffix of each BIDS-defined file; those of :data:`_IN_MOTION` are in
+#: the motion folder, the others in the recording's own.
+_SUFFIX = {"bids_channels": "channels", "bids_channels_sidecar": "channels", "bids_events": "events",
+           "bids_events_sidecar": "events", "bids_physio": "physio", "bids_physio_sidecar": "physio",
+           "bids_motion": MOTION, "bids_motion_sidecar": MOTION, "bids_motion_channels": "channels",
+           "bids_motion_channels_sidecar": "channels"}
+_IN_MOTION = frozenset({"bids_motion", "bids_motion_sidecar", "bids_motion_channels",
+                        "bids_motion_channels_sidecar"})
+#: The BIDS-defined kinds by (folder, suffix, extension), the folder "" for
+#: the recording's own: what a name is read back as.
+_BY_SUFFIX = {(MOTION if name in _IN_MOTION else "", suffix, K.kind(name).extension): name
+              for name, suffix in _SUFFIX.items()}
+#: The entity a physio file carries its plugin's name in.
+_PHYSIO_ENTITY = "recording"
 
 
 class NotDecided(NotInLayout):
@@ -116,8 +157,6 @@ PATHS: Dict[str, str] = {
 }
 #: The kinds of a subject's report folder.
 _SUBJECT_KINDS = frozenset({"subject_report", "metric_log", "metric_log_text"})
-#: The column description of the head motion table (its desc).
-_MOTION_TABLE = K.kind("head_motion").desc
 
 
 def refusal(kind_name: str) -> str:
@@ -138,13 +177,39 @@ def _subject_folders(recording: Recording) -> List[str]:
     return folder
 
 
-def _motion_name(recording: Recording) -> str:
-    """The motion datatype's name of a recording's head motion: its entities
-    with ``tracksys-chpi`` in BIDS order (``sub-X_task-Z_tracksys-chpi_run-1``)."""
+def _motion_stem(recording: Recording) -> str:
+    """The motion datatype's entities of a recording's head motion: its own
+    with ``tracksys-chpi``, in BIDS order (``sub-X_task-Z_tracksys-chpi_run-1``)."""
     if recording.modality != "meg" or recording.entity("tracksys") is not None:
         raise ValueError(f"head motion is a MEG recording's (cHPI), not {recording.stem}_{recording.modality}'s")
-    named = ordered(recording.entities + (("tracksys", TRACKSYS),), recording.modality)
-    return f"{named.stem}_{MOTION}.tsv"
+    return ordered(recording.entities + (("tracksys", TRACKSYS),), recording.modality).stem
+
+
+def _physio_stem(recording: Recording, source: str) -> str:
+    """A plugin's physio file's entities: the recording's with
+    ``recording-<plugin>`` (BIDS allows no ``desc`` on physio)."""
+    if not source:
+        raise KeyError("a physio file is named after its plugin: give source=")
+    if recording.entity(_PHYSIO_ENTITY) is not None:
+        raise ValueError(f"{recording.stem} has a recording entity already, so a plugin's physio file has no "
+                         "name of its own (BIDS allows one recording entity)")
+    return ordered(recording.entities + ((_PHYSIO_ENTITY, source),), recording.modality).stem
+
+
+def _bids_file(k: K.Kind, recording: Recording, values: Mapping[str, str]) -> str:
+    """Where a BIDS-defined file of ``recording`` goes. Every one of their
+    rules requires ``task`` (a MEG or EEG recording in BIDS always has one),
+    so a recording without it has none (a ``ValueError``)."""
+    if recording.entity("task") is None:
+        raise ValueError(f"{recording.stem} has no task, which every rule of BIDS for {k.name} requires")
+    suffix = _SUFFIX[k.name]
+    if k.name in _IN_MOTION:
+        return _join(*_subject_folders(recording), MOTION, f"{_motion_stem(recording)}_{suffix}{k.extension}")
+    if k.name.startswith("bids_physio"):
+        stem = _physio_stem(recording, values.get("source", ""))
+    else:
+        stem = f"{recording.stem}_desc-{k.desc}"
+    return _join(*_subject_folders(recording), recording.modality, f"{stem}_{suffix}{k.extension}")
 
 
 def relpath(kind, recording: Optional[Recording] = None, params: Optional[Mapping] = None) -> str:
@@ -155,15 +220,12 @@ def relpath(kind, recording: Optional[Recording] = None, params: Optional[Mappin
         raise NotInLayout(f"{k.name} is not written since MEEGqc {k.until}")
     if k.name in NOT_WRITTEN:
         raise NotInLayout(NOT_WRITTEN[k.name])
-    if k.name == "head_motion":
-        rec = _need_recording(recording, k)
-        return _join(*_subject_folders(rec), MOTION, _motion_name(rec))
+    if k.name in BIDS_DEFINED:
+        return _bids_file(k, _need_recording(recording, k), values)
     if k.name in K.IN_RECORDING_FOLDER:
         rec = _need_recording(recording, k)
         name = f"{rec.stem}_desc-{fill(k.desc, values)}_{rec.modality}{k.extension}"
         return _join(*_subject_folders(rec), rec.modality, name)
-    if k.name == "column_descriptions" and values.get("table") == _MOTION_TABLE:
-        return _join(K.CALCULATION, f"tracksys-{TRACKSYS}_{MOTION}.json")
     if k.name in _SUBJECT_KINDS and not values.get("modality"):
         return layout_meegqc.relpath(k, recording, values)
     if k.name in PATHS:
@@ -213,8 +275,6 @@ def _match_top(rel: str, name: str) -> Optional[Matched]:
         if rel == PATHS[kind_name]:
             return _matched(K.kind(kind_name), None, {})
     k = K.kind("column_descriptions")
-    if rel == relpath(k, None, {"table": _MOTION_TABLE, "modality": "meg"}):
-        return _matched(k, None, {"table": _MOTION_TABLE, "modality": "meg"})
     found = parse_name(name)
     if (found is None or found.entities or found.desc is None or found.suffix not in K.MODALITIES
             or found.extension != k.extension or table_for_desc(found.desc) is None):
@@ -222,18 +282,32 @@ def _match_top(rel: str, name: str) -> Optional[Matched]:
     return _round_trip(k, None, {"table": found.desc, "modality": found.suffix}, rel)
 
 
-def _match_motion(rel: str, name: str) -> Optional[Matched]:
-    found = parse_name(name)
-    if found is None or found.desc is not None or found.suffix != MOTION or found.extension != ".tsv":
+def _match_bids_file(rel: str, parts: List[str]) -> Optional[Matched]:
+    """A BIDS-defined file: in the motion folder, or in a recording's own
+    (its folder names the modality, its suffix says which file)."""
+    found = parse_name(parts[-1])
+    if found is None:
         return None
-    entities = [pair for pair in found.entities if pair != ("tracksys", TRACKSYS)]
-    if len(entities) != len(found.entities) - 1:
+    folder = parts[-2]
+    name = _BY_SUFFIX.get((MOTION if folder == MOTION else "", found.suffix, found.extension))
+    if name is None or (folder != MOTION and folder not in K.MODALITIES):
         return None
+    entities, values = list(found.entities), {}
+    if name in _IN_MOTION:
+        if ("tracksys", TRACKSYS) not in entities:
+            return None
+        entities.remove(("tracksys", TRACKSYS))
+    elif name.startswith("bids_physio"):
+        source = dict(entities).get(_PHYSIO_ENTITY)
+        if source is None or not K.compiled("{source}").fullmatch(source):
+            return None
+        entities.remove((_PHYSIO_ENTITY, source))
+        values["source"] = source
     try:
-        rec = ordered(entities, "meg")
+        rec = ordered(entities, "meg" if folder == MOTION else folder)
     except UnknownEntity:
         return None
-    return _round_trip(K.kind("head_motion"), rec, {}, rel)
+    return _round_trip(K.kind(name), rec, values, rel)
 
 
 def _match_recording(rel: str, parts: List[str]) -> Optional[Matched]:
@@ -262,10 +336,8 @@ def match(relpath: str) -> Optional[Matched]:
     if parts[0] == K.CALCULATION:
         if len(parts) == 2:
             return _match_top(relpath, parts[1])
-        if len(parts) >= 4 and parts[-2] == MOTION:
-            return _match_motion(relpath, parts[-1])
         if len(parts) >= 4:
-            return _match_recording(relpath, parts)
+            return _match_recording(relpath, parts) or _match_bids_file(relpath, parts)
         return None
     for regex, k in _RULES:
         found = regex.fullmatch(relpath)

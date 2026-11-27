@@ -497,13 +497,37 @@ def _text(path: Path) -> str:
     return data.decode("latin-1")
 
 
+def _columns_named(found: Found) -> List[str]:
+    """The column names of the table without a header row ``found``, from
+    the file that names them (:data:`meg_qc.outputs.kinds.COLUMNS_NAMED_BY`),
+    beside it where its layout puts that file: a physio file's sidecar
+    ``Columns``, a motion file's ``_channels.tsv`` ``name`` column."""
+    import csv
+
+    other = K.kind(K.COLUMNS_NAMED_BY[found.kind])
+    rel = LAYOUTS[found.layout].relpath(other, found.recording, dict(found.params))
+    base = Path(found.path).parents[len(found.relpath.split("/")) - 1]
+    path = base.joinpath(*rel.split("/"))
+    if other.form == "json":
+        with open(path, "r", encoding="utf-8") as fh:
+            return list(json.load(fh)["Columns"])
+    with open(path, "r", encoding="utf-8", newline="") as fh:
+        return [row["name"] for row in csv.DictReader(fh, delimiter="\t")]
+
+
 def read(found: Found, *, columns=None, rows=None, dtype=None, verbatim: bool = False,
          appended: bool = False):
     """``found``'s content as today's readers hold it: a table as
     ``pd.read_csv(path, sep="\\t")`` (``columns``, ``rows`` and ``dtype`` are
     its ``usecols``, ``nrows`` and ``dtype``), JSON as ``json.load``, JSON
     Lines as a list, a recording's Info as ``mne.io.read_info``, the rest as
-    text.
+    text. A table without a header row (a BIDS physio or motion file) is
+    read with the column names its sidecar or ``_channels.tsv`` gives
+    (:func:`_columns_named`): this is MEEGqc's own reader of the motion
+    files, which MNE-BIDS 0.20.0 does not find (its ``find_matching_paths``
+    never returns a file carrying ``tracksys``, and its
+    ``get_entities_from_fname`` refuses the order BIDS gives ``tracksys``).
+    BIDS writes a missing value as ``n/a``, which pandas reads as missing.
 
     ``appended``: a file that processes append to as they go and that a
     killed process can leave torn (a subject's progress record, a
@@ -520,6 +544,12 @@ def read(found: Found, *, columns=None, rows=None, dtype=None, verbatim: bool = 
     "n/a" or "None" must not become a missing value."""
     form = K.kind(found.kind).form
     path = Path(found.path)
+    if form == "headerless":
+        import pandas as pd
+        names = _columns_named(found)
+        options = dict(dtype=str, na_filter=False) if verbatim else dict(dtype=dtype)
+        return pd.read_csv(path, sep="\t", header=None, names=names, usecols=columns, nrows=rows,
+                           low_memory=False, **options)
     if form == "table":
         import pandas as pd
         if verbatim:
@@ -575,6 +605,8 @@ _JSON_STYLE = {
     "holder_description": (2, True, True),
     "external_root_description": (2, True, False),
     "column_descriptions": (4, False, True),
+    # The sidecars of the files a BIDS rule defines, as the column descriptions.
+    **{name: (4, False, True) for name in K.BIDS_FILES if K.kind(name).form == "json"},
 }
 _JSON_DEFAULT = (4, True, False)
 
@@ -623,6 +655,21 @@ def _settings_copy(given: str, path: str) -> None:
         dst.write(data)
 
 
+def bids_table_bytes(kind, content) -> bytes:
+    """The bytes of the BIDS-defined table ``content`` (a DataFrame) of
+    ``kind``: tab separated, UTF-8, ``\\n`` line ends, no index column,
+    ``n/a`` for a missing value; one header row, none for a table without
+    one (form ``headerless``), gzipped for a ``.tsv.gz`` (with no time or
+    file name in the gzip header, so equal content gives equal bytes)."""
+    import gzip
+
+    k = K.kind(kind)
+    text = content.to_csv(sep="\t", index=False, header=k.form != "headerless", na_rep="n/a",
+                          lineterminator="\n")
+    data = text.encode("utf-8")
+    return gzip.compress(data, compresslevel=6, mtime=0) if k.extension.endswith(".gz") else data
+
+
 def _write_content(kind: K.Kind, content, path: Path) -> None:
     """Serialize ``content`` into ``path`` as today's writer of ``kind`` does.
     Bytes are written as they are (a copy of another file)."""
@@ -630,6 +677,9 @@ def _write_content(kind: K.Kind, content, path: Path) -> None:
     if isinstance(content, (bytes, bytearray)):
         with open(path, "wb") as fh:
             fh.write(content)
+    elif kind.name in K.BIDS_FILES and form in ("table", "headerless"):
+        with open(path, "wb") as fh:
+            fh.write(bids_table_bytes(kind, content))
     elif kind.name == "timings":
         # Rows (dicts), as the run's timing writes them.
         from meg_qc.timing import write_timings

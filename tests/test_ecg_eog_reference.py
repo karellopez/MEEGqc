@@ -74,7 +74,7 @@ def test_qc_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
     from meg_qc.plugins.registry import find
     if find("megnet") is None:
         pytest.skip("MEGnet's libraries (megnet-neuro) are not installed here")
-    calc = tmp_path / "calculation" / "meg" / "sub-01"
+    calc = tmp_path / "calculation" / "sub-01" / "meg"
     calc.mkdir(parents=True)
     _reference_tsv(calc, "ECGchannel", "recorded")
     _reference_tsv(calc, "ECGchannelmegnet", "megnet")   # a plugin's independent one

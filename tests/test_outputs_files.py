@@ -410,12 +410,12 @@ STEM = "sub-009_ses-1_task-deduction_run-1"
 
 def test_a_scan_skips_temporary_files_other_profiles_and_system_files(tmp_path, monkeypatch):
     root = tmp_path / "MEEGqc"
-    kept = [f"calculation/meg/sub-009/ses-1/{STEM}_desc-STDs_meg.tsv", ".progress/sub-009.jsonl",
+    kept = [f"calculation/sub-009/ses-1/meg/{STEM}_desc-STDs_meg.tsv", ".progress/sub-009.jsonl",
             "dataset_description.json"]
     for rel in kept + [".tmp/sub-009/x_meg_CROPPED.fif", "temp/old.fif", ".DS_Store",
-                       "calculation/meg/._sub-009", f"calculation/meg/sub-009/ses-1/.{STEM}_desc-STDs_meg.tsv.1.2.tmp",
-                       f"profiles/p1/calculation/meg/sub-009/ses-1/{STEM}_desc-PSDs_meg.tsv",
-                       "calculation/meg/sub-009/notes.txt"]:
+                       "calculation/sub-009/._ses-1", f"calculation/sub-009/ses-1/meg/.{STEM}_desc-STDs_meg.tsv.1.2.tmp",
+                       f"profiles/p1/calculation/sub-009/ses-1/meg/{STEM}_desc-PSDs_meg.tsv",
+                       "calculation/sub-009/notes.txt"]:
         _touch(root, rel)
     listed = []
     real_scandir = F.os.scandir
@@ -427,14 +427,14 @@ def test_a_scan_skips_temporary_files_other_profiles_and_system_files(tmp_path, 
     monkeypatch.setattr(F.os, "scandir", recording_scandir)
     inventory = scan(_analysis(root))
     assert sorted(f.relpath for f in inventory.found) == sorted(kept)
-    assert inventory.unknown == ("calculation/meg/sub-009/notes.txt",)
+    assert inventory.unknown == ("calculation/sub-009/notes.txt",)
     # The folders of other analyses (profiles) and of temporary files are not even listed.
     assert not any(part in ("profiles", ".tmp", "temp") for folder in listed for part in folder.parts)
     # In a profile, its own folder is scanned (and nothing above it but the descriptions).
     profile = root / "profiles" / "p1"
     inventory = scan(_analysis(profile, holder=root, profile="p1"))
     assert [f.relpath for f in inventory.found] == ["../../dataset_description.json",
-                                                    f"calculation/meg/sub-009/ses-1/{STEM}_desc-PSDs_meg.tsv"]
+                                                    f"calculation/sub-009/ses-1/meg/{STEM}_desc-PSDs_meg.tsv"]
     assert inventory.found[0].kind == "holder_description"
 
 
@@ -442,7 +442,7 @@ def test_reports_apart_from_the_calculation_read_both_folders(tmp_path):
     """Scenario C: the calculation in the dataset, the reports elsewhere."""
     source = tmp_path / "ds" / "derivatives" / "MEEGqc"
     root = tmp_path / "out" / "ds" / "derivatives" / "MEEGqc"
-    _touch(source, f"calculation/meg/sub-009/ses-1/{STEM}_desc-STDs_meg.tsv")
+    _touch(source, f"calculation/sub-009/ses-1/meg/{STEM}_desc-STDs_meg.tsv")
     _touch(source, "dataset_description.json")
     _touch(root, "reports/meg/desc-datasetQaReport_meg.html")
     _touch(root, "dataset_description.json")
@@ -450,7 +450,7 @@ def test_reports_apart_from_the_calculation_read_both_folders(tmp_path):
     analysis = Analysis(root=root, source=source, dataset=tmp_path / "ds", external_root=root.parent.parent)
     inventory = scan(analysis)
     paths = {(f.kind, f.path) for f in inventory.found}
-    assert ("std_per_channel", source / "calculation" / "meg" / "sub-009" / "ses-1"
+    assert ("std_per_channel", source / "calculation" / "sub-009" / "ses-1" / "meg"
             / f"{STEM}_desc-STDs_meg.tsv") in paths
     assert ("dataset_qa_report", root / "reports" / "meg" / "desc-datasetQaReport_meg.html") in paths
     # Each folder's own description, not one the duplicate of the other.
@@ -464,7 +464,7 @@ def test_paths_are_spelled_from_the_folder_given(tmp_path):
     """Through a link, a found path keeps the caller's spelling
     (CROSS_PLATFORM_RULES 1.5)."""
     real = tmp_path / "real"
-    _touch(real, f"calculation/meg/sub-009/ses-1/{STEM}_desc-STDs_meg.tsv")
+    _touch(real, f"calculation/sub-009/ses-1/meg/{STEM}_desc-STDs_meg.tsv")
     link = tmp_path / "link"
     try:
         link.symlink_to(real, target_is_directory=True)
@@ -476,12 +476,12 @@ def test_paths_are_spelled_from_the_folder_given(tmp_path):
 
 def test_select_by_kind_recording_subject_and_values(tmp_path):
     root = tmp_path / "MEEGqc"
-    for rel in (f"calculation/meg/sub-009/ses-1/{STEM}_desc-ECGchannel_meg.tsv",
-                f"calculation/meg/sub-009/ses-1/{STEM}_desc-ECGchannelmegnet_meg.tsv",
-                f"calculation/meg/sub-009/ses-1/{STEM}_desc-PSDwavesMag_meg.tsv",
-                f"calculation/meg/sub-009/ses-1/{STEM}_desc-PSDwavesGrad_meg.tsv",
-                "calculation/meg/sub-012/ses-1/sub-012_ses-1_task-deduction_run-1_desc-PSDwavesMag_meg.tsv",
-                "reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html",
+    for rel in (f"calculation/sub-009/ses-1/meg/{STEM}_desc-ECGchannel_meg.tsv",
+                f"calculation/sub-009/ses-1/meg/{STEM}_desc-ECGchannelmegnet_meg.tsv",
+                f"calculation/sub-009/ses-1/meg/{STEM}_desc-PSDwavesMag_meg.tsv",
+                f"calculation/sub-009/ses-1/meg/{STEM}_desc-PSDwavesGrad_meg.tsv",
+                "calculation/sub-012/ses-1/meg/sub-012_ses-1_task-deduction_run-1_desc-PSDwavesMag_meg.tsv",
+                "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html",
                 "summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv",
                 "summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt2_meg.tsv"):
         _touch(root, rel)

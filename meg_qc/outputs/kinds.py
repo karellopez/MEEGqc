@@ -250,7 +250,10 @@ def values_of(match: "re.Match[str]") -> Dict[str, str]:
 #: datasets, or a temporary file of a run.
 LEVELS = ("recording", "subject", "dataset", "analysis", "across", "temporary")
 #: How each kind is held in memory and serialized (:mod:`meg_qc.outputs.files`).
-FORMS = ("table", "json", "jsonl", "info", "ini", "text", "html", "log", "image", "folder")
+#: ``headerless``: a table without a header row, as BIDS writes a physio or a
+#: motion recording; its columns are named by another file
+#: (:data:`COLUMNS_NAMED_BY`).
+FORMS = ("table", "headerless", "json", "jsonl", "info", "ini", "text", "html", "log", "image", "folder")
 
 
 @dataclass(frozen=True)
@@ -350,6 +353,22 @@ KINDS: Tuple[Kind, ...] = (
                params=("attempt",), since="1.0.8",
                aliases=("GlobalSummaryReport_attempt{attempt}",)),
     _recording("recording_log", None, ".log", "log", params=("run_log",), since="1.2.0"),
+    # --- per recording, the files a BIDS rule defines ----------------------
+    # Written by the BIDS layout only, beside the MEEGqc tables they are made
+    # from (meg_qc.bids_files), so that other tools read MEEGqc's results:
+    # the channels with their results, the detected events, a plugin's
+    # synthetic ECG and EOG (``source`` is the plugin's name) and the head
+    # motion in the motion datatype; each with its JSON sidecar.
+    _recording("bids_channels", "meegqc", since="M2.4"),
+    _recording("bids_channels_sidecar", "meegqc", ".json", "json", since="M2.4"),
+    _recording("bids_events", "meegqc", since="M2.4"),
+    _recording("bids_events_sidecar", "meegqc", ".json", "json", since="M2.4"),
+    _recording("bids_physio", None, ".tsv.gz", "headerless", params=("source",), since="M2.4"),
+    _recording("bids_physio_sidecar", None, ".json", "json", params=("source",), since="M2.4"),
+    _recording("bids_motion", None, ".tsv", "headerless", since="M2.4"),
+    _recording("bids_motion_sidecar", None, ".json", "json", since="M2.4"),
+    _recording("bids_motion_channels", None, ".tsv", "table", since="M2.4"),
+    _recording("bids_motion_channels_sidecar", None, ".json", "json", since="M2.4"),
     # --- per subject -------------------------------------------------------
     Kind("subject_report", "subject", "subjectQaReport", ".html", "html", ("subject", "modality"),
          since="1.0.8", aliases=("subject_qa_report",)),
@@ -442,6 +461,17 @@ DATASET_SUMMARIES: Tuple[str, ...] = ("dataset_recordings", "dataset_channels",
 #: one per kind of table of these, by its desc.
 RESULT_TABLES: Tuple[str, ...] = tuple(
     name for name in IN_RECORDING_FOLDER + DATASET_SUMMARIES if _BY_NAME[name].form == "table")
+#: The files a BIDS rule defines, a recording's, in registry order: written
+#: by a layout that lists them in its ``BIDS_DEFINED`` (the BIDS layout),
+#: each with the content BIDS defines (``n/a`` for a missing value, no index
+#: column, one header row or none) and described by its own sidecar, never
+#: by a column description. Not in :data:`IN_RECORDING_FOLDER`: their names
+#: are not ``desc-<desc>_<modality>`` names.
+BIDS_FILES: Tuple[str, ...] = tuple(k.name for k in KINDS if k.name.startswith("bids_"))
+#: Where the columns of a table without a header row are named: the physio
+#: recording's in its sidecar's ``Columns``, the motion recording's in the
+#: ``name`` column of its ``_channels.tsv`` (as BIDS defines them).
+COLUMNS_NAMED_BY: Dict[str, str] = {"bids_physio": "bids_physio_sidecar", "bids_motion": "bids_motion_channels"}
 
 
 def kind(name) -> Kind:

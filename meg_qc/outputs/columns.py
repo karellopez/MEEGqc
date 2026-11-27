@@ -540,6 +540,92 @@ COLUMNS: Dict[str, Dict[str, str]] = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# The files a BIDS rule defines (the BIDS layout's, meg_qc.bids_files): their
+# sidecars hold these sentences, the motion file's in its _channels.tsv.
+# --------------------------------------------------------------------------- #
+_SUMMARY = COLUMNS["channel_summary"]
+_FLAG = ("noisy, flat or normal: how MEEGqc's {metric} metric judged the channel over the whole recording "
+         "(noisy when its {what} is above the mean over the channels of its type by more than {setting} times "
+         "their standard deviation, flat when below it by as much); n/a when the metric did not run for its type.")
+COLUMNS["bids_channels"] = {
+    "name": "Channel name.",
+    "type": "Channel type, as BIDS names it: MEGMAG (magnetometer), MEGGRADPLANAR (planar gradiometer), "
+            "MEGGRADAXIAL (axial gradiometer) or EEG.",
+    "units": "Unit of the channel's signal, and of its std and ptp: T, T/m or V.",
+    "status": "n/a: MEEGqc marks no channel bad (MNE-BIDS would leave a bad channel out of the data it reads); "
+              "its flags are in meegqc_std_flag and meegqc_ptp_flag.",
+    "status_description": "n/a: no channel is marked bad.",
+    "std": "Standard deviation of the channel's whole analyzed signal, in its units (the STDs table's STD all); "
+           "n/a when the STD metric did not run.",
+    "ptp": "Peak-to-peak amplitude of the channel's whole analyzed signal: the mean amplitude of the pairs of "
+           "neighboring positive and negative peaks MEEGqc finds, in its units (the PtPsManual table's PtP all); "
+           "n/a when the metric did not run.",
+    "meegqc_std_flag": _FLAG.format(metric="STD", what="standard deviation", setting="std_lvl"),
+    "meegqc_ptp_flag": _FLAG.format(metric="peak-to-peak", what="peak-to-peak amplitude", setting="ptp_lvl"),
+    **{c: _SUMMARY[c].replace(" (NoisyEpochsOnSTDBase table)", "").replace(" (FlatEpochsOnSTDBase table)", "")
+       for c in ("std_noisy_epochs_percent", "std_flat_epochs_percent", "ptp_noisy_epochs_percent",
+                 "ptp_flat_epochs_percent")},
+    "mains_ratio": "Share of the channel's power within 1 Hz of the mains frequency (50 or 60 Hz), 0 to 1.",
+    "mains_harmonics_ratio": _SUMMARY["mains_harmonics_ratio"],
+    **{f"{kind}_{part}": text.format(what=what, kind=kind.upper())
+       for kind, what in (("ecg", "heartbeat"), ("eog", "blink"))
+       for part, text in (
+           ("corr_coeff", "Pearson correlation of the channel's smoothed average {what} with the {kind} "
+                          "reference's average {what}; n/a without that reference."),
+           ("pval", "p-value of that correlation."),
+           ("amplitude_ratio", "Peak-to-peak amplitude of the channel's smoothed average {what} over the mean of "
+                               "all channels' (1: an average channel)."),
+           ("similarity_score", "The correlation times the amplitude ratio: how strongly and how alike the "
+                                "{what} shows on the channel."))},
+}
+COLUMNS["bids_events"] = {
+    "onset": "When the event starts, in seconds from the recording's first sample.",
+    "duration": "How long it lasts (s): 0 for a heartbeat or a blink (an instant), the burst's span for a "
+                "muscle burst.",
+    "trial_type": "What was detected: heartbeat, blink, saccade or BAD_muscle.",
+    "signal_source": "Where the ECG or EOG reference the event was found on came from: recorded (a recorded "
+                     "channel), mne_reconstructed (reconstructed by MNE from the MEG channels) or a plugin's name "
+                     "(megnet); n/a for a muscle burst.",
+    "reference_channel": "The signal the event was found on, as MEEGqc's reference table names it: a recorded "
+                         "channel, Reconstructed_ECG_ch or the plugin's signal (MEGnet_ECG); n/a for a muscle "
+                         "burst.",
+    "peak_time": "A muscle burst's highest muscle z-score: when it is, in seconds from the recording's first "
+                 "sample (MEEGqc's muscle event); n/a for other events.",
+    "zscore": "The muscle z-score at that peak; n/a for other events.",
+}
+COLUMNS["bids_physio"] = {
+    "cardiac": "The plugin's synthetic ECG: its cardiac component, in arbitrary units, as its ECG reference "
+               "table holds it.",
+    "eog": "The plugin's synthetic EOG: its blink (or eye-movement) component, in arbitrary units, as its EOG "
+           "reference table holds it.",
+}
+COLUMNS["bids_motion"] = {
+    "latency": "Time of the row, in seconds from the recording's first sample.",
+    "head_x": "Position of the head's origin (between the ears) relative to the start, x (mm).",
+    "head_y": "Position of the head's origin relative to the start, y (mm).",
+    "head_z": "Position of the head's origin relative to the start, z (mm).",
+    "head_quat_x": "Head orientation relative to the start, as a unit quaternion: its x part.",
+    "head_quat_y": "Head orientation relative to the start, quaternion: its y part.",
+    "head_quat_z": "Head orientation relative to the start, quaternion: its z part.",
+    "head_quat_w": "Head orientation relative to the start, quaternion: its scalar part.",
+    "origin_x": "The head's origin in the MEG device's coordinates, x (mm).",
+    "origin_y": "The head's origin in the device's coordinates, y (mm).",
+    "origin_z": "The head's origin in the device's coordinates, z (mm).",
+}
+COLUMNS["bids_motion_channels"] = {
+    "name": "Name of the motion file's column, in its order.",
+    "component": "Which part of a position or orientation the column holds: x, y, z, or quat_x, quat_y, quat_z, "
+                 "quat_w for a quaternion; n/a for the time.",
+    "type": "LATENCY (the time of the row), POS (a position) or ORNT (an orientation).",
+    "tracked_point": "What the column tracks: the head; n/a for the time.",
+    "units": "Unit of the column: s, mm, or n/a for a quaternion.",
+    "reference_frame": "What the position or orientation is relative to: start (the head at the recording's "
+                       "start) or device (the MEG device's coordinates); n/a for the time.",
+    "description": "What the column holds.",
+}
+
+
 @lru_cache(maxsize=None)
 def _pattern(template: str) -> "re.Pattern[str]":
     parts, pos = [], 0

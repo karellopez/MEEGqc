@@ -18,8 +18,11 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 FIXTURES = REPO / "tests" / "fixtures"
-#: The golden variants a layout's proof runs (MEG with sessions; EEG).
-DATASETS = {"G1": "ds_meg_example_1", "G4": "ds_eeg_example_1"}
+#: The golden variants a layout's proof runs (MEG with sessions; EEG), and
+#: ds_mous of G5 (CTF with continuous head localization: head motion).
+DATASETS = {"G1": "ds_meg_example_1", "G4": "ds_eeg_example_1", "G5": "ds_mous"}
+#: The steps of a whole run.
+STEPS = ("calc", "gqi", "plot")
 #: What makes a process write each layout.
 REGISTER = {
     "meegqc": "",
@@ -28,10 +31,11 @@ REGISTER = {
 }
 
 
-def run(golden, work: Path, bundle: Path, tag: str, variant: str) -> Path:
+def run(golden, work: Path, bundle: Path, tag: str, variant: str, steps=STEPS) -> Path:
     """One variant in the layout ``tag`` (a key of :data:`REGISTER`): its
-    dataset copy, the outputs in its ``derivatives/MEEGqc``. ``golden`` is
-    scripts/golden_runs.py, loaded."""
+    dataset copy, the outputs in its ``derivatives/MEEGqc``; ``steps`` of
+    :data:`STEPS` (all by default). ``golden`` is scripts/golden_runs.py,
+    loaded."""
     runner = golden.Runner(REPO, tag, work, bundle)
     config = golden.write_config(REPO, runner.cfg, "all7", golden.ALL7)
     dataset = runner.clone(DATASETS[variant], variant)
@@ -40,6 +44,8 @@ def run(golden, work: Path, bundle: Path, tag: str, variant: str) -> Path:
             ("calc", "run_megqc", ["--config", config, "--n_jobs", "1", "--mem-reserve-gb", "0"]),
             ("gqi", "run_gqi", []),
             ("plot", "get_plots", ["--qa-subject", "--qa-dataset", "--qc-dataset"])):
+        if label not in steps:
+            continue
         argv = [entry] + [str(a) for a in common + args]
         code = (f"import sys; {REGISTER[tag]}from meg_qc.test import {entry} as f; "
                 f"sys.argv = {json.dumps(argv)}; f()")

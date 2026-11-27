@@ -17,8 +17,15 @@ checked against an independent statement of the rules:
   of the table's, with the same suffix), and it describes every column of
   the table;
 * a README; the ``.bidsignore`` leaves out every file no BIDS rule defines
-  (a motion file whose name carries an entity the motion rule lacks
-  included) and none that one defines;
+  (a file whose name carries an entity its rule lacks included) and none
+  that one defines;
+* the files a BIDS rule defines (the channels, events, physio and motion
+  files of roadmap 2.4b) hold what their rule requires: the columns it
+  requires first and in its order, the values it allows (channel types,
+  status, components, onsets and durations), ``n/a`` and never an empty
+  cell, one header row (none for a physio or a motion file, whose columns
+  are named in its JSON or its ``_channels.tsv``), the JSON keys it requires,
+  and a description of every column it does not define;
 * the MEEGqc folder: its own description, README and ``.bidsignore``, which
   leaves out everything else at its top.
 
@@ -44,10 +51,59 @@ ENTITY_ORDER = ("sub", "tpl", "ses", "cohort", "sample", "task", "tracksys", "ac
 DATATYPES = ("meg", "eeg", "motion")
 #: The suffixes a BIDS rule defines in those datatypes (validated, not ignored).
 BIDS_SUFFIXES = ("motion", "channels", "events", "physio")
-#: The entities a suffix's rule allows, where MEEGqc's names may carry others
-#: (schema 1.11.1, ``rules.files.raw.motion.motion``): a file whose name has
-#: another is outside the rule, so ignored.
-RULE_ENTITIES = {"motion": ("sub", "ses", "task", "tracksys", "acq", "run")}
+_MOTION = ("sub", "ses", "task", "tracksys", "acq", "run")
+#: Each BIDS rule of a file MEEGqc writes, by (datatype folder, suffix): the
+#: entities it allows, those it requires, its extensions (schema 1.11.1,
+#: ``rules.files``: raw ``motion.motion``, ``channels.channels__motion``,
+#: ``task.timeseries__meg`` and ``task.timeseries`` (physio: ``recording``,
+#: no ``desc``); the derivative rules ``channels_channels__meg_common``,
+#: ``channels_channels_common`` and ``events_common``, which allow ``desc``
+#: and make ``sub`` optional). A file whose name has another entity, or
+#: lacks a required one, is outside the rule, so ignored.
+RULES = {
+    ("motion", "motion"): (_MOTION, ("sub", "task", "tracksys"), (".tsv", ".json")),
+    ("motion", "channels"): (_MOTION, ("sub", "task", "tracksys"), (".tsv", ".json")),
+    ("meg", "channels"): (("sub", "ses", "task", "acq", "run", "proc", "desc"), ("task",), (".tsv", ".json")),
+    ("eeg", "channels"): (("sub", "ses", "task", "acq", "run", "desc"), ("task",), (".tsv", ".json")),
+    ("meg", "events"): (("sub", "ses", "task", "acq", "run", "desc"), ("task",), (".tsv", ".json")),
+    ("eeg", "events"): (("sub", "ses", "task", "acq", "run", "desc"), ("task",), (".tsv", ".json")),
+    ("meg", "physio"): (("sub", "ses", "task", "acq", "run", "proc", "recording"), ("sub", "task"),
+                        (".tsv.gz", ".json")),
+    ("eeg", "physio"): (("sub", "ses", "task", "acq", "run", "recording"), ("sub", "task"), (".tsv.gz", ".json")),
+}
+#: The channel types BIDS defines (``objects.columns.type__channels``).
+CHANNEL_TYPES = ("ACCEL", "ADC", "ANGACCEL", "AUDIO", "DAC", "DBS", "ECG", "ECOG", "EEG", "EMG", "EOG", "EYEGAZE",
+                 "FITERR", "GSR", "GYRO", "HEOG", "HLU", "JNTANG", "LATENCY", "MAGN", "MEGGRADAXIAL",
+                 "MEGGRADPLANAR", "MEGMAG", "MEGOTHER", "MEGREFGRADAXIAL", "MEGREFGRADPLANAR", "MEGREFMAG", "MISC",
+                 "NIRSCWAMPLITUDE", "NIRSCWFLUORESCENSEAMPLITUDE", "NIRSCWHBO", "NIRSCWHBR", "NIRSCWMUA",
+                 "NIRSCWOPTICALDENSITY", "ORNT", "OTHER", "PD", "POS", "PPG", "PUPIL", "REF", "RESP", "SEEG",
+                 "SYSCLOCK", "TEMP", "TRIG", "VEL", "VEOG")
+#: ``status`` and a motion channel's ``component`` (``objects.columns``).
+STATUS = ("good", "bad")
+COMPONENTS = ("x", "y", "z", "quat_x", "quat_y", "quat_z", "quat_w")
+#: The columns each table's rule defines (``rules.tabular_data``:
+#: ``MEGChannels``, ``EEGChannels``, ``motionChannels``, ``Events``) and the
+#: ones it requires first, in order (``initial_columns``).
+TABLE_COLUMNS = {
+    ("meg", "channels"): (("name", "type", "units"),
+                          ("description", "sampling_frequency", "low_cutoff", "high_cutoff", "notch",
+                           "software_filters", "status", "status_description")),
+    ("eeg", "channels"): (("name", "type", "units"),
+                          ("description", "sampling_frequency", "reference", "low_cutoff", "high_cutoff", "notch",
+                           "status", "status_description")),
+    ("motion", "channels"): (("name", "component", "type", "tracked_point", "units"),
+                             ("placement", "reference_frame", "description", "sampling_frequency", "status",
+                              "status_description")),
+    ("meg", "events"): (("onset", "duration"), ("trial_type", "response_time", "HED", "stim_file", "channel")),
+    ("eeg", "events"): (("onset", "duration"), ("trial_type", "response_time", "HED", "stim_file", "channel")),
+}
+#: The JSON keys a file's rule requires (``rules.sidecars``: ``continuous``
+#: for physio, ``motion`` for motion).
+REQUIRED_SIDECAR_KEYS = {("meg", "physio"): ("SamplingFrequency", "StartTime", "Columns"),
+                         ("eeg", "physio"): ("SamplingFrequency", "StartTime", "Columns"),
+                         ("motion", "motion"): ("TaskName", "SamplingFrequency")}
+#: Files with no header row (their columns named elsewhere): physio and motion.
+HEADERLESS = (("meg", "physio"), ("eeg", "physio"), ("motion", "motion"))
 #: A derivative dataset's description: REQUIRED, and what GeneratedBy needs.
 REQUIRED_KEYS = ("Name", "BIDSVersion", "DatasetType", "GeneratedBy")
 GENERATED_BY_KEYS = ("Name", "Version", "CodeURL")
@@ -149,6 +205,125 @@ def _sidecar_for(rel: str, top_json: Dict[str, Tuple[List[Tuple[str, str]], str]
     return [name for name, (ents, suf) in top_json.items() if suf == suffix and set(ents) <= own]
 
 
+def _rule_of(rel: str) -> Optional[Tuple[str, str]]:
+    """The (datatype folder, suffix) of the BIDS rule ``rel`` follows, None
+    when it follows none (wrong folder, extension or entities)."""
+    parts = rel.split("/")
+    entities, suffix, extension, _ = parse(parts[-1])
+    if entities is None or len(parts) < 2:
+        return None
+    key = (parts[-2], suffix)
+    if key not in RULES:
+        return None
+    allowed, required, extensions = RULES[key]
+    keys = [k for k, _ in entities]
+    if extension not in extensions or not set(keys) <= set(allowed) or not set(required) <= set(keys):
+        return None
+    return key
+
+
+def _number(text: str) -> bool:
+    try:
+        float(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _rows(path: Path) -> List[List[str]]:
+    import gzip
+
+    opener = gzip.open if path.name.endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8", newline="") as fh:
+        return [row for row in csv.reader(fh, delimiter="\t")]
+
+
+def _sidecar(path: Path) -> Tuple[Optional[dict], List[str]]:
+    sidecar = path.with_name(path.name.split(".", 1)[0] + ".json")
+    if not sidecar.is_file():
+        return None, [f"{path.name}: no JSON sidecar beside it"]
+    try:
+        data = json.loads(sidecar.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        return None, [f"{sidecar.name}: not JSON ({exc})"]
+    problems = [] if isinstance(data, dict) else [f"{sidecar.name}: not an object"]
+    if isinstance(data, dict) and any(value is None for value in data.values()):
+        problems.append(f"{sidecar.name}: a key holds null")
+    return (data if isinstance(data, dict) else None), problems
+
+
+def bids_file_problems(folder: Path, rel: str, key: Tuple[str, str]) -> List[str]:
+    """What breaks its rule in the BIDS-defined file ``rel`` (rule ``key``)."""
+    path = folder / rel
+    if rel.endswith(".json"):
+        data, problems = _sidecar(path.with_suffix(""))
+        return problems
+    rows = _rows(path)
+    sidecar, problems = _sidecar(path)
+    sidecar = sidecar or {}
+    if not rows:
+        return problems + [f"{rel}: empty"]
+    width = len(rows[0])
+    problems += [f"{rel}: row {i + 1} has {len(r)} cells, not {width}" for i, r in enumerate(rows) if len(r) != width]
+    if any(cell == "" for row in rows for cell in row):
+        problems.append(f"{rel}: an empty cell (BIDS writes n/a)")
+    for need in REQUIRED_SIDECAR_KEYS.get(key, ()):
+        if need not in sidecar:
+            problems.append(f"{rel}: its JSON has no {need}")
+    if "Description" not in sidecar:
+        problems.append(f"{rel}: its JSON has no Description (recommended for every derivative file)")
+    if key in HEADERLESS:
+        if any(not (_number(cell) or cell == "n/a") for cell in rows[0]):
+            problems.append(f"{rel}: a header row (BIDS forbids one: the columns are named elsewhere)")
+        if key[1] == "physio":
+            names = sidecar.get("Columns") or []
+            if len(names) != width:
+                problems.append(f"{rel}: {width} columns, its JSON's Columns names {len(names)}")
+            if not (isinstance(sidecar.get("SamplingFrequency"), (int, float)) and sidecar["SamplingFrequency"] > 0):
+                problems.append(f"{rel}: SamplingFrequency is not a positive number")
+            if not isinstance(sidecar.get("StartTime"), (int, float)):
+                problems.append(f"{rel}: StartTime is not a number")
+            problems += [f"{rel}: column {n} not described in its JSON" for n in names if n not in sidecar]
+        else:
+            entities = dict(parse(path.name)[0] or [])
+            if re.sub(r"[^a-zA-Z0-9]", "", str(sidecar.get("TaskName", ""))) != entities.get("task"):
+                problems.append(f"{rel}: TaskName does not give the task label {entities.get('task')}")
+            channels = path.with_name(path.name.replace("_motion.tsv", "_channels.tsv"))
+            if not channels.is_file():
+                problems.append(f"{rel}: no _channels.tsv names its columns")
+            elif len(_rows(channels)) - 1 != width:
+                problems.append(f"{rel}: {width} columns, its _channels.tsv names {len(_rows(channels)) - 1}")
+        return problems
+    names = rows[0]
+    if len(set(names)) != len(names) or "" in names:
+        problems.append(f"{rel}: header with an empty or repeated column name")
+    first, defined = TABLE_COLUMNS[key]
+    if tuple(names[:len(first)]) != first:
+        problems.append(f"{rel}: its first columns are {names[:len(first)]}, the rule requires {list(first)}")
+    problems += [f"{rel}: column {n} not described in its JSON" for n in names
+                 if n not in first and n not in defined and n not in sidecar]
+    body = [dict(zip(names, row)) for row in rows[1:]]
+    if key[1] == "channels":
+        if len({row.get("name") for row in body}) != len(body):
+            problems.append(f"{rel}: a channel named twice")
+        for row in body:
+            if row.get("type") not in CHANNEL_TYPES:
+                problems.append(f"{rel}: type {row.get('type')!r} is not a BIDS channel type")
+            if row.get("units") in ("", None):
+                problems.append(f"{rel}: a channel without units")
+            if "status" in row and row["status"] not in STATUS + ("n/a",):
+                problems.append(f"{rel}: status {row['status']!r}")
+            if key[0] == "motion" and row.get("component") not in COMPONENTS + ("n/a",):
+                problems.append(f"{rel}: component {row.get('component')!r}")
+    else:
+        for row in body:
+            if not (_number(row["onset"]) or row["onset"] == "n/a"):
+                problems.append(f"{rel}: onset {row['onset']!r} is not a number")
+            if not ((_number(row["duration"]) and float(row["duration"]) >= 0) or row["duration"] == "n/a"):
+                problems.append(f"{rel}: duration {row['duration']!r} is not zero or positive")
+    return problems
+
+
 def dataset_problems(folder) -> List[str]:
     """What breaks MEEGqc's BIDS rules in the derivative dataset ``folder``."""
     folder = Path(folder)
@@ -190,11 +365,18 @@ def dataset_problems(folder) -> List[str]:
                 problems.append(f"{rel}: the folder {folders[-1]!r} is not a datatype MEEGqc writes")
             elif folders[-1] in ("meg", "eeg") and suffix != folders[-1] and suffix not in BIDS_SUFFIXES:
                 problems.append(f"{rel}: suffix {suffix} in the {folders[-1]} folder")
-            elif folders[-1] == "motion" and suffix != "motion":
+            elif folders[-1] == "motion" and suffix not in ("motion", "channels"):
                 problems.append(f"{rel}: suffix {suffix} in the motion folder")
-        bids_defined = suffix in BIDS_SUFFIXES and set(keys) <= set(RULE_ENTITIES.get(suffix, keys))
+        rule = _rule_of(rel) if len(parts) > 1 else None
+        bids_defined = rule is not None
         if _ignored(rel, ignore) == bids_defined:
             problems.append(f"{rel}: {'ignored' if bids_defined else 'not ignored'} by .bidsignore")
+        # A file of a BIDS rule's datatype and suffix holds what the rule
+        # requires, also when its name puts it outside the rule (ignored).
+        form = (parts[-2], suffix) if len(parts) > 1 else None
+        if form in RULES:
+            problems += bids_file_problems(folder, rel, form)
+            continue
         if extension == ".tsv":
             sidecars = _sidecar_for(rel, top_json)
             if not sidecars:
@@ -205,8 +387,6 @@ def dataset_problems(folder) -> List[str]:
                 described |= set(json.loads((folder / sidecar).read_text(encoding="utf-8")))
             with open(folder / rel, encoding="utf-8", newline="") as fh:
                 header = next(csv.reader(fh, delimiter="\t"), [])
-            if bids_defined and suffix == "motion":
-                continue  # its columns are its _channels.tsv's (roadmap 2.4b)
             missing = [c for c in header if c not in described]
             if missing:
                 problems.append(f"{rel}: columns not described by {sidecars}: {missing[:5]}")

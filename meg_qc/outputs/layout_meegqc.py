@@ -9,8 +9,8 @@ released version wrote (``Matched.variant``: the generation,
 :data:`meg_qc.outputs.kinds.GENERATIONS`); :data:`LAYOUT` is its name,
 :data:`VARIANT` the form :func:`relpath` names, :data:`RESULTS_FOLDER` the
 folder that holds the recordings' results, :data:`BIDS_DEFINED` the kinds
-whose names follow a rule of BIDS, with the entities the rule allows (in a
-``.bidsignore`` only when a name carries another).
+whose names follow a rule of BIDS, with the entities the rule allows for
+each modality (in a ``.bidsignore`` only when a name carries another).
 
 Today's form, relative to ``<M>`` (``<stem>``: the recording's entities,
 without ``split``, :mod:`meg_qc.outputs.names`):
@@ -57,8 +57,9 @@ VARIANT = K.CURRENT
 #: The folder every recording's results are in.
 RESULTS_FOLDER = K.CALCULATION
 #: Kinds whose names follow a rule of BIDS, with the entities the rule
-#: allows (the BIDS layout's head motion): none here.
-BIDS_DEFINED: Mapping[str, Tuple[str, ...]] = {}
+#: allows for each modality (the BIDS layout's channels, events, physio and
+#: motion files): none here.
+BIDS_DEFINED: Mapping[str, Mapping[str, Tuple[str, ...]]] = {}
 
 
 def _join(*parts: str) -> str:
@@ -116,13 +117,15 @@ PATHS: Dict[str, object] = {
 }
 
 #: Kinds this layout does not write: what makes a folder a BIDS dataset
-#: beyond its description and its column descriptions, which the BIDS
-#: layout writes.
+#: beyond its description and its column descriptions, and the files a BIDS
+#: rule defines (kinds.BIDS_FILES), which the BIDS layout writes.
 NOT_WRITTEN = {
     "readme": "the MEEGqc layout writes no README (the BIDS layout does)",
     "bidsignore": "the MEEGqc layout writes no .bidsignore (the BIDS layout does)",
     "holder_readme": "the MEEGqc layout writes no README (the BIDS layout does)",
     "holder_bidsignore": "the MEEGqc layout writes no .bidsignore (the BIDS layout does)",
+    **{name: f"the MEEGqc layout writes no {name} (a file a BIDS rule defines: the BIDS layout writes it)"
+       for name in K.BIDS_FILES},
 }
 
 #: The forms released versions wrote and today's does not, read by

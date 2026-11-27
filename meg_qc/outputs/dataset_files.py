@@ -49,6 +49,37 @@ def _kinds_of_a_run():
     return [k for k in K.KINDS if k.until is None and k.level != "temporary" and k.name not in _AROUND]
 
 
+def _rule_lines(layout, home: str) -> List[str]:
+    """The ``.bidsignore`` lines of the files a BIDS rule defines
+    (``layout.BIDS_DEFINED``): such a file is outside its rule when its name
+    carries an entity the rule does not allow (a recording keeps every
+    entity of its raw name). An entity no rule allows gives one name
+    pattern, ``*_<key>-*``; one another rule allows (``proc`` is a MEG
+    recording's channels' and physio's, not an EEG recording's, nor any
+    events' or motion file's) a pattern for each folder and suffix whose rule
+    lacks it, ``**/<folder>/*_<key>-*_<suffix>.*`` (the data file and its
+    sidecar), so that no file its rule defines is hidden. ``split`` and
+    ``desc`` are in no recording's name."""
+    defined = layout.BIDS_DEFINED
+    allowed_somewhere = {key for by_modality in defined.values() for allowed in by_modality.values()
+                         for key in allowed}
+    keys = [key for key in ENTITY_ORDER if key not in _NEVER_NAMED]
+    lines = [f"{_WILDCARD}_{key}-{_WILDCARD}" for key in keys if key not in allowed_somewhere]
+    for name, by_modality in defined.items():
+        for modality, allowed in by_modality.items():
+            recording = Recording((("sub", _WILDCARD), ("task", _WILDCARD)), modality)
+            for rel in _relpaths(layout, K.kind(name), _WILDCARD, [recording]):
+                if not rel.startswith(home + "/"):
+                    continue
+                folder = posixpath.basename(posixpath.dirname(rel))
+                suffix = posixpath.basename(rel).rpartition("_")[2].split(".", 1)[0]
+                for key in keys:
+                    line = f"**/{folder}/{_WILDCARD}_{key}-{_WILDCARD}_{suffix}.{_WILDCARD}"
+                    if key in allowed_somewhere and key not in allowed and line not in lines:
+                        lines.append(line)
+    return lines
+
+
 def bidsignore_lines(layout_name: str, kind: str = "bidsignore") -> List[str]:
     """The lines of the ``.bidsignore`` ``kind`` of layout ``layout_name``.
 
@@ -57,40 +88,27 @@ def bidsignore_lines(layout_name: str, kind: str = "bidsignore") -> List[str]:
     the dataset's folder or below, except the dataset's own description,
     README and ``.bidsignore`` and the files a BIDS rule defines
     (``BIDS_DEFINED``): every MEEGqc table, JSON file and recording
-    information, and the column descriptions; and, for a kind a BIDS rule
-    defines, a pattern for its name with each entity that rule does not
-    allow (``*_proc-*_motion.tsv``: a recording's ``proc`` kept in its
-    motion file's name), since such a file is outside the rule. ``split``
-    and ``desc`` are in no recording's name. ``holder_bidsignore``, the
-    MEEGqc folder's: the profiles' folder and every folder and file an
-    analysis puts at its top (without profiles the MEEGqc folder is the
-    analysis folder), so that a BIDS validator reads the MEEGqc folder as
-    the derivative dataset its description says it is and each analysis's
-    derivative dataset on its own. Hidden names are left out: BIDS
-    validators skip them."""
+    information, and the column descriptions; then the patterns of the files
+    a BIDS rule defines whose names put them outside their rule
+    (:func:`_rule_lines`). ``holder_bidsignore``, the MEEGqc folder's: the
+    profiles' folder and every folder and file an analysis puts at its top
+    (without profiles the MEEGqc folder is the analysis folder), so that a
+    BIDS validator reads the MEEGqc folder as the derivative dataset its
+    description says it is and each analysis's derivative dataset on its
+    own. Hidden names are left out: BIDS validators skip them."""
     layout = LAYOUTS[layout_name]
     lines: List[str] = []
     if kind == "bidsignore":
         home = posixpath.dirname(layout.relpath("bidsignore"))
-        defined = layout.BIDS_DEFINED
         for k in _kinds_of_a_run():
-            if k.name in OWN_FILES or k.name in defined:
+            if k.name in OWN_FILES or k.name in layout.BIDS_DEFINED:
                 continue
             for rel in _relpaths(layout, k, _WILDCARD, _wild_recordings(_WILDCARD)):
                 if posixpath.dirname(rel) == home or rel.startswith(home + "/"):
                     pattern = posixpath.basename(rel)
                     if pattern not in lines:
                         lines.append(pattern)
-        for name, allowed in defined.items():
-            for rel in _relpaths(layout, K.kind(name), _WILDCARD, _wild_recordings(_WILDCARD)):
-                if not (posixpath.dirname(rel) == home or rel.startswith(home + "/")):
-                    continue
-                suffix = posixpath.basename(rel).rpartition("_")[2]
-                for key in ENTITY_ORDER:
-                    pattern = f"{_WILDCARD}_{key}-{_WILDCARD}_{suffix}"
-                    if key not in allowed and key not in _NEVER_NAMED and pattern not in lines:
-                        lines.append(pattern)
-        return lines
+        return lines + [line for line in _rule_lines(layout, home) if line not in lines]
     if kind != "holder_bidsignore":
         raise ValueError(f"{kind} is not a .bidsignore")
     lines.append(PROFILES_FOLDER + "/")
@@ -109,7 +127,10 @@ def places(layout_name: str) -> Dict[str, str]:
 
     * ``recording``, ``motion``: a recording's results folder and its head
       motion's (``sub-<label>/ses-<label>/meg/``), from the derivative
-      dataset's README;
+      dataset's README; ``channels``, ``events``, ``physio``,
+      ``motion_file``: example names of the files a BIDS rule defines there
+      (``physio`` of the plugin ``<plugin>``; empty in a layout that writes
+      none);
     * ``dataset_summaries``, ``column_descriptions``: example names of the
       dataset's summaries and of a column description there;
     * ``results``, ``report_folder``, ``subject_report_folder``, ``gqi``, ``settings``,
@@ -128,9 +149,22 @@ def places(layout_name: str) -> Dict[str, str]:
     def name(kind, base=home, **values):
         return posixpath.relpath(layout.relpath(kind, None, values), base or ".")
 
+    named = Recording((("sub", "<label>"), ("task", "<label>")), "meg")
+
+    def file(kind, **values):
+        try:
+            return posixpath.basename(layout.relpath(kind, named, values))
+        except K.NotInLayout:
+            return ""
+
     out = {
         "recording": folder("std_per_channel", recording),
-        "motion": folder("head_motion", recording),
+        "motion": (folder("bids_motion", Recording(recording.entities + (("task", "<label>"),), "meg"))
+                   if "bids_motion" in layout.BIDS_DEFINED else ""),
+        "channels": file("bids_channels"),
+        "events": file("bids_events"),
+        "physio": file("bids_physio", source="<plugin>"),
+        "motion_file": file("bids_motion"),
         "dataset_summaries": name("dataset_recordings", modality="meg"),
         "column_descriptions": name("column_descriptions", table="<table>", modality="meg"),
     }

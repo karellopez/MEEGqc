@@ -9,7 +9,7 @@ durations line up in a column and never change format as they grow::
 
 A recording's processing is timed stage by stage with a :class:`StageTimer`
 (initial processing, each metric, the plugin references, writing, the
-summaries). The run
+summaries, in the BIDS layout the BIDS-defined files). The run
 gathers every recording's stages into rows, writes them to
 ``<log>_timings.tsv`` beside the run's log (one row per recording and stage)
 and ends the log with :func:`timing_table`: the wall time against the time
@@ -49,6 +49,7 @@ STAGE_LABELS = {
     "Muscle": "Muscle",
     "write": "Writing results",
     "summaries": "Summaries",
+    "bids_files": "BIDS-defined files",
     "other": "Other (setup, cleanup)",
     "report": "Report",
 }

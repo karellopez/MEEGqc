@@ -137,8 +137,10 @@ def test_every_kind_has_another_place_and_name_in_the_third_layout(recording):
             assert marker not in file_name, f"{name}: {file_name} holds {marker!r}"
 
 
-#: The kinds the MEEGqc layout does not write and the BIDS layout does.
-BEYOND_MEEGQC = sorted(layout_meegqc.NOT_WRITTEN)
+#: The kinds the MEEGqc layout does not write and the BIDS layout does, but
+#: the files a BIDS rule defines (a layout writes those only when its
+#: BIDS_DEFINED lists them: this one does not).
+BEYOND_MEEGQC = sorted(name for name in layout_meegqc.NOT_WRITTEN if name not in K.BIDS_FILES)
 
 
 def test_the_third_layout_places_what_only_the_bids_layout_writes():
@@ -146,8 +148,13 @@ def test_the_third_layout_places_what_only_the_bids_layout_writes():
     the BIDS layout's), as the column descriptions have (which both other
     layouts write, 14e), so what writes them is proven not to depend on
     where a file lives; the MEEGqc folder's sit where an analysis's of the
-    same name do, as its description does."""
+    same name do, as its description does. The files a BIDS rule defines are
+    the BIDS layout's alone (they are BIDS's names): none here."""
     assert BEYOND_MEEGQC == ["bidsignore", "holder_bidsignore", "holder_readme", "readme"]
+    assert sorted(set(layout_meegqc.NOT_WRITTEN) - set(BEYOND_MEEGQC)) == sorted(K.BIDS_FILES)
+    for name in K.BIDS_FILES:
+        with pytest.raises(K.NotInLayout, match="no place"):
+            third.relpath(name, REC, {"source": "megnet"} if "physio" in name else {})
     for name in BEYOND_MEEGQC + ["column_descriptions"]:
         params = {"table": "STDs", "modality": "meg"} if name == "column_descriptions" else {}
         mine = third.relpath(name, None, params)

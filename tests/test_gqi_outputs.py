@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc.outputs import Analysis, next_attempt
@@ -51,16 +52,22 @@ def _table(analysis: Analysis, modality: str, attempt: int = 1) -> pd.DataFrame:
     return pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False)
 
 
-def test_the_modality_is_the_recordings_whatever_the_folders_are_called(tmp_path):
+@pytest.mark.parametrize("order", ["today", "1.2.0"])
+def test_the_modality_is_the_recordings_whatever_the_folders_are_called(tmp_path, order):
     """MEG recordings of a dataset kept in a folder named ``eeg``: the GQI
     used to test ``'/eeg/' in path`` (with a "/" a Windows path never has)
-    and counted every one of them as EEG."""
+    and counted every one of them as EEG. In today's subject-first folders
+    and in 1.2.0's, the modality before the subject."""
     dataset = _dataset(tmp_path / "eeg" / "study")
     analysis = _analysis(dataset)
     calc = analysis.root / "calculation"
-    _metrics(calc / "meg" / "sub-01", "sub-01_task-rest", "meg")
-    _metrics(calc / "meg" / "sub-02", "sub-02_task-rest", "meg")
-    _metrics(calc / "eeg" / "sub-03", "sub-03_task-rest", "eeg")
+
+    def folder(modality, subject):
+        return calc / subject / modality if order == "today" else calc / modality / subject
+
+    _metrics(folder("meg", "sub-01"), "sub-01_task-rest", "meg")
+    _metrics(folder("meg", "sub-02"), "sub-02_task-rest", "meg")
+    _metrics(folder("eeg", "sub-03"), "sub-03_task-rest", "eeg")
     gqi.generate_gqi_summary(analysis, str(SETTINGS))
     meg, eeg = _table(analysis, "meg"), _table(analysis, "eeg")
     assert list(meg["subject"]) == ["sub-01", "sub-02"] and set(meg["modality"]) == {"meg"}
@@ -71,8 +78,8 @@ def test_every_gqi_file_is_written_through_the_outputs_writer(tmp_path, monkeypa
     dataset = _dataset(tmp_path / "study")
     analysis = _analysis(dataset)
     calc = analysis.root / "calculation"
-    _metrics(calc / "meg" / "sub-01" / "ses-1", "sub-01_ses-1_task-rest_run-1", "meg")
-    _metrics(calc / "eeg" / "sub-02", "sub-02_task-rest", "eeg")
+    _metrics(calc / "sub-01" / "ses-1" / "meg", "sub-01_ses-1_task-rest_run-1", "meg")
+    _metrics(calc / "sub-02" / "eeg", "sub-02_task-rest", "eeg")
     before = {p for p in analysis.root.rglob("*") if p.is_file()}
     from meg_qc import outputs
     written, real_write = [], outputs.write
@@ -97,8 +104,9 @@ def test_every_gqi_file_is_written_through_the_outputs_writer(tmp_path, monkeypa
 
 
 def test_the_forms_released_versions_wrote_are_read(tmp_path):
-    """0.7.x (calculation/sub-X/, no modality folder) and 1.0.8 to 1.1.0 (no
-    ses-Y folder) beside today's form."""
+    """0.7.x (calculation/sub-X/, no modality folder), 1.0.8 to 1.1.0 (no
+    ses-Y folder) and 1.1.1 to 1.2.0 (the modality first) beside today's
+    form."""
     dataset = _dataset(tmp_path / "study")
     analysis = _analysis(dataset)
     calc = analysis.root / "calculation"
@@ -106,9 +114,11 @@ def test_the_forms_released_versions_wrote_are_read(tmp_path):
     _metrics(calc / "meg" / "sub-02", "sub-02_ses-1_task-rest", "meg")           # 1.0.8
     _metrics(calc / "meg" / "sub-03" / "ses-1", "sub-03_ses-1_task-rest", "meg")  # 1.1.1
     _metrics(calc / "sub-04", "sub-04_task-rest", "eeg")                          # 0.7.0, EEG
+    _metrics(calc / "sub-05" / "ses-1" / "meg", "sub-05_ses-1_task-rest", "meg")  # today's
     gqi.generate_gqi_summary(analysis, str(SETTINGS))
     meg = _table(analysis, "meg")
-    assert list(zip(meg["subject"], meg["session"])) == [("sub-01", ""), ("sub-02", "1"), ("sub-03", "1")]
+    assert list(zip(meg["subject"], meg["session"])) == [("sub-01", ""), ("sub-02", "1"), ("sub-03", "1"),
+                                                          ("sub-05", "1")]
     assert list(_table(analysis, "eeg")["subject"]) == ["sub-04"]
 
 
@@ -122,7 +132,7 @@ def test_an_attempt_without_recordings_keeps_its_number(tmp_path):
     assert sorted(p.name for p in config.iterdir()) == ["desc-GlobalQualityIndexAttempt1_settings.ini"]
     assert not (analysis.root / "summary_reports" / "global_quality_index_1").exists()
     assert next_attempt(analysis) == 2
-    _metrics(analysis.root / "calculation" / "meg" / "sub-01", "sub-01_task-rest", "meg")
+    _metrics(analysis.root / "calculation" / "sub-01" / "meg", "sub-01_task-rest", "meg")
     gqi.generate_gqi_summary(analysis, str(SETTINGS))
     assert list(_table(analysis, "meg", attempt=2)["subject"]) == ["sub-01"]
 
@@ -132,7 +142,7 @@ def test_a_report_apart_from_the_calculation_summarizes_the_calculations_metrics
     calculation reads the dataset's own and writes into the output folder."""
     dataset = _dataset(tmp_path / "study")
     source = dataset / "derivatives" / "MEEGqc"
-    _metrics(source / "calculation" / "meg" / "sub-01", "sub-01_task-rest", "meg")
+    _metrics(source / "calculation" / "sub-01" / "meg", "sub-01_task-rest", "meg")
     root = tmp_path / "out" / "study" / "derivatives" / "MEEGqc"
     gqi.generate_gqi_summary(Analysis(root=root, source=source, dataset=dataset), str(SETTINGS))
     assert list(_table(Analysis(root=root, source=root, dataset=dataset), "meg")["subject"]) == ["sub-01"]

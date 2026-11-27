@@ -240,6 +240,19 @@ def _readme(analysis: Analysis) -> str:
     """The derivative dataset's README (kind ``readme``)."""
     at = dataset_files.places(analysis.layout)
     summaries = ", ".join(f"desc-{K.kind(name).desc}" for name in K.RECORDING_SUMMARIES)
+    bids_defined = []
+    if at["channels"]:
+        bids_defined.append(
+            (0, f"Beside them, the files BIDS defines, which other tools read: {at['channels']} (the channels with "
+                f"their quality measures), {at['events']} (the heartbeats, blinks and muscle bursts MEEGqc "
+                f"detected, the bursts as BAD_muscle) and, when a plugin made a synthetic ECG and EOG, "
+                f"{at['physio']}; each with its JSON sidecar."))
+    if at["motion"]:
+        bids_defined.append(
+            (0, f"{at['motion']}: the head motion of a MEG recording with continuous head localization, once "
+                f"per second, as BIDS's motion datatype defines it: {at['motion_file']} without a header row, "
+                "with its _motion.json and the _channels.tsv naming its columns. The displacement and the "
+                "framewise displacement are in the recording's desc-HeadMotion table."))
     return _text([
         "MEEGqc results",
         f"This folder is a BIDS derivative dataset made by MEEGqc ({CODE_URL}): the quality measures of "
@@ -249,15 +262,15 @@ def _readme(analysis: Analysis) -> str:
         (0, f"{at['recording']} (eeg instead of meg for EEG; without ses-<label> in a dataset without "
             "sessions): one recording's results, each file named after the recording with desc-<what>: a "
             "table or a JSON file per metric and channel type (STD, peak-to-peak amplitude, PSD, ECG, EOG, "
-            "muscle, head position), the recording's channel information (desc-RawInfo, a FIF file without "
-            f"data), and its summaries ({summaries})."),
-        (0, f"{at['motion']}: the head motion of a MEG recording with continuous head localization, once "
-            "per second."),
+            "muscle, head position and head motion), the recording's channel information (desc-RawInfo, a "
+            f"FIF file without data), and its summaries ({summaries})."),
+        *bids_defined,
         (0, f"{at['dataset_summaries']} and the other desc-Dataset files: the dataset's summaries, one set "
             "per modality."),
         (0, f"{at['column_descriptions']} (eeg for EEG): what each column of the tables of that desc holds, "
             "for every recording's table of that name (BIDS inheritance)."),
-        (0, ".bidsignore: the files above that no BIDS rule defines, so that BIDS validators leave them out."),
+        (0, ".bidsignore: the files above that no BIDS rule defines, so that BIDS validators leave them out "
+            "(and a file BIDS defines whose name carries an entity its rule does not allow)."),
         "The reports, the Global Quality Index, the settings snapshots and the logs are beside this folder; "
         "the README of the MEEGqc folder says where.",
         f"Documentation: {DOCUMENTATION_URL}",

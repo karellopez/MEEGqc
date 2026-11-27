@@ -87,17 +87,17 @@ def test_an_empty_calculation_folder_is_not_a_result(tmp_path):
     analysis = Analysis(root=root, source=root, dataset=tmp_path)
     (root / "calculation").mkdir(parents=True)
     assert not _has_calculation_results(analysis)
-    (root / "calculation" / "meg" / "sub-01").mkdir(parents=True)
-    (root / "calculation" / "meg" / "sub-01" / "a.tsv").write_text("")
+    (root / "calculation" / "sub-01" / "meg").mkdir(parents=True)
+    (root / "calculation" / "sub-01" / "meg" / "a.tsv").write_text("")
     assert not _has_calculation_results(analysis)
-    (root / "calculation" / "meg" / "sub-01" / "sub-01_task-rest_desc-STDs_meg.tsv").write_text("")
+    (root / "calculation" / "sub-01" / "meg" / "sub-01_task-rest_desc-STDs_meg.tsv").write_text("")
     assert _has_calculation_results(analysis)
 
 
 # ── reports apart from the calculation (Scenario C, decision D4) ──────────
 
 def _calculated(ds: Path, *profile: str) -> None:
-    calc = ds.joinpath("derivatives", "MEEGqc", *profile, "calculation", "meg", "sub-01")
+    calc = ds.joinpath("derivatives", "MEEGqc", *profile, "calculation", "sub-01", "meg")
     calc.mkdir(parents=True)
     (calc / "sub-01_task-rest_desc-STDs_meg.tsv").write_text("x\n1\n")
 

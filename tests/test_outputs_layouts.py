@@ -330,7 +330,7 @@ _ANY_VALUES = {"ch": "Grad", "source": "", "metric": "ECG", "attempt": "2", "sta
 
 def _values(kind_name):
     values = {p: _ANY_VALUES[p] for p in K.kind(kind_name).params}
-    if kind_name == "reference_components":
+    if kind_name == "reference_components" or kind_name.startswith("bids_physio"):
         values["source"] = "megnet"  # a plugin's: its name requires one
     return values
 
@@ -349,15 +349,36 @@ def test_the_bids_layout_puts_a_recording_s_results_in_sub_ses_modality(tmp_path
 _DECIDED_14D = [
     ("stimulus", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-stimulus_meg.tsv"),
     ("head_positions", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-Head_meg.tsv"),
-    # The motion datatype, entities in BIDS order: tracksys after task, before acq and run.
-    ("head_motion", _REC, {}, "calculation/sub-009/ses-1/motion/sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.tsv"),
-    ("head_motion", recording_from_raw("sub-A2004_task-auditory_meg.ds"), {},
+    # The MEEGqc head motion table beside the recording's other results (2.4b)...
+    ("head_motion", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-HeadMotion_meg.tsv"),
+    # ...and the motion datatype's files, entities in BIDS order: tracksys
+    # after task, before acq and run.
+    ("bids_motion", _REC, {}, "calculation/sub-009/ses-1/motion/sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.tsv"),
+    ("bids_motion_sidecar", _REC, {},
+     "calculation/sub-009/ses-1/motion/sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.json"),
+    ("bids_motion_channels", _REC, {},
+     "calculation/sub-009/ses-1/motion/sub-009_ses-1_task-deduction_tracksys-chpi_run-1_channels.tsv"),
+    ("bids_motion_channels_sidecar", _REC, {},
+     "calculation/sub-009/ses-1/motion/sub-009_ses-1_task-deduction_tracksys-chpi_run-1_channels.json"),
+    ("bids_motion", recording_from_raw("sub-A2004_task-auditory_meg.ds"), {},
      "calculation/sub-A2004/motion/sub-A2004_task-auditory_tracksys-chpi_motion.tsv"),
-    ("head_motion", recording_from_raw("sub-1_ses-2_task-x_acq-y_run-3_proc-sss_meg.fif"), {},
+    ("bids_motion", recording_from_raw("sub-1_ses-2_task-x_acq-y_run-3_proc-sss_meg.fif"), {},
      "calculation/sub-1/ses-2/motion/sub-1_ses-2_task-x_tracksys-chpi_acq-y_run-3_proc-sss_motion.tsv"),
     # proc and recording kept, split not (14e)
-    ("head_motion", recording_from_raw("sub-1_task-x_run-3_split-01_recording-b_meg.fif"), {},
+    ("bids_motion", recording_from_raw("sub-1_task-x_run-3_split-01_recording-b_meg.fif"), {},
      "calculation/sub-1/motion/sub-1_task-x_tracksys-chpi_run-3_recording-b_motion.tsv"),
+    # The channels, events and a plugin's physio beside the recording's tables (14b).
+    ("bids_channels", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-meegqc_channels.tsv"),
+    ("bids_channels_sidecar", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-meegqc_channels.json"),
+    ("bids_events", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-meegqc_events.tsv"),
+    ("bids_events_sidecar", _REC, {}, f"calculation/sub-009/ses-1/meg/{_STEM}_desc-meegqc_events.json"),
+    ("bids_channels", recording_from_raw("sub-01_ses-eeg_task-action_run-01_eeg.set"), {},
+     "calculation/sub-01/ses-eeg/eeg/sub-01_ses-eeg_task-action_run-01_desc-meegqc_channels.tsv"),
+    # desc is not allowed on physio, recording is: in BIDS order, before chunk and after split.
+    ("bids_physio", _REC, {"source": "megnet"},
+     f"calculation/sub-009/ses-1/meg/{_STEM}_recording-megnet_physio.tsv.gz"),
+    ("bids_physio_sidecar", recording_from_raw("sub-1_task-x_run-3_proc-sss_meg.fif"), {"source": "megnet"},
+     "calculation/sub-1/meg/sub-1_task-x_run-3_proc-sss_recording-megnet_physio.json"),
     ("subject_report", None, {"subject": "009", "modality": "meg"},
      "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html"),
     ("metric_log", None, {"subject": "01", "modality": "eeg"}, "reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.json"),
@@ -373,7 +394,7 @@ _DECIDED_14D = [
     ("column_descriptions", None, {"table": "NoisyEpochsOnSTDBaseMag", "modality": "meg"},
      "calculation/desc-NoisyEpochsOnSTDBaseMag_meg.json"),
     ("column_descriptions", None, {"table": "DatasetSTDs", "modality": "eeg"}, "calculation/desc-DatasetSTDs_eeg.json"),
-    ("column_descriptions", None, {"table": "HeadMotion", "modality": "meg"}, "calculation/tracksys-chpi_motion.json"),
+    ("column_descriptions", None, {"table": "HeadMotion", "modality": "meg"}, "calculation/desc-HeadMotion_meg.json"),
     ("holder_description", None, {}, "dataset_description.json"),
     ("holder_readme", None, {}, "README"),
     ("holder_bidsignore", None, {}, ".bidsignore"),
@@ -399,20 +420,32 @@ def test_the_bids_layout_places_every_kind_as_14d_decided(name, recording, value
     ("sub-01_ses-eeg_task-action_run-01_eeg.set", "calculation/sub-01/ses-eeg/eeg"),
 ], ids=["session", "no session", "eeg"])
 def test_the_bids_layout_names_a_recording_s_results_as_section_14_decided(raw, folder):
-    """sub-X/[ses-Y/]<mod>/ (the folder order BIDS has), today's file names;
-    the head motion in the motion datatype."""
+    """sub-X/[ses-Y/]<mod>/ (the folder order BIDS has), today's file names,
+    the head motion table's too (its BIDS form is a file of its own)."""
     recording = recording_from_raw(raw)
     for name in K.IN_RECORDING_FOLDER:
-        if name == "head_motion":
-            continue
         today = layout_meegqc.relpath(name, recording, _values(name)).rsplit("/", 1)[-1]
         assert layout_bids.relpath(name, recording, _values(name)) == f"{folder}/{today}", name
 
 
-def test_head_motion_is_a_meg_recording_s():
+def test_the_motion_files_are_a_meg_recording_s_and_every_bids_file_needs_a_task():
     eeg = recording_from_raw("sub-01_ses-eeg_task-action_run-01_eeg.set")
-    with pytest.raises(ValueError, match="head motion is a MEG recording's"):
-        layout_bids.relpath("head_motion", eeg)
+    for name in ("bids_motion", "bids_motion_sidecar", "bids_motion_channels", "bids_motion_channels_sidecar"):
+        with pytest.raises(ValueError, match="head motion is a MEG recording's"):
+            layout_bids.relpath(name, eeg)
+    no_task = recording_from_raw("sub-01_run-1_meg.fif")
+    for name in K.BIDS_FILES:
+        with pytest.raises(ValueError, match="no task"):
+            layout_bids.relpath(name, no_task, _values(name))
+    # One recording entity in a name: a recording that has one has no physio file of a plugin's.
+    with pytest.raises(ValueError, match="recording entity already"):
+        layout_bids.relpath("bids_physio", recording_from_raw("sub-1_task-x_recording-b_meg.fif"), {"source": "megnet"})
+    with pytest.raises(KeyError, match="give source"):
+        layout_bids.relpath("bids_physio", _REC, {})
+    # The MEEGqc layout writes none of them.
+    for name in K.BIDS_FILES:
+        with pytest.raises(K.NotInLayout, match="a file a BIDS rule defines"):
+            layout_meegqc.relpath(name, _REC, _values(name))
 
 
 def test_the_bids_layout_puts_the_derivative_dataset_s_files_in_calculation(tmp_path):
@@ -488,7 +521,9 @@ def _every_bids_name():
             continue
         recordings = _BIDS_RECORDINGS if k.level == "recording" else [None]
         for recording in recordings:
-            if k.name == "head_motion" and recording.modality != "meg":
+            if k.name.startswith("bids_motion") and recording.modality != "meg":
+                continue
+            if k.name.startswith("bids_physio") and recording.entity("recording") is not None:
                 continue
             variants = [_values(k.name)]
             if "source" in k.params and k.name != "reference_components":
@@ -519,9 +554,9 @@ def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
     back its kind, recording and values; a name only the BIDS layout writes
     is not read as a MEEGqc-layout file. Since the MEEGqc layout is subject
     first too (14e), the two differ only by what the BIDS layout adds or
-    places otherwise: the head motion and its column description, EEG's
-    metric logs, the dataset reports, and the derivative dataset's and the
-    MEEGqc folder's own files."""
+    places otherwise: the files a BIDS rule defines, EEG's metric logs, the
+    dataset reports, and the derivative dataset's and the MEEGqc folder's
+    own files."""
     rels, apart = [], set()
     for rel, name, recording, values in _every_bids_name():
         found = files._match(rel)
@@ -534,9 +569,8 @@ def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
             assert layout_meegqc.match(rel) is None and found.layout == "bids", rel
             apart.add(name)
         rels.append(rel)
-    assert apart == {"head_motion", "column_descriptions", "metric_log", "metric_log_text", "dataset_qa_report",
-                     "dataset_qc_report", "description", "readme", "bidsignore", "holder_readme",
-                     "holder_bidsignore"}
+    assert apart == {"metric_log", "metric_log_text", "dataset_qa_report", "dataset_qc_report", "description",
+                     "readme", "bidsignore", "holder_readme", "holder_bidsignore"} | set(K.BIDS_FILES)
     root = tmp_path / "MEEGqc"
     _tree(root, rels)
     inventory = scan(Analysis(root=root, source=root, dataset=tmp_path, layout="bids"))
@@ -552,40 +586,54 @@ def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
 def test_the_bids_layout_s_bidsignore_lists_every_meegqc_file_and_no_bids_one():
     """Generated from the registry and the layout: every file the layout puts
     in the derivative dataset is ignored, but the dataset's own description,
-    README and .bidsignore and the files a BIDS rule defines (the head motion
-    file and its column description); nothing outside the dataset is named."""
+    README and .bidsignore and the files a BIDS rule defines (the channels,
+    events, physio and motion files), unless a name carries an entity its
+    rule lacks (a recording's proc in its events or motion files, its
+    recording in its channels); nothing outside the dataset is named. Judged
+    by MEEGqc's own BIDS rules (tests/fixtures/bids_rules.py: the
+    specification's entities per datatype and suffix)."""
     import fnmatch
+    import importlib.util
 
     from meg_qc.outputs import dataset_files
 
+    spec = importlib.util.spec_from_file_location("bids_rules", Path(__file__).parent / "fixtures" / "bids_rules.py")
+    rules = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rules)
     lines = dataset_files.bidsignore_lines("bids")
-    assert lines and all("/" not in line for line in lines), "name patterns, matched at any depth"
-    kept = {"description", "readme", "bidsignore", "head_motion"}
-    motion_names = {}
+    # Name patterns, matched at any depth, and for an entity one rule allows
+    # and another does not, a pattern of the folder and suffix whose rule lacks it.
+    assert all("/" not in line or re.fullmatch(r"\*\*/(meg|eeg|motion)/\*_[a-z]+-\*_[a-z]+\.\*", line)
+               for line in lines), lines
+    kept = {"description", "readme", "bidsignore"}
+    decided = {}
     for rel, name, recording, values in _every_bids_name():
         if not rel.startswith("calculation/"):
             continue
-        base = rel.rsplit("/", 1)[-1]
-        ignored = any(fnmatch.fnmatchcase(base, line) for line in lines)
-        bids_named = name in kept or (name == "column_descriptions" and values["table"] == "HeadMotion")
-        if name == "head_motion":
-            # A motion file is the motion rule's only when its name carries
-            # nothing else: a recording's proc or recording puts it outside.
-            bids_named = {key for key, _ in recording.entities} <= set(layout_bids.MOTION_ENTITIES)
-            motion_names[base] = ignored
+        inside = rel[len("calculation/"):]
+        ignored = rules._ignored(inside, lines)
+        bids_named = name in kept or rules._rule_of(inside) is not None
         assert ignored != bids_named, (rel, ignored)
-    assert motion_names == {
-        "sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.tsv": False,
-        "sub-CC320904_task-smt_tracksys-chpi_motion.tsv": False,
-        "sub-1_task-x_tracksys-chpi_acq-y_run-3_motion.tsv": False,
-        "sub-1_task-x_tracksys-chpi_run-3_proc-sss_motion.tsv": True,
-        "sub-2_ses-a_task-x_tracksys-chpi_recording-b_motion.tsv": True}
-    # Generated from the motion rule: one line per entity it lacks, none for
-    # those it has, nor for desc and split (in no name).
-    motion_lines = [line for line in lines if line.endswith("_motion.tsv")]
-    assert "*_proc-*_motion.tsv" in motion_lines and "*_recording-*_motion.tsv" in motion_lines
-    assert not any(f"_{key}-" in line for line in motion_lines
-                   for key in layout_bids.MOTION_ENTITIES + ("desc", "split"))
+        if name in K.BIDS_FILES:
+            decided[inside.rsplit("/", 1)[-1]] = ignored
+        if name in K.BIDS_FILES:
+            assert bids_named == ({key for key, _ in recording.entities} <=
+                                  set(layout_bids.BIDS_DEFINED[name][recording.modality])), rel
+    assert decided["sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.tsv"] is False
+    assert decided["sub-1_task-x_tracksys-chpi_run-3_proc-sss_motion.tsv"] is True
+    assert decided["sub-2_ses-a_task-x_tracksys-chpi_recording-b_motion.tsv"] is True
+    assert decided["sub-1_task-x_run-3_proc-sss_desc-meegqc_channels.tsv"] is False, "MEG channels allow proc"
+    assert decided["sub-1_task-x_run-3_proc-sss_desc-meegqc_events.tsv"] is True, "events do not"
+    assert decided["sub-1_task-x_run-3_proc-sss_recording-megnet_physio.tsv.gz"] is False
+    assert decided["sub-2_ses-a_task-x_recording-b_desc-meegqc_channels.tsv"] is True
+    # Generated from the rules: an entity no rule allows is one name
+    # pattern, one some rule allows a pattern per folder and suffix lacking it.
+    assert "*_ce-*" in lines and "**/motion/*_proc-*_motion.*" in lines and "**/eeg/*_proc-*_channels.*" in lines
+    assert "**/meg/*_proc-*_channels.*" not in lines and "**/meg/*_proc-*_events.*" in lines
+    rule_lines = [line for line in lines if line.startswith(("*_", "**/"))]
+    assert len(rule_lines) == 40
+    assert not any(f"_{key}-" in line for line in rule_lines for key in ("sub", "ses", "task", "acq", "run", "desc",
+                                                                        "split"))
     holder = dataset_files.bidsignore_lines("bids", "holder_bidsignore")
     assert holder[0] == "profiles/" and "calculation/" in holder and "reports/" in holder
     assert not any(line.startswith(".") for line in holder)

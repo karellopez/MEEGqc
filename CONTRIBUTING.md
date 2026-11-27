@@ -51,7 +51,9 @@ shows the total and each file in its summary.
   tables' JSON sidecars, one per kind of table at the top of
   `calculation/`); a new column gets its sentence there, and
   `tests/test_bids_layout.py` fails on a column of the golden outputs it
-  does not describe.
+  does not describe. The files a BIDS rule defines (the BIDS layout's
+  channels, events, physio and motion files) are made from the MEEGqc
+  tables in one place, `meg_qc/bids_files.py`, never by a metric.
 - A number a report derives from the metric files is computed in
   `meg_qc/summaries.py`, which the calculation runs to store it and the reports
   call: one definition of every such computation.

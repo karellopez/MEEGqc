@@ -57,13 +57,23 @@ def _recording(folder: Path, stem: str, seed: int) -> None:
     (folder / f"{stem}_desc-SimpleMetrics_meg.json").write_text(json.dumps(metrics))
 
 
-def _calculated_dataset(path: Path, seed: int = 0) -> Path:
-    """A dataset with its calculation and one GQI attempt in derivatives/MEEGqc."""
+def _recording_folder(calculation: Path, sub: str, ses, order: str) -> Path:
+    """A recording's results folder: today's subject first, or 1.2.0's (the
+    modality before the subject)."""
+    session = [f"ses-{ses}"] if ses else []
+    if order == "today":
+        return calculation.joinpath(f"sub-{sub}", *session, "meg")
+    return calculation.joinpath("meg", f"sub-{sub}", *session)
+
+
+def _calculated_dataset(path: Path, seed: int = 0, order: str = "today") -> Path:
+    """A dataset with its calculation (in today's form or 1.2.0's) and one
+    GQI attempt in derivatives/MEEGqc."""
     (path / "sub-01").mkdir(parents=True)
     (path / "dataset_description.json").write_text(json.dumps({"Name": path.name, "BIDSVersion": "1.9.0"}))
     analysis = analysis_for(path, create=True, calculation=True)
     for i, (sub, ses) in enumerate(RECORDINGS):
-        folder = analysis.root / "calculation" / "meg" / f"sub-{sub}" / (f"ses-{ses}" if ses else "")
+        folder = _recording_folder(analysis.root / "calculation", sub, ses, order)
         stem = f"sub-{sub}" + (f"_ses-{ses}" if ses else "") + "_task-rest"
         _recording(folder, stem, seed + i)
     config = analysis.root / "config"
@@ -86,9 +96,10 @@ def _assert_no_absolute_path(text: str, *folders: Path) -> None:
             assert spelling not in text, spelling
 
 
-@pytest.mark.parametrize("apart", [False, True], ids=["in the dataset", "apart from the calculation"])
-def test_the_dataset_reports_name_their_sources_relative_to_the_analysis(tmp_path, apart):
-    dataset = _calculated_dataset(tmp_path / "ds1")
+@pytest.mark.parametrize("apart, order", [(False, "today"), (True, "today"), (False, "1.2.0")],
+                         ids=["in the dataset", "apart from the calculation", "1.2.0's calculation"])
+def test_the_dataset_reports_name_their_sources_relative_to_the_analysis(tmp_path, apart, order):
+    dataset = _calculated_dataset(tmp_path / "ds1", order=order)
     out = tmp_path / "out" if apart else None
     report = dsp.make_dataset_plots_meg_qc(str(dataset), derivatives_base=None if out is None else str(out),
                                            analysis_mode="non-profile")["report"]
@@ -101,7 +112,10 @@ def test_the_dataset_reports_name_their_sources_relative_to_the_analysis(tmp_pat
     # The QA report lists the summaries it was drawn from (made first: the
     # calculation was written by hand), never a metric table.
     listed = set(_LISTED.findall(qa_text))
-    recordings = ("calculation/meg/sub-01/ses-1/sub-01_ses-1_task-rest", "calculation/meg/sub-02/sub-02_task-rest")
+    # The summaries are written beside the results, in the folders their
+    # form has (1.2.0's too).
+    recordings = tuple(f"{_recording_folder(Path('calculation'), sub, ses, order).as_posix()}/sub-{sub}"
+                       + (f"_ses-{ses}" if ses else "") + "_task-rest" for sub, ses in RECORDINGS)
     assert listed == {f"{stem}_desc-{desc}_meg.{ext}" for stem in recordings
                       for desc, ext in (("ChannelSummary", "tsv"), ("EpochSummary", "tsv"), ("Summary", "json"))} | {
         "calculation/desc-DatasetRecordings_meg.tsv", "calculation/desc-DatasetChannels_meg.tsv",
@@ -161,25 +175,27 @@ def test_the_qc_report_reads_one_folders_attempts(tmp_path):
 
 def test_the_dataset_report_reads_the_forms_released_versions_wrote(tmp_path):
     """0.7.x (calculation/sub-X/), 0.9.0 to 1.0.7 (underscore names, read
-    under today's desc) and 1.0.8 to 1.1.0 (no ses-Y folder) beside today's."""
+    under today's desc), 1.0.8 to 1.1.0 (no ses-Y folder) and 1.1.1 to 1.2.0
+    (the modality first) beside today's."""
     root = tmp_path / "MEEGqc"
     calc = root / "calculation"
     _recording(calc / "sub-01", "sub-01_task-rest", 0)                        # 0.7.0
     _recording(calc / "meg" / "sub-02", "sub-02_ses-1_task-rest", 1)          # 1.0.8
     _recording(calc / "meg" / "sub-03" / "ses-1", "sub-03_ses-1_task-rest", 2)  # 1.1.1
+    _recording(calc / "sub-05" / "ses-1" / "meg", "sub-05_ses-1_task-rest", 3)  # today's
     old = calc / "meg" / "sub-04" / "sub-04_task-rest_desc-Noisy_epochs_on_std_base_mag_meg.tsv"
     old.parent.mkdir(parents=True)
     old.write_text("Name\tType\nMEG0111\tmag\n")                              # 0.9.0
     from meg_qc.outputs import Analysis, scan
     records = summaries.run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
     assert sorted(records) == ["sub-01_task-rest_meg", "sub-02_ses-1_task-rest_meg",
-                               "sub-03_ses-1_task-rest_meg", "sub-04_task-rest_meg"]
+                               "sub-03_ses-1_task-rest_meg", "sub-04_task-rest_meg", "sub-05_ses-1_task-rest_meg"]
     assert records["sub-02_ses-1_task-rest_meg"].meta.session == "1"
     assert list(records["sub-04_task-rest_meg"].found) == ["NoisyEpochsOnSTDBaseMag"]
     analysis = Analysis(root=root, source=root, dataset=tmp_path)
     summaries.prepare(analysis, log=lambda line: None)
     acc = dsp.accumulators_of(analysis)[0]["mag"]
-    assert acc.run_count == 3 and sorted(acc.subjects) == ["01", "02", "03"]
+    assert acc.run_count == 4 and sorted(acc.subjects) == ["01", "02", "03", "05"]
 
 
 @pytest.mark.parametrize("name, modality", [

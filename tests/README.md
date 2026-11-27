@@ -146,15 +146,25 @@ follow, from the specification rather than from MEEGqc's code: names parse
 into entities in BIDS order, `sub-<label>/[ses-<label>/]<datatype>/`
 folders, only `sub-*` folders at the top, the description's keys, a JSON
 describing the columns of every table by inheritance, a README, a
-`.bidsignore` leaving out exactly the files no BIDS rule defines, and the
-MEEGqc folder's own files (`python tests/fixtures/bids_rules.py <calculation
-folder> [<MEEGqc folder>]`). `tests/test_bids_layout.py` writes a whole run
-through the BIDS layout (no data) and checks those rules;
+`.bidsignore` leaving out exactly the files no BIDS rule defines (each rule's
+entities by datatype and suffix), the MEEGqc folder's own files, and what
+the files a BIDS rule defines must hold (the channels, events, physio and
+motion files: required columns first, allowed values, `n/a` for a missing
+value, a header row or none, required JSON keys) (`python
+tests/fixtures/bids_rules.py <calculation folder> [<MEEGqc folder>]`).
+`tests/test_bids_layout.py` writes a whole run through the BIDS layout (no
+data) and checks those rules; `tests/test_bids_files.py` writes one
+recording's MEEGqc tables (`tests/fixtures/recording_tables.py`, the shapes
+the calculation writes) and the BIDS-defined files made from them
+(`meg_qc/bids_files.py`), and checks each against its rule, its values
+against the tables, and that MNE-BIDS finds and reads them (the dev extra);
 `tests/realdata/test_bids_layout.py` runs G1 and G4 in the MEEGqc and the
 BIDS layout and checks that every MEEGqc-layout file has an equal BIDS
 counterpart (`compare_outputs.py --strict-order`, the reports and the
 column descriptions included), that the BIDS layout adds only descriptions,
-READMEs and `.bidsignore` files, and the rules. `tests/fixtures/golden_table_headers.tsv`
+READMEs, `.bidsignore` files and the files a BIDS rule defines, each of
+those holding its tables' values (`tests/fixtures/bids_round_trip.py`), and
+the rules. `tests/fixtures/golden_table_headers.tsv`
 holds every column name of the golden outputs' tables (made by
 `make_golden_headers.py`): a column `meg_qc/outputs/columns.py` does not
 describe fails `test_every_column_of_the_golden_tables_is_described`.

@@ -56,7 +56,7 @@ from meg_qc.outputs import (
     select,
     write,
 )
-from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, STAMP_FORMAT, TEMPORARY, fill
+from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, RECORDING_SUMMARIES, STAMP_FORMAT, TEMPORARY, fill
 from meg_qc.outputs.location import (
     NON_PROFILE,
     dataset_derivatives_output,
@@ -66,7 +66,7 @@ from meg_qc.outputs.location import (
 )
 from meg_qc.outputs.files import settings_snapshot
 from meg_qc.raw_dataset import load_raw_dataset
-from meg_qc import summaries
+from meg_qc import bids_files, summaries
 import meg_qc
 from meg_qc.calculation.resource_budget import (
     effective_jobs, DEFAULT_EXPANSION, DEFAULT_MEM_FRACTION,
@@ -1122,6 +1122,24 @@ def _write_summaries(written: list, settings_sha256: Optional[str]) -> None:
               f'({type(exc).__name__}: {exc}); the end of the run tries again.')
 
 
+def _write_bids_files(written: list, analysis: Analysis, all_qc_params: dict) -> None:
+    """Write the files a BIDS rule defines for the recording whose results
+    ``written`` are (:mod:`meg_qc.bids_files`), from them and their
+    summaries, where the analysis's layout has them (the BIDS layout; the
+    MEEGqc layout has none). A failure is said and leaves the recording's
+    results as they are."""
+    if not written:
+        return
+    try:
+        recording = written[0].recording
+        made = [found_for(analysis, name, recording) for name in RECORDING_SUMMARIES]
+        bids_files.write_files(analysis, list(written) + [f for f in made if f.path.is_file()],
+                               bids_files.Computed.from_settings(all_qc_params))
+    except Exception as exc:
+        print(f'___MEGqc___: The BIDS-defined files of this recording could not be written '
+              f'({type(exc).__name__}: {exc}).')
+
+
 def process_one_recording(
         sub: str,
         data_file: str,
@@ -1185,6 +1203,9 @@ def process_one_recording(
 
     with timer.stage('summaries'):
         _write_summaries(written, settings_sha256)
+    if bids_files.defined(analysis):
+        with timer.stage('bids_files'):
+            _write_bids_files(written, analysis, all_qc_params)
 
     # Recorded only once the artifacts are on disk, so resume never counts a
     # recording that was not actually written.
@@ -1657,6 +1678,10 @@ def make_derivative_meg_qc(
                 _summarized = summaries.summarize(analysis, known=computed_here)
                 for _modality, _reason in _summarized.datasets:
                     print(f'___MEGqc___: Dataset summaries ({_modality}) written: {_reason}.')
+                # A recording of this run whose summaries were written only
+                # now: its BIDS-defined files again, from them.
+                bids_files.write_for(analysis, [_stem for _stem in _summarized.recordings if _stem in computed_here],
+                                     bids_files.Computed.from_settings(all_qc_params))
             except Exception as exc:
                 print(f'___MEGqc___: The dataset summaries could not be written: '
                       f'{type(exc).__name__}: {exc}')
