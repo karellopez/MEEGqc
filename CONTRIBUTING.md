@@ -69,7 +69,9 @@ shows the total and each file in its summary.
   (`duration_format` in `meg_qc.preferences`: compact by default, or fixed). A command
   reads it once with `use_duration_format()` and hands it to its worker processes. A
   level's elapsed time is its span on the clock (`timing.span_of`, wall-clock starts and
-  ends), never the sum of parts that ran at the same time.
+  ends), never the sum of parts that ran at the same time. A log's timings are two
+  tables whose every column applies to every row (`timing.Timings`: the levels, and the
+  stages); a new column is described in `meg_qc/outputs/columns.py`.
 - Messages say what happened and what to do, in plain sentences.
 - Every change a user can notice gets a line in `CHANGELOG.md` under
   "Unreleased" (Fixed, Changed or Added): what a user sees and, for a fix, what

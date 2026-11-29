@@ -193,9 +193,11 @@ derivatives/MEEGqc/
   calculation/        per-recording QA + QC derivatives (TSV + JSON), by subject and modality,
                       and one JSON per kind of table describing its columns
   config/             the settings.ini each run used
-  reports/            interactive HTML reports (one per subject, plus dataset reports)
+  reports/            interactive HTML reports: a subject's in sub-<label>/<modality>/, the
+                      dataset's at the top, those across datasets in multi-dataset/
   summary_reports/    GQI tables and their settings, versioned via attempt files
-  logs/               one log per run: everything printed, by time, level and recording
+  logs/               one log per run: everything printed, by time, level and recording,
+                      and its timings (<log>_timings.tsv, <log>_stages.tsv)
   .progress/          which recordings are done, so a stopped run resumes
 ```
 

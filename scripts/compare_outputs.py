@@ -31,9 +31,11 @@ What is compared, per file (paths relative to A and B):
   row order of the per-channel tables changes from run to run (M1 1.4): on
   the ``Name`` column when it exists and is unique; else on the first column
   when it is an unnamed index of unique labels (channel x epoch matrices);
-  GQI tables on subject, session, task, modality; timings tables are
-  compared by their (subject, recording, stage) rows only, because every
-  other column is a clock or a process id. A cell holding a list of numbers
+  GQI tables on subject, session, task, modality; a run log's timings files
+  are compared by the rows they name only (levels by level and name, stages
+  by level, name and stage; the one file of the timing step before step A
+  by subject, recording and stage), because every other column is a clock,
+  a duration, a count of parts or a process id. A cell holding a list of numbers
   as text is compared number by number. Files under 2 bytes are compared
   byte for byte (the headerless stimulus file).
 * JSON: every value, recursively, except keys that hold a time or a version:
@@ -64,8 +66,8 @@ that ORDER is part of the content and nothing a run used to draw at random is
 left out:
 
 * TSV rows are NOT aligned: row i of A is compared with row i of B, and a
-  column order that differs is a difference. Timings tables are compared by
-  their (subject, recording, stage) rows IN ORDER.
+  column order that differs is a difference. Timings files are compared by
+  the rows they name IN ORDER.
 * JSON lists are compared in order; "the same items in another order" is a
   difference. Text files likewise ("the same lines in another order").
 * HTML figures are paired BY POSITION in the page (figure i of A with figure i
@@ -233,13 +235,28 @@ def _align(df: pd.DataFrame, name: str):
     return df.reset_index(drop=True), "row order"
 
 
+#: The ends of a run log's timings files' names: its levels and its stages.
+TIMINGS_FILES = ("_timings.tsv", "_stages.tsv")
+
+
+def timings_key(columns) -> list:
+    """The columns that name a timings file's rows: today's levels and stages
+    files (level, name, and a stage's stage_id), or the one file the timing
+    step wrote before step A (subject, recording, stage)."""
+    columns = list(columns)
+    names = ("level", "name", "stage_id") if "name" in columns else ("subject", "recording", "stage")
+    return [c for c in names if c in columns]
+
+
 def compare_tsv(pa: Path, pb: Path, rel: str, tally: Tally):
     if pa.stat().st_size < 2 or pb.stat().st_size < 2:
         same = pa.read_bytes() == pb.read_bytes()
         return ("equal" if same else "diff"), ("bytes" if same else "bytes differ")
     a, b = read_tsv(pa), read_tsv(pb)
-    if rel.endswith("_timings.tsv"):
-        key = [c for c in ("subject", "recording", "stage") if c in a.columns]
+    if rel.endswith(TIMINGS_FILES):
+        key = timings_key(a.columns)
+        if key != timings_key(b.columns):
+            return "diff", f"timings named by {key} vs {timings_key(b.columns)}"
         if STRICT:
             sa_, sb_ = list(map(tuple, a[key].values.tolist())), list(map(tuple, b[key].values.tolist()))
             first = next((i for i, (x, y) in enumerate(zip(sa_, sb_)) if x != y), None)

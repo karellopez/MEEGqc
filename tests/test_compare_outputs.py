@@ -56,6 +56,40 @@ def test_rows_in_another_order_pass_only_without_strict_order(tmp_path):
     assert _run(a, b, "--strict-order") == 1     # order is content
 
 
+_LEVELS = ("level\tname\tparts\tstarted\tended\telapsed_seconds\telapsed\tsummed_seconds\tsummed\n"
+           "dataset\tds\t2 recordings\t{t}\t{t}\t{s}\t{s} s\t{s}\t{s} s\n"
+           "subject\tsub-01\t1 recording\t{t}\t{t}\t{s}\t{s} s\t{s}\t{s} s\n")
+_STAGES = ("level\tname\tstage\tstage_id\tstarted\tended\telapsed_seconds\telapsed\tprocess\n"
+           "dataset\tds\tSettings and the list of recordings\tsetup\t{t}\t{t}\t{s}\t{s} s\t{p}\n"
+           "recording\tsub-01_task-x_meg\tSTD\tSTD\t{t}\t{t}\t{s}\t{s} s\t{p}\n")
+_OLD_TIMINGS = ("subject\trecording\tstage\tstarted\tseconds\tprocess\tlevel\tended\tsummed_seconds\tparts\n"
+                "sub-01\tsub-01_task-x_meg\tSTD\t{t}\t{s}\t{p}\tstage\t{t}\tn/a\tn/a\n")
+
+
+@pytest.mark.parametrize("name, text", [("_timings.tsv", _LEVELS), ("_stages.tsv", _STAGES),
+                                        ("_timings.tsv", _OLD_TIMINGS)], ids=["levels", "stages", "until step A"])
+def test_timings_files_are_compared_by_the_rows_they_name(tmp_path, name, text):
+    rel = f"logs/2026-11-29_101010_calculation{name}"
+    a = _tree(tmp_path / "a", {rel: text.format(t="2026-11-29T10:10:10.000", s="1.5", p="7")})
+    b = _tree(tmp_path / "b", {rel: text.format(t="2026-11-29T11:11:11.111", s="2.6", p="8")})
+    # Clocks, durations and process ids differ from run to run.
+    assert _run(a, b) == 0 and _run(a, b, "--strict-order") == 0
+    c = _tree(tmp_path / "c", {rel: text.format(t="2026-11-29T10:10:10.000", s="1.5", p="7")
+                               .replace("sub-01", "sub-02")})
+    assert _run(a, c) == 1 and _run(a, c, "--strict-order") == 1
+
+
+def test_timings_files_of_another_shape_differ_and_say_so(tmp_path):
+    rel = "logs/2026-11-29_101010_calculation_timings.tsv"
+    a = _tree(tmp_path / "a", {rel: _OLD_TIMINGS.format(t="x", s="1", p="1")})
+    b = _tree(tmp_path / "b", {rel: _LEVELS.format(t="x", s="1", p="1")})
+    report = tmp_path / "report.json"
+    assert _run(a, b, "--json-out", str(report)) == 1
+    (entry,) = json.loads(report.read_text())["files"]
+    assert entry["status"] == "diff"
+    assert entry["note"] == "timings named by ['subject', 'recording', 'stage'] vs ['level', 'name']"
+
+
 def test_numbers_within_the_tolerance_are_equal_and_counted(tmp_path, capsys):
     a = _tree(tmp_path / "a", {"t.tsv": "Name\tv\nA\t1.0\n"})
     b = _tree(tmp_path / "b", {"t.tsv": "Name\tv\nA\t1.0000000000001\n"})

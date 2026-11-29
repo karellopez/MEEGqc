@@ -265,16 +265,20 @@ def test_the_other_writers_options(tmp_path):
 
 
 def test_the_timings_and_the_progress_are_written_as_their_modules_write_them(tmp_path):
+    from meg_qc import timing
     from meg_qc.calculation.recording_progress import RecordingProgress
-    from meg_qc.timing import write_timings
 
-    rows = [{"subject": "009", "recording": "sub-009_task-x_meg", "stage": "STD", "started": 1.7e9,
-             "seconds": 1.23456, "process": 77}]
-    expected = write_timings(tmp_path / "expected_timings.tsv", rows)
+    units = timing.units_from_results([{"sub": "009", "recording": "sub-009_task-x_meg", "process": 77,
+                                        "timings": [{"stage": "STD", "started": 1.7e9, "seconds": 1.23456}]}])
+    timings = timing.timings_of(units, span=timing.Span(1.7e9, 1.7e9 + 2.0), name="ds",
+                                phases=[timing.Phase("setup", 1.7e9, 0.5)], process=78)
     mine = _analysis(tmp_path / "M")
-    got = write(mine, "timings", rows, run_log="2026-11-25_193347_calculation")
-    assert got.as_posix().endswith("logs/2026-11-25_193347_calculation_timings.tsv")
-    assert got.read_bytes() == expected.read_bytes()
+    for kind, rows, writer, name in (("timings", timings.levels, timing.write_timings, "timings"),
+                                     ("stage_timings", timings.stages, timing.write_stage_timings, "stages")):
+        expected = writer(tmp_path / f"expected_{name}.tsv", rows)
+        got = write(mine, kind, list(rows), run_log="2026-11-25_193347_calculation")
+        assert got.as_posix().endswith(f"logs/2026-11-25_193347_calculation_{name}.tsv")
+        assert got.read_bytes() == expected.read_bytes()
 
     progress = RecordingProgress(_analysis(tmp_path / "theirs"), "009")
     progress.record("sub-009_task-x_meg.fif", "ok")
@@ -444,7 +448,7 @@ def test_reports_apart_from_the_calculation_read_both_folders(tmp_path):
     root = tmp_path / "out" / "ds" / "derivatives" / "MEEGqc"
     _touch(source, f"calculation/sub-009/ses-1/meg/{STEM}_desc-STDs_meg.tsv")
     _touch(source, "dataset_description.json")
-    _touch(root, "reports/meg/desc-datasetQaReport_meg.html")
+    _touch(root, "reports/desc-datasetQaReport_meg.html")
     _touch(root, "dataset_description.json")
     _touch(root.parent.parent, "dataset_description.json")
     analysis = Analysis(root=root, source=source, dataset=tmp_path / "ds", external_root=root.parent.parent)
@@ -452,7 +456,7 @@ def test_reports_apart_from_the_calculation_read_both_folders(tmp_path):
     paths = {(f.kind, f.path) for f in inventory.found}
     assert ("std_per_channel", source / "calculation" / "sub-009" / "ses-1" / "meg"
             / f"{STEM}_desc-STDs_meg.tsv") in paths
-    assert ("dataset_qa_report", root / "reports" / "meg" / "desc-datasetQaReport_meg.html") in paths
+    assert ("dataset_qa_report", root / "reports" / "desc-datasetQaReport_meg.html") in paths
     # Each folder's own description, not one the duplicate of the other.
     assert ("description", source / "dataset_description.json") in paths
     assert ("description", root / "dataset_description.json") in paths

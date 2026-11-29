@@ -27,14 +27,13 @@ the MEEGqc folder's without profiles):
   applies to every table of that name below;
 * its ``dataset_description.json``, ``README`` and ``.bidsignore``.
 
-Beside it the profile hierarchy is the MEEGqc layout's, the reports in
-subject-first order as there:
-``reports/sub-X/<mod>/sub-X_desc-subjectQaReport_<mod>.html``, the metric
-logs beside it with the modality's suffix (the MEEGqc layout's are always
-``_meg``), and the dataset reports at the top of ``reports/``
-(``desc-datasetQaReport_<mod>.html``,
-``desc-datasetQcReport[Attempt<N>]_<mod>.html``; the MEEGqc layout keeps
-them in ``reports/<mod>/``). The MEEGqc folder (above a profile, or the
+Beside it the profile hierarchy is the MEEGqc layout's, the reports where
+it puts them: ``reports/sub-X/<mod>/sub-X_desc-subjectQaReport_<mod>.html``
+with the metric logs beside it with the modality's suffix (the MEEGqc
+layout's are always ``_meg``), the dataset's reports at the top of
+``reports/`` (``desc-datasetQaReport_<mod>.html``,
+``desc-datasetQcReport[Attempt<N>]_<mod>.html``) and those across datasets
+in ``reports/multi-dataset/``. The MEEGqc folder (above a profile, or the
 analysis folder itself without profiles) holds MEEGqc's own description, a
 README and a ``.bidsignore``. An external output folder gets no description
 (decision D5).
@@ -113,14 +112,15 @@ class NotDecided(NotInLayout):
 
 
 #: Kinds placed exactly where the MEEGqc layout places them: the GQI, the
-#: settings snapshots, the logs, the run's records, the reports across
-#: datasets and the temporary files (outside the derivative dataset, 14d),
-#: and the dataset's summaries at the top of ``calculation/`` (section 13).
+#: settings snapshots, the logs and timings, the run's records, a dataset's
+#: reports and those across datasets, and the temporary files (outside the
+#: derivative dataset, 14d, 14g), and the dataset's summaries at the top of
+#: ``calculation/`` (section 13).
 SAME_AS_MEEGQC = frozenset({
     "gqi_recording", "gqi_table", "gqi_settings", "used_settings", "used_settings_recordings",
-    "run_log", "recording_log", "timings", "progress", "profile_manifest", "excluded_subjects",
-    "subject_errors", "multi_qa_report", "multi_qc_report",
-    "temp_recording", "temp_plugin_recording", "temp_plugin_cache",
+    "run_log", "recording_log", "timings", "stage_timings", "progress", "profile_manifest",
+    "excluded_subjects", "subject_errors", "dataset_qa_report", "dataset_qc_report", "multi_qa_report",
+    "multi_qc_report", "temp_recording", "temp_plugin_recording", "temp_plugin_cache",
 }) | frozenset(K.DATASET_SUMMARIES)
 
 #: Kinds this layout does not write.
@@ -152,8 +152,6 @@ PATHS: Dict[str, str] = {
     "subject_report": _SUBJECT + ".html",
     "metric_log": _SUBJECT + ".json",
     "metric_log_text": _SUBJECT + ".txt",
-    "dataset_qa_report": _join(K.REPORTS, "desc-{DESC}_{modality}.html"),
-    "dataset_qc_report": _join(K.REPORTS, "desc-{DESC}_{modality}.html"),
 }
 #: The kinds of a subject's report folder.
 _SUBJECT_KINDS = frozenset({"subject_report", "metric_log", "metric_log_text"})

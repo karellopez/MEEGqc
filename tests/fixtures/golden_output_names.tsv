@@ -132,21 +132,25 @@ G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	calculation/sub-012/ses-1/meg
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	calculation/sub-012/ses-1/meg/sub-012_ses-1_task-deduction_run-1_desc-stimulus_meg.tsv
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	calculation/task-deduction_desc-DatasetPtPsManual_meg.tsv
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	calculation/task-deduction_desc-DatasetSTDs_meg.tsv
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	config/desc-UsedSettingsDate20261127Time074616_settings.ini
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	config/desc-UsedSettingsDate20261127Time074616_settings.json
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	config/desc-UsedSettingsDate20261129Time234203_settings.ini
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	config/desc-UsedSettingsDate20261129Time234203_settings.json
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	dataset_description.json
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074603_calculation/sub-009_ses-1_task-deduction_run-1_meg.log
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074603_calculation/sub-012_ses-1_task-deduction_run-1_meg.log
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074603_calculation.log
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074603_calculation_timings.tsv
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074617_gqi.log
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074618_plotting-subject.log
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074618_plotting-subject_timings.tsv
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074631_plotting-dataset.log
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-27_074733_plotting-qc.log
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234151_calculation/sub-009_ses-1_task-deduction_run-1_meg.log
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234151_calculation/sub-012_ses-1_task-deduction_run-1_meg.log
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234151_calculation.log
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234151_calculation_stages.tsv
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234151_calculation_timings.tsv
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234204_gqi.log
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234204_gqi_timings.tsv
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234205_plotting-subject.log
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234205_plotting-subject_timings.tsv
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234217_plotting-dataset.log
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234217_plotting-dataset_timings.tsv
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234317_plotting-qc.log
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-11-29_234317_plotting-qc_timings.tsv
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	profile_manifest.json
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/meg/desc-datasetQaReport_meg.html
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/meg/desc-datasetQcReportAttempt2_meg.html
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/desc-datasetQaReport_meg.html
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/desc-datasetQcReportAttempt2_meg.html
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-009/meg/sub-009_desc-MetricLog_meg.json
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-009/meg/sub-009_desc-MetricLog_meg.txt
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html
@@ -262,20 +266,24 @@ G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	calc
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	calculation/sub-009/ses-1/meg/sub-009_ses-1_task-deduction_run-1_desc-stimulus_meg.tsv
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	calculation/task-deduction_desc-DatasetPtPsManual_meg.tsv
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	calculation/task-deduction_desc-DatasetSTDs_meg.tsv
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	config/desc-UsedSettingsDate20261127Time075019_settings.ini
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	config/desc-UsedSettingsDate20261127Time075019_settings.json
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	config/desc-UsedSettingsDate20261129Time234600_settings.ini
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	config/desc-UsedSettingsDate20261129Time234600_settings.json
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	dataset_description.json
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-27_074821_calculation/sub-009_ses-1_task-deduction_run-1_meg.log
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-27_074821_calculation.log
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-27_074821_calculation_timings.tsv
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-27_075021_gqi.log
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-27_075021_plotting-subject.log
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-27_075021_plotting-subject_timings.tsv
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-27_075047_plotting-dataset.log
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-27_075213_plotting-qc.log
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234404_calculation/sub-009_ses-1_task-deduction_run-1_meg.log
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234404_calculation.log
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234404_calculation_stages.tsv
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234404_calculation_timings.tsv
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234601_gqi.log
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234601_gqi_timings.tsv
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234602_plotting-subject.log
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234602_plotting-subject_timings.tsv
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234626_plotting-dataset.log
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234626_plotting-dataset_timings.tsv
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234751_plotting-qc.log
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-11-29_234751_plotting-qc_timings.tsv
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	profile_manifest.json
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/meg/desc-datasetQaReport_meg.html
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/meg/desc-datasetQcReportAttempt2_meg.html
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/desc-datasetQaReport_meg.html
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/desc-datasetQcReportAttempt2_meg.html
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/sub-009/meg/sub-009_desc-MetricLog_meg.json
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/sub-009/meg/sub-009_desc-MetricLog_meg.txt
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html
@@ -374,25 +382,31 @@ G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	calculation/sub-012/ses-
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	calculation/sub-012/ses-1/meg/sub-012_ses-1_task-deduction_run-1_desc-Summary_meg.json
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	calculation/sub-012/ses-1/meg/sub-012_ses-1_task-deduction_run-1_desc-stimulus_meg.tsv
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	calculation/task-deduction_desc-DatasetSTDs_meg.tsv
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	config/desc-UsedSettingsDate20261127Time075302_settings.ini
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	config/desc-UsedSettingsDate20261127Time075302_settings.json
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	config/desc-UsedSettingsDate20261129Time234836_settings.ini
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	config/desc-UsedSettingsDate20261129Time234836_settings.json
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	dataset_description.json
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075258_calculation/sub-009_ses-1_task-deduction_run-1_meg.log
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075258_calculation/sub-012_ses-1_task-deduction_run-1_meg.log
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075258_calculation.log
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075258_calculation_timings.tsv
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075306_gqi.log
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075307_plotting-subject.log
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075307_plotting-subject_timings.tsv
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075317_plotting-dataset.log
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075404_plotting-multi.log
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075433_plotting-qc.log
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-27_075457_plotting-qc-multi.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234833_calculation/sub-009_ses-1_task-deduction_run-1_meg.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234833_calculation/sub-012_ses-1_task-deduction_run-1_meg.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234833_calculation.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234833_calculation_stages.tsv
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234833_calculation_timings.tsv
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234841_gqi.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234841_gqi_timings.tsv
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234841_plotting-subject.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234841_plotting-subject_timings.tsv
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234851_plotting-dataset.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234851_plotting-dataset_timings.tsv
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234936_plotting-multi.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_234936_plotting-multi_timings.tsv
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_235004_plotting-qc.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_235004_plotting-qc_timings.tsv
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_235027_plotting-qc-multi.log
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-11-29_235027_plotting-qc-multi_timings.tsv
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	profile_manifest.json
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/meg/desc-datasetQaReport_meg.html
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/meg/desc-datasetQcReportAttempt2_meg.html
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/meg/desc-multiDatasetQaReportDate20261127Time075404_meg.html
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/meg/desc-multiDatasetQcReportDate20261127Time075505_meg.html
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/desc-datasetQaReport_meg.html
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/desc-datasetQcReportAttempt2_meg.html
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/multi-dataset/desc-multiDatasetQaReportDate20261129Time234936_meg.html
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/multi-dataset/desc-multiDatasetQcReportDate20261129Time235034_meg.html
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-009/meg/sub-009_desc-MetricLog_meg.json
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-009/meg/sub-009_desc-MetricLog_meg.txt
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html
@@ -496,21 +510,25 @@ G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	calculation/sub-CC321025
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	calculation/sub-CC321025/meg/sub-CC321025_task-smt_desc-Summary_meg.json
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	calculation/sub-CC321025/meg/sub-CC321025_task-smt_desc-stimulus_meg.tsv
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	calculation/task-smt_desc-DatasetSTDs_meg.tsv
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	config/desc-UsedSettingsDate20261127Time075305_settings.ini
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	config/desc-UsedSettingsDate20261127Time075305_settings.json
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	config/desc-UsedSettingsDate20261129Time234840_settings.ini
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	config/desc-UsedSettingsDate20261129Time234840_settings.json
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	dataset_description.json
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075302_calculation/sub-CC320904_task-smt_meg.log
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075302_calculation/sub-CC321025_task-smt_meg.log
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075302_calculation.log
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075302_calculation_timings.tsv
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075306_gqi.log
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075312_plotting-subject.log
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075312_plotting-subject_timings.tsv
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075340_plotting-dataset.log
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-27_075445_plotting-qc.log
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234836_calculation/sub-CC320904_task-smt_meg.log
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234836_calculation/sub-CC321025_task-smt_meg.log
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234836_calculation.log
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234836_calculation_stages.tsv
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234836_calculation_timings.tsv
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234841_gqi.log
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234841_gqi_timings.tsv
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234846_plotting-subject.log
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234846_plotting-subject_timings.tsv
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234913_plotting-dataset.log
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_234913_plotting-dataset_timings.tsv
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_235015_plotting-qc.log
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-11-29_235015_plotting-qc_timings.tsv
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	profile_manifest.json
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/meg/desc-datasetQaReport_meg.html
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/meg/desc-datasetQcReportAttempt2_meg.html
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/desc-datasetQaReport_meg.html
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/desc-datasetQcReportAttempt2_meg.html
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC320904/meg/sub-CC320904_desc-MetricLog_meg.json
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC320904/meg/sub-CC320904_desc-MetricLog_meg.txt
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC320904/meg/sub-CC320904_desc-subjectQaReport_meg.html
@@ -613,21 +631,25 @@ G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	calculation/sub-02/ses-eeg/ee
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	calculation/sub-02/ses-eeg/eeg/sub-02_ses-eeg_task-action_run-01_desc-Summary_eeg.json
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	calculation/task-action_desc-DatasetPtPsManual_eeg.tsv
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	calculation/task-action_desc-DatasetSTDs_eeg.tsv
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	config/desc-UsedSettingsDate20261127Time075520_settings.ini
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	config/desc-UsedSettingsDate20261127Time075520_settings.json
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	config/desc-UsedSettingsDate20261129Time235049_settings.ini
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	config/desc-UsedSettingsDate20261129Time235049_settings.json
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	dataset_description.json
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075514_calculation/sub-01_ses-eeg_task-action_run-01_eeg.log
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075514_calculation/sub-02_ses-eeg_task-action_run-01_eeg.log
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075514_calculation.log
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075514_calculation_timings.tsv
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075521_gqi.log
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075522_plotting-subject.log
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075522_plotting-subject_timings.tsv
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075526_plotting-dataset.log
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-27_075544_plotting-qc.log
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235043_calculation/sub-01_ses-eeg_task-action_run-01_eeg.log
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235043_calculation/sub-02_ses-eeg_task-action_run-01_eeg.log
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235043_calculation.log
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235043_calculation_stages.tsv
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235043_calculation_timings.tsv
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235050_gqi.log
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235050_gqi_timings.tsv
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235051_plotting-subject.log
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235051_plotting-subject_timings.tsv
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235054_plotting-dataset.log
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235054_plotting-dataset_timings.tsv
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235112_plotting-qc.log
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-11-29_235112_plotting-qc_timings.tsv
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	profile_manifest.json
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/eeg/desc-datasetQaReport_eeg.html
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/eeg/desc-datasetQcReportAttempt2_eeg.html
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/desc-datasetQaReport_eeg.html
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/desc-datasetQcReportAttempt2_eeg.html
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-MetricLog_meg.json
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-MetricLog_meg.txt
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-subjectQaReport_eeg.html
@@ -802,16 +824,18 @@ G5	in-dataset		ds005356/derivatives/MEEGqc	calculation/sub-M87100403/ses-01/meg/
 G5	in-dataset		ds005356/derivatives/MEEGqc	calculation/sub-M87100403/ses-01/meg/sub-M87100403_ses-01_task-pst_run-1_desc-stimulus_meg.tsv
 G5	in-dataset		ds005356/derivatives/MEEGqc	calculation/task-pst_desc-DatasetPtPsManual_meg.tsv
 G5	in-dataset		ds005356/derivatives/MEEGqc	calculation/task-pst_desc-DatasetSTDs_meg.tsv
-G5	in-dataset		ds005356/derivatives/MEEGqc	config/desc-UsedSettingsDate20261127Time075626_settings.ini
-G5	in-dataset		ds005356/derivatives/MEEGqc	config/desc-UsedSettingsDate20261127Time075626_settings.json
+G5	in-dataset		ds005356/derivatives/MEEGqc	config/desc-UsedSettingsDate20261129Time235151_settings.ini
+G5	in-dataset		ds005356/derivatives/MEEGqc	config/desc-UsedSettingsDate20261129Time235151_settings.json
 G5	in-dataset		ds005356/derivatives/MEEGqc	dataset_description.json
-G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-27_075612_calculation/sub-M87100058_ses-01_task-pst_run-1_meg.log
-G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-27_075612_calculation/sub-M87100403_ses-01_task-pst_run-1_meg.log
-G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-27_075612_calculation.log
-G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-27_075612_calculation_timings.tsv
-G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-27_075627_gqi.log
-G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-27_075628_plotting-subject.log
-G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-27_075628_plotting-subject_timings.tsv
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235138_calculation/sub-M87100058_ses-01_task-pst_run-1_meg.log
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235138_calculation/sub-M87100403_ses-01_task-pst_run-1_meg.log
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235138_calculation.log
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235138_calculation_stages.tsv
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235138_calculation_timings.tsv
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235153_gqi.log
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235153_gqi_timings.tsv
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235153_plotting-subject.log
+G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-11-29_235153_plotting-subject_timings.tsv
 G5	in-dataset		ds005356/derivatives/MEEGqc	profile_manifest.json
 G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100058/meg/sub-M87100058_desc-MetricLog_meg.json
 G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100058/meg/sub-M87100058_desc-MetricLog_meg.txt
@@ -957,16 +981,18 @@ G5	in-dataset		ds_mous/derivatives/MEEGqc	calculation/sub-A2047/meg/sub-A2047_ta
 G5	in-dataset		ds_mous/derivatives/MEEGqc	calculation/sub-A2047/meg/sub-A2047_task-auditory_desc-stimulus_meg.tsv
 G5	in-dataset		ds_mous/derivatives/MEEGqc	calculation/task-auditory_desc-DatasetPtPsManual_meg.tsv
 G5	in-dataset		ds_mous/derivatives/MEEGqc	calculation/task-auditory_desc-DatasetSTDs_meg.tsv
-G5	in-dataset		ds_mous/derivatives/MEEGqc	config/desc-UsedSettingsDate20261127Time075652_settings.ini
-G5	in-dataset		ds_mous/derivatives/MEEGqc	config/desc-UsedSettingsDate20261127Time075652_settings.json
+G5	in-dataset		ds_mous/derivatives/MEEGqc	config/desc-UsedSettingsDate20261129Time235217_settings.ini
+G5	in-dataset		ds_mous/derivatives/MEEGqc	config/desc-UsedSettingsDate20261129Time235217_settings.json
 G5	in-dataset		ds_mous/derivatives/MEEGqc	dataset_description.json
-G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-27_075641_calculation/sub-A2004_task-auditory_meg.log
-G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-27_075641_calculation/sub-A2047_task-auditory_meg.log
-G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-27_075641_calculation.log
-G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-27_075641_calculation_timings.tsv
-G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-27_075653_gqi.log
-G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-27_075654_plotting-subject.log
-G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-27_075654_plotting-subject_timings.tsv
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235207_calculation/sub-A2004_task-auditory_meg.log
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235207_calculation/sub-A2047_task-auditory_meg.log
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235207_calculation.log
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235207_calculation_stages.tsv
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235207_calculation_timings.tsv
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235218_gqi.log
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235218_gqi_timings.tsv
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235219_plotting-subject.log
+G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-11-29_235219_plotting-subject_timings.tsv
 G5	in-dataset		ds_mous/derivatives/MEEGqc	profile_manifest.json
 G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2004/meg/sub-A2004_desc-MetricLog_meg.json
 G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2004/meg/sub-A2004_desc-MetricLog_meg.txt

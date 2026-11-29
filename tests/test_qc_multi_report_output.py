@@ -50,12 +50,12 @@ def test_multi_dataset_qc_report_output_paths(tmp_path, explicit_output):
         analysis_mode="non-profile",
     )
 
-    default_reports = datasets[0] / "derivatives" / "MEEGqc" / "reports"
-    reports = output.parent if output else default_reports
+    # The first dataset's reports/multi-dataset/, or a modality's folder
+    # beside the path given.
+    default_reports = datasets[0] / "derivatives" / "MEEGqc" / "reports" / "multi-dataset"
     for modality in ("meg", "eeg"):
-        generated = list(
-            (reports / modality).glob(f"desc-multiDatasetQcReport*_{modality}.html")
-        )
+        folder = output.parent / modality if output else default_reports
+        generated = list(folder.glob(f"desc-multiDatasetQcReport*_{modality}.html"))
         assert len(generated) == 1
         html = generated[0].read_text(encoding="utf-8")
         assert "<html" in html
@@ -69,5 +69,7 @@ def test_multi_dataset_qc_report_output_paths(tmp_path, explicit_output):
             assert not list((dataset / "derivatives" / "MEEGqc").rglob("*.html"))
     else:
         assert result.is_file()
-        assert result.parent == default_reports / "meg"
-        assert not list(default_reports.glob("*.html"))
+        assert result.parent == default_reports
+        # Nothing beside the subjects' folders: no modality folder, no report at the top.
+        reports = default_reports.parent
+        assert not list(reports.glob("*.html")) and not (reports / "meg").exists() and not (reports / "eeg").exists()

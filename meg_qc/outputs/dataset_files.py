@@ -133,11 +133,12 @@ def places(layout_name: str) -> Dict[str, str]:
       none);
     * ``dataset_summaries``, ``column_descriptions``: example names of the
       dataset's summaries and of a column description there;
-    * ``results``, ``report_folder``, ``subject_report_folder``, ``gqi``, ``settings``,
-      ``logs``, ``profiles``: the folders an analysis has, from the MEEGqc
-      folder's README (the analysis's results, its reports and a subject's,
-      the Global Quality Index, the settings snapshots, the logs, and the
-      profiles' folder)."""
+    * ``results``, ``report_folder``, ``subject_report_folder``,
+      ``multi_report_folder``, ``gqi``, ``settings``, ``logs``, ``profiles``:
+      the folders an analysis has, from the MEEGqc folder's README (the
+      analysis's results, its reports, a subject's and those across
+      datasets, the Global Quality Index, the settings snapshots, the logs,
+      and the profiles' folder)."""
     layout = LAYOUTS[layout_name]
     home = posixpath.dirname(layout.relpath("readme"))
     recording = Recording((("sub", "<label>"), ("ses", "<label>")), "meg")
@@ -170,6 +171,7 @@ def places(layout_name: str) -> Dict[str, str]:
     }
     top = {"results": folder("readme", base=""), "report_folder": folder("dataset_qa_report", base="", modality="meg"),
            "subject_report_folder": folder("subject_report", base="", subject="<label>", modality="meg"),
+           "multi_report_folder": folder("multi_qa_report", base="", stamp="x", modality="meg"),
            "gqi": layout.relpath("gqi_settings", None, {"attempt": "1"}).split("/")[0] + "/",
            "settings": layout.relpath("used_settings", None, {"stamp": "x"}).split("/")[0] + "/",
            "logs": layout.relpath("run_log", None, {"started": "x", "run": "x"}).split("/")[0] + "/",

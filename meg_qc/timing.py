@@ -3,8 +3,10 @@
 Every duration of work MEEGqc prints, logs or shows is written by
 :func:`format_duration`, in one of two formats (:data:`DURATION_FORMATS`)::
 
-    compact (the default)  42 s, 6 min 13 s, 2 h 05 min 03 s, 1 d 03 h 00 min 12 s
-    fixed                  0 d 00 h 06 min 13 s (every unit, so durations line up)
+    compact (the default)  2.6 s, 42 s, 6 min 13 s, 2 h 05 min 03 s, 1 d 03 h 00 min 12 s
+    fixed                  0 d 00 h 00 min 02.6 s, 0 d 00 h 06 min 13 s (every unit)
+
+one decimal under ten seconds, whole seconds from ten seconds on.
 
 The format is the user's preference ``duration_format`` (section
 ``display`` of :mod:`meg_qc.preferences`), the same for the terminal, the
@@ -34,9 +36,14 @@ undefined across processes). Durations within a process are measured with
 ``perf_counter``, which no clock adjustment moves; an end is its start plus
 that duration.
 
-The run writes every row to ``<log>_timings.tsv`` beside its log
-(:data:`TIMINGS_COLUMNS`, one row per level, phase and stage) and ends the log
-with :func:`timing_table`.
+Every run log has its timings in two files, each with the same columns on
+every row (:class:`Timings`): ``<log>_timings.tsv`` (kind ``timings``,
+:data:`TIMINGS_COLUMNS`), one row per level, what it is made of, when it
+started and ended, its elapsed and summed times; and, when the log timed
+stages, ``<log>_stages.tsv`` (kind ``stage_timings``,
+:data:`STAGE_TIMINGS_COLUMNS`), one row per stage of the dataset and of each
+recording. The log ends with :func:`timing_table`, the same rows in the
+same words.
 """
 from __future__ import annotations
 
@@ -48,7 +55,7 @@ import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, Iterator, List, Optional, Sequence
+from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from meg_qc import preferences
 from meg_qc.logs import recording_label
@@ -117,14 +124,23 @@ def save_duration_format(style: str, path: Optional[Path] = None) -> Path:
     return written
 
 
+#: Durations shorter than this many seconds keep one decimal (``2.6 s``);
+#: from it on they are rounded to the whole second (``42 s``).
+WHOLE_SECONDS_FROM = 10
+
+
 def format_duration(seconds: Optional[float], style: Optional[str] = None) -> str:
-    """``seconds`` as a duration, rounded to the second, in ``style`` (one of
+    """``seconds`` as a duration in ``style`` (one of
     :data:`DURATION_FORMATS`; None: this process's format).
 
-    compact: only the units needed, from the largest present down to seconds,
-    each after the first with two digits (``42 s``, ``6 min 13 s``,
-    ``2 h 05 min 03 s``, ``1 d 03 h 00 min 12 s``). fixed: every unit
-    (``0 d 00 h 06 min 13 s``). Negative values read as zero; ``None`` and
+    Under :data:`WHOLE_SECONDS_FROM` seconds it keeps one decimal, rounded
+    half up to the tenth (``0.4 s``, ``2.6 s``; 9.96 s rounds to ``10 s``);
+    from 10 s on it is rounded half up to the whole second. compact: only the
+    units needed, from the largest present down to seconds, each after the
+    first with two digits (``2.6 s``, ``42 s``, ``6 min 13 s``,
+    ``2 h 05 min 03 s``, ``1 d 03 h 00 min 12 s``). fixed: every unit, the
+    seconds with two digits before the decimal (``0 d 00 h 00 min 02.6 s``,
+    ``0 d 00 h 06 min 13 s``). Negative values read as zero; ``None`` and
     values that are not finite read as ``n/a``.
     """
     style = _current if style is None else duration_format_named(style)
@@ -134,7 +150,12 @@ def format_duration(seconds: Optional[float], style: Optional[str] = None) -> st
         return "n/a"
     if not math.isfinite(value):
         return "n/a"
-    total = int(max(0.0, value) + 0.5)
+    value = max(0.0, value)
+    tenths = int(value * 10 + 0.5)
+    if tenths < WHOLE_SECONDS_FROM * 10:
+        whole, tenth = divmod(tenths, 10)
+        return (f"0 d 00 h 00 min {whole:02d}.{tenth} s" if style == "fixed" else f"{whole}.{tenth} s")
+    total = int(value + 0.5)
     days, rest = divmod(total, 86400)
     hours, rest = divmod(rest, 3600)
     minutes, secs = divmod(rest, 60)
@@ -210,8 +231,8 @@ STAGE_LABELS = {
     "report": "Report",
 }
 
-#: The phases of a dataset's calculation, the steps it does itself outside
-#: its recordings, with how they read.
+#: The stages of a dataset's calculation, the steps it does itself outside
+#: its recordings (its phases, timed by :class:`Laps`), with how they read.
 PHASE_LABELS = {
     "setup": "Settings and the list of recordings",
     "computing": "Computing the recordings",
@@ -317,31 +338,39 @@ class Laps:
         return Span(self.started, self.started + self.elapsed())
 
 
-@dataclass
+
+@dataclass(frozen=True)
 class Part:
-    """One part of a :class:`Run`: a dataset's calculation, one report."""
+    """One part of a :class:`Run`: a dataset's calculation or GQI, one step
+    of a report run."""
 
     name: str
     span: Span
-    summed: Optional[float]
+    #: Its summed time (s).
+    summed: float
+    #: What it is made of, as its timings file says (``2 recordings``).
+    parts: str
 
 
 class Run:
-    """A command's run over several parts, each with its own log (the
-    datasets of a calculation, the reports of a report run). Each log adds
-    its part when it ends (:func:`end_log_with_timings`); the last one, which
+    """A command's run over several parts, each with its own log: the
+    datasets of a calculation or of the GQI, the steps of a report run (one
+    kind of report for one dataset, or across datasets). Each log adds its
+    part when it ends (:func:`end_log_with_timings`); the last one, which
     ends the run, also records the whole run. ``parts``: how many parts the
-    run has; ``noun``: what one part is called in the table (``dataset``,
-    ``report``)."""
+    run has; ``noun``: what one part is called (``dataset``, ``step``);
+    ``name``: what the run does, as its row names it (``Calculation``,
+    ``Reports``, ``Global Quality Index``)."""
 
-    def __init__(self, parts: int, noun: str = "dataset") -> None:
+    def __init__(self, parts: int, noun: str = "dataset", name: str = "Calculation") -> None:
         self.started = time.time()
         self.expected = int(parts)
         self.noun = noun
+        self.name = name
         self.parts: List[Part] = []
 
-    def add(self, name: str, span: Span, summed: Optional[float]) -> None:
-        self.parts.append(Part(name, span, summed))
+    def add(self, name: str, span: Span, summed: float, parts: str) -> None:
+        self.parts.append(Part(name, span, float(summed), parts))
 
     @property
     def last(self) -> bool:
@@ -355,17 +384,14 @@ class Run:
         return Span(self.started, max(self.started, ended))
 
     def summed(self) -> float:
-        """Its parts' summed times (a part whose own parts were not timed
-        counts with its elapsed time), plus the run's own time outside them."""
+        """Its parts' summed times, plus the run's own time outside them."""
         span = self.span()
         own = max(0.0, span.seconds - covered(p.span for p in self.parts))
-        return sum(p.span.seconds if p.summed is None else p.summed for p in self.parts) + own
+        return sum(p.summed for p in self.parts) + own
 
     def row(self) -> Dict:
-        """The run's row of a timings file."""
-        span = self.span()
-        return {"level": "run", "started": span.started, "ended": span.ended, "seconds": span.seconds,
-                "summed_seconds": self.summed(), "parts": len(self.parts)}
+        """The run's row of a timings file (:data:`TIMINGS_COLUMNS`)."""
+        return _level("run", self.name, _plural(len(self.parts), self.noun), self.span(), self.summed())
 
     def sentence(self) -> str:
         """How long the run took, for the terminal and the GUI's log."""
@@ -375,20 +401,55 @@ class Run:
 
 
 # --------------------------------------------------------------------------- #
-# Rows of a timings file
+# The two timings files of a log: its levels and its stages
 # --------------------------------------------------------------------------- #
 
-#: Columns of a timings file, in order: the six M1 wrote, then what level a
-#: row is, when it ended, the summed time of its parts and how many parts.
-TIMINGS_COLUMNS = ("subject", "recording", "stage", "started", "seconds", "process",
-                   "level", "ended", "summed_seconds", "parts")
+#: Columns of a log's timings file (kind ``timings``), one row per level: what
+#: it is, what it is made of, when it started and ended, and its elapsed and
+#: summed times, each in seconds and as a duration in the user's format.
+TIMINGS_COLUMNS = ("level", "name", "parts", "started", "ended", "elapsed_seconds", "elapsed",
+                   "summed_seconds", "summed")
+
+#: Columns of a log's stages file (kind ``stage_timings``), one row per stage
+#: of the dataset and of each recording: whose stage it is, the stage (in
+#: words and as MEEGqc times it), when it started and ended, its elapsed
+#: time, and the process that did it.
+STAGE_TIMINGS_COLUMNS = ("level", "name", "stage", "stage_id", "started", "ended", "elapsed_seconds",
+                         "elapsed", "process")
 
 #: What a row of a timings file can be, from the whole run down.
-LEVELS = ("run", "datasets", "dataset", "phase", "subject", "recording", "stage")
+LEVELS = ("run", "datasets", "dataset", "subject", "recording")
 
-#: How a level reads in the table.
-LEVEL_LABELS = {"run": "Run", "datasets": "Datasets", "dataset": "Dataset", "phase": "Phase",
-                "subject": "Subject", "recording": "Recording", "stage": "Stage"}
+#: How a level reads in the log's table.
+LEVEL_LABELS = {"run": "Run", "datasets": "Datasets", "dataset": "Dataset", "subject": "Subject",
+                "recording": "Recording"}
+
+#: How deep below its dataset a level is drawn in the log's table.
+_DEPTH = {"subject": 1, "recording": 2}
+
+
+@dataclass(frozen=True)
+class Timings:
+    """What a log's two timings files hold, in order: its levels, top down
+    (:data:`TIMINGS_COLUMNS`; each subject followed by its recordings), and
+    its stages (:data:`STAGE_TIMINGS_COLUMNS`; the dataset's own, then each
+    recording's in the order they ran). Durations in seconds; the files and
+    the table write them in the user's format too."""
+
+    levels: Tuple[Dict, ...]
+    stages: Tuple[Dict, ...]
+
+
+def _level(level: str, name: str, parts: str, span: Span, summed: float, **extra) -> Dict:
+    return {"level": level, "name": name, "parts": parts, "started": span.started, "ended": span.ended,
+            "elapsed_seconds": span.seconds, "summed_seconds": float(summed), **extra}
+
+
+def _stage(level: str, name: str, stage_id: str, started: Optional[float], seconds: float, process) -> Dict:
+    seconds = float(seconds or 0.0)
+    return {"level": level, "name": name, "stage_id": stage_id, "started": started,
+            "ended": None if started is None else float(started) + seconds, "elapsed_seconds": seconds,
+            "process": process}
 
 
 def _unit_span(result: Dict, stages: Sequence[Dict]) -> Span:
@@ -402,12 +463,14 @@ def _unit_span(result: Dict, stages: Sequence[Dict]) -> Span:
                                  for s in stages if s.get("started") is not None))
 
 
-def rows_from_results(results: Iterable[Optional[Dict]]) -> List[Dict]:
-    """Timing rows of a run's units, from what each one returned (``sub``,
-    ``recording``, ``timings``, ``span``, ``process``): one row per unit
-    (level ``recording``, or ``subject`` for a subject's report, which names
-    no recording) followed by one per stage of it."""
-    rows: List[Dict] = []
+def units_from_results(results: Iterable[Optional[Dict]]) -> List[Dict]:
+    """The units a run timed, from what each one returned (``sub``,
+    ``recording``, ``timings``, ``span``, ``process``): a recording (level
+    ``recording``), or a subject's report (level ``subject``: it names no
+    recording), each with its span, its summed time (its stages added up),
+    the process that did it and its ``stages`` in the order they ran. A
+    result without timings is left out."""
+    units: List[Dict] = []
     for result in results:
         if not result or not result.get("timings"):
             continue
@@ -415,75 +478,60 @@ def rows_from_results(results: Iterable[Optional[Dict]]) -> List[Dict]:
         recording = recording_label(result.get("recording") or result.get("file") or "")
         process = result.get("process", "")
         stages = list(result.get("timings") or [])
-        span = _unit_span(result, stages)
-        rows.append({
-            "level": "recording" if recording else "subject", "subject": subject, "recording": recording,
-            "stage": "", "started": span.started, "ended": span.ended, "seconds": span.seconds,
-            "summed_seconds": sum(float(s.get("seconds") or 0.0) for s in stages), "parts": len(stages),
-            "process": process,
+        level, name = ("recording", recording) if recording else ("subject", subject)
+        units.append({
+            "level": level, "name": name, "subject": subject, "span": _unit_span(result, stages),
+            "summed_seconds": sum(float(s.get("seconds") or 0.0) for s in stages), "process": process,
+            "stages": [_stage(level, name, s.get("stage", ""), s.get("started"), s.get("seconds"), process)
+                       for s in stages],
         })
-        for item in stages:
-            seconds = float(item.get("seconds") or 0.0)
-            started = item.get("started")
-            rows.append({
-                "level": "stage", "subject": subject, "recording": recording, "stage": item.get("stage", ""),
-                "started": started, "ended": None if started is None else float(started) + seconds,
-                "seconds": seconds, "process": process,
-            })
-    return rows
+    return units
 
 
-def _span_of_row(row: Dict) -> Optional[Span]:
-    if row.get("started") is None or row.get("ended") is None:
-        return None
-    return Span(float(row["started"]), float(row["ended"]))
+def timings_of(units: Sequence[Dict], *, span: Span, name: str, level: str = "dataset",
+               phases: Sequence[Phase] = (), unit: str = "recording", made: Optional[str] = None,
+               process=None) -> Timings:
+    """The levels and stages of a log that covers ``span`` (``name``: its
+    dataset, at ``level``: ``dataset``, or ``datasets`` for a report of
+    several), its own steps ``phases`` and the ``units`` it timed
+    (:func:`units_from_results`, one ``unit`` each: ``recording``,
+    ``report``).
 
+    The top level is made of its units (``2 recordings``, ``0 recordings``
+    when none was computed), or, when it timed none and ``made`` says what
+    it made instead, of that (``1 report``). Its summed time is its units'
+    summed times plus its own time outside them (its span less the time at
+    least one unit ran), so a level that timed nothing inside it has its
+    elapsed time as its summed time. A subject's elapsed time is the span of
+    its recordings, its summed time theirs added up (a gap between them is
+    other subjects' work, not its own); a subject's report is made of 1
+    report; a recording of its stages. The stages are the dataset's own
+    (``phases``, done by ``process``) and every recording's."""
+    units = [u for u in units if u]
+    own = max(0.0, span.seconds - covered(u["span"] for u in units))
+    parts = made if made is not None and not units else _plural(len(units), unit)
+    levels = [_level(level, name, parts, span, sum(u["summed_seconds"] for u in units) + own)]
+    stages = [_stage(level, name, phase.name, phase.started, phase.seconds, process) for phase in phases]
 
-def _units(rows: Sequence[Dict]) -> List[Dict]:
-    """The rows of the units a log timed (recordings, or subjects' reports)."""
-    return [r for r in rows if r.get("level") in ("recording", "subject") and not r.get("_aggregate")]
-
-
-def level_rows(rows: Sequence[Dict], *, span: Span, level: str = "dataset", phases: Sequence[Phase] = (),
-               process=None) -> List[Dict]:
-    """``rows`` (:func:`rows_from_results`) with the levels above them, from
-    the top down: the row of everything the log covers (``level``: dataset,
-    or datasets for a report of several, over ``span``), its phases, a row
-    per subject when the units are recordings, then the units and their
-    stages as given.
-
-    The top row's summed time is its units' summed times plus its own time
-    outside them (its span less the time at least one unit ran); None when
-    it timed no unit. A subject's elapsed time is the span of its
-    recordings; its summed time is theirs added up (a gap between its
-    recordings is other subjects' work, not its own).
-    """
-    units = _units(rows)
-    top = {"level": level, "started": span.started, "ended": span.ended, "seconds": span.seconds,
-           "summed_seconds": None, "parts": None, "process": process}
-    if units:
-        own = max(0.0, span.seconds - covered(_span_of_row(u) for u in units))
-        top["summed_seconds"] = sum(float(u.get("summed_seconds") or 0.0) for u in units) + own
-        top["parts"] = len(units)
-    out = [top]
-    for phase in phases:
-        out.append({"level": "phase", "stage": phase.name, "started": phase.started,
-                    "ended": phase.started + phase.seconds, "seconds": phase.seconds, "process": process})
-    recordings = [u for u in units if u["level"] == "recording"]
     by_subject: Dict[str, List[Dict]] = {}
-    for unit in recordings:
-        by_subject.setdefault(unit.get("subject") or "", []).append(unit)
+    for item in units:
+        if item["level"] == "recording":
+            by_subject.setdefault(item["subject"], []).append(item)
     for subject in sorted(by_subject):
-        parts = by_subject[subject]
-        subject_span = span_of(_span_of_row(u) for u in parts)
-        if subject_span is None:
-            continue
-        out.append({"level": "subject", "subject": subject, "started": subject_span.started,
-                    "ended": subject_span.ended, "seconds": subject_span.seconds,
-                    "summed_seconds": sum(float(u.get("summed_seconds") or 0.0) for u in parts),
-                    "parts": len(parts), "_aggregate": True})
-    out.extend(dict(r, level=r.get("level") or "stage") for r in rows)
-    return out
+        recordings = by_subject[subject]
+        if subject:
+            levels.append(_level("subject", subject, _plural(len(recordings), "recording"),
+                                 span_of(r["span"] for r in recordings),
+                                 sum(r["summed_seconds"] for r in recordings)))
+        for rec in recordings:
+            levels.append(_level("recording", rec["name"], _plural(len(rec["stages"]), "stage"), rec["span"],
+                                 rec["summed_seconds"], _unit=rec))
+            stages.extend(rec["stages"])
+    for item in units:
+        if item["level"] == "subject":
+            levels.append(_level("subject", item["name"], _plural(1, unit), item["span"], item["summed_seconds"],
+                                 _unit=item))
+    return Timings(tuple(levels), tuple(stages))
 
 
 def _iso(epoch: Optional[float]) -> str:
@@ -492,47 +540,42 @@ def _iso(epoch: Optional[float]) -> str:
     return dt.datetime.fromtimestamp(float(epoch)).isoformat(timespec="milliseconds")
 
 
-def _number(value, digits: int = 3) -> str:
-    if value is None:
-        return "n/a"
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return "n/a"
-    return f"{number:.{digits}f}" if math.isfinite(number) else "n/a"
+def _number(value) -> str:
+    return f"{float(value):.3f}"
 
 
-def _count(value) -> str:
-    if value is None or value == "":
-        return "n/a"
-    return str(int(value))
+def write_timings(path, levels: Sequence[Dict]) -> Path:
+    """Write ``levels`` (:attr:`Timings.levels`) as a tab-separated file with
+    :data:`TIMINGS_COLUMNS`: ``started`` and ``ended`` in local time to the
+    millisecond, the seconds with three decimals, each beside its duration
+    in the user's format (:func:`format_duration`)."""
+    return _write(path, TIMINGS_COLUMNS, (
+        [row["level"], row["name"], row["parts"], _iso(row["started"]), _iso(row["ended"]),
+         _number(row["elapsed_seconds"]), format_duration(row["elapsed_seconds"]),
+         _number(row["summed_seconds"]), format_duration(row["summed_seconds"])] for row in levels))
 
 
-def write_timings(path, rows: Sequence[Dict]) -> Path:
-    """Write ``rows`` as a tab-separated file with :data:`TIMINGS_COLUMNS`.
+def write_stage_timings(path, stages: Sequence[Dict]) -> Path:
+    """Write ``stages`` (:attr:`Timings.stages`) as a tab-separated file with
+    :data:`STAGE_TIMINGS_COLUMNS`, written as :func:`write_timings` writes
+    times and durations."""
+    return _write(path, STAGE_TIMINGS_COLUMNS, (
+        [row["level"], row["name"], stage_label(row["level"], row["stage_id"]), row["stage_id"],
+         _iso(row["started"]), _iso(row["ended"]), _number(row["elapsed_seconds"]),
+         format_duration(row["elapsed_seconds"]), row["process"]] for row in stages))
 
-    ``started`` and ``ended`` are local time to the millisecond, ``seconds``
-    (a level's elapsed time, a stage's duration) and ``summed_seconds`` have
-    three decimals, ``process`` is the id of the process that did the work;
-    what does not apply to a row is ``n/a``."""
+
+#: The writer of each timings file's kind (meg_qc.outputs writes them through it).
+WRITERS = {"timings": write_timings, "stage_timings": write_stage_timings}
+
+
+def _write(path, header: Sequence[str], body: Iterable[Sequence]) -> Path:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
-        writer.writerow(TIMINGS_COLUMNS)
-        for row in rows:
-            writer.writerow([
-                row.get("subject") or "n/a",
-                row.get("recording") or "n/a",
-                row.get("stage") or "n/a",
-                _iso(row.get("started")),
-                _number(row.get("seconds") or 0.0),
-                row.get("process") or "n/a",
-                row.get("level") or "stage",
-                _iso(row.get("ended")),
-                _number(row.get("summed_seconds")),
-                _count(row.get("parts")),
-            ])
+        writer.writerow(header)
+        writer.writerows(body)
     return path
 
 
@@ -540,12 +583,11 @@ def write_timings(path, rows: Sequence[Dict]) -> Path:
 # The table a log ends with
 # --------------------------------------------------------------------------- #
 
-def _label(stage: str) -> str:
-    return STAGE_LABELS.get(stage, stage)
-
-
-def _phase_label(name: str) -> str:
-    return PHASE_LABELS.get(name, name)
+def stage_label(level: str, stage_id: str) -> str:
+    """How a stage reads: a dataset's own (:data:`PHASE_LABELS`) or a
+    recording's (:data:`STAGE_LABELS`); an unknown one as it is named."""
+    labels = PHASE_LABELS if level in ("dataset", "datasets") else STAGE_LABELS
+    return labels.get(stage_id, stage_id)
 
 
 def _clock(epoch: Optional[float], with_date: bool = False) -> str:
@@ -572,81 +614,63 @@ def _columns(header: Sequence[str], body: Sequence[Sequence[str]], indent: str =
     return lines
 
 
-def timing_table(rows: Sequence[Dict], *, name: str = "", workers: Optional[int] = None,
-                 detail_file: Optional[str] = None, unit: str = "recording",
-                 run: Optional[Run] = None) -> List[str]:
-    """The lines that end a run's log: how long each level took and where
-    the time went.
+#: The two lines that say what the table's words mean.
+KEY = ("  Parts: what it is made of. Elapsed: on the clock, from its first start to its last end.",
+       "  Summed: the times of its parts added up, what the work would take one part after another.")
 
-    ``rows`` are the log's rows (:func:`level_rows`, the run's row first when
-    there is one), ``name`` names the top level (the dataset), ``unit`` what a
-    unit is (``recording``, ``report``), ``run`` the run this log ended (its
-    parts are listed)."""
-    units = _units(rows)
-    what = f"every level, {unit} and stage" if units else "every level"
-    lines = ["Timings" + (f" ({what}: {detail_file})" if detail_file else ""), "",
-             "  Elapsed: on the clock, from the first start to the last end. Summed: the times of the",
-             "  parts added up, what the work would take one part after another.", ""]
-    tops = [r for r in rows if r.get("level") in ("run", "datasets", "dataset")]
-    starts = [r["started"] for r in rows if r.get("level") != "stage" and r.get("started") is not None]
-    ends = [r["ended"] for r in rows if r.get("level") != "stage" and r.get("ended") is not None]
-    with_date = bool(starts and ends) and _clock(min(starts), True)[:10] != _clock(max(ends), True)[:10]
 
-    def span_cells(row):
-        return [_clock(row.get("started"), with_date), _clock(row.get("ended"), with_date),
-                format_duration(row.get("seconds")), format_duration(row.get("summed_seconds"))]
+def timing_table(timings: Timings, *, workers: Optional[int] = None, files: Sequence[str] = (),
+                 unit: str = "recording", run: Optional[Run] = None) -> List[str]:
+    """The lines that end a run's log: the levels and stages of ``timings``
+    as its files hold them, with the same words (``files``: their names, the
+    levels' first), and where the time went.
+
+    ``unit`` is what one timed unit is (``recording``, ``report``), ``run``
+    the run this log ended (its parts are listed)."""
+    levels = list(timings.levels)
+    units = [r["_unit"] for r in levels if "_unit" in r]
+    recordings = [u for u in units if u["level"] == "recording"]
+    named = [f"{what} in {file}" for what, file in zip(("every level", "every stage"), files)]
+    lines = ["Timings" + (f" ({'; '.join(named)})" if named else ""), "", *KEY, ""]
+    moments = [m for r in levels for m in (r["started"], r["ended"])]
+    with_date = bool(moments) and _clock(min(moments), True)[:10] != _clock(max(moments), True)[:10]
+
+    def span_cells(started, ended, elapsed, summed):
+        return [_clock(started, with_date), _clock(ended, with_date), format_duration(elapsed),
+                format_duration(summed)]
+
+    body = [["  " * _DEPTH.get(r["level"], 0) + LEVEL_LABELS[r["level"]], r["name"], r["parts"]]
+            + span_cells(r["started"], r["ended"], r["elapsed_seconds"], r["summed_seconds"]) for r in levels]
+    lines += _columns(["Level", "Name", "Parts", "Started", "Ended", "Elapsed", "Summed"], body, right=(5, 6))
 
     if run is not None and run.parts:
-        body = [["The whole run"] + span_cells(run.row())]
-        for part in run.parts:
-            body.append([part.name] + span_cells({"started": part.span.started, "ended": part.span.ended,
-                                                  "seconds": part.span.seconds, "summed_seconds": part.summed}))
-        lines += _columns([f"Run over {_plural(len(run.parts), run.noun)}", "Started", "Ended",
-                           "Elapsed", "Summed"], body, right=(3, 4))
-        lines.append("")
-
-    unit_word = "recording" if unit == "recording" else unit
-    body = []
-    for row in tops:
-        if row["level"] == "run":
-            continue
-        parts = row.get("parts")
-        body.append([LEVEL_LABELS[row["level"]], name or "n/a"] + span_cells(row)
-                    + [_plural(int(parts), unit_word) if parts else "n/a"])
-    subject_rows = [r for r in rows if r.get("level") == "subject"]
-    for row in subject_rows:
-        parts = row.get("parts")
-        body.append(["Subject", row.get("subject") or "n/a"] + span_cells(row)
-                    + [_plural(int(parts), "recording") if row.get("_aggregate") and parts else ""])
-    lines += _columns(["Level", "Name", "Started", "Ended", "Elapsed", "Summed", "Parts"], body,
-                      right=(4, 5))
+        lines += ["", f"  The run's {_plural(len(run.parts), run.noun)}"]
+        lines += _columns(["Name", "Parts", "Started", "Ended", "Elapsed", "Summed"],
+                          [[p.name, p.parts] + span_cells(p.span.started, p.span.ended, p.span.seconds, p.summed)
+                           for p in run.parts], right=(4, 5))
 
     if units:
-        summed = sum(float(u.get("seconds") or 0.0) for u in units)
-        busy = covered(_span_of_row(u) for u in units)
+        summed = sum(u["span"].seconds for u in units)
+        busy = covered(u["span"] for u in units)
         at_once = summed / busy if busy > 0 else 0.0
-        lines.append("")
-        lines.append(f"  {_plural(workers, 'worker') + ': ' if workers else ''}{_plural(len(units), unit_word)} "
-                     f"took {format_duration(summed)} added up and {format_duration(busy)} on the clock, "
-                     f"{at_once:.1f} at a time on average.")
+        lines += ["", f"  {_plural(workers, 'worker') + ': ' if workers else ''}{_plural(len(units), unit)} "
+                      f"took {format_duration(summed)} added up and {format_duration(busy)} on the clock, "
+                      f"{at_once:.1f} at a time on average."]
 
-    phases = [r for r in rows if r.get("level") == "phase"]
-    if phases:
-        lines.append("")
-        lines += _columns(["Phase", "Started", "Elapsed"],
-                          [[_phase_label(r.get("stage", "")), _clock(r.get("started"), with_date),
-                            format_duration(r.get("seconds"))] for r in phases], right=(2,))
+    own = [s for s in timings.stages if s["level"] in ("dataset", "datasets")]
+    if own:
+        lines += ["", "  Stages of the dataset"]
+        lines += _columns(["Stage", "Started", "Ended", "Elapsed"],
+                          [[stage_label(s["level"], s["stage_id"]), _clock(s["started"], with_date),
+                            _clock(s["ended"], with_date), format_duration(s["elapsed_seconds"])] for s in own],
+                          right=(3,))
 
-    stages = [r for r in rows if r.get("level") == "stage"]
-    if not stages:
-        return lines
     by_stage: Dict[str, List[float]] = {}
-    for row in stages:
-        by_stage.setdefault(row.get("stage", ""), []).append(float(row.get("seconds") or 0.0))
-    total_stages = sum(sum(v) for v in by_stage.values())
-    # A run of one stage per unit (a report) has nothing to break down.
-    staged = len([s for s in by_stage if s != "other"]) > 1
-    if staged:
+    for rec in recordings:
+        for s in rec["stages"]:
+            by_stage.setdefault(s["stage_id"], []).append(s["elapsed_seconds"])
+    if by_stage:
+        total_stages = sum(sum(v) for v in by_stage.values())
         order = ([s for s in STAGE_LABELS if s in by_stage and s != "other"]
                  + [s for s in by_stage if s not in STAGE_LABELS]
                  + (["other"] if "other" in by_stage else []))
@@ -655,56 +679,61 @@ def timing_table(rows: Sequence[Dict], *, name: str = "", workers: Optional[int]
             values = by_stage[stage]
             total = sum(values)
             share = 100.0 * total / total_stages if total_stages > 0 else 0.0
-            body.append([_label(stage), format_duration(total), format_duration(total / len(values)),
-                         str(len(values)), f"{share:.0f} %"])
-        lines.append("")
-        lines += _columns(["Stage", "Summed", f"Mean per {unit}", f"{unit.capitalize()}s", "Share"],
-                          body, right=(1, 2, 3, 4))
+            body.append([stage_label("recording", stage), format_duration(total),
+                         format_duration(total / len(values)), str(len(values)), f"{share:.0f} %"])
+        lines += ["", f"  Stages of the recordings, added up over {_plural(len(recordings), 'recording')}"]
+        lines += _columns(["Stage", "Summed", "Mean per recording", "Recordings", "Share"], body,
+                          right=(1, 2, 3, 4))
 
     if len(units) > 1:
-        slowest = sorted(units, key=lambda u: float(u.get("seconds") or 0.0), reverse=True)[:SLOWEST]
+        slowest = sorted(units, key=lambda u: u["span"].seconds, reverse=True)[:SLOWEST]
         body = []
         for u in slowest:
-            line = [u.get("recording") or u.get("subject") or "n/a", _clock(u.get("started"), with_date),
-                    format_duration(u.get("seconds"))]
-            if staged:
-                own = [r for r in stages if (r.get("subject"), r.get("recording")) == (u.get("subject"),
-                                                                                    u.get("recording"))
-                       and r.get("stage") != "other"]
-                longest = max(own, key=lambda r: float(r.get("seconds") or 0.0), default=None)
-                line.append(f"{_label(longest['stage'])}, {format_duration(longest['seconds'])}"
-                            if longest else "")
+            line = [u["name"], _clock(u["span"].started, with_date), format_duration(u["span"].seconds)]
+            if recordings:
+                own_stages = [s for s in u["stages"] if s["stage_id"] != "other"]
+                longest = max(own_stages, key=lambda s: s["elapsed_seconds"], default=None)
+                line.append(f"{stage_label('recording', longest['stage_id'])}, "
+                            f"{format_duration(longest['elapsed_seconds'])}" if longest else "")
             body.append(line)
-        lines.append("")
-        lines += _columns([f"Slowest {unit}s", "Started", "Elapsed"] + (["Longest stage"] if staged else []),
+        lines += [""]
+        lines += _columns([f"Slowest {unit}s", "Started", "Elapsed"] + (["Longest stage"] if recordings else []),
                           body, right=(2,))
     return lines
 
 
-def end_log_with_timings(analysis, log_file, rows: Sequence[Dict], *, span: Span, name: str = "",
+def end_log_with_timings(analysis, log_file, units: Sequence[Dict], *, span: Span, name: str,
                          level: str = "dataset", workers: Optional[int] = None,
-                         phases: Sequence[Phase] = (), unit: str = "recording",
+                         phases: Sequence[Phase] = (), unit: str = "recording", made: Optional[str] = None,
                          run: Optional[Run] = None, part: Optional[str] = None) -> Path:
     """End the log ``log_file`` (a :class:`meg_qc.logs.LogFile` of
     ``analysis``, an :class:`meg_qc.outputs.Analysis`) with its timings.
 
-    ``rows`` are its units' rows (:func:`rows_from_results`, possibly none),
-    ``span`` what the log covers (``name``: the dataset, at ``level``),
-    ``phases`` its own steps. When the log is a part of ``run``, it is added
-    to it (named ``part``, else ``name``), and the run's last log also
-    records the whole run. Writes every row as the run's timings
-    (``log_file.run``; the MEEGqc layout puts them beside the log,
-    ``<log name>_timings.tsv``), then the table. Returns the timings file."""
-    all_rows = level_rows(rows, span=span, level=level, phases=phases, process=os.getpid())
+    ``units`` are the units it timed (:func:`units_from_results`, possibly
+    none), ``span`` what the log covers (``name``: the dataset, at
+    ``level``), ``phases`` its own steps, ``made`` what it made when it timed
+    no unit (:func:`timings_of`). When the log is a part of ``run``, it is
+    added to it (named ``part``, else ``name``), and the run's last log also
+    records the whole run. Writes the levels as the run's timings (kind
+    ``timings``) and, when there are any, the stages (kind ``stage_timings``),
+    both named after the log (``log_file.run``; the MEEGqc layout puts them
+    beside it, ``<log name>_timings.tsv`` and ``<log name>_stages.tsv``), then
+    the table. Returns the timings file."""
+    timings = timings_of(units, span=span, name=name, level=level, phases=phases, unit=unit, made=made,
+                         process=os.getpid())
     ended = None
     if run is not None:
-        run.add(part or name or "n/a", span, all_rows[0]["summed_seconds"])
+        top = timings.levels[0]
+        run.add(part or name, span, top["summed_seconds"], top["parts"])
         if run.last:
-            all_rows.insert(0, run.row())
+            timings = Timings((run.row(),) + timings.levels, timings.stages)
             ended = run
-    path = write(analysis, "timings", all_rows, run_log=log_file.run)
-    print(f"___MEGqc___: Timings written to {path}")
+    path = write(analysis, "timings", list(timings.levels), run_log=log_file.run)
+    files = [path.name]
+    if timings.stages:
+        files.append(write(analysis, "stage_timings", list(timings.stages), run_log=log_file.run).name)
+    print(f"___MEGqc___: Timings written to {path}" + (f" and {files[1]}" if len(files) > 1 else ""))
     log_file.write_raw("")
-    for line in timing_table(all_rows, name=name, workers=workers, detail_file=path.name, unit=unit, run=ended):
+    for line in timing_table(timings, workers=workers, files=files, unit=unit, run=ended):
         log_file.write_raw(line)
     return path

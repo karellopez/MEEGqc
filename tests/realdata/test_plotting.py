@@ -19,7 +19,7 @@ def test_subject_and_dataset_qa_reports(one_meg, isolated_dataset, full_config, 
     subj = list(reports.glob("sub-*/*/*subjectQaReport*.html"))
     assert subj, "no subject QA report"
     assert all(h.stat().st_size > 1000 for h in subj)
-    assert list(reports.glob("*/*datasetQaReport*.html")), "no dataset QA report"
+    assert list(reports.glob("desc-datasetQaReport_*.html")), "no dataset QA report"
 
 
 def test_qc_dataset_report(one_meg, isolated_dataset, full_config, cli):
@@ -27,7 +27,7 @@ def test_qc_dataset_report(one_meg, isolated_dataset, full_config, cli):
     root = _calc(cli, ds, full_config)
     r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qc-dataset"])
     assert r.returncode == 0, r.stdout[-3000:]
-    assert list((root / "reports").glob("*/*datasetQcReport*.html")), "no dataset QC report"
+    assert list((root / "reports").glob("desc-datasetQcReport*_*.html")), "no dataset QC report"
 
 
 def test_eeg_subject_qa_report(one_eeg, isolated_dataset, full_config, cli):
@@ -68,7 +68,7 @@ def test_reports_into_a_folder_apart_from_the_calculation(one_meg, isolated_data
         root = root / "profiles" / profile
     reports = root / "reports"
     assert list(reports.glob("sub-*/meg/*_desc-subjectQaReport_meg.html")), _files(out)
-    assert (reports / "meg" / "desc-datasetQaReport_meg.html").is_file(), _files(out)
-    assert list(reports.glob("meg/desc-datasetQcReportAttempt*_meg.html")), _files(out)
+    assert (reports / "desc-datasetQaReport_meg.html").is_file(), _files(out)
+    assert list(reports.glob("desc-datasetQcReportAttempt*_meg.html")), _files(out)
     # The calculation's folder is left as it was.
     assert _files(inside) == before

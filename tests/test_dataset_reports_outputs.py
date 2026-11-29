@@ -106,8 +106,9 @@ def test_the_dataset_reports_name_their_sources_relative_to_the_analysis(tmp_pat
     qc = qcp.make_dataset_qc_plots_meg_qc(str(dataset), derivatives_base=None if out is None else str(out),
                                           analysis_mode="non-profile")
     root = (out / "ds1" if apart else dataset) / "derivatives" / "MEEGqc"
-    assert report == root / "reports" / "meg" / "desc-datasetQaReport_meg.html"
-    assert qc == root / "reports" / "meg" / "desc-datasetQcReportAttempt1_meg.html"
+    # At the top of reports/, the modality only in the name (plan 14g).
+    assert report == root / "reports" / "desc-datasetQaReport_meg.html"
+    assert qc == root / "reports" / "desc-datasetQcReportAttempt1_meg.html"
     qa_text, qc_text = report.read_text(encoding="utf-8"), qc.read_text(encoding="utf-8")
     # The QA report lists the summaries it was drawn from (made first: the
     # calculation was written by hand), never a metric table.
@@ -138,11 +139,13 @@ def test_the_multi_dataset_reports_name_their_datasets_relative(tmp_path):
     first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
     reports = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], analysis_mode="non-profile")
     qa_text = reports["meg_report"].read_text(encoding="utf-8")
-    assert reports["meg_report"].parent == first / "derivatives" / "MEEGqc" / "reports" / "meg"
+    # Belonging to no dataset: reports/multi-dataset/ of the first dataset's analysis.
+    assert reports["meg_report"].parent == first / "derivatives" / "MEEGqc" / "reports" / "multi-dataset"
     assert set(_LISTED.findall(qa_text)) == {"ds1: dataset=ds1, derivatives=ds1/derivatives",
                                              "ds2: dataset=ds2, derivatives=ds2/derivatives"}
     qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], analysis_mode="non-profile")
     assert re.fullmatch(r"desc-multiDatasetQcReportDate\d{8}Time\d{6}_meg\.html", qc.name)
+    assert qc.parent == reports["meg_report"].parent
     qc_text = qc.read_text(encoding="utf-8")
     assert {f"{d}: tsv=summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv"
             for d in ("ds1", "ds2")} <= set(_LISTED.findall(qc_text))
@@ -255,12 +258,13 @@ def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path,
     import meg_qc.create_dataset_qc_plots as qc_script
     import meg_qc.create_multi_dataset_plots as multi_script
     first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
-    reports = first / "derivatives" / "MEEGqc" / "reports" / "meg"
+    reports = first / "derivatives" / "MEEGqc" / "reports"
+    across = reports / "multi-dataset"
     assert dsp.make_dataset_plots_meg_qc(str(first))["report"] == reports / "desc-datasetQaReport_meg.html"
     assert qcp.make_dataset_qc_plots_meg_qc(str(first)) == reports / "desc-datasetQcReportAttempt1_meg.html"
-    assert qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)]).parent == reports
-    assert multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])["meg_report"].parent == reports
-    for path in reports.iterdir():
+    assert qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)]).parent == across
+    assert multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])["meg_report"].parent == across
+    for path in [*reports.glob("*.html"), *across.iterdir()]:
         path.unlink()
     for script, function, datasets in ((qa_script, "get_dataset_plots", [first]),
                                        (qc_script, "get_dataset_qc_plots", [first]),
@@ -268,10 +272,13 @@ def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path,
                                        (multi_script, "get_multi_dataset_plots", [first, second])):
         monkeypatch.setattr(sys, "argv", [script.__name__, "--inputdata", *map(str, datasets)])
         getattr(script, function)()
-    names = sorted(p.name for p in reports.iterdir())
-    assert names[:2] == ["desc-datasetQaReport_meg.html", "desc-datasetQcReportAttempt1_meg.html"]
-    assert len(names) == 4 and names[2].startswith("desc-multiDatasetQaReport") \
-        and names[3].startswith("desc-multiDatasetQcReport")
+    assert sorted(p.name for p in reports.glob("*.html")) == ["desc-datasetQaReport_meg.html",
+                                                              "desc-datasetQcReportAttempt1_meg.html"]
+    names = sorted(p.name for p in across.iterdir())
+    assert len(names) == 2 and names[0].startswith("desc-multiDatasetQaReport") \
+        and names[1].startswith("desc-multiDatasetQcReport")
+    # No modality folder beside the subjects' folders.
+    assert not (reports / "meg").exists()
 
 
 @pytest.mark.parametrize("module, function, report", [

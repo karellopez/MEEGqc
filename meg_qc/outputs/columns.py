@@ -529,34 +529,50 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "epoch_{n}": "Epoch {n} of each recording (recordings with fewer epochs are left out of the "
                      "later columns).",
     },
+    # A run log's timings (meg_qc.timing): every column filled on every row.
     "timings": {
-        "subject": "Subject, as sub-<label>; n/a for a row of the run, of the dataset or of one of its phases.",
-        "recording": "The recording's name; n/a for a row that is not a recording's or one of its stages (a "
-                     "subject's report names no recording).",
-        "stage": "For a stage row, the stage of the recording's (or report's) processing that was timed: "
-                 "initial_processing, a metric (STD, PSD, PTP_manual, ECG, EOG, Head, Muscle), references "
-                 "(a plugin's), write, summaries, bids_files, report or other (setup and cleanup, the time in no "
-                 "stage); for a phase row, the step the dataset did itself: setup, computing, dataset_summaries, "
-                 "run_files, gqi_tables or finish; n/a for a level row.",
-        "started": "When it started (local time, ISO 8601, to the millisecond): a level's first start.",
-        "seconds": "A stage's or phase's duration (s); for a level (recording, subject, dataset, datasets, run), "
-                   "its ELAPSED time: from its first start to its last end on the clock (ended - started), never "
-                   "the sum of parts that ran at the same time.",
-        "process": "Process id of the worker that did it (of the run itself for the dataset and its phases); n/a "
-                   "for a subject of several recordings and for the run.",
-        "level": "What the row is: run (a command over several datasets or reports, in its last log only), "
-                 "datasets (a report of several datasets), dataset (everything the log covers for its dataset), "
-                 "phase (a step of the dataset's own), subject (its recordings, or its report), recording, or "
-                 "stage (one part of a recording's or report's processing).",
-        "ended": "When it ended (local time, ISO 8601, to the millisecond): a level's last end.",
-        "summed_seconds": "For a level, the SUMMED time of its parts (s): their times added up, plus, for a "
-                          "dataset or a run, the time it spent outside them; what the work would take one part "
-                          "after another, so summed_seconds - seconds is what running parts at once saved. n/a "
-                          "for a stage or a phase, and for a level whose parts were not timed (a dataset or "
-                          "multi-dataset report, the GQI).",
-        "parts": "How many parts summed_seconds adds up: stages of a recording or report, recordings of a "
-                 "subject, recordings (or subjects' reports) of a dataset, datasets or reports of a run; n/a "
-                 "for a stage, a phase or a level whose parts were not timed.",
+        "level": "What the row is: run (a command over several datasets or report steps, in its last log "
+                 "only), dataset (everything the log did for its dataset), datasets (a report across "
+                 "datasets), subject (its recordings, or its report), or recording.",
+        "name": "Which one: the run's work (Calculation, Reports, Global Quality Index), the dataset's folder "
+                "name, the datasets' folder names, the subject as sub-<label>, or the recording's name.",
+        "parts": "What it is made of, counted: the datasets or report steps of a run, the recordings (or the "
+                 "subjects' reports) of a dataset, the recordings of a subject, the stages of a recording "
+                 "(listed in the stages file beside this one). A log that timed nothing inside it is made of "
+                 "what it made: 1 report (a dataset or multi-dataset report) or 1 GQI attempt.",
+        "started": "When it started: its first part's start (local time, ISO 8601, to the millisecond).",
+        "ended": "When it ended: its last part's end (local time, ISO 8601, to the millisecond).",
+        "elapsed_seconds": "Its elapsed time in seconds: on the clock, from started to ended, never the sum of "
+                           "parts that ran at the same time.",
+        "elapsed": "elapsed_seconds as a duration, in the format chosen in MEEGqc's preferences (compact, "
+                   "the default: 2.6 s, 6 min 13 s; or fixed: 0 d 00 h 06 min 13 s).",
+        "summed_seconds": "Its summed time in seconds: the times of its parts added up, plus, for a run or a "
+                          "dataset, the time it spent outside its parts; what the work would take one part "
+                          "after another, so summed_seconds - elapsed_seconds is what running parts at the "
+                          "same time saved. Equal to elapsed_seconds when nothing inside it was timed.",
+        "summed": "summed_seconds as a duration, in the format of elapsed.",
+    },
+    # The stages of a run log's dataset and recordings (meg_qc.timing).
+    "stage_timings": {
+        "level": "Whose stage it is: the dataset's (a step the run did itself, outside its recordings) or a "
+                 "recording's.",
+        "name": "The dataset's folder name, or the recording's name.",
+        "stage": "The stage, in words: for the dataset, Settings and the list of recordings, Computing the "
+                 "recordings, Recording and dataset summaries, Settings snapshot, description and error "
+                 "files, Global Quality Index tables, Description and temporary files; for a recording, "
+                 "Initial processing, a metric (STD, PSD, Peak-to-peak, ECG, EOG, Head motion, Muscle), "
+                 "Plugin references, Writing results, Summaries, BIDS-defined files, or Other (setup, "
+                 "cleanup), the time in no stage.",
+        "stage_id": "The stage as MEEGqc names it: setup, computing, dataset_summaries, run_files, gqi_tables, "
+                    "finish; initial_processing, STD, PSD, PTP_manual, ECG, EOG, Head, Muscle, references, "
+                    "write, summaries, bids_files, other.",
+        "started": "When the stage started (local time, ISO 8601, to the millisecond).",
+        "ended": "When the stage ended (local time, ISO 8601, to the millisecond).",
+        "elapsed_seconds": "How long the stage took, in seconds (ended - started).",
+        "elapsed": "elapsed_seconds as a duration, in the format chosen in MEEGqc's preferences (compact, "
+                   "the default: 2.6 s, 6 min 13 s; or fixed: 0 d 00 h 06 min 13 s).",
+        "process": "Id of the process that did it: the worker that computed the recording, or the run's own "
+                   "for the dataset's stages.",
     },
 }
 

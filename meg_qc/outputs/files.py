@@ -680,10 +680,10 @@ def _write_content(kind: K.Kind, content, path: Path) -> None:
     elif kind.name in K.BIDS_FILES and form in ("table", "headerless"):
         with open(path, "wb") as fh:
             fh.write(bids_table_bytes(kind, content))
-    elif kind.name == "timings":
+    elif kind.name in K.TIMINGS:
         # Rows (dicts), as the run's timing writes them.
-        from meg_qc.timing import write_timings
-        write_timings(path, content)
+        from meg_qc.timing import WRITERS
+        WRITERS[kind.name](path, content)
     elif form == "table":
         import pandas as pd
         content.to_csv(path, sep="\t", index=not isinstance(content.index, pd.RangeIndex))

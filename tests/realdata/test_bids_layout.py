@@ -79,12 +79,15 @@ def test_a_whole_run_in_the_bids_layout_equals_the_meegqc_layout_s_and_follows_b
     problems, beyond = third.pair(meegqc, bids, paired / "MEEGqc", layout=layout_bids)
     # (a) every MEEGqc-layout file has its counterpart, equal. The BIDS
     # layout's calculation also times its BIDS-defined files, a stage of its
-    # own the MEEGqc layout has not: one row per recording, left out here.
+    # own the MEEGqc layout has not: one row per recording of the stages
+    # file, left out here (the levels file counts it among a recording's
+    # parts, which the comparison does not read: it names rows by level and
+    # name).
     assert not any(problems.values()), problems
     timed = 0
-    for timings in paired.rglob("*_timings.tsv"):
+    for timings in paired.rglob("*_stages.tsv"):
         lines = timings.read_text(encoding="utf-8").splitlines(keepends=True)
-        stage = lines[0].rstrip("\n").split("\t").index("stage")
+        stage = lines[0].rstrip("\n").split("\t").index("stage_id")
         extra = [line for line in lines[1:] if line.rstrip("\n").split("\t")[stage] == "bids_files"]
         timed += len(extra)
         timings.write_text("".join(line for line in lines if line not in extra), encoding="utf-8")

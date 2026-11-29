@@ -13,7 +13,7 @@ from meg_qc.timing import (
     StageTimer,
     current_duration_format,
     format_duration,
-    rows_from_results,
+    units_from_results,
     use_duration_format,
 )
 from typing import Tuple, Optional
@@ -3248,8 +3248,8 @@ def make_plots_meg_qc(
     What the analysis holds is found with ONE walk of its folder
     (:func:`meg_qc.outputs.scan`); each subject's report gets its own files.
 
-    Returns how long each subject's report took, as timing rows
-    (:mod:`meg_qc.timing`), for the run's log.
+    Returns how long each subject's report took, as the units the run's
+    log times (:func:`meg_qc.timing.units_from_results`).
     """
 
     use_duration_format()
@@ -3325,4 +3325,4 @@ def make_plots_meg_qc(
     except Exception as e:
         print(f"___MEGqc___: ERROR in plotting module: {e}")
         raise
-    return rows_from_results(results)
+    return units_from_results(results)

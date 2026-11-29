@@ -40,7 +40,7 @@ from meg_qc.timing import (
     current_duration_format,
     end_log_with_timings,
     format_duration,
-    rows_from_results,
+    units_from_results,
     use_duration_format,
 )
 from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
@@ -1868,7 +1868,7 @@ def make_derivative_meg_qc(
             print(f'___MEGqc___: Calculation of {dataset_name} took {format_duration(laps.elapsed())}.')
             try:
                 end_log_with_timings(
-                    analysis, run_file, rows_from_results(results), span=laps.span(), name=dataset_name,
+                    analysis, run_file, units_from_results(results), span=laps.span(), name=dataset_name,
                     workers=workers, phases=laps.phases, run=run)
             except Exception as exc:
                 print(f'___MEGqc___: Warning: the timings could not be written: {exc}')

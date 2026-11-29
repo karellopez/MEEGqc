@@ -482,8 +482,9 @@ def run_plotting_dispatch(
     )
 
     use_duration_format()
-    # Its number of reports is known once the datasets are checked (below).
-    run = Run(0, noun="report")
+    # Its number of steps (each kind of report for each dataset, and those
+    # across datasets) is known once the datasets are checked (below).
+    run = Run(0, noun="step", name="Reports")
     ds_list = _normalize_dataset_paths(dataset_paths)
     output_layout = normalize_output_layout(output_layout)
     validate_literal_dataset_names(ds_list, output_layout)
@@ -616,27 +617,29 @@ def run_plotting_dispatch(
     def logged(ds, kind):
         """The plotting log of a dataset (logs/<time>_<kind>.log; a
         multi-dataset report's in the first dataset's logs), ending with how
-        long the report took: its timings, one report of the run. The block
-        puts its subjects' rows in ``timed``."""
+        long the report took: its timings, one step of the run. The block
+        puts its subjects' reports, the units it timed, in ``timed``; any
+        other kind of log made 1 report."""
         label = _REPORT_KINDS.get(kind, kind)
         multi = kind.endswith("multi")
         with meegqc_logs.run_log(roots[ds], kind, {"Dataset": ds, "Jobs": njobs}) as log_file:
             clock = Laps()
-            timed = {"rows": [], "workers": None}
+            timed = {"units": [], "workers": None}
             yield log_file, timed
             if not multi:
                 write_description(roots[ds], label[:1].lower() + label[1:])
             print(f"___MEGqc___: {label} took {format_duration(clock.elapsed())}.")
             name = ", ".join(_name(d) for d in ds_list) if multi else _name(ds)
-            end_log_with_timings(roots[ds], log_file, timed["rows"], span=clock.span(), name=name,
+            end_log_with_timings(roots[ds], log_file, timed["units"], span=clock.span(), name=name,
                                  level="datasets" if multi else "dataset", workers=timed["workers"],
-                                 unit="report", run=run, part=label if multi else f"{label}, {name}")
+                                 unit="report", made=None if kind == "plotting-subject" else "1 report",
+                                 run=run, part=label if multi else f"{label}, {name}")
 
     if modes["qa_subject"]:
         for ds in ds_list:
             logger(f"Running QA subject plotting for dataset: {ds}")
             with logged(ds, "plotting-subject") as (log_file, timed):
-                timed["rows"] = make_plots_meg_qc(
+                timed["units"] = make_plots_meg_qc(
                     ds,
                     n_jobs=njobs,
                     derivatives_base=dataset_outputs[ds],
@@ -1372,7 +1375,7 @@ def run_gqi_dispatch(
     for cfg_path in dict.fromkeys(cfg_paths.values()):
         _read_settings(cfg_path)
 
-    run = Run(len(ds_list))
+    run = Run(len(ds_list), name="Global Quality Index")
     for idx, dataset_path in enumerate(ds_list, start=1):
         cfg_path = cfg_paths[dataset_path]
         analysis = analysis_for(dataset_path, dataset_outputs[dataset_path], output_layout,
@@ -1387,7 +1390,8 @@ def run_gqi_dispatch(
             clock = Laps()
             generate_gqi_summary(analysis, cfg_path)
             end_log_with_timings(analysis, log_file, [], span=clock.span(),
-                                 name=os.path.basename(os.path.normpath(dataset_path)), run=run)
+                                 name=os.path.basename(os.path.normpath(dataset_path)), made="1 GQI attempt",
+                                 run=run)
         logger(
             f"[GQI] Dataset {idx}/{len(ds_list)} finished in "
             f"{format_duration(time.time() - ds_start)}: {dataset_path}"

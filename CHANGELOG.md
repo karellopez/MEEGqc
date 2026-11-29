@@ -152,12 +152,18 @@ Updates page.
 - Results are kept in a folder per subject first, then the modality:
   `calculation/sub-01/[ses-1/]meg/` (up to 1.2.0 `calculation/meg/sub-01/[ses-1/]`), and a
   subject's report and metric logs in `reports/sub-01/meg/` (up to 1.2.0 `reports/meg/sub-01/`).
-  A dataset's reports stay in `reports/meg/`. This is the order BIDS has, so the folders read
+  This is the order BIDS has, so the folders read
   the same in the MEEGqc and the BIDS output layout. Tools that read MEEGqc's results by their
   path, such as CBRAIN, need the new folders for results computed with this release. MEEGqc
   itself still reads results of earlier versions in the old order: the reports, the Global
   Quality Index, `meegqc-summarize` and the QC Viewer work on them as before, and a summary
   written for them goes beside them.
+- A dataset's QA and QC reports are at the top of `reports/`, the modality only in their name
+  (`reports/desc-datasetQaReport_meg.html`, `reports/desc-datasetQcReportAttempt1_eeg.html`), and
+  the reports across datasets in `reports/multi-dataset/` of the first dataset's MEEGqc folder
+  (in the output folder when one is given). Up to 1.2.0 both were in `reports/meg/` and
+  `reports/eeg/`, beside the subjects' folders. Reports of earlier versions in those folders are
+  still found.
 - A recording saved in parts (`split-01`, `split-02`) is one recording, as MNE reads it, so its
   results are named without `split`: `sub-01_task-rest_desc-STDs_meg.tsv`, up to 1.2.0
   `sub-01_task-rest_split-01_desc-STDs_meg.tsv`. The same goes for its log, its Global Quality
@@ -297,18 +303,25 @@ Updates page.
   versions from their metric files, without computing any metric again; nothing else in the
   folder changes. `--rebuild` writes them all again.
 - Timings: every calculation, report and Global Quality Index log ends with a table of how long
-  the work took, also written as `logs/<log>_timings.tsv`, one row per level and stage. Every
-  level has its elapsed time, measured on the clock from its first start to its last end, so
+  the work took, and the same in two files beside it, each with every column filled on every
+  row: `logs/<log>_timings.tsv`, one row per level (the whole run, the dataset, each subject,
+  each recording), saying what it is made of ("2 recordings", "11 stages"), when it started and
+  ended, and its elapsed and summed times in seconds and as a duration; and `logs/<log>_stages.tsv`
+  (calculation only), one row per stage of the dataset and of each recording, in words
+  ("Peak-to-peak") and as MEEGqc names it (`PTP_manual`), with the process that did it. Every level has
+  its elapsed time, measured on the clock from its first start to its last end, so
   recordings computed at the same time are not added up: each recording, each subject (from its
   first recording's start to its last one's end), the dataset (its summaries and BIDS files
   included), each subject's report and the subject reports together, the dataset and
   multi-dataset reports, the Global Quality Index, and a whole run over several datasets or
   reports (in the run's last log). Beside it stands the time of its parts added up, which shows
   how much the parallel workers saved.
-- Durations show only the units they need (`42 s`, `6 min 13 s`, `2 h 05 min 03 s`,
-  `1 d 03 h 00 min 12 s`), in the terminal, the logs and the GUI. Every unit at a fixed width
-  (`0 d 00 h 06 min 13 s`) is an option: GUI Settings, Durations, Fixed width. The choice holds
-  for the commands run in a terminal too. Without the GUI, write `duration_format = fixed` under
+- Durations show only the units they need (`2.6 s`, `42 s`, `6 min 13 s`, `2 h 05 min 03 s`,
+  `1 d 03 h 00 min 12 s`), in the terminal, the logs, the timings files and the GUI, with one
+  decimal under ten seconds and whole seconds from ten seconds on. Every unit
+  (`0 d 00 h 06 min 13 s`, `0 d 00 h 00 min 02.6 s`) is an option: GUI Settings, Durations,
+  Fixed width. The choice holds for the commands run in a terminal too. Without the GUI, write
+  `duration_format = fixed` under
   `[display]` in MEEGqc's preferences file (`~/Library/Application Support/MEEGqc/preferences.ini`
   on macOS, `%APPDATA%\MEEGqc\preferences.ini` on Windows, `~/.config/MEEGqc/preferences.ini` on
   Linux). Any other value is refused when a command starts, with a sentence naming the two.

@@ -45,14 +45,19 @@ def test_the_fixture_lists_every_golden_file():
     # The design's counts (MEEGQC_NEXT_ROUND_PLAN M2.2 section 6), with the
     # summaries of 2.3a (G1 +14, G2 +10, G3 +20, G4 +14, G5 +28), no
     # stimulus file for G4's two EEG recordings without a stimulus channel,
-    # and the column descriptions of 2.4a+ (G1 +41, G2 +46, G3 +52, G4 +27,
-    # G5 +92).
-    assert per_variant == {"G1": 160, "G2": 124, "G3": 240, "G4": 117, "G5": 340}
+    # the column descriptions of 2.4a+ (G1 +41, G2 +46, G3 +52, G4 +27,
+    # G5 +92), the timings of every run log of the timing step (G1 +3, G2 +3,
+    # G3 +8, G4 +3, G5 +2) and the stages file of each calculation of step A
+    # (G1 +1, G2 +1, G3 +2, G4 +1, G5 +2).
+    assert per_variant == {"G1": 164, "G2": 128, "G3": 250, "G4": 121, "G5": 344}
     assert {r[1] for r in rows} == {"in-dataset", "external", "literal"}
     assert not any(r[4].startswith("/") or ":" in r[4] for r in rows)
     # Subject first, no split in any name (14e): G5's split recording too.
     assert not any("split" in r[4] for r in rows)
     assert not any(r[4].startswith(("calculation/meg/", "calculation/eeg/")) for r in rows)
+    # No modality folder beside the subjects' report folders (14g).
+    assert not any(r[4].startswith(("reports/meg/", "reports/eeg/")) for r in rows)
+    assert sum(r[4].startswith("reports/multi-dataset/desc-multiDataset") for r in rows) == 2   # G3's
     assert any("sub-M87100058_ses-01_task-pst_run-1_desc-" in r[4] for r in rows)
 
 
@@ -73,7 +78,7 @@ def test_every_golden_file_is_a_kind_and_its_path_is_built_back(tmp_path):
         rebuilt = path_for(analysis, found.kind, found.recording, **dict(found.params))
         assert rebuilt == analysis.root.joinpath(*rel.split("/")), rel
         kinds_seen.add(found.kind)
-    assert len(kinds_seen) == 59  # 48, the ten summary kinds and the column descriptions
+    assert len(kinds_seen) == 60  # 48, the ten summary kinds, the column descriptions, the stage timings
 
 
 def test_a_scan_of_the_golden_trees_finds_every_file_and_nothing_unknown(tmp_path):
@@ -174,7 +179,19 @@ RELEASED = (
      {"subject": "01", "modality": "eeg"}, "dd42ece4 to e8d87520 (always _meg)"),
     ("1.1.1", "reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html", "subject_report",
      {"subject": "009", "modality": "meg"}, "305d1f88 to e8d87520 meg_qc_plots.py (modality folder first)"),
-    # dataset and multi-dataset reports
+    # dataset and multi-dataset reports in the modality's folder, 1.0.8 to 1.2.0
+    ("1.1.1", "reports/meg/desc-datasetQaReport_meg.html", "dataset_qa_report", {"modality": "meg"},
+     "305d1f88 to e8d87520 meg_qc_dataset_plots.py (modality folder)"),
+    ("1.1.1", "reports/eeg/desc-datasetQcReportAttempt2_eeg.html", "dataset_qc_report",
+     {"attempt": "2", "modality": "eeg"}, "305d1f88 to e8d87520 meg_qc_dataset_qc_plots.py"),
+    ("1.1.1", "reports/meg/desc-datasetQcReport_meg.html", "dataset_qc_report",
+     {"attempt": "", "modality": "meg"}, "305d1f88 to e8d87520 (a table the user gave)"),
+    ("1.1.1", "reports/meg/desc-multiDatasetQaReportDate20260402Time101010_meg.html", "multi_qa_report",
+     {"stamp": "Date20260402Time101010", "modality": "meg"}, "305d1f88 to e8d87520 meg_qc_multi_dataset_plots.py"),
+    ("1.1.1", "reports/eeg/desc-multiDatasetQcReportAttempt1Date20260402Time101010_eeg.html", "multi_qc_report",
+     {"attempt": "1", "stamp": "Date20260402Time101010", "modality": "eeg"},
+     "305d1f88 to e8d87520 meg_qc_dataset_qc_plots.py"),
+    # dataset and multi-dataset reports, up to 1.0.7
     ("0.9.0", "reports/meg/QA_group_report_ds_meg_example_1_meg.html", "dataset_qa_report", {"modality": "meg"},
      "dd42ece4 meg_qc_group_plots.py:8083"),
     ("0.9.0", "reports/eeg/QC_group_report_ds_eeg_example_1_attempt_2_eeg.html", "dataset_qc_report",
@@ -225,13 +242,23 @@ def test_a_released_version_s_file_is_read_as_its_kind(generation, rel, kind, va
      "calculation/sub-01/ses-eeg/eeg/sub-01_ses-eeg_task-action_run-01_desc-STDs_eeg.tsv"),
     ("reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html", "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html"),
     ("reports/eeg/sub-01/sub-01_desc-MetricLog_meg.json", "reports/sub-01/eeg/sub-01_desc-MetricLog_meg.json"),
+    ("reports/meg/desc-datasetQaReport_meg.html", "reports/desc-datasetQaReport_meg.html"),
+    ("reports/eeg/desc-datasetQcReportAttempt3_eeg.html", "reports/desc-datasetQcReportAttempt3_eeg.html"),
+    ("reports/meg/desc-multiDatasetQaReportDate20260402Time101010_meg.html",
+     "reports/multi-dataset/desc-multiDatasetQaReportDate20260402Time101010_meg.html"),
+    ("reports/meg/desc-multiDatasetQcReportAttempt2Date20260402Time101010_meg.html",
+     "reports/multi-dataset/desc-multiDatasetQcReportAttempt2Date20260402Time101010_meg.html"),
     (f"summary_reports/global_quality_index_2/sub-M87100058/{_SPLIT}_desc-GlobalSummaryReportAttempt2_meg.json",
      "summary_reports/global_quality_index_2/sub-M87100058/"
      "sub-M87100058_ses-01_task-pst_run-1_desc-GlobalSummaryReportAttempt2_meg.json"),
-], ids=["session", "split", "eeg", "subject report", "metric log", "gqi split"])
+], ids=["session", "split", "eeg", "subject report", "metric log", "dataset QA report", "dataset QC report",
+        "multi QA report", "multi QC report", "gqi split"])
 def test_1_2_0_s_names_are_the_same_kind_recording_and_values_as_today_s(old, new):
-    """1.2.0 put the modality first and kept split-01; today's form puts the
-    subject first and names no split. Both are read as the same file."""
+    """1.2.0 put the modality first, kept split-01 and kept a dataset's
+    reports and those across datasets in the modality's folder; today's form
+    puts the subject first, names no split, puts a dataset's reports at the
+    top of reports/ and those across datasets in reports/multi-dataset/.
+    Both are read as the same file."""
     was, now = layout_meegqc.match(old), layout_meegqc.match(new)
     assert (was.kind, was.recording, was.params, was.variant) == (now.kind, now.recording, now.params, "1.1.1")
     assert now.variant == K.CURRENT
@@ -553,10 +580,10 @@ def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
     (the MEEGqc layout first: the names both layouts write are its), gives
     back its kind, recording and values; a name only the BIDS layout writes
     is not read as a MEEGqc-layout file. Since the MEEGqc layout is subject
-    first too (14e), the two differ only by what the BIDS layout adds or
-    places otherwise: the files a BIDS rule defines, EEG's metric logs, the
-    dataset reports, and the derivative dataset's and the MEEGqc folder's
-    own files."""
+    first too (14e) and puts a dataset's reports at the top of reports/
+    (14g), the two differ only by what the BIDS layout adds or places
+    otherwise: the files a BIDS rule defines, EEG's metric logs, and the
+    derivative dataset's and the MEEGqc folder's own files."""
     rels, apart = [], set()
     for rel, name, recording, values in _every_bids_name():
         found = files._match(rel)
@@ -569,8 +596,8 @@ def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
             assert layout_meegqc.match(rel) is None and found.layout == "bids", rel
             apart.add(name)
         rels.append(rel)
-    assert apart == {"metric_log", "metric_log_text", "dataset_qa_report", "dataset_qc_report", "description",
-                     "readme", "bidsignore", "holder_readme", "holder_bidsignore"} | set(K.BIDS_FILES)
+    assert apart == {"metric_log", "metric_log_text", "description", "readme", "bidsignore", "holder_readme",
+                     "holder_bidsignore"} | set(K.BIDS_FILES)
     root = tmp_path / "MEEGqc"
     _tree(root, rels)
     inventory = scan(Analysis(root=root, source=root, dataset=tmp_path, layout="bids"))

@@ -21,6 +21,6 @@ def test_multi_dataset_qa_qc(two_datasets, tmp_path, fast_config, cli):
               "--qa-multi-dataset", "--qc-multi-dataset"])
     assert r2.returncode == 0, r2.stdout[-3000:]
 
-    # multi-dataset reports land under the first dataset's reports folder
-    reports = list(Path(paths[0]).glob("derivatives/MEEGqc/reports/**/*multiDataset*.html"))
+    # multi-dataset reports land in the first dataset's reports/multi-dataset/
+    reports = list(Path(paths[0]).glob("derivatives/MEEGqc/reports/multi-dataset/desc-multiDataset*.html"))
     assert reports, "no multi-dataset report written"

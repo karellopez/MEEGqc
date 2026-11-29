@@ -24,21 +24,23 @@ without ``split``, :mod:`meg_qc.outputs.names`):
   ``calculation/desc-DatasetSummaryIndex_<mod>.json``;
 * what each column of a kind of table holds: ``calculation/desc-<the table's desc>_<mod>.json``
   (BIDS applies it to every table of that name below);
-* the reports: ``reports/sub-X/<mod>/sub-X_desc-subjectQaReport_<mod>.html`` (and
-  the metric logs beside it, always ``_meg``), ``reports/<mod>/desc-datasetQaReport_<mod>.html``,
-  ``desc-datasetQcReport[Attempt<N>]``, ``desc-multiDatasetQaReport<stamp>``,
-  ``desc-multiDatasetQcReport[Attempt<N>]<stamp>`` (a dataset's reports keep
-  the modality's folder);
+* the reports: a subject's ``reports/sub-X/<mod>/sub-X_desc-subjectQaReport_<mod>.html``
+  (and the metric logs beside it, always ``_meg``); a dataset's at the top of
+  ``reports/``, the modality only in the name (``reports/desc-datasetQaReport_<mod>.html``,
+  ``reports/desc-datasetQcReport[Attempt<N>]_<mod>.html``); those across
+  datasets in ``reports/multi-dataset/`` (``desc-multiDatasetQaReport<stamp>_<mod>.html``,
+  ``desc-multiDatasetQcReport[Attempt<N>]<stamp>_<mod>.html``);
 * the run: ``config/desc-UsedSettings<stamp>_settings.{ini,json}``,
   ``logs/<started>_<run>[-<n>].log``, ``logs/<run log>/<stem>_<mod>.log``,
-  ``logs/<run log>_timings.tsv``, ``.progress/sub-X.jsonl``,
+  ``logs/<run log>_timings.tsv``, ``logs/<run log>_stages.tsv``, ``.progress/sub-X.jsonl``,
   ``dataset_description.json``, ``profile_manifest.json``, ``excluded_subjects``,
   ``excluded_subjects_errors.json``;
 * temporary: ``.tmp/sub-X/<stem>_<mod>_<step>.fif``,
   ``.tmp/plugins/recording_<hash>_raw.fif``, ``.tmp/<plugin>_cache/``.
 
 Up to 1.2.0 (generation ``1.1.1``) the modality came before the subject
-(``calculation/<mod>/sub-X/[ses-Y/]``, ``reports/<mod>/sub-X/``) and a split
+(``calculation/<mod>/sub-X/[ses-Y/]``, ``reports/<mod>/sub-X/``), a dataset's
+reports and those across datasets were in ``reports/<mod>/``, and a split
 recording's names kept its ``split-01``: :func:`match` reads those as the
 same kinds and recordings, as it reads every older form.
 """
@@ -69,6 +71,11 @@ def _join(*parts: str) -> str:
 _SUBJECT_REPORTS = (_join(K.REPORTS, "sub-{subject}", "{modality}"), _join(K.REPORTS, "sub-{subject}"))
 #: A subject's report folder up to 1.2.0: the modality first.
 _OLD_SUBJECT_REPORTS = _join(K.REPORTS, "{modality}", "sub-{subject}")
+#: Where the reports across datasets are.
+_MULTI_DATASET_REPORTS = _join(K.REPORTS, K.MULTI_DATASET_REPORTS)
+#: The folder of a dataset's reports and of those across datasets, 1.0.8 to
+#: 1.2.0 (and up to step A of M2.4): the modality's.
+_OLD_DATASET_REPORTS = _join(K.REPORTS, "{modality}")
 
 #: Today's name of every kind outside a recording's calculation folder,
 #: relative to the folder the kind lives in (``<M>``; the holder or the
@@ -88,8 +95,10 @@ PATHS: Dict[str, object] = {
     "progress": _join(K.PROGRESS, "sub-{subject}.jsonl"),
     "gqi_table": _join(K.SUMMARY_REPORTS, K.GROUP_METRICS, "{modality}", "desc-{DESC}_{modality}.tsv"),
     "gqi_settings": _join(K.SUMMARY_REPORTS, K.CONFIG, "desc-{DESC}_settings.ini"),
-    "dataset_qa_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
-    "dataset_qc_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
+    # A dataset's reports at the top of reports/, the modality only in the
+    # name (dataset-level files carry no modality folder, plan 14g).
+    "dataset_qa_report": _join(K.REPORTS, "desc-{DESC}_{modality}.html"),
+    "dataset_qc_report": _join(K.REPORTS, "desc-{DESC}_{modality}.html"),
     # The dataset's summaries, at the top of the results folder (plan 13).
     "dataset_recordings": _join(K.CALCULATION, "desc-{DESC}_{modality}.tsv"),
     "dataset_channels": _join(K.CALCULATION, "desc-{DESC}_{modality}.tsv"),
@@ -106,11 +115,14 @@ PATHS: Dict[str, object] = {
     "profile_manifest": K.PROFILE_MANIFEST_FILE,
     "run_log": _join(K.LOGS, K.RUN_NAME + ".log"),
     "timings": _join(K.LOGS, "{run_log}_timings.tsv"),
+    "stage_timings": _join(K.LOGS, "{run_log}_stages.tsv"),
     "excluded_subjects": K.EXCLUDED_SUBJECTS_FILE,
     "subject_errors": K.SUBJECT_ERRORS_FILE,
     "external_root_description": K.DESCRIPTION_FILE,
-    "multi_qa_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
-    "multi_qc_report": _join(K.REPORTS, "{modality}", "desc-{DESC}_{modality}.html"),
+    # The reports across datasets belong to no dataset: a folder of their
+    # own, never beside the subjects' folders.
+    "multi_qa_report": _join(_MULTI_DATASET_REPORTS, "desc-{DESC}_{modality}.html"),
+    "multi_qc_report": _join(_MULTI_DATASET_REPORTS, "desc-{DESC}_{modality}.html"),
     "temp_recording": _join(K.TEMPORARY, "sub-{sub}", "{stem}_{mod}_{step}.fif"),
     "temp_plugin_recording": _join(K.TEMPORARY, K.PLUGIN_RECORDINGS, "recording_{hash}_raw.fif"),
     "temp_plugin_cache": _join(K.TEMPORARY, K.PLUGIN_CACHE),
@@ -159,6 +171,15 @@ OLD_PATHS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
      "1.1.1", {}),
     (_OLD_SUBJECT_REPORTS + "/sub-{subject}_desc-MetricLog_meg.json", "metric_log", "1.1.1", {}),
     (_OLD_SUBJECT_REPORTS + "/sub-{subject}_desc-MetricLog_meg.txt", "metric_log_text", "1.1.1", {}),
+    # A dataset's reports and those across datasets in the modality's
+    # folder, 1.0.8 to 1.2.0 (meg_qc_group_plots and its successors, e8d87520:
+    # today's names).
+    (_OLD_DATASET_REPORTS + "/desc-datasetQaReport_{modality}.html", "dataset_qa_report", "1.1.1", {}),
+    (_OLD_DATASET_REPORTS + "/desc-datasetQcReport[Attempt{attempt}]_{modality}.html", "dataset_qc_report",
+     "1.1.1", {}),
+    (_OLD_DATASET_REPORTS + "/desc-multiDatasetQaReport{stamp}_{modality}.html", "multi_qa_report", "1.1.1", {}),
+    (_OLD_DATASET_REPORTS + "/desc-multiDatasetQcReport[Attempt{attempt}]{stamp}_{modality}.html",
+     "multi_qc_report", "1.1.1", {}),
     # Subject reports, 12a387f6 to 43de63d5 (meg_qc_plots.process_subject);
     # the folder without a modality is also 1.0.7's fallback.
     (_OLD_SUBJECT_REPORTS + "/sub-{subject}_desc-subject_qa_report_{modality}.html",

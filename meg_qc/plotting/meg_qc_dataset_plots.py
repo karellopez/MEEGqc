@@ -6,7 +6,7 @@ recording's where a figure draws every recording's values. It reads them
 through :mod:`meg_qc.outputs`, after making those missing or out of date
 (outputs of an earlier version: :func:`meg_qc.summaries.prepare`), and
 writes the report into the analysis folder
-(``reports/<modality>/desc-datasetQaReport_<modality>.html``). Nothing is
+(``reports/desc-datasetQaReport_<modality>.html``). Nothing is
 computed from the recordings' metric tables here.
 
 Public entrypoint

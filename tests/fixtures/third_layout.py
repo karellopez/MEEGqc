@@ -73,7 +73,8 @@ _DATASET = frozenset({"gqi_table", "gqi_settings", "dataset_qa_report", "dataset
 _ACROSS = frozenset({"multi_qa_report", "multi_qc_report"})
 _ANALYSIS = frozenset({"description", "holder_description", "readme", "holder_readme", "bidsignore",
                        "holder_bidsignore", "used_settings", "used_settings_recordings",
-                       "profile_manifest", "run_log", "timings", "excluded_subjects", "subject_errors"})
+                       "profile_manifest", "run_log", "timings", "stage_timings", "excluded_subjects",
+                       "subject_errors"})
 #: The MEEGqc folder's files sit where an analysis's of the same name do.
 _SAME_NAME = {"holder_description": "description", "holder_readme": "readme",
               "holder_bidsignore": "bidsignore"}

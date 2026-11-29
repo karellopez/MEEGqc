@@ -289,7 +289,8 @@ def _holder_readme(analysis: Analysis) -> str:
         (0, "In each profile's folder, or in this folder when MEEGqc runs without profiles:"),
         (1, f"{at['results']}: the results, a BIDS derivative dataset with its own description and README;"),
         (1, f"{at['report_folder']}: the HTML reports, a subject's in {at['subject_report_folder']} (eeg for "
-            "EEG), the dataset's at the top;"),
+            f"EEG), the dataset's at the top, those across datasets in {at['multi_report_folder']} (of the "
+            "first dataset of such a report);"),
         (1, f"{at['gqi']}: the Global Quality Index of each attempt;"),
         (1, f"{at['settings']}: the settings each calculation ran with;"),
         (1, f"{at['logs']}: the log of every run, with its timings."),

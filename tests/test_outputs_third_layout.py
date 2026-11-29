@@ -87,8 +87,14 @@ def _params(kind_name):
 
 def _content(kind_name, tmp_path):
     k = K.kind(kind_name)
-    if kind_name == "timings":
-        return [{"subject": "sub-009", "recording": REC.stem, "stage": "STD", "seconds": 1.5, "process": 7}]
+    if kind_name in K.TIMINGS:
+        # One recording's levels or stages, as a run log's timings hold them.
+        from meg_qc import timing
+        units = timing.units_from_results([{"sub": "009", "recording": REC.stem, "process": 7,
+                                            "span": {"started": 0.0, "ended": 1.5},
+                                            "timings": [{"stage": "STD", "started": 0.0, "seconds": 1.5}]}])
+        timings = timing.timings_of(units, span=timing.Span(0.0, 2.0), name="ds", process=7)
+        return list(timings.levels if kind_name == "timings" else timings.stages)
     if kind_name == "used_settings":
         given = tmp_path / "given.ini"
         given.write_text(SETTINGS.read_text(encoding="utf-8"), encoding="utf-8")
@@ -337,14 +343,15 @@ def test_descriptions_and_logs_are_written_the_same_in_every_layout(tmp_path, re
             log = _recording_log(analysis, run_file.run, "/d/sub-009_ses-1_task-deduction_run-1_meg.fif")
             with logs.recording_log(log.path, REC.stem):
                 print("___MEGqc___: Starting ECG...")
-            timing.end_log_with_timings(analysis, run_file, [{"subject": "sub-009", "recording": REC.stem,
-                                                              "stage": "STD", "seconds": 1.0}],
-                                        span=timing.Span(0.0, 1.0), name="ds")
+            units = timing.units_from_results([{"sub": "009", "recording": REC.stem, "process": 7,
+                                                "timings": [{"stage": "STD", "started": 0.0, "seconds": 1.0}]}])
+            timing.end_log_with_timings(analysis, run_file, units, span=timing.Span(0.0, 1.0), name="ds")
         inventory = scan(analysis)
         (run,) = select(inventory, "run_log")
         (timings,) = select(inventory, "timings")
+        (stages,) = select(inventory, "stage_timings")
         (recording_log,) = select(inventory, "recording_log")
-        assert timings.param("run_log") == recording_log.param("run_log") == run_file.run
+        assert timings.param("run_log") == stages.param("run_log") == recording_log.param("run_log") == run_file.run
         assert run_file.run == K.fill(K.RUN_NAME, dict(run.params))
         assert "Starting ECG" in read(recording_log)
 

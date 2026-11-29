@@ -64,8 +64,14 @@ def _columns_of(kind_name):
 
 def _content(kind_name, tmp_path):
     k = K.kind(kind_name)
-    if kind_name == "timings":
-        return [{"subject": "sub-009", "recording": REC.stem, "stage": "STD", "seconds": 1.5, "process": 7}]
+    if kind_name in K.TIMINGS:
+        # One recording's levels or stages, as a run log's timings hold them.
+        from meg_qc import timing
+        units = timing.units_from_results([{"sub": "009", "recording": REC.stem, "process": 7,
+                                            "span": {"started": 0.0, "ended": 1.5},
+                                            "timings": [{"stage": "STD", "started": 0.0, "seconds": 1.5}]}])
+        timings = timing.timings_of(units, span=timing.Span(0.0, 2.0), name="ds", process=7)
+        return list(timings.levels if kind_name == "timings" else timings.stages)
     if kind_name == "used_settings":
         given = tmp_path / "given.ini"
         given.write_text(SETTINGS.read_text(encoding="utf-8"), encoding="utf-8")
@@ -200,6 +206,8 @@ def test_the_readmes_name_the_folders_the_layout_writes(tmp_path):
     for text in ("profiles/<id>/", "calculation/", "reports/sub-<label>/meg/", "summary_reports/", "config/",
                  "logs/", dd.DOCUMENTATION_URL):
         assert text in holder, text
+    # Where the reports are (14g): a dataset's at the top, those across datasets in their folder.
+    assert "the dataset's at the top, those across datasets in reports/multi-dataset/" in " ".join(holder.split())
     for text in (readme, holder):
         assert "\u2014" not in text and not re.search(r"[^\x00-\x7f]", text), "plain ASCII, no em dash"
     ignore = (root / "calculation" / ".bidsignore").read_text(encoding="utf-8").splitlines()
@@ -329,7 +337,7 @@ def test_every_column_of_the_golden_tables_is_described():
     by_kind = {}
     for kind, column in rows:
         by_kind.setdefault(kind, []).append(column)
-    assert len(rows) > 5000 and len(by_kind) == 34, "every kind of table of the golden outputs"
+    assert len(rows) > 5000 and len(by_kind) == 35, "every kind of table of the golden outputs"
     assert {kind: columns.undescribed(kind, names) for kind, names in by_kind.items()
             if columns.undescribed(kind, names)} == {}
     for kind in ("channel_summary", "epoch_summary", "muscle_profile", "psd_profile", "dataset_recordings",

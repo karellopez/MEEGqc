@@ -39,9 +39,12 @@ GROUP_METRICS = "group_metrics"
 GQI_ATTEMPT_FOLDER = "global_quality_index_{attempt}"
 #: The HTML reports and the metric logs.
 REPORTS = "reports"
+#: The reports across datasets, in ``reports`` (of the analysis they are
+#: written from: the first dataset's).
+MULTI_DATASET_REPORTS = "multi-dataset"
 #: The settings snapshots (and, in ``summary_reports``, the GQI settings).
 CONFIG = "config"
-#: The run logs, the recordings' logs and the timings tables.
+#: The run logs, the recordings' logs and the timings files.
 LOGS = "logs"
 #: Which recordings each subject has finished (resume reads it).
 PROGRESS = ".progress"
@@ -418,7 +421,11 @@ KINDS: Tuple[Kind, ...] = (
          ("stamp",), always=True, since="<=0.6.2"),
     Kind("profile_manifest", "analysis", None, ".json", "json", always=True, since="0.7.0"),
     Kind("run_log", "analysis", None, ".log", "log", ("started", "run", "n"), since="1.2.0"),
+    # A run log's timings (meg_qc.timing): its levels (run, dataset,
+    # subjects, recordings), and the stages of its dataset and recordings.
+    # Up to step A of M2.4 one file held both, with other columns.
     Kind("timings", "analysis", None, ".tsv", "table", ("run_log",), since="M1"),
+    Kind("stage_timings", "analysis", None, ".tsv", "table", ("run_log",), since="M2.4"),
     Kind("excluded_subjects", "analysis", None, "", "text", since="<=0.6.2"),
     Kind("subject_errors", "analysis", None, ".json", "json", since="0.7.3"),
     Kind("external_root_description", "analysis", None, ".json", "json", since="0.7.8"),
@@ -468,6 +475,9 @@ RESULT_TABLES: Tuple[str, ...] = tuple(
 #: by a column description. Not in :data:`IN_RECORDING_FOLDER`: their names
 #: are not ``desc-<desc>_<modality>`` names.
 BIDS_FILES: Tuple[str, ...] = tuple(k.name for k in KINDS if k.name.startswith("bids_"))
+#: The timings files of a run log, whose rows meg_qc.timing writes (its
+#: ``WRITERS``).
+TIMINGS: Tuple[str, ...] = ("timings", "stage_timings")
 #: Where the columns of a table without a header row are named: the physio
 #: recording's in its sidecar's ``Columns``, the motion recording's in the
 #: ``name`` column of its ``_channels.tsv`` (as BIDS defines them).

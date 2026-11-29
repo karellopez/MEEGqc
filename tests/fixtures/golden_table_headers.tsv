@@ -4187,6 +4187,15 @@ reference_components	p_blink
 reference_components	p_cardiac
 reference_components	p_saccade
 reference_components	used_for
+stage_timings	level
+stage_timings	name
+stage_timings	stage
+stage_timings	stage_id
+stage_timings	started
+stage_timings	ended
+stage_timings	elapsed_seconds
+stage_timings	elapsed
+stage_timings	process
 std_epoch_ratio	
 std_epoch_ratio	0
 std_epoch_ratio	1
@@ -5715,9 +5724,12 @@ stimulus	STI014
 stimulus	UDIO001
 stimulus	UPPT001
 stimulus	UPPT002
-timings	subject
-timings	recording
-timings	stage
+timings	level
+timings	name
+timings	parts
 timings	started
-timings	seconds
-timings	process
+timings	ended
+timings	elapsed_seconds
+timings	elapsed
+timings	summed_seconds
+timings	summed

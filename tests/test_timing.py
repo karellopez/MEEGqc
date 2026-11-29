@@ -21,9 +21,16 @@ def _analysis(root):
 # --------------------------------------------------------------------------- #
 
 @pytest.mark.parametrize("seconds, text", [
-    (0, "0 s"),
-    (0.4, "0 s"),
-    (0.5, "1 s"),
+    (0, "0.0 s"),
+    (0.04, "0.0 s"),
+    (0.05, "0.1 s"),
+    (0.4, "0.4 s"),
+    (2.6, "2.6 s"),
+    (9.94, "9.9 s"),
+    (9.96, "10 s"),                     # rounds up to ten seconds: whole seconds
+    (10, "10 s"),
+    (10.4, "10 s"),
+    (10.5, "11 s"),
     (42, "42 s"),
     (59.6, "1 min 00 s"),
     (373.2, "6 min 13 s"),
@@ -32,21 +39,25 @@ def _analysis(root):
     (86400, "1 d 00 h 00 min 00 s"),
     (86400 + 3 * 3600 + 12, "1 d 03 h 00 min 12 s"),
     (12 * 86400 + 59, "12 d 00 h 00 min 59 s"),
-    (-4, "0 s"),
+    (-4, "0.0 s"),
 ])
 def test_a_compact_duration_shows_only_the_units_it_needs(seconds, text):
     assert format_duration(seconds, "compact") == text
 
 
 @pytest.mark.parametrize("seconds, text", [
-    (0, "0 d 00 h 00 min 00 s"),
-    (0.4, "0 d 00 h 00 min 00 s"),
-    (0.5, "0 d 00 h 00 min 01 s"),
+    (0, "0 d 00 h 00 min 00.0 s"),
+    (0.04, "0 d 00 h 00 min 00.0 s"),
+    (0.4, "0 d 00 h 00 min 00.4 s"),
+    (2.6, "0 d 00 h 00 min 02.6 s"),
+    (9.94, "0 d 00 h 00 min 09.9 s"),
+    (9.96, "0 d 00 h 00 min 10 s"),
+    (10, "0 d 00 h 00 min 10 s"),
     (59.6, "0 d 00 h 01 min 00 s"),
     (373.2, "0 d 00 h 06 min 13 s"),
     (3599.5, "0 d 01 h 00 min 00 s"),
     (25 * 3600 + 61, "1 d 01 h 01 min 01 s"),
-    (-4, "0 d 00 h 00 min 00 s"),
+    (-4, "0 d 00 h 00 min 00.0 s"),
 ])
 def test_a_fixed_duration_is_written_with_every_unit(seconds, text):
     assert format_duration(seconds, "fixed") == text
@@ -58,9 +69,18 @@ def test_a_duration_that_is_not_a_number_reads_n_a(value, style):
     assert format_duration(value, style) == "n/a"
 
 
-def test_fixed_durations_under_ten_days_line_up():
-    widths = {len(format_duration(s, "fixed")) for s in (0, 1, 61, 3599, 3600, 86399, 9 * 86400)}
+def test_fixed_durations_line_up_from_ten_seconds_on():
+    widths = {len(format_duration(s, "fixed")) for s in (10, 61, 3599, 3600, 86399, 9 * 86400)}
     assert widths == {len("0 d 00 h 00 min 00 s")}
+    # Under ten seconds the decimal adds two characters, the units stay in place.
+    assert {len(format_duration(s, "fixed")) for s in (0, 0.4, 9.94)} == {len("0 d 00 h 00 min 00.0 s")}
+
+
+@pytest.mark.parametrize("style", timing.DURATION_FORMATS)
+def test_only_durations_under_ten_seconds_have_a_decimal(style):
+    for tenths in range(0, 200):
+        text = format_duration(tenths / 10, style)
+        assert ("." in text) == (tenths < 100), text
 
 
 def test_durations_are_compact_by_default():
@@ -142,7 +162,7 @@ def test_a_worker_writes_its_durations_as_the_run_that_started_it(monkeypatch, t
     out = pipe.process_one_recording_safe(
         duration_format="fixed", sub="01", data_file="/d/sub-01_task-rest_meg.fif",
         analysis=_analysis(tmp_path), all_qc_params={}, internal_qc_params={})
-    assert "sub-01_task-rest_meg took 0 d 00 h 00 min 00 s." in capsys.readouterr().out
+    assert "sub-01_task-rest_meg took 0 d 00 h 00 min 00.0 s." in capsys.readouterr().out
     assert out["span"]["started"] <= out["span"]["ended"]
 
 
@@ -151,7 +171,7 @@ def test_a_subject_reports_worker_writes_its_durations_as_the_run_that_started_i
 
     monkeypatch.setattr(meg_qc_plots, "process_subject", lambda **kw: None)
     out = meg_qc_plots._timed_subject_report("01", duration_format="fixed")
-    assert "Report for sub-01 took 0 d 00 h 00 min 00 s." in capsys.readouterr().out
+    assert "Report for sub-01 took 0 d 00 h 00 min 00.0 s." in capsys.readouterr().out
     assert out["span"]["started"] <= out["span"]["ended"] and out["timings"][0]["stage"] == "report"
 
 
@@ -188,84 +208,132 @@ def test_no_parts_have_no_span():
     assert timing.span_of([]) is None and timing.covered([]) == 0.0
 
 
+def _result(sub, name, start, stages, process):
+    rows, t = [], start
+    for stage, seconds in stages:
+        rows.append({"stage": stage, "started": t, "seconds": seconds})
+        t += seconds
+    return {"sub": sub, "recording": name, "process": process, "timings": rows,
+            "span": {"started": start, "ended": t}}
+
+
 def _results():
     """Three recordings of two subjects on two workers (synthetic clock):
     sub-01's two ran one after the other in process 1, sub-02's beside them
     in process 2."""
-    def result(sub, name, start, stages, process):
-        rows, t = [], start
-        for stage, seconds in stages:
-            rows.append({"stage": stage, "started": t, "seconds": seconds})
-            t += seconds
-        return {"sub": sub, "recording": name, "process": process, "timings": rows,
-                "span": {"started": start, "ended": t}}
     return [
-        result("01", "sub-01_task-rest_meg.fif", 1000.0, [("initial_processing", 12.0), ("STD", 3.0), ("ECG", 40.0)], 1),
-        result("01", "sub-01_task-noise_meg.fif", 1055.0, [("initial_processing", 5.0), ("STD", 1.0)], 1),
-        result("02", "sub-02_task-rest_meg.fif", 1000.0, [("initial_processing", 20.0), ("ECG", 90.0), ("write", 2.0)], 2),
+        _result("01", "sub-01_task-rest_meg.fif", 1000.0, [("initial_processing", 12.0), ("STD", 3.0), ("ECG", 40.0)], 1),
+        _result("01", "sub-01_task-noise_meg.fif", 1055.0, [("initial_processing", 5.0), ("STD", 1.0)], 1),
+        _result("02", "sub-02_task-rest_meg.fif", 1000.0, [("initial_processing", 20.0), ("ECG", 90.0), ("write", 2.0)], 2),
         None,
     ]
 
 
-def test_a_runs_results_become_a_row_per_recording_then_its_stages():
-    rows = timing.rows_from_results(_results())
-    assert len(rows) == 3 + 8
-    assert rows[0] == {"level": "recording", "subject": "sub-01", "recording": "sub-01_task-rest_meg", "stage": "",
-                       "started": 1000.0, "ended": 1055.0, "seconds": 55.0, "summed_seconds": 55.0, "parts": 3,
-                       "process": 1}
-    assert rows[1] == {"level": "stage", "subject": "sub-01", "recording": "sub-01_task-rest_meg",
-                       "stage": "initial_processing", "started": 1000.0, "ended": 1012.0, "seconds": 12.0,
-                       "process": 1}
+def _report_results():
+    """Two subjects' reports, one stage each (and the timer's own time)."""
+    return [{"sub": "01", "recording": "", "process": 1, "span": {"started": 0, "ended": 3},
+             "timings": [{"stage": "report", "started": 0, "seconds": 3}, {"stage": "other", "started": 0,
+                                                                              "seconds": 0.0}]},
+            {"sub": "02", "recording": "", "process": 2, "span": {"started": 0, "ended": 5},
+             "timings": [{"stage": "report", "started": 0, "seconds": 5}]}]
 
 
-def test_each_level_has_its_span_and_its_summed_time():
-    rows = timing.level_rows(timing.rows_from_results(_results()), span=Span(990.0, 1120.0),
-                             phases=[timing.Phase("setup", 990.0, 10.0), timing.Phase("computing", 1000.0, 112.0)])
-    levels = [r["level"] for r in rows]
-    assert levels[:5] == ["dataset", "phase", "phase", "subject", "subject"]
-    dataset = rows[0]
+_PHASES = [timing.Phase("setup", 990.0, 10.0), timing.Phase("computing", 1000.0, 112.0)]
+
+
+def _timings(**kwargs):
+    return timing.timings_of(timing.units_from_results(_results()), span=Span(990.0, 1120.0), name="ds_meg",
+                             phases=_PHASES, process=7, **kwargs)
+
+
+def test_a_runs_results_become_its_units_with_their_stages():
+    units = timing.units_from_results(_results())
+    assert [u["name"] for u in units] == ["sub-01_task-rest_meg", "sub-01_task-noise_meg", "sub-02_task-rest_meg"]
+    first = units[0]
+    assert (first["level"], first["subject"], first["span"], first["summed_seconds"], first["process"]) == (
+        "recording", "sub-01", Span(1000.0, 1055.0), 55.0, 1)
+    assert first["stages"][1] == {"level": "recording", "name": "sub-01_task-rest_meg", "stage_id": "STD",
+                                  "started": 1012.0, "ended": 1015.0, "elapsed_seconds": 3.0, "process": 1}
+    # A subject's report names no recording: the unit is the subject's.
+    report = timing.units_from_results(_report_results())[0]
+    assert (report["level"], report["name"]) == ("subject", "sub-01")
+
+
+def test_each_level_has_its_span_its_parts_and_its_summed_time():
+    levels = _timings().levels
+    # Top down, each subject followed by its recordings.
+    assert [(r["level"], r["name"]) for r in levels] == [
+        ("dataset", "ds_meg"), ("subject", "sub-01"), ("recording", "sub-01_task-rest_meg"),
+        ("recording", "sub-01_task-noise_meg"), ("subject", "sub-02"), ("recording", "sub-02_task-rest_meg")]
+    dataset, sub01, rest, noise, sub02, _ = levels
     # 130 s on the clock; the recordings' 173 s added up plus the 18 s the
     # dataset spent outside them (130 - 112 while one of them ran).
-    assert dataset["seconds"] == 130.0
+    assert (dataset["elapsed_seconds"], dataset["parts"]) == (130.0, "3 recordings")
     assert dataset["summed_seconds"] == pytest.approx(173.0 + 18.0)
-    assert dataset["parts"] == 3
-    sub01, sub02 = rows[3], rows[4]
     # sub-01: from its first recording's start to its last one's end, its
     # recordings' times added up.
-    assert (sub01["subject"], sub01["started"], sub01["ended"], sub01["seconds"]) == ("sub-01", 1000.0, 1061.0, 61.0)
-    assert sub01["summed_seconds"] == pytest.approx(61.0) and sub01["parts"] == 2
-    assert (sub02["seconds"], sub02["summed_seconds"]) == (112.0, pytest.approx(112.0))
-    assert dataset["seconds"] < dataset["summed_seconds"]
+    assert (sub01["started"], sub01["ended"], sub01["elapsed_seconds"], sub01["parts"]) == (1000.0, 1061.0, 61.0,
+                                                                                            "2 recordings")
+    assert sub01["summed_seconds"] == pytest.approx(61.0)
+    assert (rest["parts"], noise["parts"], sub02["parts"]) == ("3 stages", "2 stages", "1 recording")
+    assert (sub02["elapsed_seconds"], sub02["summed_seconds"]) == (112.0, pytest.approx(112.0))
+    assert dataset["elapsed_seconds"] < dataset["summed_seconds"]
+
+
+def test_every_level_has_a_value_in_every_column():
+    for row in _timings().levels:
+        for column in ("level", "name", "parts", "started", "ended", "elapsed_seconds", "summed_seconds"):
+            assert row[column] not in (None, ""), (row["level"], column)
+
+
+def test_the_stages_are_the_datasets_own_then_every_recordings_in_order():
+    stages = _timings().stages
+    assert [(s["level"], s["name"], s["stage_id"]) for s in stages[:3]] == [
+        ("dataset", "ds_meg", "setup"), ("dataset", "ds_meg", "computing"),
+        ("recording", "sub-01_task-rest_meg", "initial_processing")]
+    assert len(stages) == 2 + 8
+    assert {s["process"] for s in stages[:2]} == {7}          # the run's own
+    assert {s["process"] for s in stages if s["name"] == "sub-02_task-rest_meg"} == {2}
+    assert stages[1]["ended"] == 1112.0
 
 
 def test_a_subjects_gap_is_not_its_work():
-    gap = [{"sub": "01", "recording": "a.fif", "process": 1, "span": {"started": 0, "ended": 10},
-            "timings": [{"stage": "STD", "started": 0, "seconds": 10}]},
-           {"sub": "01", "recording": "b.fif", "process": 1, "span": {"started": 50, "ended": 60},
-            "timings": [{"stage": "STD", "started": 50, "seconds": 10}]}]
-    rows = timing.level_rows(timing.rows_from_results(gap), span=Span(0, 60))
-    subject = next(r for r in rows if r["level"] == "subject")
-    assert (subject["seconds"], subject["summed_seconds"]) == (60, 20)
+    gap = [_result("01", "a.fif", 0, [("STD", 10)], 1), _result("01", "b.fif", 50, [("STD", 10)], 1)]
+    levels = timing.timings_of(timing.units_from_results(gap), span=Span(0, 60), name="ds").levels
+    subject = next(r for r in levels if r["level"] == "subject")
+    assert (subject["elapsed_seconds"], subject["summed_seconds"]) == (60, 20)
     # The dataset's own time is the 40 s when no recording ran.
-    assert rows[0]["summed_seconds"] == pytest.approx(20 + 40)
+    assert levels[0]["summed_seconds"] == pytest.approx(20 + 40)
 
 
-def test_a_level_without_timed_parts_has_no_summed_time():
-    (row,) = timing.level_rows([], span=Span(0, 5), level="datasets")
-    assert (row["level"], row["seconds"], row["summed_seconds"], row["parts"]) == ("datasets", 5, None, None)
+def test_a_level_that_timed_nothing_is_made_of_what_it_made():
+    (row,) = timing.timings_of([], span=Span(0, 5), name="ds_a, ds_b", level="datasets", made="1 report").levels
+    assert (row["level"], row["name"], row["parts"]) == ("datasets", "ds_a, ds_b", "1 report")
+    # All its time is its own: summed as elapsed, never left empty.
+    assert row["elapsed_seconds"] == row["summed_seconds"] == 5
+    (row,) = timing.timings_of([], span=Span(0, 4), name="ds").levels
+    assert (row["parts"], row["summed_seconds"]) == ("0 recordings", 4)
+
+
+def test_subjects_reports_are_made_of_one_report_and_list_no_stages():
+    timings = timing.timings_of(timing.units_from_results(_report_results()), span=Span(0, 6), name="ds",
+                                unit="report")
+    assert [(r["level"], r["name"], r["parts"]) for r in timings.levels] == [
+        ("dataset", "ds", "2 reports"), ("subject", "sub-01", "1 report"), ("subject", "sub-02", "1 report")]
+    assert timings.stages == ()
 
 
 def test_a_run_over_parts_one_after_the_other():
-    run = timing.Run(3)
+    run = timing.Run(3, name="Calculation")
     run.started = 100.0
-    run.add("ds_a", Span(101.0, 141.0), 70.0)       # two workers: 70 s of work in 40 s
+    run.add("ds_a", Span(101.0, 141.0), 70.0, "4 recordings")       # two workers: 70 s of work in 40 s
     assert not run.last
-    run.add("ds_b", Span(142.0, 152.0), None)       # parts not timed: its elapsed
-    run.add("ds_c", Span(160.0, 170.0), 10.0)
+    run.add("ds_b", Span(142.0, 152.0), 10.0, "1 GQI attempt")
+    run.add("ds_c", Span(160.0, 170.0), 10.0, "1 recording")
     assert run.last
     row = run.row()
-    assert (row["level"], row["started"], row["ended"], row["seconds"], row["parts"]) == ("run", 100.0, 170.0,
-                                                                                          70.0, 3)
+    assert (row["level"], row["name"], row["parts"], row["started"], row["ended"], row["elapsed_seconds"]) == (
+        "run", "Calculation", "3 datasets", 100.0, 170.0, 70.0)
     # 70 + 10 + 10 of the parts, and the 10 s of the run outside them.
     assert row["summed_seconds"] == pytest.approx(100.0)
     assert "elapsed 1 min 10 s" in run.sentence() and "1 min 40 s of work added up" in run.sentence()
@@ -273,7 +341,7 @@ def test_a_run_over_parts_one_after_the_other():
 
 def test_a_run_of_one_part_records_no_run():
     run = timing.Run(1)
-    run.add("ds_a", Span(0, 1), 1.0)
+    run.add("ds_a", Span(0, 1), 1.0, "1 recording")
     assert not run.last
 
 
@@ -344,13 +412,27 @@ def test_a_recording_is_named_without_its_extension(name, label):
 
 
 # --------------------------------------------------------------------------- #
-# The timings file
+# The two timings files
 # --------------------------------------------------------------------------- #
 
-def test_every_column_of_the_timings_file_is_described_in_order():
+def test_every_column_of_both_timings_files_is_described_in_order():
     assert tuple(columns.COLUMNS["timings"]) == timing.TIMINGS_COLUMNS
-    # The six columns M1 wrote keep their names and places.
-    assert timing.TIMINGS_COLUMNS[:6] == ("subject", "recording", "stage", "started", "seconds", "process")
+    assert tuple(columns.COLUMNS["stage_timings"]) == timing.STAGE_TIMINGS_COLUMNS
+    # Each number of seconds has its duration beside it.
+    for header in (timing.TIMINGS_COLUMNS, timing.STAGE_TIMINGS_COLUMNS):
+        for i, column in enumerate(header):
+            if column.endswith("_seconds"):
+                assert header[i + 1] == column[:-len("_seconds")]
+
+
+def test_the_stage_descriptions_name_every_stage():
+    described = columns.COLUMNS["stage_timings"]
+    for labels in (timing.PHASE_LABELS, timing.STAGE_LABELS):
+        for stage_id, label in labels.items():
+            if stage_id == "report":
+                continue  # a subject's report: its stages are not listed
+            assert label in described["stage"], label
+            assert stage_id in described["stage_id"], stage_id
 
 
 def _read(path):
@@ -358,33 +440,64 @@ def _read(path):
         return list(csv.DictReader(fh, delimiter="\t"))
 
 
-def test_the_timings_file_holds_every_level_with_its_span_and_summed_time(tmp_path):
-    rows = timing.level_rows(timing.rows_from_results(_results()), span=Span(990.0, 1120.0), process=7,
-                             phases=[timing.Phase("setup", 990.0, 10.0)])
-    path = timing.write_timings(tmp_path / "logs" / "run_timings.tsv", rows)
+def _header(path):
     with open(path, encoding="utf-8", newline="") as fh:
-        assert tuple(next(csv.reader(fh, delimiter="\t"))) == timing.TIMINGS_COLUMNS
+        return tuple(next(csv.reader(fh, delimiter="\t")))
+
+
+_ISO = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}"
+
+
+def test_the_timings_file_fills_every_column_of_every_level(tmp_path):
+    path = timing.write_timings(tmp_path / "logs" / "run_timings.tsv", _timings().levels)
+    assert _header(path) == timing.TIMINGS_COLUMNS
     table = _read(path)
-    assert [r["level"] for r in table[:5]] == ["dataset", "phase", "subject", "subject", "recording"]
+    assert [r["level"] for r in table] == ["dataset", "subject", "recording", "recording", "subject", "recording"]
+    for row in table:
+        assert all(value not in ("", "n/a") for value in row.values()), row
+        assert re.fullmatch(_ISO, row["started"]) and re.fullmatch(_ISO, row["ended"])
     dataset = table[0]
-    assert (dataset["subject"], dataset["recording"], dataset["stage"], dataset["process"]) == ("n/a",) * 3 + ("7",)
-    assert (dataset["seconds"], dataset["summed_seconds"], dataset["parts"]) == ("130.000", "191.000", "3")
-    for key in ("started", "ended"):
-        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}", dataset[key])
-    assert table[1]["stage"] == "setup" and table[1]["summed_seconds"] == "n/a"
-    stage = next(r for r in table if r["level"] == "stage")
-    assert (stage["stage"], stage["seconds"], stage["summed_seconds"], stage["parts"]) == ("initial_processing",
-                                                                                        "12.000", "n/a", "n/a")
-    assert len(table) == len(rows)
+    assert (dataset["name"], dataset["parts"]) == ("ds_meg", "3 recordings")
+    assert (dataset["elapsed_seconds"], dataset["elapsed"]) == ("130.000", "2 min 10 s")
+    assert (dataset["summed_seconds"], dataset["summed"]) == ("191.000", "3 min 11 s")
+    noise = table[3]
+    assert (noise["name"], noise["parts"], noise["elapsed"]) == ("sub-01_task-noise_meg", "2 stages", "6.0 s")
 
 
-def test_the_timings_file_sits_beside_the_log(tmp_path):
+def test_the_stages_file_fills_every_column_of_every_stage(tmp_path):
+    path = timing.write_stage_timings(tmp_path / "logs" / "run_stages.tsv", _timings().stages)
+    assert _header(path) == timing.STAGE_TIMINGS_COLUMNS
+    table = _read(path)
+    for row in table:
+        assert all(value not in ("", "n/a") for value in row.values()), row
+    setup, computing, first = table[:3]
+    assert (setup["level"], setup["name"], setup["stage"], setup["stage_id"], setup["process"]) == (
+        "dataset", "ds_meg", "Settings and the list of recordings", "setup", "7")
+    assert (computing["elapsed_seconds"], computing["elapsed"]) == ("112.000", "1 min 52 s")
+    assert (first["level"], first["name"], first["stage"], first["stage_id"], first["elapsed"], first["process"]) == (
+        "recording", "sub-01_task-rest_meg", "Initial processing", "initial_processing", "12 s", "1")
+    assert table[3]["stage"] == "STD" and table[3]["elapsed"] == "3.0 s"
+
+
+def test_the_durations_in_the_files_follow_the_chosen_format(tmp_path):
+    timing.use_duration_format("fixed")
+    path = timing.write_timings(tmp_path / "t.tsv", _timings().levels)
+    dataset = _read(path)[0]
+    assert (dataset["elapsed"], dataset["summed"]) == ("0 d 00 h 02 min 10 s", "0 d 00 h 03 min 11 s")
+    stage = _read(timing.write_stage_timings(tmp_path / "s.tsv", _timings().stages))[3]
+    assert stage["elapsed"] == "0 d 00 h 00 min 03.0 s"
+
+
+def test_the_timings_files_sit_beside_the_log(tmp_path, capsys):
     log_file = logs.LogFile(tmp_path / "logs" / "2026-11-25_101500_calculation.log",
                             run="2026-11-25_101500_calculation")
-    path = timing.end_log_with_timings(_analysis(tmp_path), log_file, timing.rows_from_results(_results()),
-                                       span=Span(990.0, 1120.0), name="ds")
+    path = timing.end_log_with_timings(_analysis(tmp_path), log_file, timing.units_from_results(_results()),
+                                       span=Span(990.0, 1120.0), name="ds", phases=_PHASES)
     log_file.close()
     assert path == tmp_path / "logs" / "2026-11-25_101500_calculation_timings.tsv"
+    stages = tmp_path / "logs" / "2026-11-25_101500_calculation_stages.tsv"
+    assert _header(stages) == timing.STAGE_TIMINGS_COLUMNS and len(_read(stages)) == 2 + 8
+    assert f"Timings written to {path} and {stages.name}" in capsys.readouterr().out
 
 
 def test_a_log_with_nothing_computed_still_records_its_own_span(tmp_path):
@@ -392,8 +505,12 @@ def test_a_log_with_nothing_computed_still_records_its_own_span(tmp_path):
     path = timing.end_log_with_timings(_analysis(tmp_path), log_file, [], span=Span(0.0, 4.0), name="ds")
     log_file.close()
     (row,) = _read(path)
-    assert (row["level"], row["seconds"], row["summed_seconds"], row["parts"]) == ("dataset", "4.000", "n/a", "n/a")
-    assert "every level:" in (tmp_path / "logs" / "x.log").read_text(encoding="utf-8")
+    assert (row["level"], row["name"], row["parts"]) == ("dataset", "ds", "0 recordings")
+    assert (row["elapsed_seconds"], row["summed_seconds"], row["summed"]) == ("4.000", "4.000", "4.0 s")
+    # Nothing was timed in stages: no stages file.
+    assert sorted(p.name for p in (tmp_path / "logs").iterdir()) == ["x.log", "x_timings.tsv"]
+    text = (tmp_path / "logs" / "x.log").read_text(encoding="utf-8")
+    assert "every level in x_timings.tsv)" in text and "every stage" not in text
 
 
 def test_the_last_log_of_a_run_records_the_whole_run(tmp_path):
@@ -404,15 +521,17 @@ def test_the_last_log_of_a_run_records_the_whole_run(tmp_path):
                                          name="ds_a", run=run)
     first.close()
     second = logs.LogFile(tmp_path / "b" / "logs" / "b.log", run="b")
-    path_b = timing.end_log_with_timings(_analysis(tmp_path / "b"), second, timing.rows_from_results(_results()),
+    path_b = timing.end_log_with_timings(_analysis(tmp_path / "b"), second, timing.units_from_results(_results()),
                                          span=Span(990.0 + 141.0, 1120.0 + 141.0), name="ds_b", run=run)
     second.close()
     assert [r["level"] for r in _read(path_a)] == ["dataset"]
     table = _read(path_b)
     assert [r["level"] for r in table[:2]] == ["run", "dataset"]
-    assert (table[0]["seconds"], table[0]["parts"]) == (f"{1261.0 - 100.0:.3f}", "2")
+    assert (table[0]["name"], table[0]["parts"], table[0]["elapsed_seconds"]) == ("Calculation", "2 datasets",
+                                                                                  f"{1261.0 - 100.0:.3f}")
     text = (tmp_path / "b" / "logs" / "b.log").read_text(encoding="utf-8")
-    assert "Run over 2 datasets" in text and "The whole run" in text and "ds_a" in text
+    assert "The run's 2 datasets" in text and "ds_a" in text and "0 recordings" in text
+    assert re.search(r"^  Run +Calculation +2 datasets ", text, re.M)
 
 
 # --------------------------------------------------------------------------- #
@@ -422,26 +541,32 @@ def test_the_last_log_of_a_run_records_the_whole_run(tmp_path):
 def _table(style=None, **kwargs):
     if style:
         timing.use_duration_format(style)
-    rows = timing.level_rows(timing.rows_from_results(_results()), span=Span(990.0, 1120.0),
-                             phases=[timing.Phase("setup", 990.0, 10.0), timing.Phase("computing", 1000.0, 112.0)])
-    return timing.timing_table(rows, name="ds_meg", workers=2, **kwargs)
+    return timing.timing_table(_timings(), workers=2, **kwargs)
 
 
-def test_the_table_says_how_long_each_level_took_and_where_the_time_went():
-    lines = _table(detail_file="x_timings.tsv")
+def test_the_table_shows_the_files_rows_in_the_same_words():
+    lines = _table(files=["x_timings.tsv", "x_stages.tsv"])
     text = "\n".join(lines)
-    assert lines[0] == "Timings (every level, recording and stage: x_timings.tsv)"
+    assert lines[0] == "Timings (every level in x_timings.tsv; every stage in x_stages.tsv)"
+    assert lines[2:4] == list(timing.KEY)
     head = next(line for line in lines if line.lstrip().startswith("Level"))
-    for column in ("Name", "Started", "Ended", "Elapsed", "Summed", "Parts"):
-        assert column in head
-    dataset = next(line for line in lines if line.lstrip().startswith("Dataset"))
-    assert "ds_meg" in dataset and "2 min 10 s" in dataset and "3 min 11 s" in dataset and "3 recordings" in dataset
-    sub01 = next(line for line in lines if line.lstrip().startswith("Subject") and "sub-01" in line)
+    assert head.split() == ["Level", "Name", "Parts", "Started", "Ended", "Elapsed", "Summed"]
+    # Every row of the levels file, in its order, with its level, name and parts.
+    start = lines.index(head) + 1
+    block = lines[start:start + len(_timings().levels)]
+    for line, row in zip(block, _timings().levels):
+        assert line.split()[:2] == [timing.LEVEL_LABELS[row["level"]], row["name"]], line
+        assert row["parts"] in line
+    dataset, sub01 = block[0], block[1]
+    assert "2 min 10 s" in dataset and "3 min 11 s" in dataset
     assert "1 min 01 s" in sub01 and "2 recordings" in sub01
+    # The hierarchy is drawn: a subject below its dataset, a recording below its subject.
+    assert sub01.index("Subject") > dataset.index("Dataset") and block[2].index("Recording") > sub01.index("Subject")
     # 173 s of recording time while at least one of them ran for 112 s.
     assert "2 workers: 3 recordings took 2 min 53 s added up and 1 min 52 s on the clock" in text
     assert "1.5 at a time on average" in text
-    assert "Settings and the list of recordings" in text and "Computing the recordings" in text
+    assert "Stages of the dataset" in text and "Settings and the list of recordings" in text
+    assert "Stages of the recordings, added up over 3 recordings" in text
     for label in ("Initial processing", "STD", "ECG", "Writing results"):
         assert label in text
     slowest = text[text.index("Slowest recordings"):]
@@ -457,14 +582,24 @@ def test_the_table_follows_the_chosen_format():
     assert "ECG, 1 min 30 s" in "\n".join(_table("compact"))
 
 
+def _block(lines, title, columns):
+    """The header and rows of the table that starts at ``title``: a header
+    line naming ``columns``, or the title line above one."""
+    start = next(i for i, line in enumerate(lines) if line.lstrip().startswith(title))
+    if not all(column in lines[start] for column in columns):
+        start += 1
+    block = lines[start:]
+    return block[:block.index("")] if "" in block else block
+
+
 @pytest.mark.parametrize("style", timing.DURATION_FORMATS)
 def test_the_tables_durations_line_up_on_the_right(style):
     lines = _table(style)
-    for title, durations in (("Level", ("Elapsed", "Summed")), ("Stage", ("Summed", "Mean per recording")),
-                             ("Phase", ("Elapsed",)), ("Slowest recordings", ("Elapsed",))):
-        start = next(i for i, line in enumerate(lines) if line.lstrip().startswith(title))
-        block = lines[start:]
-        block = block[:block.index("")] if "" in block else block
+    for title, durations in (("Level", ("Elapsed", "Summed")),
+                             ("Stages of the dataset", ("Elapsed",)),
+                             ("Stages of the recordings", ("Summed", "Mean per recording")),
+                             ("Slowest recordings", ("Elapsed",))):
+        block = _block(lines, title, durations)
         assert len(block) > 1, title
         for column in durations:
             end = block[0].index(column) + len(column)
@@ -473,36 +608,28 @@ def test_the_tables_durations_line_up_on_the_right(style):
 
 
 def test_reports_are_counted_as_reports():
-    results = [{"sub": "01", "recording": "", "process": 1, "span": {"started": 0, "ended": 3},
-                "timings": [{"stage": "report", "started": 0, "seconds": 3}]},
-               {"sub": "02", "recording": "", "process": 2, "span": {"started": 0, "ended": 5},
-                "timings": [{"stage": "report", "started": 0, "seconds": 5}]}]
-    rows = timing.level_rows(timing.rows_from_results(results), span=Span(0, 6))
-    assert [r["level"] for r in rows if r["level"] != "stage"] == ["dataset", "subject", "subject"]
-    text = "\n".join(timing.timing_table(rows, name="ds", unit="report"))
-    assert "2 reports took 8 s added up and 5 s on the clock" in text and "Slowest reports" in text
+    timings = timing.timings_of(timing.units_from_results(_report_results()), span=Span(0, 6), name="ds",
+                                unit="report")
+    text = "\n".join(timing.timing_table(timings, unit="report"))
+    assert "2 reports took 8.0 s added up and 5.0 s on the clock" in text and "Slowest reports" in text
     # One stage per report: no stage breakdown, no longest stage.
-    assert "Mean per report" not in text and "Longest stage" not in text
+    assert "Stages of the recordings" not in text and "Longest stage" not in text
 
 
 def test_other_is_the_last_stage():
-    rows = timing.rows_from_results(_results())
-    rows.append({"level": "stage", "subject": "sub-01", "recording": "sub-01_task-rest_meg", "stage": "other",
-                 "seconds": 1.0})
-    rows.append({"level": "stage", "subject": "sub-01", "recording": "sub-01_task-rest_meg", "stage": "report",
-                 "seconds": 1.0})
-    lines = timing.timing_table(timing.level_rows(rows, span=Span(990.0, 1120.0)))
-    names = [line.split("   ")[0].strip() for line in lines]
-    assert names.index("Report") < names.index("Other (setup, cleanup)")
+    results = [_result("01", "sub-01_task-rest_meg.fif", 0.0, [("other", 1.0), ("report", 1.0), ("STD", 1.0)], 1)]
+    timings = timing.timings_of(timing.units_from_results(results), span=Span(0, 3), name="ds")
+    names = [line.split("   ")[0].strip() for line in timing.timing_table(timings)]
+    assert names.index("STD") < names.index("Report") < names.index("Other (setup, cleanup)")
 
 
-def test_a_log_ends_with_the_table_and_its_file(tmp_path, capsys):
+def test_a_log_ends_with_the_table_and_its_files(tmp_path, capsys):
     with logs.run_log(_analysis(tmp_path), "calculation") as log_file:
-        path = timing.end_log_with_timings(_analysis(tmp_path), log_file, timing.rows_from_results(_results()),
+        path = timing.end_log_with_timings(_analysis(tmp_path), log_file, timing.units_from_results(_results()),
                                            span=Span(990.0, 1120.0), name="ds", workers=2)
     text = log_file.path.read_text(encoding="utf-8")
     assert path is not None and path.is_file()
-    assert path.name in text and "Slowest recordings" in text
+    assert path.name in text and path.name.replace("_timings", "_stages") in text and "Slowest recordings" in text
     # The table comes before the line that closes the log.
     assert text.index("Slowest recordings") < text.index("Finished ")
     assert "Timings written to" in capsys.readouterr().out
@@ -572,11 +699,11 @@ def _empty_dataset(root, name, calculated=False):
     return ds
 
 
-def _timings_of(ds):
+def _timings_of(ds, kind="timings"):
     from meg_qc.outputs import scan, select
     root = ds / "derivatives" / "MEEGqc"
-    found = select(scan(Analysis(root=root, source=root, dataset=ds)), "timings")
-    return {f.path.name.split("_", 2)[2].replace("_timings.tsv", ""): _read(f.path) for f in found}
+    found = select(scan(Analysis(root=root, source=root, dataset=ds)), kind)
+    return {f.param("run_log").split("_", 2)[2]: _read(f.path) for f in found}
 
 
 def test_a_calculation_of_two_datasets_records_the_whole_run_in_the_last_log(tmp_path):
@@ -592,21 +719,26 @@ def test_a_calculation_of_two_datasets_records_the_whole_run_in_the_last_log(tmp
                              str(settings / "settings_internal.ini"), logger=log.append)
     (rows_a,) = _timings_of(first).values()
     (rows_b,) = _timings_of(second).values()
-    assert [r["level"] for r in rows_a] == ["dataset"] + ["phase"] * (len(rows_a) - 1)
-    assert rows_b[0]["level"] == "run" and rows_b[0]["parts"] == "2"
+    # Nothing to compute in either: each dataset is made of 0 recordings.
+    assert [(r["level"], r["name"], r["parts"]) for r in rows_a] == [("dataset", "ds_a", "0 recordings")]
+    assert [(r["level"], r["name"], r["parts"]) for r in rows_b] == [("run", "Calculation", "2 datasets"),
+                                                                     ("dataset", "ds_b", "0 recordings")]
     assert rows_b[0]["started"] < rows_a[0]["started"] and rows_b[0]["ended"] == rows_b[1]["ended"]
+    # The dataset's own stages, in the stages file beside each.
+    (stages_a,) = _timings_of(first, "stage_timings").values()
+    assert {r["level"] for r in stages_a} == {"dataset"} and stages_a[-1]["stage_id"] == "finish"
     assert any(line.startswith("[Calculation] All datasets finished: elapsed ") for line in log), log
 
 
-def test_a_report_run_records_every_report_and_the_whole_run_in_its_last_log(tmp_path, monkeypatch):
+def test_a_report_run_records_every_step_and_the_whole_run_in_its_last_log(tmp_path, monkeypatch):
     from meg_qc.test import run_plotting_dispatch
 
     first, second = _empty_dataset(tmp_path, "ds_a", True), _empty_dataset(tmp_path, "ds_b", True)
 
     def subject_reports(ds, **kw):
-        return timing.rows_from_results([{"sub": "01", "recording": "", "process": 1,
-                                          "span": {"started": 0.0, "ended": 2.0},
-                                          "timings": [{"stage": "report", "started": 0.0, "seconds": 2.0}]}])
+        return timing.units_from_results([{"sub": "01", "recording": "", "process": 1,
+                                           "span": {"started": 0.0, "ended": 2.0},
+                                           "timings": [{"stage": "report", "started": 0.0, "seconds": 2.0}]}])
 
     monkeypatch.setattr("meg_qc.plotting.meg_qc_plots.make_plots_meg_qc", subject_reports)
     for name in ("meg_qc_dataset_plots.make_dataset_plots_meg_qc",
@@ -618,16 +750,22 @@ def test_a_report_run_records_every_report_and_the_whole_run_in_its_last_log(tmp
     run_plotting_dispatch([str(first), str(second)], all_modes=True, logger=log.append)
     first_logs, second_logs = _timings_of(first), _timings_of(second)
     # Subject reports, dataset QA and QC reports for each, the two
-    # multi-dataset reports in the first dataset's logs: eight reports.
+    # multi-dataset reports in the first dataset's logs: eight steps.
     assert sorted(first_logs) == ["plotting-dataset", "plotting-multi", "plotting-qc", "plotting-qc-multi",
                                   "plotting-subject"]
     assert sorted(second_logs) == ["plotting-dataset", "plotting-qc", "plotting-subject"]
-    assert [r["level"] for r in first_logs["plotting-subject"][:3]] == ["dataset", "subject", "stage"]
-    assert first_logs["plotting-multi"][0]["level"] == "datasets"
+    assert [(r["level"], r["name"], r["parts"]) for r in first_logs["plotting-subject"]] == [
+        ("dataset", "ds_a", "1 report"), ("subject", "sub-01", "1 report")]
+    assert [(r["level"], r["parts"]) for r in first_logs["plotting-dataset"]] == [("dataset", "1 report")]
+    assert [(r["level"], r["name"], r["parts"]) for r in first_logs["plotting-multi"]] == [
+        ("datasets", "ds_a, ds_b", "1 report")]
     last = first_logs["plotting-qc-multi"]
-    assert [r["level"] for r in last] == ["run", "datasets"] and last[0]["parts"] == "8"
+    assert [(r["level"], r["name"], r["parts"]) for r in last] == [("run", "Reports", "8 steps"),
+                                                                    ("datasets", "ds_a, ds_b", "1 report")]
     others = [rows for kind, rows in list(first_logs.items()) + list(second_logs.items()) if rows is not last]
     assert all(r["level"] != "run" for rows in others for r in rows)
+    # A report's one stage is no breakdown: no stages file.
+    assert _timings_of(first, "stage_timings") == {} == _timings_of(second, "stage_timings")
     assert any(line.startswith("[Plotting] All reports finished: elapsed ") for line in log), log
 
 
@@ -642,6 +780,7 @@ def test_a_gqi_run_of_two_datasets_records_the_whole_run_in_the_last_log(tmp_pat
     log = []
     run_gqi_dispatch([str(first), str(second)], str(Path(meg_qc.__file__).parent / "settings" / "settings.ini"),
                      logger=log.append)
-    assert [r["level"] for r in _timings_of(first)["gqi"]] == ["dataset"]
-    assert [r["level"] for r in _timings_of(second)["gqi"]] == ["run", "dataset"]
+    assert [(r["level"], r["parts"]) for r in _timings_of(first)["gqi"]] == [("dataset", "1 GQI attempt")]
+    assert [(r["level"], r["name"], r["parts"]) for r in _timings_of(second)["gqi"]] == [
+        ("run", "Global Quality Index", "2 datasets"), ("dataset", "ds_b", "1 GQI attempt")]
     assert any(line.startswith("[GQI] All datasets finished: elapsed ") for line in log), log
