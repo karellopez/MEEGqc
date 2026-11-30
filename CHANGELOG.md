@@ -17,6 +17,12 @@ Updates page.
   the setting, its value and why, for example `[Filtering] downsample_to_hz = abc: it must be a
   whole number of hertz (1000, for example), or False to skip resampling`; a missing section
   or setting is named too. Any such value was reported as a problem of `ch_types`.
+- A filter frequency that is not a number (`[Filtering] l_freq` or `h_freq`, for example
+  `abc`) stops the run with such a sentence; it was read as no filter at that edge without a
+  word. A blank one is still read as no filter at that edge.
+- An epoching strategy MEEGqc does not know (`[Epoching] epoching_strategy`) stops the run
+  with a sentence that lists the strategies it knows (auto, events, fixed); it was read as
+  `auto` without a word. A blank one is still read as `auto`.
 - `--output_report` (and the GUI's output report) may name a folder for every dataset-level
   report: each report goes into it under its usual name. The dataset QC and multi-dataset QC
   reports failed on a folder, or wrote a file named like it. The report of both modalities

@@ -1451,6 +1451,491 @@ def _read_settings(config_file_path: str) -> dict:
     raise ValueError(f"The settings file {config_file_path} could not be read: {reason}.")
 
 
+@dataclasses.dataclass(frozen=True)
+class _Call:
+    """What one call of :func:`make_derivative_meg_qc` asks, the same for
+    every dataset: the settings given (read once), where and how to write,
+    which subjects, the two policies, the workers and their memory, and the
+    run the datasets are part of."""
+
+    #: The settings file given, the internal settings and what the file
+    #: holds (both read once, before any dataset).
+    config_file: str
+    internal_qc_params: dict
+    given_qc_params: dict
+    #: The subjects asked for: ``all``, one label or a list.
+    sub_list: Union[List[str], str]
+    #: Where each dataset's analysis is (:func:`meg_qc.outputs.analysis_for`),
+    #: and the file layout chosen for it (None: the settings').
+    derivatives_base: Optional[str]
+    output_layout: str
+    multiple_datasets: bool
+    analysis_mode: str
+    analysis_id: Optional[str]
+    output_format: Optional[str]
+    #: Which settings a run uses, and what it does with subjects computed
+    #: before (``interactive_prompts`` is deprecated and does nothing).
+    existing_config_policy: str
+    processed_subjects_policy: str
+    interactive_prompts: bool
+    keep_temp_on_error: bool
+    #: How many recordings at once, and how the memory guard may lower that.
+    n_jobs: int
+    memory_guard: bool
+    mem_fraction: float
+    mem_reserve_gb: Optional[float]
+    assume_expansion: float
+    #: The run the datasets are part of (:class:`meg_qc.timing.Run`).
+    run: Run
+
+
+@dataclasses.dataclass
+class _DatasetRun:
+    """One dataset's calculation as it goes: the dataset's folder, the
+    analysis it writes into, its run log and its phases, and what its
+    recordings returned and on how many workers (its timings read them, also
+    after a failure)."""
+
+    path: str
+    analysis: Analysis
+    log: meegqc_logs.LogFile
+    laps: Laps
+    results: list = dataclasses.field(default_factory=list)
+    workers: Optional[int] = None
+
+
+@dataclasses.dataclass(frozen=True)
+class _Settings:
+    """The settings a dataset's run uses: the file, what it holds, and the
+    snapshot the run writes at its end with its SHA-256, which each
+    recording's summary records as the settings it was computed with."""
+
+    path: str
+    params: dict
+    snapshot: bytes
+    digest: str
+
+
+@dataclasses.dataclass
+class _Outcomes:
+    """What became of the subjects' recordings, from their progress records:
+    the subjects with nothing written (``excluded``; ``failed``: the last
+    error of those that recorded one), those with some recordings written and
+    errors (``partial``), and the base names of the recordings written."""
+
+    excluded: List[str] = dataclasses.field(default_factory=list)
+    failed: Dict[str, dict] = dataclasses.field(default_factory=dict)
+    partial: Dict[str, dict] = dataclasses.field(default_factory=dict)
+    raw_files: List[str] = dataclasses.field(default_factory=list)
+
+
+def _open_analysis(call: _Call, dataset_path: str):
+    """The dataset (read) and the analysis the run writes into, in the file
+    layout the run or its settings choose, with its description written:
+    ``(dataset, analysis)``. A folder of the other layout is refused."""
+    dataset_derivatives_base = dataset_derivatives_output(
+        call.derivatives_base,
+        dataset_path,
+        call.output_layout,
+        multiple_datasets=call.multiple_datasets,
+    )
+    print('___MEGqc___: ', 'DS path:', dataset_path)
+    dataset = load_raw_dataset(dataset_path)
+    # Where this run writes (and reads what it wrote before), in the file
+    # layout the run or its settings choose: one value, handed to every
+    # worker with its recording.
+    where = (dataset_path, dataset_derivatives_base, call.output_layout, call.analysis_mode, call.analysis_id)
+    layout = output_format_of_run(call.output_format, call.given_qc_params, call.existing_config_policy, where)
+    analysis = analysis_for(*where, output_format=layout, create=True, calculation=True)
+    write_description(analysis, 'calculation', calculation=True)
+    return dataset, analysis
+
+
+def _run_log(call: _Call, analysis: Analysis, dataset_path: str):
+    """The dataset's run log, beside its results
+    (``logs/<time>_calculation.log``), headed by what the run was asked."""
+    return meegqc_logs.run_log(analysis, 'calculation', {
+        'Dataset': dataset_path,
+        'Output': analysis.root,
+        'File layout': analysis.layout,
+        'Settings': call.config_file,
+        'Subjects': call.sub_list,
+        'Jobs': call.n_jobs,
+        'Analysis mode': call.analysis_mode + (f' ({call.analysis_id})' if call.analysis_id else ''),
+        'Memory guard': 'on' if call.memory_guard else 'off',
+    })
+
+
+def _settings_of(call: _Call, analysis: Analysis) -> _Settings:
+    """The settings the policy chooses for this analysis (the file given, or
+    its latest snapshot), read once, and the snapshot of them the run
+    writes."""
+    config_file_path = _resolve_config_by_policy(
+        default_config_file_path=call.config_file,
+        analysis=analysis,
+        existing_config_policy=call.existing_config_policy,
+        interactive_prompts=call.interactive_prompts,
+    )
+    print('___MEGqc___: ', 'Using config file: ', config_file_path)
+    all_qc_params = (call.given_qc_params if config_file_path == call.config_file
+                     else _read_settings(config_file_path))
+    snapshot = settings_snapshot(config_file_path, analysis.layout)
+    return _Settings(config_file_path, all_qc_params, snapshot, summaries.settings_sha256(snapshot))
+
+
+def _subjects_to_compute(call: _Call, analysis: Analysis, dataset) -> List[str]:
+    """The requested subjects the dataset has, less those already processed
+    when the policy skips them; none, said, when nothing is left."""
+    subjects = check_sub_list(call.sub_list, dataset)
+    if subjects is None:
+        print('___MEGqc___: ', 'No valid subjects to process for this dataset.')
+        return []
+    processed = _already_processed_subjects(analysis)
+    subjects = _apply_processed_subjects_policy(
+        requested_subs=subjects,
+        overlap_subs=[s for s in subjects if s in processed],
+        processed_subjects_policy=call.processed_subjects_policy,
+        interactive_prompts=call.interactive_prompts,
+    )
+    if not subjects:
+        print('___MEGqc___: ',
+              'All requested subjects are already processed for this approach; '
+              'nothing to do. Use processed_subjects_policy="rerun" to recompute '
+              'them, or analysis_mode="new-profile" for a fresh profile.')
+    return subjects
+
+
+def _files_of(subject: str, recordings: RawRecordings, m_or_g_chosen) -> List[str]:
+    """The subject's recordings of the chosen channel types; none, said, when
+    they cannot be listed."""
+    try:
+        return get_files_list(subject, recordings, m_or_g_chosen=m_or_g_chosen)
+    except Exception as exc:
+        print(f'___MEGqc___: could not list files for sub-{subject}: '
+              f'{type(exc).__name__}: {exc}')
+        return []
+
+
+def _not_written(call: _Call, analysis: Analysis, subject: str, files: List[str]) -> List[str]:
+    """The subject's ``files`` its progress record does not list as written:
+    all of them when the policy is ``rerun`` (an explicit recompute must not
+    inherit the previous run's record, or every recording would be skipped
+    as done)."""
+    progress = RecordingProgress(analysis, subject)
+    if str(call.processed_subjects_policy or 'skip').strip().lower() == 'rerun':
+        progress.reset()
+    done = progress.completed()
+    return [f for f in files if recording_id(f) not in done]
+
+
+def _work_list(call: _Call, state: _DatasetRun, dataset, subjects: List[str], m_or_g_chosen):
+    """The flat work list, one ``(subject, file)`` per recording of
+    ``subjects`` still to compute, and each subject's recordings. One queue
+    is the whole point of recording-level parallelism: a worker that
+    finishes a short recording picks up the next one instead of sitting idle
+    until its subject's slowest sibling is done."""
+    work, subject_files = [], {}
+    # The dataset's recordings, listed once for every subject.
+    recordings = list_raw_recordings(state.path, dataset)
+    for subject in subjects:
+        files = _files_of(subject, recordings, m_or_g_chosen)
+        if not files:
+            continue
+        subject_files[subject] = files
+        work.extend((subject, f) for f in _not_written(call, state.analysis, subject, files))
+    total = sum(len(v) for v in subject_files.values())
+    if total and len(work) != total:
+        print('___MEGqc___: %d of %d recording(s) already written; '
+              'processing the remaining %d'
+              % (total - len(work), total, len(work)))
+    return work, subject_files
+
+
+def _compute(call: _Call, state: _DatasetRun, work, settings: _Settings) -> None:
+    """Compute the recordings of ``work`` in worker processes, as many at once
+    as the memory guard allows (it only ever lowers ``n_jobs``, and says
+    so), into ``state.results``; say how many on how many workers."""
+    if not work:
+        print('___MEGqc___: ', 'Nothing left to process for this dataset.')
+        state.results = []
+        return
+    # Memory guard. With one flat pool there is a single question (how many
+    # recordings fit in RAM at once), asked once and answered once, against
+    # the recordings actually queued rather than a per-subject stand-in.
+    eff_jobs, guard_note = effective_jobs(
+        call.n_jobs, [f for _, f in work],
+        enabled=call.memory_guard,
+        mem_fraction=call.mem_fraction, mem_reserve_gb=call.mem_reserve_gb,
+        expansion=call.assume_expansion)
+    if guard_note:
+        print(f'___MEGqc___: {guard_note}')
+    # joblib reads -1 as "every core"; say how many that is.
+    state.workers = (os.cpu_count() or 1) if eff_jobs < 0 else eff_jobs
+    print('___MEGqc___: %d recording(s) over %d worker(s)'
+          % (len(work), state.workers))
+    # Processes, not threads: each concurrent recording keeps its memory in
+    # its own worker and gives it back on recycle.
+    state.results = Parallel(n_jobs=eff_jobs)(
+        delayed(process_one_recording_safe)(
+            run_log=state.log.run,
+            duration_format=current_duration_format(),
+            sub=s,
+            data_file=f,
+            analysis=state.analysis,
+            all_qc_params=settings.params,
+            internal_qc_params=call.internal_qc_params,
+            settings_sha256=settings.digest,
+        )
+        for s, f in work
+    )
+
+
+def _take_in_recording_logs(state: _DatasetRun) -> None:
+    """Recordings computed by other processes wrote their own logs; the
+    run's log takes them in, in the order they were queued (the ones
+    computed here are in it already)."""
+    meegqc_logs.append_recording_logs(state.log, [
+        r['log'] for r in state.results
+        if r and r.get('log') and r.get('log_pid') != os.getpid()])
+
+
+def _computed_here(results, settings_digest: str) -> Dict[str, summaries.Provenance]:
+    """What computed each recording this run wrote (this version, these
+    settings), by the recording's name."""
+    computed_here = {}
+    for r in results:
+        if r and r.get('status') in ('ok', 'partial'):
+            try:
+                computed_here[recording_from_raw(r['file']).stem] = summaries.Provenance(
+                    meg_qc.__version__, settings_digest)
+            except (UnknownEntity, ValueError):
+                pass
+    return computed_here
+
+
+def _write_dataset_summaries(analysis: Analysis, results, settings: _Settings) -> None:
+    """The summaries a recording lacks (one computed by an earlier run or
+    version, one whose summaries failed), then the dataset's, built again
+    whenever they are out of date (also after a resumed run), and the
+    column descriptions; a failure is said, not raised. Before the run's
+    settings snapshot and manifest are written: an earlier run's recordings
+    are attributed to what computed them."""
+    computed_here = _computed_here(results, settings.digest)
+    try:
+        summarized = summaries.summarize(analysis, known=computed_here)
+        for modality, reason in summarized.datasets:
+            print(f'___MEGqc___: Dataset summaries ({modality}) written: {reason}.')
+        # A recording of this run whose summaries were written only now:
+        # its BIDS-defined files again, from them.
+        bids_files.write_for(analysis, [stem for stem in summarized.recordings if stem in computed_here],
+                             bids_files.Computed.from_settings(settings.params))
+    except Exception as exc:
+        print(f'___MEGqc___: The dataset summaries could not be written: '
+              f'{type(exc).__name__}: {exc}')
+    # What each column of the tables holds, at the top of the results
+    # folder (in both layouts).
+    try:
+        write_column_descriptions(analysis)
+    except Exception as exc:
+        print(f'___MEGqc___: The column descriptions could not be written: '
+              f'{type(exc).__name__}: {exc}')
+
+
+def _subject_outcomes(analysis: Analysis, subject_files: Dict[str, List[str]]) -> _Outcomes:
+    """What became of each subject's recordings, from its progress record,
+    which knows which recordings actually reached disk. A subject counts as
+    done (marked complete) only when every one of its recordings was
+    written: recordings that failed to load or to write stay out of the
+    record, so a later run retries them."""
+    outcomes = _Outcomes()
+    for subject, files in subject_files.items():
+        progress = RecordingProgress(analysis, subject)
+        written = progress.completed()
+        errors = list(progress.errors())
+        if written:
+            outcomes.raw_files.extend(os.path.basename(f) for f in files if recording_id(f) in written)
+        if progress.is_complete(files):
+            progress.mark_complete()
+        if not written:
+            # Nothing at all was written for this subject.
+            outcomes.excluded.append(subject)
+            if errors:
+                outcomes.failed[subject] = {
+                    'error_type': errors[-1].get('error_type', 'Error'),
+                    'error_message': errors[-1].get('error_message', ''),
+                    'traceback': errors[-1].get('traceback', ''),
+                    'timestamp': errors[-1].get('timestamp', ''),
+                }
+        elif errors:
+            # Some recordings landed, some did not: report which.
+            outcomes.partial[subject] = {'metric_errors': errors}
+    return outcomes
+
+
+def _print_recordings_written(results) -> None:
+    """Per subject, how many of its recordings were written and how many
+    failed or were skipped."""
+    by_subject = {}
+    for r in results:
+        if r:
+            by_subject.setdefault(r['sub'], []).append(r)
+    for subject, rs in sorted(by_subject.items()):
+        n_ok = sum(1 for r in rs if r['status'] in ('ok', 'partial'))
+        print('___MEGqc___: sub-%s: %d recording(s) written, %d failed/skipped'
+              % (subject, n_ok, len(rs) - n_ok))
+
+
+def _subject_error_log(outcomes: _Outcomes) -> List[dict]:
+    """The entries of the subject errors file: each subject with nothing
+    written (its last error, or a NoDataError when it recorded none), then
+    each subject with some recordings written and errors."""
+    error_log = []
+    # Total failures: the subject is excluded.
+    for sub in outcomes.excluded:
+        entry = {"subject": sub, "failure_type": "total"}
+        err = outcomes.failed.get(sub)
+        if err:
+            entry.update(err)
+        else:
+            entry["error_type"] = "NoDataError"
+            entry["error_message"] = (
+                "Subject returned no results. Possible causes: "
+                "no raw files found, or all files were skipped."
+            )
+            entry["traceback"] = None
+            entry["timestamp"] = _utc_timestamp()
+        error_log.append(entry)
+    # Partial failures: the subject was processed but at least one of its
+    # recordings or metrics failed.
+    for sub, err in outcomes.partial.items():
+        error_log.append({
+            "subject": sub,
+            "failure_type": "partial",
+            "metric_errors": err.get("metric_errors", []),
+        })
+    return error_log
+
+
+def _write_subject_errors(analysis: Analysis, outcomes: _Outcomes) -> None:
+    """The list of the subjects with nothing written (plain text, kept for
+    backward compatibility) and the JSON log of every subject's failure,
+    total or partial, said in one line."""
+    if outcomes.excluded:
+        # Plain text list: kept for backward compatibility.
+        write(analysis, "excluded_subjects", "".join(f"{sub}\n" for sub in outcomes.excluded))
+    if not (outcomes.excluded or outcomes.partial):
+        return
+    excl_json_path = write(analysis, "subject_errors", _subject_error_log(outcomes))
+    summary_parts = []
+    if outcomes.excluded:
+        summary_parts.append(f"{len(outcomes.excluded)} total failure(s): {outcomes.excluded}")
+    if outcomes.partial:
+        summary_parts.append(
+            f"{len(outcomes.partial)} partial failure(s): {list(outcomes.partial.keys())}"
+        )
+    print(
+        "___MEGqc___: Subject errors detected: "
+        + " | ".join(summary_parts)
+        + f"\n  Detailed errors → {excl_json_path}"
+    )
+
+
+def _write_run_files(call: _Call, analysis: Analysis, settings: _Settings, outcomes: _Outcomes) -> None:
+    """The run's files: the timestamped settings snapshot with the recordings
+    it computed (sensitivity analyses and profile provenance made explicit
+    and auditable), the profile manifest, and the subjects' error files."""
+    settings_stamp = _write_settings_snapshot(analysis, settings.snapshot, outcomes.raw_files)
+    _write_profile_manifest(
+        analysis,
+        analysis_mode=call.analysis_mode,
+        config_file_path=settings.path,
+        existing_config_policy=call.existing_config_policy,
+        processed_subjects_policy=call.processed_subjects_policy,
+        settings_stamp=settings_stamp,
+    )
+    _write_subject_errors(analysis, outcomes)
+
+
+def _calculate(call: _Call, state: _DatasetRun, dataset) -> bool:
+    """The dataset's calculation, each step timed as a phase of it: the
+    settings and the work list, the recordings, the summaries, the run's
+    files, the GQI tables. False when there was no subject to compute."""
+    settings = _settings_of(call, state.analysis)
+    # Which subjects to run.
+    subjects = _subjects_to_compute(call, state.analysis, dataset)
+    if not subjects:
+        state.laps.lap('setup')
+        return False
+    m_or_g = settings.params.get('default', {}).get('m_or_g_chosen')
+    work, subject_files = _work_list(call, state, dataset, subjects, m_or_g)
+    state.laps.lap('setup')
+    # The dataset's phases and every recording's stages are timed; the log
+    # ends with the table (see meg_qc.timing).
+    _compute(call, state, work, settings)
+    _take_in_recording_logs(state)
+    state.laps.lap('computing')
+    _write_dataset_summaries(state.analysis, state.results, settings)
+    state.laps.lap('dataset_summaries')
+    # Aggregate the per recording results back into the per-subject shape
+    # the reporting below expects.
+    outcomes = _subject_outcomes(state.analysis, subject_files)
+    _print_recordings_written(state.results)
+    _write_run_files(call, state.analysis, settings, outcomes)
+    state.laps.lap('run_files')
+    # The Global Quality Index reports and group table.
+    try:
+        generate_gqi_summary(state.analysis, settings.path)
+    except Exception as e:
+        print("___MEGqc___: Failed to create global quality reports", e)
+    state.laps.lap('gqi_tables')
+    write_description(state.analysis, 'calculation', calculation=True)
+    return True
+
+
+def _end_dataset(call: _Call, state: _DatasetRun, finished: bool) -> None:
+    """Remove the temporary files (kept after a calculation that did not
+    finish, when ``keep_temp_on_error`` asks, to aid debugging), say how
+    long the dataset took, and end its log with the timings."""
+    if finished or not call.keep_temp_on_error:
+        delete_temp_folder(state.analysis)
+    else:
+        print(
+            "___MEGqc___: keep_temp_on_error=True, preserving temporary "
+            f"files under {os.path.join(state.analysis.root, TEMPORARY)}"
+        )
+    state.laps.lap('finish')
+    dataset_name = os.path.basename(os.path.normpath(state.path))
+    print(f'___MEGqc___: Calculation of {dataset_name} took {format_duration(state.laps.elapsed())}.')
+    try:
+        end_log_with_timings(
+            state.analysis, state.log, units_from_results(state.results), span=state.laps.span(),
+            name=dataset_name, workers=state.workers, phases=state.laps.phases, run=call.run)
+    except Exception as exc:
+        print(f'___MEGqc___: Warning: the timings could not be written: {exc}')
+
+
+def _calculate_dataset(call: _Call, dataset_path: str) -> Analysis:
+    """Calculate one dataset of the call and return the analysis it wrote
+    into. Its span starts here: everything until its log ends is its time,
+    the listing and the summaries included (:mod:`meg_qc.timing`). The run's
+    log is entered here and closed after the timings, with the exception
+    that ended the run if there was one."""
+    laps = Laps()
+    dataset, analysis = _open_analysis(call, dataset_path)
+    log_stack = contextlib.ExitStack()
+    state = _DatasetRun(dataset_path, analysis, log_stack.enter_context(_run_log(call, analysis, dataset_path)),
+                        laps)
+    # Ensure temporary intermediates are cleaned deterministically. On
+    # failures, keep_temp_on_error allows retaining them for debugging.
+    finished = False
+    try:
+        finished = _calculate(call, state, dataset)
+    finally:
+        _end_dataset(call, state, finished)
+        log_stack.__exit__(*sys.exc_info())
+    return analysis
+
+
 def make_derivative_meg_qc(
         default_config_file_path: str,
         internal_config_file_path: str,
@@ -1536,359 +2021,29 @@ def make_derivative_meg_qc(
     validate_literal_dataset_names(ds_paths, output_layout)
     # The datasets of this call are one run, unless a caller's run holds them.
     run = run if run is not None else Run(len(ds_paths))
-    internal_qc_params = get_internal_config_params(internal_config_file_path)
-    given_qc_params = _read_settings(default_config_file_path)
-
-    requested_sub_list = sub_list
-    multiple_datasets = len(ds_paths) > 1
-    analyses: List[Analysis] = []
-
-    for dataset_path in ds_paths:
-        # The dataset's span starts here: everything until its log ends is
-        # its time, the listing and the summaries included (meg_qc.timing).
-        laps = Laps()
-        dataset_derivatives_base = dataset_derivatives_output(
-            derivatives_base,
-            dataset_path,
-            output_layout,
-            multiple_datasets=multiple_datasets,
-        )
-        print('___MEGqc___: ', 'DS path:', dataset_path)
-        dataset = load_raw_dataset(dataset_path)
-        # Where this run writes (and reads what it wrote before), in the file
-        # layout the run or its settings choose: one value, handed to every
-        # worker with its recording. A folder of the other layout is refused.
-        where = (dataset_path, dataset_derivatives_base, output_layout, analysis_mode, analysis_id)
-        layout = output_format_of_run(output_format, given_qc_params, existing_config_policy, where)
-        analysis = analysis_for(*where, output_format=layout, create=True, calculation=True)
-        analyses.append(analysis)
-        write_description(analysis, 'calculation', calculation=True)
-
-        # The run's log, beside its results (logs/<time>_calculation.log).
-        # Entered here and closed in the ``finally`` below, with the exception
-        # that ended the run if there was one.
-        log_stack = contextlib.ExitStack()
-        run_file = log_stack.enter_context(meegqc_logs.run_log(analysis, 'calculation', {
-            'Dataset': dataset_path,
-            'Output': analysis.root,
-            'File layout': analysis.layout,
-            'Settings': default_config_file_path,
-            'Subjects': requested_sub_list,
-            'Jobs': n_jobs,
-            'Analysis mode': analysis_mode + (f' ({analysis_id})' if analysis_id else ''),
-            'Memory guard': 'on' if memory_guard else 'off',
-        }))
-
-        # The dataset's phases and every recording's stages are timed; the
-        # log ends with the table (see meg_qc.timing).
-        results, workers = [], None
-
-        # Ensure temporary intermediates are cleaned deterministically. On
-        # failures, keep_temp_on_error allows retaining them for debugging.
-        dataset_succeeded = False
-        try:
-            config_file_path = _resolve_config_by_policy(
-                default_config_file_path=default_config_file_path,
-                analysis=analysis,
-                existing_config_policy=existing_config_policy,
-                interactive_prompts=interactive_prompts,
-            )
-            print('___MEGqc___: ', 'Using config file: ', config_file_path)
-
-            all_qc_params = (given_qc_params if config_file_path == default_config_file_path
-                             else _read_settings(config_file_path))
-            # What each recording's summary records as the settings it was
-            # computed with: the snapshot this run writes at its end.
-            snapshot = settings_snapshot(config_file_path, analysis.layout)
-            settings_digest = summaries.settings_sha256(snapshot)
-
-            # Determine which subjects to run
-            dataset_sub_list = check_sub_list(requested_sub_list, dataset)
-            if dataset_sub_list is None:
-                print('___MEGqc___: ', 'No valid subjects to process for this dataset.')
-                laps.lap('setup')
-                continue
-            processed = _already_processed_subjects(analysis)
-            overlap = [s for s in dataset_sub_list if s in processed]
-            dataset_sub_list = _apply_processed_subjects_policy(
-                requested_subs=dataset_sub_list,
-                overlap_subs=overlap,
-                processed_subjects_policy=processed_subjects_policy,
-                interactive_prompts=interactive_prompts,
-            )
-            if not dataset_sub_list:
-                print('___MEGqc___: ',
-                      'All requested subjects are already processed for this approach; '
-                      'nothing to do. Use processed_subjects_policy="rerun" to recompute '
-                      'them, or analysis_mode="new-profile" for a fresh profile.')
-                laps.lap('setup')
-                continue
-
-            # ---------------------------------------------------------------
-            # Build the flat work list: one item per recording, across every
-            # subject. This is the whole point of recording-level parallelism --
-            # the pool draws from a single queue, so a worker that finishes a
-            # short recording immediately picks up the next one instead of
-            # sitting idle until its subject's slowest sibling is done.
-            # ---------------------------------------------------------------
-            _m_or_g = all_qc_params.get('default', {}).get('m_or_g_chosen')
-            _work = []
-            _subject_files = {}
-            # The dataset's recordings, listed once for every subject.
-            _recordings = list_raw_recordings(dataset_path, dataset)
-            for _s in dataset_sub_list:
-                try:
-                    _files = get_files_list(_s, _recordings, m_or_g_chosen=_m_or_g)
-                except Exception as _exc:
-                    print(f'___MEGqc___: could not list files for sub-{_s}: '
-                          f'{type(_exc).__name__}: {_exc}')
-                    continue
-                if not _files:
-                    continue
-                _subject_files[_s] = _files
-                _prog = RecordingProgress(analysis, _s)
-                if str(processed_subjects_policy or 'skip').strip().lower() == 'rerun':
-                    # An explicit recompute must not inherit the previous run's
-                    # record, or every recording would be skipped as done.
-                    _prog.reset()
-                _done = _prog.completed()
-                for _f in _files:
-                    if recording_id(_f) not in _done:
-                        _work.append((_s, _f))
-
-            _total_recordings = sum(len(v) for v in _subject_files.values())
-            if _total_recordings and len(_work) != _total_recordings:
-                print('___MEGqc___: %d of %d recording(s) already written; '
-                      'processing the remaining %d'
-                      % (_total_recordings - len(_work), _total_recordings,
-                         len(_work)))
-
-            laps.lap('setup')
-            if not _work:
-                print('___MEGqc___: ', 'Nothing left to process for this dataset.')
-                results = []
-            else:
-                # Memory guard. With one flat pool there is a single question --
-                # how many recordings fit in RAM at once -- asked once and
-                # answered once, against the recordings actually queued rather
-                # than a per-subject stand-in. Only ever reduces, and says so.
-                _eff_jobs, _guard_note = effective_jobs(
-                    n_jobs, [_f for _, _f in _work],
-                    enabled=memory_guard,
-                    mem_fraction=mem_fraction, mem_reserve_gb=mem_reserve_gb,
-                    expansion=assume_expansion)
-                if _guard_note:
-                    print(f'___MEGqc___: {_guard_note}')
-                # joblib reads -1 as "every core"; say how many that is.
-                workers = (os.cpu_count() or 1) if _eff_jobs < 0 else _eff_jobs
-                print('___MEGqc___: %d recording(s) over %d worker(s)'
-                      % (len(_work), workers))
-
-                # Processes, not threads: each concurrent recording keeps its
-                # memory in its own worker and gives it back on recycle.
-                results = Parallel(n_jobs=_eff_jobs)(
-                    delayed(process_one_recording_safe)(
-                        run_log=run_file.run,
-                        duration_format=current_duration_format(),
-                        sub=_s,
-                        data_file=_f,
-                        analysis=analysis,
-                        all_qc_params=all_qc_params,
-                        internal_qc_params=internal_qc_params,
-                        settings_sha256=settings_digest,
-                    )
-                    for _s, _f in _work
-                )
-
-            # Recordings computed by other processes wrote their own logs;
-            # the run's log takes them in, in the order they were queued
-            # (the ones computed here are in it already).
-            meegqc_logs.append_recording_logs(run_file, [
-                _r['log'] for _r in results
-                if _r and _r.get('log') and _r.get('log_pid') != os.getpid()])
-            laps.lap('computing')
-
-            # The summaries a recording lacks (one computed by an earlier run
-            # or version, one whose summaries failed), then the dataset's,
-            # built again whenever they are out of date (also after a resumed
-            # run). Before this run's settings snapshot and manifest are
-            # written: an earlier run's recordings are attributed to what
-            # computed them.
-            computed_here = {}
-            for _r in results:
-                if _r and _r.get('status') in ('ok', 'partial'):
-                    try:
-                        computed_here[recording_from_raw(_r['file']).stem] = summaries.Provenance(
-                            meg_qc.__version__, settings_digest)
-                    except (UnknownEntity, ValueError):
-                        pass
-            try:
-                _summarized = summaries.summarize(analysis, known=computed_here)
-                for _modality, _reason in _summarized.datasets:
-                    print(f'___MEGqc___: Dataset summaries ({_modality}) written: {_reason}.')
-                # A recording of this run whose summaries were written only
-                # now: its BIDS-defined files again, from them.
-                bids_files.write_for(analysis, [_stem for _stem in _summarized.recordings if _stem in computed_here],
-                                     bids_files.Computed.from_settings(all_qc_params))
-            except Exception as exc:
-                print(f'___MEGqc___: The dataset summaries could not be written: '
-                      f'{type(exc).__name__}: {exc}')
-            # What each column of the tables holds, at the top of the
-            # results folder (in both layouts).
-            try:
-                write_column_descriptions(analysis)
-            except Exception as exc:
-                print(f'___MEGqc___: The column descriptions could not be written: '
-                      f'{type(exc).__name__}: {exc}')
-            laps.lap('dataset_summaries')
-
-            # ---------------------------------------------------------------
-            # Aggregate per recording results back into the per-subject shape
-            # the reporting below expects.
-            # ---------------------------------------------------------------
-            _by_subject = {}
-            for _r in results:
-                if not _r:
-                    continue
-                _by_subject.setdefault(_r['sub'], []).append(_r)
-
-            excluded_subjects = []
-            failed_subjects_errors = {}
-            partial_subjects_errors = {}
-            all_subs_raw_files = []
-
-            for _s, _files in _subject_files.items():
-                _prog = RecordingProgress(analysis, _s)
-                _written = _prog.completed()
-                _errors = list(_prog.errors())
-
-                if _written:
-                    all_subs_raw_files.extend(
-                        os.path.basename(_f) for _f in _files
-                        if recording_id(_f) in _written)
-
-                # A subject counts as done only when every one of its recordings
-                # was written. Recordings that failed to load or to write stay
-                # out of the record so a later run retries them.
-                if _prog.is_complete(_files):
-                    _prog.mark_complete()
-
-                if not _written:
-                    # Nothing at all was written for this subject.
-                    excluded_subjects.append(_s)
-                    if _errors:
-                        failed_subjects_errors[_s] = {
-                            'error_type': _errors[-1].get('error_type', 'Error'),
-                            'error_message': _errors[-1].get('error_message', ''),
-                            'traceback': _errors[-1].get('traceback', ''),
-                            'timestamp': _errors[-1].get('timestamp', ''),
-                        }
-                elif _errors:
-                    # Some recordings landed, some did not: report which.
-                    partial_subjects_errors[_s] = {'metric_errors': _errors}
-
-            for _s, _rs in sorted(_by_subject.items()):
-                _n_ok = sum(1 for _r in _rs if _r['status'] in ('ok', 'partial'))
-                _n_bad = len(_rs) - _n_ok
-                print('___MEGqc___: sub-%s: %d recording(s) written, %d failed/skipped'
-                      % (_s, _n_ok, _n_bad))
-
-            # Always persist a timestamped settings snapshot to make sensitivity
-            # analyses and profile provenance explicit and auditable.
-            # all_subs_raw_files was built above from the progress record, which
-            # knows which recordings actually reached disk.
-            settings_stamp = _write_settings_snapshot(analysis, snapshot, all_subs_raw_files)
-
-            _write_profile_manifest(
-                analysis,
-                analysis_mode=analysis_mode,
-                config_file_path=config_file_path,
-                existing_config_policy=existing_config_policy,
-                processed_subjects_policy=processed_subjects_policy,
-                settings_stamp=settings_stamp,
-            )
-
-            # Save list of excluded subjects
-            if excluded_subjects:
-                # Plain text list – kept for backward compatibility
-                write(analysis, "excluded_subjects", "".join(f"{sub}\n" for sub in excluded_subjects))
-
-            # Write structured JSON error log for ALL failure types:
-            #   • Total failures  → subject completely excluded
-            #   • Partial failures → subject processed but ≥1 metric skipped
-            has_any_errors = excluded_subjects or partial_subjects_errors
-            if has_any_errors:
-                error_log = []
-
-                # --- Total failures ---
-                for sub in excluded_subjects:
-                    entry = {"subject": sub, "failure_type": "total"}
-                    err = failed_subjects_errors.get(sub)
-                    if err:
-                        entry.update(err)
-                    else:
-                        entry["error_type"] = "NoDataError"
-                        entry["error_message"] = (
-                            "Subject returned no results. Possible causes: "
-                            "no raw files found, or all files were skipped."
-                        )
-                        entry["traceback"] = None
-                        entry["timestamp"] = _utc_timestamp()
-                    error_log.append(entry)
-
-                # --- Partial failures (metric-level) ---
-                for sub, err in partial_subjects_errors.items():
-                    entry = {
-                        "subject": sub,
-                        "failure_type": "partial",
-                        "metric_errors": err.get("metric_errors", []),
-                    }
-                    error_log.append(entry)
-
-                excl_json_path = write(analysis, "subject_errors", error_log)
-
-                summary_parts = []
-                if excluded_subjects:
-                    summary_parts.append(f"{len(excluded_subjects)} total failure(s): {excluded_subjects}")
-                if partial_subjects_errors:
-                    summary_parts.append(
-                        f"{len(partial_subjects_errors)} partial failure(s): {list(partial_subjects_errors.keys())}"
-                    )
-                print(
-                    "___MEGqc___: Subject errors detected: "
-                    + " | ".join(summary_parts)
-                    + f"\n  Detailed errors → {excl_json_path}"
-                )
-
-            laps.lap('run_files')
-
-            # Generate Global Quality Index reports and group table
-            try:
-                generate_gqi_summary(analysis, config_file_path)
-            except Exception as e:
-                print("___MEGqc___: Failed to create global quality reports", e)
-            laps.lap('gqi_tables')
-            write_description(analysis, 'calculation', calculation=True)
-
-            dataset_succeeded = True
-        finally:
-            if dataset_succeeded or not keep_temp_on_error:
-                delete_temp_folder(analysis)
-            else:
-                print(
-                    "___MEGqc___: keep_temp_on_error=True, preserving temporary "
-                    f"files under {os.path.join(analysis.root, TEMPORARY)}"
-                )
-            laps.lap('finish')
-            dataset_name = os.path.basename(os.path.normpath(dataset_path))
-            print(f'___MEGqc___: Calculation of {dataset_name} took {format_duration(laps.elapsed())}.')
-            try:
-                end_log_with_timings(
-                    analysis, run_file, units_from_results(results), span=laps.span(), name=dataset_name,
-                    workers=workers, phases=laps.phases, run=run)
-            except Exception as exc:
-                print(f'___MEGqc___: Warning: the timings could not be written: {exc}')
-            log_stack.__exit__(*sys.exc_info())
+    call = _Call(
+        config_file=default_config_file_path,
+        internal_qc_params=get_internal_config_params(internal_config_file_path),
+        given_qc_params=_read_settings(default_config_file_path),
+        sub_list=sub_list,
+        derivatives_base=derivatives_base,
+        output_layout=output_layout,
+        multiple_datasets=len(ds_paths) > 1,
+        analysis_mode=analysis_mode,
+        analysis_id=analysis_id,
+        output_format=output_format,
+        existing_config_policy=existing_config_policy,
+        processed_subjects_policy=processed_subjects_policy,
+        interactive_prompts=interactive_prompts,
+        keep_temp_on_error=keep_temp_on_error,
+        n_jobs=n_jobs,
+        memory_guard=memory_guard,
+        mem_fraction=mem_fraction,
+        mem_reserve_gb=mem_reserve_gb,
+        assume_expansion=assume_expansion,
+        run=run,
+    )
+    analyses = [_calculate_dataset(call, dataset_path) for dataset_path in ds_paths]
 
     print("---------------------------------------------------------------")
     print(f"CALCULATION MODULE FINISHED in {format_duration(run_clock.elapsed())}.")

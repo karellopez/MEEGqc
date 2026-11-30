@@ -112,6 +112,29 @@ def test_a_settings_file_that_cannot_be_read_stops_before_any_dataset(tmp_path, 
     assert not (first / "derivatives").exists() and not (second / "derivatives").exists()
 
 
+@pytest.mark.parametrize("section, key, sentence", [
+    ("Filtering", "l_freq", "[Filtering] l_freq = abc: it must be a number of hertz (0, for example), or empty for "
+                            "no high-pass filter."),
+    ("Filtering", "h_freq", "[Filtering] h_freq = abc: it must be a number of hertz (140, for example)."),
+    ("Epoching", "epoching_strategy", "[Epoching] epoching_strategy = abc: it must be one of auto, events, fixed."),
+])
+def test_an_invalid_filter_edge_or_strategy_stops_before_any_dataset(tmp_path, section, key, sentence):
+    """M3.0c (a): these were read silently as no filter and as auto, and
+    the calculation ran with them."""
+    import configparser
+    cp = configparser.ConfigParser()
+    cp.read(SETTINGS)
+    cp.set(section, key, "abc")
+    settings = tmp_path / "s.ini"
+    with open(settings, "w") as fh:
+        cp.write(fh)
+    first = _dataset(tmp_path / "a")
+    with pytest.raises(ValueError) as caught:
+        pipe.make_derivative_meg_qc(str(settings), str(INTERNAL), [str(first)], mem_reserve_gb=0)
+    assert str(caught.value) == f"The settings file {settings} could not be read: {sentence}"
+    assert not (first / "derivatives").exists()
+
+
 def test_an_invalid_value_is_named_with_its_section_key_and_why(tmp_path):
     """M3.0b item 6: any invalid value was reported as a ch_types problem
     (``get_all_config_params`` returned None for every bad value)."""

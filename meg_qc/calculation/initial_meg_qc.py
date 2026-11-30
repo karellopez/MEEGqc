@@ -225,6 +225,39 @@ def _newest_snapshot(where: tuple):
     return snapshots[0].path if snapshots else None
 
 
+def _filter_edge(section, key: str, why: str) -> Optional[float]:
+    """``[Filtering] l_freq`` or ``h_freq`` in hertz; None when it is blank or
+    not there. A value that is not a number is a SettingError saying ``why``
+    (it was read as None too)."""
+    text = section.get(key, '')
+    if not text.strip():
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        raise _setting_error('Filtering', key, text, why) from None
+
+
+#: The epoching strategies MEEGqc knows, the default first: 'auto' (events,
+#: with a fixed-length fallback when too few events are found), 'events'
+#: (events only, no fallback), 'fixed' (fixed-length segmentation whatever
+#: the events).
+_EPOCHING_STRATEGIES = ('auto', 'events', 'fixed')
+
+
+def _epoching_strategy(section) -> str:
+    """``[Epoching] epoching_strategy``, in lower case: one of
+    :data:`_EPOCHING_STRATEGIES`, 'auto' when it is blank or not there; any
+    other value is a SettingError that names the strategies (it was read as
+    'auto' too)."""
+    text = section.get('epoching_strategy', '')
+    strategy = text.strip().lower() or _EPOCHING_STRATEGIES[0]
+    if strategy not in _EPOCHING_STRATEGIES:
+        raise _setting_error('Epoching', 'epoching_strategy', text,
+                             f"it must be one of {', '.join(_EPOCHING_STRATEGIES)}")
+    return strategy
+
+
 def _eeg_typed_mode(section, kind: str) -> str:
     """``[ECG]``/``[EOG] eeg_typed_channels``: off, suggest (default) or use."""
     from meg_qc.calculation.metrics.physio_leads import MODES
@@ -310,15 +343,9 @@ def get_all_config_params(config_file_path: str):
     all_qc_params['default'] = default_params
 
     filtering_section = config['Filtering']
-    try:
-        lfreq = filtering_section.getfloat('l_freq')
-    except ValueError:
-        lfreq = None
-
-    try:
-        hfreq = filtering_section.getfloat('h_freq')
-    except ValueError:
-        hfreq = None
+    lfreq = _filter_edge(filtering_section, 'l_freq',
+                         "it must be a number of hertz (0, for example), or empty for no high-pass filter")
+    hfreq = _filter_edge(filtering_section, 'h_freq', "it must be a number of hertz (140, for example)")
 
     try:
         downsample_val = filtering_section.getint('downsample_to_hz')
@@ -355,11 +382,7 @@ def get_all_config_params(config_file_path: str):
     noisy_raw = epoching_section.get('noisy_stim_channels', '')
     noisy_stim_channels = [c.strip() for c in noisy_raw.split(',') if c.strip()]
 
-    # epoching_strategy: 'auto' (events, with a fixed-length fallback when too
-    # few events are found), 'events' (events only, no fallback), or 'fixed'
-    # (force fixed-length segmentation regardless of any events).
-    strategy_raw = epoching_section.get('epoching_strategy', 'auto').strip().lower()
-    epoching_strategy = strategy_raw if strategy_raw in ('auto', 'events', 'fixed') else 'auto'
+    epoching_strategy = _epoching_strategy(epoching_section)
 
     epoching_params = dict({
         'event_dur': epoching_section.getfloat('event_dur'),

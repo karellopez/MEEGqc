@@ -956,8 +956,9 @@ class PsdValues:
     #: Channels x frequencies, in the table's units.
     matrix: np.ndarray
     names: List[str]
-    #: Per channel: the share of power within 1 Hz of the mains frequency, and
-    #: of its harmonics (:func:`mains_and_harmonics_ratio`).
+    #: Per channel: the share of its amplitude spectrum (the sum of its
+    #: amplitude spectral density) within 1 Hz of the mains frequency, and of
+    #: its harmonics (:func:`mains_and_harmonics_ratio`).
     mains: np.ndarray
     harmonics: np.ndarray
     #: Per frequency, quantiles over channels, with ``freqs``.
@@ -1317,9 +1318,10 @@ def _safe_dict(val):
 
 
 def noise_power_percent(psd_global: dict, sensor_type: str) -> Optional[float]:
-    """The share of power, in percent, of the noise frequencies found in the
-    average PSD of ``sensor_type``'s channels (summed over the frequencies);
-    None when the PSD found none for it."""
+    """The share of the amplitude spectrum, in percent, of the noise
+    frequencies found in the average amplitude spectral density of
+    ``sensor_type``'s channels (summed over the frequencies); None when the
+    PSD found none for it."""
     details = _safe_dict(_safe_dict(_safe_dict(psd_global).get(sensor_type)).get("details"))
     if not details:
         return None

@@ -198,9 +198,11 @@ def get_noisy_flat_std_ptp_epochs(df_std: pd.DataFrame, ch_type: str, std_or_ptp
     mean_series = df_std_with_mean['mean'].replace(0, np.nan)
 
     # Compare mean std of each channel to std of this channel for every epoch and convert to boolean type
-    # (the 'mean' column is made the channel's share of flagged epochs after the loop)
-    df_noisy_epoch = df_std_with_mean.copy().astype(bool)
-    df_flat_epoch = df_std_with_mean.copy().astype(bool)
+    # (the 'mean' column is made the channel's share of flagged epochs after the loop). The flag tables
+    # hold objects from the start: below the channels' flags come three summary rows (a count, a percent
+    # and a flag), and pandas no longer turns a column of one type into objects for them.
+    df_noisy_epoch = df_std_with_mean.copy().astype(bool).astype(object)
+    df_flat_epoch = df_std_with_mean.copy().astype(bool).astype(object)
     df_epoch_vs_mean = df_std_with_mean.copy()
 
     # Now see which channels in epoch are over std_level or under -std_level:

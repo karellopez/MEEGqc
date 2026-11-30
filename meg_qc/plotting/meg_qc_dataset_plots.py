@@ -3759,6 +3759,122 @@ def _combined_muscle(parts: Sequence[Tuple[Optional[Dict[str, np.ndarray]], List
     return muscle_profile_quantiles([member for _profile, members in present for member in members])
 
 
+#: The channel types the combined MEG view is made of, in its order. EEG is
+#: not one of them: it has other physical units.
+MEG_ONLY_TYPES = ("mag", "grad")
+
+#: What the combined view takes from each type as it is: counts and sets
+#: (``update``), lists (``extend``) and lists by task or subject (each
+#: list ``extend``-ed).
+_UPDATED = ("subjects", "module_present", "module_missing", "sources")
+_EXTENDED = ("std_window_profiles", "ptp_window_profiles", "psd_profiles", "muscle_seconds")
+_EXTENDED_BY_KEY = (
+    "std_window_profiles_by_condition", "ptp_window_profiles_by_condition",
+    "psd_ratio_by_condition", "psd_harmonics_ratio_by_condition", "psd_profiles_by_condition",
+    "ecg_corr_by_condition", "eog_corr_by_condition",
+    "muscle_scalar_by_condition", "muscle_mean_by_condition", "muscle_seconds_by_condition",
+    "std_subject_profiles", "ptp_subject_profiles",
+)
+#: The channel distributions by task: the combined view takes each type's
+#: finite values only.
+_FINITE_BY_CONDITION = (
+    "std_dist_by_condition", "std_dist_mean_by_condition", "std_dist_upper_by_condition",
+    "ptp_dist_by_condition", "ptp_dist_mean_by_condition", "ptp_dist_upper_by_condition",
+)
+#: The metrics whose topographies are combined (``<metric>_topomap_by_condition``).
+_TOPOMAP_METRICS = ("std", "ptp", "psd", "ecg", "eog")
+
+
+def _add_channel_lists(combined: ChTypeAccumulator, types: Sequence[Tuple[str, ChTypeAccumulator]]) -> None:
+    """The combined channel list of each task (``mag_<name>``..., then
+    ``grad_<name>``...), which names every row of the stacked maps."""
+    for prefix in ("std", "ptp"):
+        lists = getattr(combined, f"{prefix}_channels_by_condition")
+        for ch_type, acc in types:
+            for cond, names in getattr(acc, f"{prefix}_channels_by_condition").items():
+                lists.setdefault(cond, []).extend(f"{ch_type}_{name}" for name in names)
+
+
+def _add_type(combined: ChTypeAccumulator, ch_type: str, acc: ChTypeAccumulator) -> None:
+    """Add one type's accumulator ``acc`` to the ``combined`` view: its
+    counts, sets and lists as they are, its distributions' finite values,
+    and its topographies beside the other type's (channels named
+    ``<ch_type>_<name>``)."""
+    for name in _UPDATED:
+        getattr(combined, name).update(getattr(acc, name))
+    for name in _EXTENDED:
+        getattr(combined, name).extend(getattr(acc, name))
+    for name in _EXTENDED_BY_KEY:
+        merged = getattr(combined, name)
+        for key, values in getattr(acc, name).items():
+            merged[key].extend(values)
+    for name in _FINITE_BY_CONDITION:
+        merged = getattr(combined, name)
+        for cond, values in getattr(acc, name).items():
+            merged[cond].extend(finite_values(values).tolist())
+    for metric in _TOPOMAP_METRICS:
+        merged = getattr(combined, f"{metric}_topomap_by_condition")
+        for cond, payload in getattr(acc, f"{metric}_topomap_by_condition").items():
+            merged[cond] = _concat_topomap_payload(merged.get(cond), payload, name_prefix=f"{ch_type}_")
+
+
+def _most_epochs(per_type: Sequence[Dict[str, Dict[str, int]]], cond: str) -> Dict[str, int]:
+    """How many epochs each recording of task ``cond`` has over the types
+    (``per_type``: each type's epochs by task and run key): its stacked
+    matrix has the epochs of its longer type."""
+    merged: Dict[str, int] = {}
+    for epochs in per_type:
+        for key, n in epochs.get(cond, {}).items():
+            merged[key] = max(merged.get(key, 0), int(n))
+    return merged
+
+
+def _stack_maps(combined: ChTypeAccumulator, types: Sequence[Tuple[str, ChTypeAccumulator]], prefix: str) -> None:
+    """The ``prefix`` (``std`` or ``ptp``) channels x epochs maps of each
+    task, the types' maps one above the other (:func:`_stacked_variants`),
+    and the epochs of each recording, in the order of the tasks' names."""
+    maps = [(ch_type, getattr(acc, f"{prefix}_heatmap_variants_by_condition")) for ch_type, acc in types]
+    epochs = [getattr(acc, f"{prefix}_epochs_by_condition") for _, acc in types]
+    conditions = set()
+    for (_, by_task), counts in zip(maps, epochs):
+        conditions |= set(by_task) | set(counts)
+    for cond in sorted(conditions):
+        by_type = {ch_type: by_task[cond] for ch_type, by_task in maps if cond in by_task}
+        if by_type:
+            getattr(combined, f"{prefix}_heatmap_variants_by_condition")[cond] = _stacked_variants(by_type)
+        merged = _most_epochs(epochs, cond)
+        if merged:
+            getattr(combined, f"{prefix}_epochs_by_condition")[cond] = merged
+
+
+def _add_muscle_profiles(combined: ChTypeAccumulator, present: Sequence[ChTypeAccumulator]) -> None:
+    """The muscle profile over every recording and over each task's
+    (:func:`_combined_muscle`); a task without one gets none."""
+    combined.muscle_profile = _combined_muscle([(acc.muscle_profile, acc.muscle_seconds) for acc in present])
+    for cond in combined.muscle_seconds_by_condition:
+        profile = _combined_muscle([(acc.muscle_profile_by_condition.get(cond),
+                                     acc.muscle_seconds_by_condition.get(cond, [])) for acc in present])
+        if profile is not None:
+            combined.muscle_profile_by_condition[cond] = profile
+
+
+def _count_runs(combined: ChTypeAccumulator, acc_by_type: Dict[str, ChTypeAccumulator]) -> None:
+    """The run rows of MAG and GRAD, and how many runs there are in all and
+    by task, a run counted once whatever its types."""
+    rows = []
+    for ch_type in MEG_ONLY_TYPES:
+        rows.extend(acc_by_type[ch_type].run_rows)
+    df = _run_rows_dataframe(rows)
+    if df.empty:
+        combined.run_count = 0
+        return
+    combined.run_rows.extend(rows)
+    run_level = df.drop_duplicates(subset=["run_key", "condition_label"])
+    combined.run_count = int(run_level["run_key"].nunique())
+    for cond, n in run_level["condition_label"].value_counts().to_dict().items():
+        combined.runs_by_condition[str(cond)] += int(n)
+
+
 def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAccumulator:
     """Merge MAG and GRAD accumulators into a cumulative all-channel view.
 
@@ -3777,131 +3893,15 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
     type's full channel list, so GRAD rows start at the same row in every
     recording.
     """
-    MEG_ONLY_TYPES = ("mag", "grad")
     combined = ChTypeAccumulator()
-    # The combined channel list (mag_<name>..., then grad_<name>...) names
-    # every row of the stacked maps.
+    types = [(ch_type, acc_by_type[ch_type]) for ch_type in MEG_ONLY_TYPES if ch_type in acc_by_type]
+    _add_channel_lists(combined, types)
+    for ch_type, acc in types:
+        _add_type(combined, ch_type, acc)
     for prefix in ("std", "ptp"):
-        lists = getattr(combined, f"{prefix}_channels_by_condition")
-        for ch_type in MEG_ONLY_TYPES:
-            if ch_type not in acc_by_type:
-                continue
-            for cond, names in getattr(acc_by_type[ch_type], f"{prefix}_channels_by_condition").items():
-                lists.setdefault(cond, []).extend(f"{ch_type}_{name}" for name in names)
-
-    for ch_type in MEG_ONLY_TYPES:
-        if ch_type not in acc_by_type:
-            continue
-        acc = acc_by_type[ch_type]
-        combined.subjects.update(acc.subjects)
-        combined.module_present.update(acc.module_present)
-        combined.module_missing.update(acc.module_missing)
-        combined.sources.update(acc.sources)
-
-        for cond, vals in acc.std_dist_by_condition.items():
-            combined.std_dist_by_condition[cond].extend(finite_values(vals).tolist())
-        for cond, vals in acc.std_dist_mean_by_condition.items():
-            combined.std_dist_mean_by_condition[cond].extend(finite_values(vals).tolist())
-        for cond, vals in acc.std_dist_upper_by_condition.items():
-            combined.std_dist_upper_by_condition[cond].extend(finite_values(vals).tolist())
-        for cond, vals in acc.ptp_dist_by_condition.items():
-            combined.ptp_dist_by_condition[cond].extend(finite_values(vals).tolist())
-        for cond, vals in acc.ptp_dist_mean_by_condition.items():
-            combined.ptp_dist_mean_by_condition[cond].extend(finite_values(vals).tolist())
-        for cond, vals in acc.ptp_dist_upper_by_condition.items():
-            combined.ptp_dist_upper_by_condition[cond].extend(finite_values(vals).tolist())
-
-        for profile in acc.std_window_profiles:
-            combined.std_window_profiles.append(profile)
-        for profile in acc.ptp_window_profiles:
-            combined.ptp_window_profiles.append(profile)
-        for cond, profiles in acc.std_window_profiles_by_condition.items():
-            for profile in profiles:
-                combined.std_window_profiles_by_condition[cond].append(profile)
-        for cond, profiles in acc.ptp_window_profiles_by_condition.items():
-            for profile in profiles:
-                combined.ptp_window_profiles_by_condition[cond].append(profile)
-
-        for cond, vals in acc.psd_ratio_by_condition.items():
-            combined.psd_ratio_by_condition[cond].extend(vals)
-        for cond, vals in acc.psd_harmonics_ratio_by_condition.items():
-            combined.psd_harmonics_ratio_by_condition[cond].extend(vals)
-        combined.psd_profiles.extend(acc.psd_profiles)
-        for cond, profiles in acc.psd_profiles_by_condition.items():
-            combined.psd_profiles_by_condition[cond].extend(profiles)
-        for cond, vals in acc.ecg_corr_by_condition.items():
-            combined.ecg_corr_by_condition[cond].extend(vals)
-        for cond, vals in acc.eog_corr_by_condition.items():
-            combined.eog_corr_by_condition[cond].extend(vals)
-        for cond, vals in acc.muscle_scalar_by_condition.items():
-            combined.muscle_scalar_by_condition[cond].extend(vals)
-        for cond, vals in acc.muscle_mean_by_condition.items():
-            combined.muscle_mean_by_condition[cond].extend(vals)
-        combined.muscle_seconds.extend(acc.muscle_seconds)
-        for cond, members in acc.muscle_seconds_by_condition.items():
-            combined.muscle_seconds_by_condition[cond].extend(members)
-
-        for subject, profiles in acc.std_subject_profiles.items():
-            for profile in profiles:
-                combined.std_subject_profiles[subject].append(profile)
-        for subject, profiles in acc.ptp_subject_profiles.items():
-            for profile in profiles:
-                combined.ptp_subject_profiles[subject].append(profile)
-
-        topomap_pairs = [
-            (acc.std_topomap_by_condition, combined.std_topomap_by_condition),
-            (acc.ptp_topomap_by_condition, combined.ptp_topomap_by_condition),
-            (acc.psd_topomap_by_condition, combined.psd_topomap_by_condition),
-            (acc.ecg_topomap_by_condition, combined.ecg_topomap_by_condition),
-            (acc.eog_topomap_by_condition, combined.eog_topomap_by_condition),
-        ]
-        for src, dst in topomap_pairs:
-            for cond, payload in src.items():
-                dst[cond] = _concat_topomap_payload(dst.get(cond), payload, name_prefix=f"{ch_type}_")
-
-    present = [acc_by_type[t] for t in MEG_ONLY_TYPES if t in acc_by_type]
-    for prefix in ("std", "ptp"):
-        variants = getattr(combined, f"{prefix}_heatmap_variants_by_condition")
-        epochs = getattr(combined, f"{prefix}_epochs_by_condition")
-        conditions = set()
-        for acc in present:
-            conditions |= set(getattr(acc, f"{prefix}_heatmap_variants_by_condition"))
-            conditions |= set(getattr(acc, f"{prefix}_epochs_by_condition"))
-        for cond in sorted(conditions):
-            by_type = {t: getattr(acc_by_type[t], f"{prefix}_heatmap_variants_by_condition")[cond]
-                       for t in MEG_ONLY_TYPES
-                       if t in acc_by_type and cond in getattr(acc_by_type[t], f"{prefix}_heatmap_variants_by_condition")}
-            if by_type:
-                variants[cond] = _stacked_variants(by_type)
-            # A recording's stacked matrix has the epochs of its longer type.
-            merged: Dict[str, int] = {}
-            for acc in present:
-                for key, n in getattr(acc, f"{prefix}_epochs_by_condition").get(cond, {}).items():
-                    merged[key] = max(merged.get(key, 0), int(n))
-            if merged:
-                epochs[cond] = merged
-
-    combined.muscle_profile = _combined_muscle([(acc.muscle_profile, acc.muscle_seconds) for acc in present])
-    for cond in combined.muscle_seconds_by_condition:
-        profile = _combined_muscle([(acc.muscle_profile_by_condition.get(cond),
-                                     acc.muscle_seconds_by_condition.get(cond, [])) for acc in present])
-        if profile is not None:
-            combined.muscle_profile_by_condition[cond] = profile
-
-    rows = []
-    for ch_type in ("mag", "grad"):
-        rows.extend(acc_by_type[ch_type].run_rows)
-    df = _run_rows_dataframe(rows)
-    if not df.empty:
-        combined.run_rows.extend(rows)
-        run_level = df.drop_duplicates(subset=["run_key", "condition_label"])
-        combined.run_count = int(run_level["run_key"].nunique())
-        cond_counts = run_level["condition_label"].value_counts().to_dict()
-        for cond, count in cond_counts.items():
-            combined.runs_by_condition[str(cond)] += int(count)
-    else:
-        combined.run_count = 0
-
+        _stack_maps(combined, types, prefix)
+    _add_muscle_profiles(combined, [acc for _, acc in types])
+    _count_runs(combined, acc_by_type)
     return combined
 
 

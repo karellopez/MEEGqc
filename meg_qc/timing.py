@@ -623,6 +623,131 @@ KEY = ("  Parts: what it is made of. Elapsed: on the clock, from its first start
        "  Summed: the times of its parts added up, what the work would take one part after another.")
 
 
+def _shows_dates(levels: Sequence[Dict]) -> bool:
+    """True when the levels start and end on more than one day: the table's
+    clock times then carry the date."""
+    moments = [m for r in levels for m in (r["started"], r["ended"])]
+    return bool(moments) and _clock(min(moments), True)[:10] != _clock(max(moments), True)[:10]
+
+
+def _span_cells(started, ended, elapsed, summed, with_date: bool) -> List[str]:
+    """A row's Started, Ended, Elapsed and Summed cells."""
+    return [_clock(started, with_date), _clock(ended, with_date), format_duration(elapsed),
+            format_duration(summed)]
+
+
+def _heading(files: Sequence[str]) -> List[str]:
+    """The table's title (naming the timings ``files``, the levels' first)
+    and the key to its words."""
+    named = [f"{what} in {file}" for what, file in zip(("every level", "every stage"), files)]
+    return ["Timings" + (f" ({'; '.join(named)})" if named else ""), "", *KEY, ""]
+
+
+def _levels_block(levels: Sequence[Dict], with_date: bool) -> List[str]:
+    """One row per level, a subject drawn below its dataset and a recording
+    below its subject."""
+    body = [["  " * _DEPTH.get(r["level"], 0) + LEVEL_LABELS[r["level"]], r["name"], r["parts"]]
+            + _span_cells(r["started"], r["ended"], r["elapsed_seconds"], r["summed_seconds"], with_date)
+            for r in levels]
+    return _columns(["Level", "Name", "Parts", "Started", "Ended", "Elapsed", "Summed"], body, right=(5, 6))
+
+
+def _run_block(run: Optional[Run], with_date: bool) -> List[str]:
+    """One row per part of the run this log ended; nothing when there is no
+    run or it has no part."""
+    if run is None or not run.parts:
+        return []
+    body = [[p.name, p.parts] + _span_cells(p.span.started, p.span.ended, p.span.seconds, p.summed, with_date)
+            for p in run.parts]
+    return ["", f"  The run's {_plural(len(run.parts), run.noun)}",
+            *_columns(["Name", "Parts", "Started", "Ended", "Elapsed", "Summed"], body, right=(4, 5))]
+
+
+def _parallel_sentence(units: Sequence[Dict], workers: Optional[int], unit: str) -> List[str]:
+    """How long the timed units took added up and on the clock, and how many
+    ran at a time on average; nothing when none was timed."""
+    if not units:
+        return []
+    summed = sum(u["span"].seconds for u in units)
+    busy = covered(u["span"] for u in units)
+    at_once = summed / busy if busy > 0 else 0.0
+    return ["", f"  {_plural(workers, 'worker') + ': ' if workers else ''}{_plural(len(units), unit)} "
+                f"took {format_duration(summed)} added up and {format_duration(busy)} on the clock, "
+                f"{at_once:.1f} at a time on average."]
+
+
+def _dataset_stages_block(stages: Sequence[Dict], with_date: bool) -> List[str]:
+    """The dataset's own stages (its phases) in the order they ran; nothing
+    when it timed none."""
+    own = [s for s in stages if s["level"] in ("dataset", "datasets")]
+    if not own:
+        return []
+    body = [[stage_label(s["level"], s["stage_id"]), _clock(s["started"], with_date),
+             _clock(s["ended"], with_date), format_duration(s["elapsed_seconds"])] for s in own]
+    return ["", "  Stages of the dataset", *_columns(["Stage", "Started", "Ended", "Elapsed"], body, right=(3,))]
+
+
+def _stage_times(recordings: Sequence[Dict]) -> Dict[str, List[float]]:
+    """Each stage's elapsed times over the ``recordings``, by stage, in the
+    order the stages first appear."""
+    by_stage: Dict[str, List[float]] = {}
+    for rec in recordings:
+        for s in rec["stages"]:
+            by_stage.setdefault(s["stage_id"], []).append(s["elapsed_seconds"])
+    return by_stage
+
+
+def _stage_order(stages: Dict[str, List[float]]) -> List[str]:
+    """The ``stages`` in the order MEEGqc runs them (:data:`STAGE_LABELS`),
+    then those it has no words for, then the time outside every stage."""
+    return ([s for s in STAGE_LABELS if s in stages and s != "other"]
+            + [s for s in stages if s not in STAGE_LABELS]
+            + (["other"] if "other" in stages else []))
+
+
+def _recording_stages_block(recordings: Sequence[Dict]) -> List[str]:
+    """Each stage added up over the ``recordings``, with its mean per
+    recording, how many recordings had it and its share of their time;
+    nothing when no recording timed a stage."""
+    by_stage = _stage_times(recordings)
+    if not by_stage:
+        return []
+    total_stages = sum(sum(v) for v in by_stage.values())
+    body = []
+    for stage in _stage_order(by_stage):
+        values = by_stage[stage]
+        total = sum(values)
+        share = 100.0 * total / total_stages if total_stages > 0 else 0.0
+        body.append([stage_label("recording", stage), format_duration(total),
+                     format_duration(total / len(values)), str(len(values)), f"{share:.0f} %"])
+    return ["", f"  Stages of the recordings, added up over {_plural(len(recordings), 'recording')}",
+            *_columns(["Stage", "Summed", "Mean per recording", "Recordings", "Share"], body, right=(1, 2, 3, 4))]
+
+
+def _longest_stage(unit: Dict) -> str:
+    """A recording's longest stage and its time; '' when it has no stage but
+    the time outside every stage."""
+    own_stages = [s for s in unit["stages"] if s["stage_id"] != "other"]
+    longest = max(own_stages, key=lambda s: s["elapsed_seconds"], default=None)
+    return (f"{stage_label('recording', longest['stage_id'])}, "
+            f"{format_duration(longest['elapsed_seconds'])}" if longest else "")
+
+
+def _slowest_block(units: Sequence[Dict], unit: str, with_date: bool, stages: bool) -> List[str]:
+    """The slowest of the ``units`` (at most :data:`SLOWEST`), slowest first,
+    with each one's longest stage when they are recordings (``stages``);
+    nothing for fewer than two units."""
+    if len(units) <= 1:
+        return []
+    slowest = sorted(units, key=lambda u: u["span"].seconds, reverse=True)[:SLOWEST]
+    body = []
+    for u in slowest:
+        line = [u["name"], _clock(u["span"].started, with_date), format_duration(u["span"].seconds)]
+        body.append(line + [_longest_stage(u)] if stages else line)
+    return ["", *_columns([f"Slowest {unit}s", "Started", "Elapsed"] + (["Longest stage"] if stages else []),
+                          body, right=(2,))]
+
+
 def timing_table(timings: Timings, *, workers: Optional[int] = None, files: Sequence[str] = (),
                  unit: str = "recording", run: Optional[Run] = None) -> List[str]:
     """The lines that end a run's log: the levels and stages of ``timings``
@@ -634,76 +759,10 @@ def timing_table(timings: Timings, *, workers: Optional[int] = None, files: Sequ
     levels = list(timings.levels)
     units = [r["_unit"] for r in levels if "_unit" in r]
     recordings = [u for u in units if u["level"] == "recording"]
-    named = [f"{what} in {file}" for what, file in zip(("every level", "every stage"), files)]
-    lines = ["Timings" + (f" ({'; '.join(named)})" if named else ""), "", *KEY, ""]
-    moments = [m for r in levels for m in (r["started"], r["ended"])]
-    with_date = bool(moments) and _clock(min(moments), True)[:10] != _clock(max(moments), True)[:10]
-
-    def span_cells(started, ended, elapsed, summed):
-        return [_clock(started, with_date), _clock(ended, with_date), format_duration(elapsed),
-                format_duration(summed)]
-
-    body = [["  " * _DEPTH.get(r["level"], 0) + LEVEL_LABELS[r["level"]], r["name"], r["parts"]]
-            + span_cells(r["started"], r["ended"], r["elapsed_seconds"], r["summed_seconds"]) for r in levels]
-    lines += _columns(["Level", "Name", "Parts", "Started", "Ended", "Elapsed", "Summed"], body, right=(5, 6))
-
-    if run is not None and run.parts:
-        lines += ["", f"  The run's {_plural(len(run.parts), run.noun)}"]
-        lines += _columns(["Name", "Parts", "Started", "Ended", "Elapsed", "Summed"],
-                          [[p.name, p.parts] + span_cells(p.span.started, p.span.ended, p.span.seconds, p.summed)
-                           for p in run.parts], right=(4, 5))
-
-    if units:
-        summed = sum(u["span"].seconds for u in units)
-        busy = covered(u["span"] for u in units)
-        at_once = summed / busy if busy > 0 else 0.0
-        lines += ["", f"  {_plural(workers, 'worker') + ': ' if workers else ''}{_plural(len(units), unit)} "
-                      f"took {format_duration(summed)} added up and {format_duration(busy)} on the clock, "
-                      f"{at_once:.1f} at a time on average."]
-
-    own = [s for s in timings.stages if s["level"] in ("dataset", "datasets")]
-    if own:
-        lines += ["", "  Stages of the dataset"]
-        lines += _columns(["Stage", "Started", "Ended", "Elapsed"],
-                          [[stage_label(s["level"], s["stage_id"]), _clock(s["started"], with_date),
-                            _clock(s["ended"], with_date), format_duration(s["elapsed_seconds"])] for s in own],
-                          right=(3,))
-
-    by_stage: Dict[str, List[float]] = {}
-    for rec in recordings:
-        for s in rec["stages"]:
-            by_stage.setdefault(s["stage_id"], []).append(s["elapsed_seconds"])
-    if by_stage:
-        total_stages = sum(sum(v) for v in by_stage.values())
-        order = ([s for s in STAGE_LABELS if s in by_stage and s != "other"]
-                 + [s for s in by_stage if s not in STAGE_LABELS]
-                 + (["other"] if "other" in by_stage else []))
-        body = []
-        for stage in order:
-            values = by_stage[stage]
-            total = sum(values)
-            share = 100.0 * total / total_stages if total_stages > 0 else 0.0
-            body.append([stage_label("recording", stage), format_duration(total),
-                         format_duration(total / len(values)), str(len(values)), f"{share:.0f} %"])
-        lines += ["", f"  Stages of the recordings, added up over {_plural(len(recordings), 'recording')}"]
-        lines += _columns(["Stage", "Summed", "Mean per recording", "Recordings", "Share"], body,
-                          right=(1, 2, 3, 4))
-
-    if len(units) > 1:
-        slowest = sorted(units, key=lambda u: u["span"].seconds, reverse=True)[:SLOWEST]
-        body = []
-        for u in slowest:
-            line = [u["name"], _clock(u["span"].started, with_date), format_duration(u["span"].seconds)]
-            if recordings:
-                own_stages = [s for s in u["stages"] if s["stage_id"] != "other"]
-                longest = max(own_stages, key=lambda s: s["elapsed_seconds"], default=None)
-                line.append(f"{stage_label('recording', longest['stage_id'])}, "
-                            f"{format_duration(longest['elapsed_seconds'])}" if longest else "")
-            body.append(line)
-        lines += [""]
-        lines += _columns([f"Slowest {unit}s", "Started", "Elapsed"] + (["Longest stage"] if recordings else []),
-                          body, right=(2,))
-    return lines
+    with_date = _shows_dates(levels)
+    return (_heading(files) + _levels_block(levels, with_date) + _run_block(run, with_date)
+            + _parallel_sentence(units, workers, unit) + _dataset_stages_block(timings.stages, with_date)
+            + _recording_stages_block(recordings) + _slowest_block(units, unit, with_date, bool(recordings)))
 
 
 def end_log_with_timings(analysis, log_file, units: Sequence[Dict], *, span: Span, name: str,

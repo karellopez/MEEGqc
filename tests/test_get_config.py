@@ -90,6 +90,12 @@ def _raw_settings_with(tmp_path, section, key, value):
     ("GlobalQualityIndex", "bad_ch_weight", "", "[GlobalQualityIndex] bad_ch_weight is empty: it must be a number"),
     ("Epoching", "event_dur", "50%", "[Epoching] event_dur = 50%: it cannot be read ('%' must be followed by "
                                      "'%' or '(', found: '%')"),
+    # M3.0c (a): these three were read silently as no filter and as auto.
+    ("Filtering", "l_freq", "abc", "[Filtering] l_freq = abc: it must be a number of hertz (0, for example), or "
+                                   "empty for no high-pass filter"),
+    ("Filtering", "h_freq", "abc", "[Filtering] h_freq = abc: it must be a number of hertz (140, for example)"),
+    ("Epoching", "epoching_strategy", "sliding", "[Epoching] epoching_strategy = sliding: it must be one of auto, "
+                                                 "events, fixed"),
 ], ids=lambda v: v if isinstance(v, str) and len(v) < 25 else None)
 def test_an_invalid_setting_is_named_with_its_value_and_why(tmp_path, section, key, value, sentence):
     """M3.0b item 6: every invalid value made the parser return None, which
@@ -128,6 +134,40 @@ def test_what_may_be_blank_or_false_still_reads(tmp_path):
     assert params["Filtering"]["downsample_to_hz"] is False
     assert params["Filtering"]["l_freq"] is None
     assert params["default"]["crop_tmax"] is None
+
+
+@pytest.mark.parametrize("value, expected", [("", None), (" ", None), ("0", 0.0), ("1.5", 1.5), (None, None)],
+                         ids=["blank", "spaces", "zero", "decimal", "not there"])
+@pytest.mark.parametrize("key", ["l_freq", "h_freq"])
+def test_a_blank_filter_edge_is_no_filter(tmp_path, key, value, expected):
+    """M3.0c (a): a blank (or absent) filter edge stays None, as before; a
+    number is read as before."""
+    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    path = (_settings_without(tmp_path, "Filtering", key) if value is None
+            else _raw_settings_with(tmp_path, "Filtering", key, value))
+    assert get_all_config_params(path)["Filtering"][key] == expected
+
+
+@pytest.mark.parametrize("value, expected", [("", "auto"), ("auto", "auto"), ("events", "events"),
+                                             ("Fixed", "fixed"), (None, "auto")],
+                         ids=["blank", "auto", "events", "capital", "not there"])
+def test_a_blank_epoching_strategy_is_auto(tmp_path, value, expected):
+    """M3.0c (a): a blank (or absent) strategy stays auto, a known one is
+    read in lower case, as before."""
+    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    path = (_settings_without(tmp_path, "Epoching", "epoching_strategy") if value is None
+            else _raw_settings_with(tmp_path, "Epoching", "epoching_strategy", value))
+    assert get_all_config_params(path)["Epoching"]["epoching_strategy"] == expected
+
+
+def test_the_shipped_settings_still_read(tmp_path):
+    """The package's settings file reads with its filter edges and strategy."""
+    from importlib.resources import files
+
+    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    params = get_all_config_params(str(files("meg_qc") / "settings" / "settings.ini"))
+    assert (params["Filtering"]["l_freq"], params["Filtering"]["h_freq"]) == (0.0, 140.0)
+    assert params["Epoching"]["epoching_strategy"] == "auto"
 
 
 def test_a_programming_error_is_not_read_as_an_invalid_setting(tmp_path, monkeypatch):

@@ -7,7 +7,7 @@ from itertools import count
 import re
 import uuid
 from typing import Any, Dict, List, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from meg_qc.timing import (
     Laps,
     StageTimer,
@@ -2829,6 +2829,247 @@ def _timed_subject_report(sub: str, duration_format: Optional[str] = None, **kwa
             "process": os.getpid()}
 
 
+#: The files every recording's panels read: not metrics with a tab of their own.
+_RUN_FILES = ('RawInfo', 'ReportStrings', 'SimpleMetrics')
+
+#: Words in a metric's note that make its line of the metric log a warning.
+_WARNING_WORDS = (
+    'did not pass', 'shape check', 'could not', 'not detected',
+    'can not be detected', 'no ecg', 'no eog', 'no expected wave',
+    'too noisy', 'unreliable', 'skipped',
+)
+
+
+@dataclass
+class _SubjectReport:
+    """What a subject's report shows, gathered recording by recording:
+    ``metrics`` drives the nested tab hierarchy (metric -> one entry per
+    recording with its derivatives), ``overview`` the sensor figures of each
+    recording, ``summary`` the recording-level metadata and files the "QC
+    summary" tab reads, and ``log`` the per-recording, per-metric status
+    for the subject's metric log."""
+
+    metrics: Dict[str, List[Dict[str, Any]]] = field(default_factory=lambda: defaultdict(list))
+    overview: List[Dict[str, Any]] = field(default_factory=list)
+    summary: List[Dict[str, Any]] = field(default_factory=list)
+    log: List[Dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _ReportContext:
+    """What every report of one subject is written with: where, for whom,
+    and what the analysis holds of the Global Quality Index and of the
+    settings used."""
+
+    analysis: Analysis
+    subject: str
+    dataset_name: str
+    gqi_tables: Sequence[Found]
+    settings_snapshot: Optional[Found]
+
+
+def _subject_runs(sub: str, derivs_to_plot: Sequence[Deriv_to_plot]) -> Dict[str, List[Deriv_to_plot]]:
+    """The subject's files by recording (its name without desc and
+    modality), the names sorted for a deterministic tab order."""
+    own = [d for d in derivs_to_plot if d.subject == sub]
+    return {name: [d for d in own if d.raw_entity_name == name]
+            for name in sorted(set(d.raw_entity_name for d in own))}
+
+
+def _run_labels(by_run: Dict[str, List[Deriv_to_plot]]) -> Dict[str, str]:
+    """Each recording's tab label (:func:`_build_run_tab_labels`), by its
+    name."""
+    labels = _build_run_tab_labels([derivs[-1].found.recording for derivs in by_run.values()])
+    return {name: labels.get(name, _human_run_label(name)) for name in by_run}
+
+
+def _run_files(derivs: Sequence[Deriv_to_plot]) -> Tuple[Optional[Found], Optional[Found], Optional[Found]]:
+    """A recording's RawInfo, ReportStrings and SimpleMetrics files (the
+    last of each; None for one it lacks)."""
+    found = {d.metric: d.found for d in derivs if d.metric in _RUN_FILES}
+    return found.get('RawInfo'), found.get('ReportStrings'), found.get('SimpleMetrics')
+
+
+def _log_status(metric_note: str) -> str:
+    """A metric's status in the metric log, from its note: WARNING when the
+    note says something went wrong, else OK."""
+    note_lower = metric_note.lower()
+    return "WARNING" if any(kw in note_lower for kw in _WARNING_WORDS) else "OK"
+
+
+def _log_message(metric_note: str) -> str:
+    """A metric's note as its message in the metric log: its first 200
+    characters on one line, HTML tags stripped for readability."""
+    log_msg = metric_note[:200].replace('\n', ' ').replace('<br>', ' ').strip() if metric_note else ""
+    return re.sub(r'<[^>]+>', '', log_msg).strip()
+
+
+def _metric_panel(sub: str, run_label: str, metric: str, metric_sources: List[Found],
+                  report_texts: Optional[Found], plot_settings) -> Tuple[Optional[Dict], Optional[Dict]]:
+    """One metric of one recording: its line of the metric log (None when
+    the metric has no section of the report) and its entry in the metric's
+    tab (None when its derivatives could not be built, which the line says,
+    or when there is nothing to show)."""
+    try:
+        qc_derivs, report_strings = _build_metric_derivatives(
+            metric=metric,
+            sources=metric_sources,
+            report_texts=report_texts,
+            plot_settings=plot_settings,
+            include_sensor_plots=False,
+        )
+    except Exception as exc:
+        print(
+            f"___MEGqc___: Failed to build derivatives for "
+            f"sub-{sub} / {run_label} / {metric}: {exc}"
+        )
+        return {"run": run_label, "metric": metric, "status": "ERROR", "message": str(exc)}, None
+    section_key = _metric_to_report_section(metric)
+    if not section_key:
+        return None, None
+    derivatives = qc_derivs.get(section_key, [])
+    metric_note = str(report_strings.get(section_key, "") or "")
+    if (not derivatives) and (not metric_note):
+        return {"run": run_label, "metric": metric, "status": "SKIPPED",
+                "message": "No derivatives or metric notes produced."}, None
+    line = {"run": run_label, "metric": metric, "status": _log_status(metric_note),
+            "n_figures": len(derivatives), "message": _log_message(metric_note)}
+    return line, {"run_label": run_label, "derivatives": derivatives, "metric_note": metric_note,
+                  "sources": metric_sources}
+
+
+def _has_panel(metric: str, metric_sources: List[Found], report_texts: Optional[Found]) -> bool:
+    """True when a recording has a panel of ``metric``: it has files of it,
+    or the metric is Head and the recording's texts say why it has none
+    (head motion that could not be estimated writes no table, only its
+    reason: the Head tab still says why)."""
+    return bool(metric_sources) or (metric == 'Head' and bool(_report_string(report_texts, 'HEAD')))
+
+
+def _add_to_tab(tabs: Dict[str, List[Dict[str, Any]]], metric: str, entry: Dict[str, Any]) -> None:
+    """Put a recording's ``entry`` in its metric's tab. EventSummary
+    derivatives map to the STIMULUS section: they go into the stimulus tab,
+    so everything appears on one Stimulus tab rather than a separate hidden
+    one. A recording already in the tab gets the new derivatives first
+    (summary tables should come first) and the two notes combined."""
+    payload_key = 'stimulus' if metric == 'EventSummary' else metric
+    existing_entry = next((e for e in tabs.get(payload_key, []) if e["run_label"] == entry["run_label"]), None)
+    if existing_entry is None:
+        tabs[payload_key].append(entry)
+        return
+    existing_entry["derivatives"] = entry["derivatives"] + existing_entry["derivatives"]
+    if entry["metric_note"] and entry["metric_note"] not in existing_entry.get("metric_note", ""):
+        existing_entry["metric_note"] = entry["metric_note"] + existing_entry.get("metric_note", "")
+    existing_entry["sources"] = existing_entry.get("sources", []) + entry["sources"]
+
+
+def _add_recording(report: _SubjectReport, sub: str, run_label: str, derivs: List[Deriv_to_plot],
+                   metrics: Sequence[str], plot_settings) -> None:
+    """Add one recording of the subject to its ``report``: its overview and
+    summary entries, then for each of the ``metrics`` it has files of its
+    tab entry and its line of the metric log."""
+    raw_info, report_texts, simple_metrics = _run_files(derivs)
+    run_sources = [d.found for d in derivs if d.metric not in _RUN_FILES]
+    raw_info_html = _safe_load_raw_info_html(raw_info)
+    sensor_derivs, sensor_sources = _collect_run_sensor_derivatives(derivs)
+    report.overview.append({"run_label": run_label, "sensor_derivatives": sensor_derivs, "sources": sensor_sources})
+    report.summary.append({"run_label": run_label, "raw_info": raw_info, "raw_info_html": raw_info_html,
+                           "report_texts": report_texts, "simple_metrics": simple_metrics,
+                           "sources": run_sources})
+    for metric in metrics:
+        metric_sources = [d.found for d in derivs if d.metric == metric]
+        if not _has_panel(metric, metric_sources, report_texts):
+            continue
+        line, entry = _metric_panel(sub, run_label, metric, metric_sources, report_texts, plot_settings)
+        if line is not None:
+            report.log.append(line)
+        if entry is not None:
+            _add_to_tab(report.metrics, metric, entry)
+
+
+def _run_modality(derivs: Sequence[Deriv_to_plot]) -> str:
+    """The BIDS modality of a recording's files (their outputs' meg or eeg
+    folder and suffix, not channel types inferred from figure names): the
+    one they share, else meg, else eeg, else unknown."""
+    modalities_found = {d.bids_modality for d in derivs if d.bids_modality != 'unknown'}
+    if len(modalities_found) == 1:
+        return modalities_found.pop()
+    if 'meg' in modalities_found:
+        return 'meg'
+    if 'eeg' in modalities_found:
+        return 'eeg'
+    return 'unknown'
+
+
+def _has_channel_type_in_payload(payload, ch_type_keys) -> bool:
+    """True when a derivative of the tabs ``payload`` is of one of the
+    channel types ``ch_type_keys`` (:func:`_infer_derivative_channel_type`)."""
+    for entries in payload.values():
+        for entry in entries:
+            for deriv in entry.get("derivatives", []):
+                if _infer_derivative_channel_type(deriv) in ch_type_keys:
+                    return True
+    return False
+
+
+def _filter_payload_by_runs(payload, run_labels_set):
+    """A copy of the tabs ``payload`` holding only the entries of the
+    recordings labeled ``run_labels_set``."""
+    from copy import deepcopy
+    filtered = defaultdict(list)
+    for metric_key, entries in payload.items():
+        for entry in entries:
+            if entry["run_label"] in run_labels_set:
+                filtered[metric_key].append(deepcopy(entry))
+    return filtered
+
+
+def _write_report(context: _ReportContext, modality: str, tabs, overview, summary, **extra) -> None:
+    """Build one report of the subject from its ``tabs``, ``overview`` and
+    ``summary`` entries (``extra``: :func:`_build_subject_report_html`'s
+    other options) and write it for ``modality``."""
+    report_html = _build_subject_report_html(
+        subject=context.subject,
+        dataset_name=context.dataset_name,
+        metrics_payload=tabs,
+        overview_payload=overview,
+        summary_payload=summary,
+        gqi_tables=context.gqi_tables,
+        settings_snapshot=context.settings_snapshot,
+        **extra,
+    )
+    write(context.analysis, "subject_report", report_html, subject=context.subject, modality=modality)
+
+
+def _write_modality_report(context: _ReportContext, report: _SubjectReport, modality: str, run_labels) -> None:
+    """The report of one modality, from the recordings that truly belong to
+    its BIDS folder (``run_labels``). A MEG report whose recordings have EEG
+    channels says so: it keeps every channel type, as the metric panels
+    already put them in MAG, GRAD and EEG tabs."""
+    tabs = _filter_payload_by_runs(report.metrics, run_labels)
+    extra = {"embedded_eeg_note": _has_channel_type_in_payload(tabs, {"EEG"})} if modality == "meg" else {}
+    overview = [item for item in report.overview if item["run_label"] in run_labels]
+    summary = [item for item in report.summary if item["run_label"] in run_labels]
+    _write_report(context, modality, tabs, overview, summary, **extra)
+
+
+def _write_subject_reports(context: _ReportContext, report: _SubjectReport, modality_of: Dict[str, str]) -> List[str]:
+    """The subject's report of each BIDS modality its recordings have (MEG,
+    then EEG; ``modality_of``: each recording's, by tab label), or, when
+    they have neither, one report of everything without a modality folder.
+    Returns the reports' modalities ("" for that one)."""
+    written: List[str] = []
+    for modality in ("meg", "eeg"):
+        run_labels = {label for label, mod in modality_of.items() if mod == modality}
+        if run_labels:
+            _write_modality_report(context, report, modality, run_labels)
+            written.append(modality)
+    if not written:
+        _write_report(context, "", report.metrics, report.overview, report.summary)
+        written.append("")
+    return written
+
+
 def process_subject(
         sub: str,
         derivs_to_plot: Sequence[Deriv_to_plot],
@@ -2851,314 +3092,27 @@ def process_subject(
     now keeps the same metric computations but reorganizes output into one
     subject-level report with nested tabs and inline lazy Plotly rendering.
     """
+    by_run = _subject_runs(sub, derivs_to_plot)
+    run_labels = _run_labels(by_run)
+    metrics_to_plot = [m for m in metrics if m not in _RUN_FILES]
+    report = _SubjectReport()
+    for name, derivs in by_run.items():
+        _add_recording(report, sub, run_labels[name], derivs, metrics_to_plot, plot_settings)
 
-    # Sort run keys for deterministic tab ordering.
-    existing_raws_per_sub = sorted(set(
-        d.raw_entity_name for d in derivs_to_plot if d.subject == sub
-    ))
-    recordings = {d.raw_entity_name: d.found.recording for d in derivs_to_plot if d.subject == sub}
-    run_tab_labels = _build_run_tab_labels([recordings[name] for name in existing_raws_per_sub])
-
-    metrics_to_plot = [
-        m for m in metrics
-        if m not in ['RawInfo', 'ReportStrings', 'SimpleMetrics']
-    ]
-    # ``metrics_payload`` drives the nested tab hierarchy:
-    # metric -> list of run entries with derivatives.
-    metrics_payload: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    overview_payload: List[Dict[str, Any]] = []
-
-    # ``summary_payload`` stores run-level metadata and JSON references used
-    # by the "QC summary" tab.
-    summary_payload: List[Dict[str, Any]] = []
-
-    # ``metric_log`` collects per-run, per-metric status for the subject log file.
-    metric_log: List[Dict[str, Any]] = []
-
-    for raw_entity_name in existing_raws_per_sub:
-        derivs_for_this_raw = [
-            d for d in derivs_to_plot if d.subject == sub and d.raw_entity_name == raw_entity_name
-        ]
-        if not derivs_for_this_raw:
-            continue
-
-        raw_info = None
-        report_texts = None
-        simple_metrics = None
-        for d in derivs_for_this_raw:
-            if d.metric == 'RawInfo':
-                raw_info = d.found
-            elif d.metric == 'ReportStrings':
-                report_texts = d.found
-            elif d.metric == 'SimpleMetrics':
-                simple_metrics = d.found
-
-        run_label = run_tab_labels.get(raw_entity_name, _human_run_label(raw_entity_name))
-        run_sources = [
-            d.found
-            for d in derivs_for_this_raw
-            if d.metric not in ['RawInfo', 'ReportStrings', 'SimpleMetrics']
-        ]
-        raw_info_html = _safe_load_raw_info_html(raw_info)
-        sensor_derivs, sensor_sources = _collect_run_sensor_derivatives(derivs_for_this_raw)
-        overview_payload.append(
-            {
-                "run_label": run_label,
-                "sensor_derivatives": sensor_derivs,
-                "sources": sensor_sources,
-            }
-        )
-        summary_payload.append(
-            {
-                "run_label": run_label,
-                "raw_info": raw_info,
-                "raw_info_html": raw_info_html,
-                "report_texts": report_texts,
-                "simple_metrics": simple_metrics,
-                "sources": run_sources,
-            }
-        )
-
-        for metric in metrics_to_plot:
-            metric_sources = [d.found for d in derivs_for_this_raw if d.metric == metric]
-            # Head motion that could not be estimated writes no table, only
-            # its reason: the Head tab still says why.
-            if not metric_sources and not (metric == 'Head'
-                                           and _report_string(report_texts, 'HEAD')):
-                continue
-
-            try:
-                qc_derivs, report_strings = _build_metric_derivatives(
-                    metric=metric,
-                    sources=metric_sources,
-                    report_texts=report_texts,
-                    plot_settings=plot_settings,
-                    include_sensor_plots=False,
-                )
-            except Exception as exc:
-                print(
-                    f"___MEGqc___: Failed to build derivatives for "
-                    f"sub-{sub} / {run_label} / {metric}: {exc}"
-                )
-                metric_log.append({
-                    "run": run_label,
-                    "metric": metric,
-                    "status": "ERROR",
-                    "message": str(exc),
-                })
-                continue
-
-            section_key = _metric_to_report_section(metric)
-            if not section_key:
-                continue
-            derivatives = qc_derivs.get(section_key, [])
-            metric_note = str(report_strings.get(section_key, "") or "")
-            if (not derivatives) and (not metric_note):
-                metric_log.append({
-                    "run": run_label,
-                    "metric": metric,
-                    "status": "SKIPPED",
-                    "message": "No derivatives or metric notes produced.",
-                })
-                continue
-
-            # Determine status from the metric note content
-            note_lower = metric_note.lower()
-            if any(kw in note_lower for kw in [
-                'did not pass', 'shape check', 'could not', 'not detected',
-                'can not be detected', 'no ecg', 'no eog', 'no expected wave',
-                'too noisy', 'unreliable', 'skipped',
-            ]):
-                log_status = "WARNING"
-            else:
-                log_status = "OK"
-            log_msg = metric_note[:200].replace('\n', ' ').replace('<br>', ' ').strip() if metric_note else ""
-            # Strip HTML tags for log readability
-            log_msg = re.sub(r'<[^>]+>', '', log_msg).strip()
-            metric_log.append({
-                "run": run_label,
-                "metric": metric,
-                "status": log_status,
-                "n_figures": len(derivatives),
-                "message": log_msg,
-            })
-
-            # EventSummary derivatives map to STIMULUS section — merge them
-            # into the 'stimulus' payload bucket so everything appears on the
-            # same Stimulus tab rather than creating a separate hidden tab.
-            payload_key = 'stimulus' if metric == 'EventSummary' else metric
-
-            # Check if an entry for this run already exists in the payload
-            existing_entry = None
-            for entry in metrics_payload.get(payload_key, []):
-                if entry["run_label"] == run_label:
-                    existing_entry = entry
-                    break
-
-            if existing_entry is not None:
-                # Merge: prepend new derivatives (summary tables should come
-                # first) and combine metric notes
-                existing_entry["derivatives"] = derivatives + existing_entry["derivatives"]
-                if metric_note and metric_note not in existing_entry.get("metric_note", ""):
-                    existing_entry["metric_note"] = metric_note + existing_entry.get("metric_note", "")
-                existing_entry["sources"] = existing_entry.get("sources", []) + metric_sources
-            else:
-                metrics_payload[payload_key].append(
-                    {
-                        "run_label": run_label,
-                        "derivatives": derivatives,
-                        "metric_note": metric_note,
-                        "sources": metric_sources,
-                    }
-                )
-
-    # ── Determine which BIDS modalities are present ─────────────────────
-    # Use the recording's BIDS modality (its outputs' meg or eeg folder and
-    # suffix) rather than channel-type inference from figure names.
-    # This correctly distinguishes:
-    #   Scenario 1: MEG-only datasets → only 'meg' folder exists
-    #   Scenario 2: MEG recordings with embedded EEG channels → only 'meg' folder,
-    #               but EEG-channel derivatives (e.g. _eeg_meg.tsv) are present
-    #   Scenario 3: True multimodal datasets → both 'meg' and 'eeg' folders exist
-
-    # Collect the set of BIDS modalities across all raw entity names for this sub.
-    # Map using run_labels (which payload entries use), not raw_entity_names.
-    bids_modalities_per_run_label: Dict[str, str] = {}
-    for raw_entity_name in existing_raws_per_sub:
-        raw_derivs = [d for d in derivs_to_plot if d.subject == sub and d.raw_entity_name == raw_entity_name]
-        # All derivs for a given raw entity come from the same BIDS modality folder
-        modalities_found = {d.bids_modality for d in raw_derivs if d.bids_modality != 'unknown'}
-        if len(modalities_found) == 1:
-            bids_mod = modalities_found.pop()
-        elif 'meg' in modalities_found:
-            bids_mod = 'meg'
-        elif 'eeg' in modalities_found:
-            bids_mod = 'eeg'
-        else:
-            bids_mod = 'unknown'
-        rl = run_tab_labels.get(raw_entity_name, _human_run_label(raw_entity_name))
-        bids_modalities_per_run_label[rl] = bids_mod
-
-    bids_has_meg = 'meg' in bids_modalities_per_run_label.values()
-    bids_has_eeg = 'eeg' in bids_modalities_per_run_label.values()
-
-    # Detect if MEG recordings contain embedded EEG channel derivatives
-    # (i.e. BIDS modality is 'meg' but some derivatives have EEG channel type)
-    def _has_channel_type_in_payload(payload, ch_type_keys):
-        """Check if any derivative in the payload has the given channel types."""
-        for entries in payload.values():
-            for entry in entries:
-                for deriv in entry.get("derivatives", []):
-                    if _infer_derivative_channel_type(deriv) in ch_type_keys:
-                        return True
-        return False
-
-    def _filter_payload_by_channel_type(payload, keep_keys):
-        """Return a copy of metrics_payload keeping only derivatives of given ch types."""
-        from copy import deepcopy
-        filtered = defaultdict(list)
-        for metric_key, entries in payload.items():
-            for entry in entries:
-                kept_derivs = [
-                    d for d in entry.get("derivatives", [])
-                    if _infer_derivative_channel_type(d) in keep_keys
-                ]
-                if kept_derivs or entry.get("metric_note"):
-                    new_entry = deepcopy(entry)
-                    new_entry["derivatives"] = kept_derivs
-                    filtered[metric_key].append(new_entry)
-        return filtered
-
-    def _filter_payload_by_runs(payload, run_labels_set):
-        """Return a copy of metrics_payload keeping only entries matching run labels."""
-        from copy import deepcopy
-        filtered = defaultdict(list)
-        for metric_key, entries in payload.items():
-            for entry in entries:
-                if entry["run_label"] in run_labels_set:
-                    filtered[metric_key].append(deepcopy(entry))
-        return filtered
-
-    # Always emit per-modality HTMLs when that modality has data; each
-    # report's modality ("" for the one without a modality folder).
-    report_modalities: List[str] = []
-
-    if bids_has_meg:
-        # Collect run_labels belonging to MEG BIDS modality
-        meg_bids_run_labels = {
-            rl for rl, mod in bids_modalities_per_run_label.items() if mod == 'meg'
-        }
-        meg_payload = _filter_payload_by_runs(metrics_payload, meg_bids_run_labels)
-
-        # Check if this MEG payload has embedded EEG channel derivatives
-        meg_has_embedded_eeg = _has_channel_type_in_payload(meg_payload, {"EEG"})
-
-        # For Scenario 2 (MEG with embedded EEG): include ALL channel types
-        # in the MEG report. The EEG data will appear as an "EEG" tab within
-        # the metric subtabs (alongside MAG and GRAD tabs).
-        # We keep the full payload — no channel-type filtering needed, because
-        # _build_metric_run_panel already organizes derivs into MAG/GRAD/EEG tabs.
-
-        meg_overview = [item for item in overview_payload if item["run_label"] in meg_bids_run_labels]
-        meg_summary = [item for item in summary_payload if item["run_label"] in meg_bids_run_labels]
-
-        meg_html = _build_subject_report_html(
-            subject=sub,
-            dataset_name=dataset_name,
-            metrics_payload=meg_payload,
-            overview_payload=meg_overview,
-            summary_payload=meg_summary,
-            gqi_tables=gqi_tables,
-            settings_snapshot=settings_snapshot,
-            embedded_eeg_note=meg_has_embedded_eeg,
-        )
-        write(analysis, "subject_report", meg_html, subject=sub, modality="meg")
-        report_modalities.append("meg")
-
-    if bids_has_eeg:
-        # Only include runs that truly belong to the EEG BIDS modality folder
-        eeg_bids_run_labels = {
-            rl for rl, mod in bids_modalities_per_run_label.items() if mod == 'eeg'
-        }
-        eeg_payload = _filter_payload_by_runs(metrics_payload, eeg_bids_run_labels)
-
-        eeg_overview = [item for item in overview_payload if item["run_label"] in eeg_bids_run_labels]
-        eeg_summary = [item for item in summary_payload if item["run_label"] in eeg_bids_run_labels]
-        eeg_html = _build_subject_report_html(
-            subject=sub,
-            dataset_name=dataset_name,
-            metrics_payload=eeg_payload,
-            overview_payload=eeg_overview,
-            summary_payload=eeg_summary,
-            gqi_tables=gqi_tables,
-            settings_snapshot=settings_snapshot,
-        )
-        write(analysis, "subject_report", eeg_html, subject=sub, modality="eeg")
-        report_modalities.append("eeg")
-
-    # If neither BIDS modality was detected (e.g. only ALL-type derivs or unknown),
-    # fall back to a single combined report
-    if not bids_has_meg and not bids_has_eeg:
-        report_html = _build_subject_report_html(
-            subject=sub,
-            dataset_name=dataset_name,
-            metrics_payload=metrics_payload,
-            overview_payload=overview_payload,
-            summary_payload=summary_payload,
-            gqi_tables=gqi_tables,
-            settings_snapshot=settings_snapshot,
-        )
-        write(analysis, "subject_report", report_html, subject=sub, modality="")
-        report_modalities.append("")
-
-    # ── Write per-subject metric log file ────────────────────────────────
+    # Each recording's BIDS modality, by its tab label. It tells apart a
+    # MEG-only dataset (a meg folder), MEG recordings with EEG channels (a
+    # meg folder, derivatives of EEG channels such as _eeg_meg.tsv) and a
+    # truly multimodal dataset (meg and eeg folders).
+    modality_of = {run_labels[name]: _run_modality(derivs) for name, derivs in by_run.items()}
+    context = _ReportContext(analysis, sub, dataset_name, gqi_tables, settings_snapshot)
+    modalities = _write_subject_reports(context, report, modality_of)
     _write_subject_metric_log(
         analysis=analysis,
-        modalities=report_modalities,
+        modalities=modalities,
         subject=sub,
-        metric_log=metric_log,
-        has_meg=bids_has_meg,
-        has_eeg=bids_has_eeg,
+        metric_log=report.log,
+        has_meg='meg' in modality_of.values(),
+        has_eeg='eeg' in modality_of.values(),
     )
     return
 

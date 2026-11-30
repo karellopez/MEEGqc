@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import io
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -62,6 +63,39 @@ def test_what_the_simple_metrics_and_the_summaries_take_from_a_flag_table_is_unc
     local = make_dict_local_std_ptp(params, noisy, flat, 70.0)
     assert [e["epoch"] for e in local["details"]] == [0, 1, 2, 3, 4]
     assert local["total_num_noisy_ep"] == 0 and local["total_num_flat_ep"] == 0
+
+
+def test_the_flag_tables_are_made_without_a_pandas_warning():
+    """M3.0c (b): the three summary rows were set into the boolean flag
+    tables (``.loc[<row>] = np.nan``), which pandas deprecates (pandas 3's
+    Pandas4Warning, an error in pandas 4). The tables are objects from the
+    start and hold what they held: a flag per channel and epoch, then the
+    count, the percent and the epoch's verdict."""
+    df = pd.DataFrame(_VALUES, index=[f"MEG{i}" for i in range(6)])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _ratio, noisy, flat = get_noisy_flat_std_ptp_epochs(df, "mag", "std", 1.2, 0.5, 70.0)
+    text = io.StringIO()
+    noisy.content.to_csv(text, sep="\t")
+    assert text.getvalue().splitlines() == _NOISY_TABLE
+    for table in (noisy.content, flat.content):
+        assert [str(table[c].dtype) for c in table.columns] == ["object"] * 5 + ["float64"]
+        assert {type(v) for v in table.iloc[:6, :5].to_numpy().ravel()} <= {bool, np.bool_}
+
+
+#: The table of noisy epochs of _VALUES, as the function wrote it before M3.0c.
+_NOISY_TABLE = [
+    '\t0\t1\t2\t3\t4\tmean',
+    'MEG0\tFalse\tFalse\tTrue\tFalse\tFalse\t0.2',
+    'MEG1\tTrue\tFalse\tFalse\tFalse\tTrue\t0.4',
+    'MEG2\tTrue\tFalse\tTrue\tFalse\tTrue\t0.6',
+    'MEG3\tFalse\tTrue\tFalse\tFalse\tFalse\t0.2',
+    'MEG4\tFalse\tFalse\tTrue\tTrue\tTrue\t0.6',
+    'MEG5\tFalse\tTrue\tTrue\tFalse\tFalse\t0.4',
+    'number noisy channels\t2\t2\t4\t1\t3\t',
+    '% noisy channels\t33.3\t33.3\t66.7\t16.7\t50.0\t',
+    'noisy < 70.0 perc\tFalse\tFalse\tFalse\tFalse\tFalse\t',
+]
 
 
 # --------------------------------------------------------------------------- #
@@ -124,6 +158,14 @@ def test_no_report_label_calls_the_amplitude_spectrum_power():
     described = [f"{kind}.{column}" for kind, table in columns.COLUMNS.items() for column, text in table.items()
                  if "power" in text and column != "PSD_Hz_{frequency}"]
     assert described == []
+
+
+def test_the_summaries_do_not_call_the_amplitude_spectrum_power():
+    """M3.0c (c): ``PsdValues.mains`` and ``noise_power_percent`` were
+    described as a share of power; both are shares of the amplitude
+    spectrum."""
+    text = (REPO / "meg_qc" / "summaries.py").read_text(encoding="utf-8").lower()
+    assert "of power" not in text
 
 
 def test_the_dataset_report_s_psd_profile_is_labelled_as_what_it_shows():
