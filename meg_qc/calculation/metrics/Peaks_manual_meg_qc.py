@@ -499,7 +499,11 @@ def PP_manual_meg_qc(
 
     if dict_epochs_mg['mag'] is not None or dict_epochs_mg['grad'] is not None or dict_epochs_mg.get('eeg') is not None:  # if epochs are present
         for m_or_g in m_or_g_chosen:
-            df_ptp = get_ptp_epochs(channels[m_or_g], dict_epochs_mg[m_or_g], sfreq,
+            # The epochs are cut from the filtered recording, which may not be
+            # the resampled one read above: their pairing window is in their
+            # own samples.
+            epochs = dict_epochs_mg[m_or_g]
+            df_ptp = get_ptp_epochs(channels[m_or_g], epochs, epochs.info['sfreq'],
                                     ptp_manual_params['ptp_thresh_lvl'], ptp_manual_params['max_pair_dist_sec'])
 
             chs_by_lobe_ptp[m_or_g] = assign_epoched_std_ptp_to_channels(what_data='peaks',

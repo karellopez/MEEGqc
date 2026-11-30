@@ -2,7 +2,9 @@
 at or above its own (most EEG is sampled at 500, 256 or 250 Hz, and the
 default ``downsample_to_hz`` of 1000 used to upsample it), and a blank
 ``[Filtering] h_freq`` is no low-pass filter (it used to make every
-recording fail)."""
+recording fail). M3.0e: an h_freq lowered to a recording's Nyquist
+frequency is that recording's only, and ``downsample_to_hz = 0`` skips
+resampling."""
 import glob
 import os
 import re
@@ -215,19 +217,21 @@ def test_the_shipped_settings_say_what_a_blank_h_freq_and_downsample_to_hz_do():
     comments = dict(re.findall(r"(?m)^# (h_freq|downsample_to_hz) \((.*)$", text))
     assert "Leave it empty for no low-pass filter" in comments["h_freq"]
     assert "A recording sampled at this rate or below it is not resampled" in comments["downsample_to_hz"]
+    # M3.0e: 0 skips resampling, as False does.
+    assert "set to False or 0 to avoid downsampling" in comments["downsample_to_hz"]
     assert re.search(r"(?m)^h_freq = 140$", text) and re.search(r"(?m)^downsample_to_hz = 1000$", text)
 
 
 # --------------------------------------------------------------------------- #
 # Through the calculation's first step
 # --------------------------------------------------------------------------- #
-def _fif(folder: Path, sfreq: float, seconds: float = 20.0) -> str:
+def _fif(folder: Path, sfreq: float, seconds: float = 20.0, sub: str = "01") -> str:
     rng = np.random.default_rng(0)
     names = [f"MEG{i:03d}1" for i in range(1, 9)] + ["STI101"]
     info = mne.create_info(names, sfreq, ["mag"] * 8 + ["stim"])
     data = np.vstack([1e-12 * rng.standard_normal((8, int(seconds * sfreq))), np.zeros((1, int(seconds * sfreq)))])
     data[-1, ::int(sfreq)] = 1
-    path = folder / "sub-01" / "meg" / "sub-01_task-rest_meg.fif"
+    path = folder / f"sub-{sub}" / "meg" / f"sub-{sub}_task-rest_meg.fif"
     path.parent.mkdir(parents=True, exist_ok=True)
     mne.io.RawArray(data, info, verbose=False).save(path, overwrite=True, verbose=False)
     return str(path)
@@ -267,3 +271,119 @@ def test_a_blank_h_freq_no_longer_fails_the_recording(tmp_path):
     result, written = _process(tmp_path, 500.0, h_freq=None)
     assert result[-1] == '<p>Data not resampled: its sampling rate, 500 Hz, is below the 1000 Hz asked for. </p>'
     assert written == ["sub-01_task-rest_meg_FILTERED.fif"]
+
+
+# --------------------------------------------------------------------------- #
+# M3.0e: a lowered edge is the recording's own
+# --------------------------------------------------------------------------- #
+def test_the_edge_lowered_to_the_nyquist_frequency_leaves_the_settings_as_they_are(capsys):
+    """The 250 Hz recording is filtered at 124 Hz, said and not resampled,
+    as before; the settings still ask for 140 Hz (the lowered edge was
+    written into them)."""
+    filtering = _settings()
+    before = dict(filtering)
+    raw = _raw(250.0)
+    (filtered, resampled, said), saved, lines = _run(raw, filtering, capsys)
+    assert filtering == before and filtering["h_freq"] == 140.0
+    assert raw.info["lowpass"] == 124.0 and saved == [("FILTERED", 250.0)] and resampled == filtered
+    assert lines == [
+        "___MEGqc___:  High frequency for filtering is higher than Nyquist frequency. High frequency was set to "
+        "Nyquist frequency: 124.0",
+        "___MEGqc___:  Data filtered from 0.0 to 124.0 Hz.",
+        "___MEGqc___:  Data not resampled: its sampling rate, 250 Hz, is below the 1000 Hz asked for. ",
+    ]
+    # The next recording, with the same settings, gets the settings' edge.
+    raw = _raw(1000.0)
+    _, _, lines = _run(raw, filtering, capsys)
+    assert raw.info["lowpass"] == 140.0 and lines[0] == "___MEGqc___:  Data filtered from 0.0 to 140.0 Hz."
+
+
+def _two_rates(folder: Path) -> Path:
+    """A BIDS dataset of sub-01 sampled at 250 Hz and sub-02 at 1000 Hz."""
+    folder.mkdir()
+    (folder / "dataset_description.json").write_text('{"Name": "ds", "BIDSVersion": "1.8.0"}')
+    for sub, sfreq in (("01", 250.0), ("02", 1000.0)):
+        _fif(folder, sfreq, seconds=10.0, sub=sub)
+    return folder
+
+
+def _std_only(tmp_path) -> Path:
+    text = Path(str(SETTINGS)).read_text()
+    for key in ("PSD", "PTP_manual", "ECG", "EOG", "Head", "Muscle"):
+        text = re.sub(rf"(?m)^{key}\s*=.*$", f"{key} = False", text)
+    path = tmp_path / "settings.ini"
+    path.write_text(text)
+    return path
+
+
+def test_with_one_job_a_recording_after_a_low_rate_one_is_filtered_at_the_settings_h_freq(tmp_path):
+    """One job computes every recording in one process with one settings
+    dict (also when the memory guard lowers the jobs to one): after a 250 Hz
+    recording, every later one was filtered at 124 Hz."""
+    from meg_qc.calculation import meg_qc_pipeline as pipe
+    ds = _two_rates(tmp_path / "ds")
+    internal = files("meg_qc") / "settings" / "settings_internal.ini"
+    pipe.make_derivative_meg_qc(str(_std_only(tmp_path)), str(internal), str(ds), n_jobs=1, memory_guard=False)
+    (run_log,) = (ds / "derivatives" / "MEEGqc" / "logs").glob("*_calculation.log")
+    logs = {sub: (run_log.with_suffix("") / f"sub-{sub}_task-rest_meg.log").read_text() for sub in ("01", "02")}
+    # One process, sub-01 first.
+    assert len({re.search(r"process (\d+)", text).group(1) for text in logs.values()}) == 1
+    order = run_log.read_text()
+    assert order.index("sub-01_task-rest_meg  Processing file") < order.index("sub-02_task-rest_meg  Processing file")
+    said = {sub: [line.split("_task-rest_meg  ", 1)[1].strip() for line in text.splitlines()
+                  if "Nyquist" in line or "Data filtered" in line or "resampled" in line]
+            for sub, text in logs.items()}
+    assert said == {
+        "01": ["High frequency for filtering is higher than Nyquist frequency. High frequency was set to Nyquist "
+               "frequency: 124.0", "Data filtered from 0.0 to 124.0 Hz.",
+               "Data not resampled: its sampling rate, 250 Hz, is below the 1000 Hz asked for."],
+        "02": ["Data filtered from 0.0 to 140.0 Hz.",
+               "Data not resampled: its sampling rate is already the 1000 Hz asked for."],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# M3.0e: downsample_to_hz = 0 is False
+# --------------------------------------------------------------------------- #
+def _read(tmp_path, value) -> dict:
+    """``[Filtering]`` of the shipped settings with ``downsample_to_hz = value``, as the reader reads it."""
+    text = re.sub(r"(?m)^downsample_to_hz = .*$", f"downsample_to_hz = {value}", Path(str(SETTINGS)).read_text())
+    path = tmp_path / "settings.ini"
+    path.write_text(text)
+    return imq.get_all_config_params(str(path))["Filtering"]
+
+
+@pytest.mark.parametrize("value, read, target, copies, sentence", [
+    ("0", False, None, [("FILTERED", 2400.0)], NOT_RESAMPLED),
+    ("False", False, None, [("FILTERED", 2400.0)], NOT_RESAMPLED),
+    ("500", 500, 700.0, [("FILTERED", 2400.0), ("FILTERED_RESAMPLED", 700.0)], FIVE_TIMES),
+    ("1000", 1000, 1000, [("FILTERED", 2400.0), ("FILTERED_RESAMPLED", 1000.0)], RESAMPLED_1000),
+])
+def test_downsample_to_hz_through_the_reader_and_the_resampling(tmp_path, capsys, value, read, target, copies,
+                                                                 sentence):
+    """0 skips resampling, as False does (it resampled to five times h_freq,
+    and without filtering or a low-pass edge asked MNE for 0 Hz)."""
+    filtering = _read(tmp_path, value)
+    assert filtering["downsample_to_hz"] == read and type(filtering["downsample_to_hz"]) is type(read)
+    assert imq.resampling_target(2400.0, filtering["downsample_to_hz"], 140.0, True) == (target, sentence)
+    raw = _raw(2400.0)
+    (filtered, resampled, said), saved, lines = _run(raw, filtering, capsys)
+    assert saved == copies and said == sentence and lines[-1] == f"___MEGqc___:  {sentence}"
+    assert raw.info["sfreq"] == (target or 2400.0)
+
+
+@pytest.mark.parametrize("filtering", [dict(apply_filtering=False), dict(h_freq=None, l_freq=1.0)],
+                         ids=["not filtered", "no low-pass edge"])
+def test_downsample_to_hz_0_never_asks_for_0_hz(tmp_path, capsys, filtering):
+    settings = _read(tmp_path, "0")
+    settings.update(filtering)
+    raw = _raw(2400.0)
+    (_, resampled, said), saved, _ = _run(raw, settings, capsys)
+    assert said == NOT_RESAMPLED and raw.info["sfreq"] == 2400.0 and len(saved) == 1
+
+
+def test_a_negative_downsample_to_hz_stops_with_a_sentence(tmp_path):
+    with pytest.raises(imq.SettingError) as caught:
+        _read(tmp_path, "-1000")
+    assert str(caught.value) == ("[Filtering] downsample_to_hz = -1000: it must be a whole number of hertz (1000, "
+                                 "for example), or False to skip resampling")

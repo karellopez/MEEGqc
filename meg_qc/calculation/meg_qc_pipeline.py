@@ -558,25 +558,39 @@ def check_ds_paths(ds_paths: Union[List[str], str]):
     return ds_paths
 
 
+def _are_indexes(sub_list: Union[List, str]) -> bool:
+    """True when ``sub_list`` is whole numbers only (indexes into the data
+    set's subjects, sorted by label); 'all', a label, labels: False."""
+    return not isinstance(sub_list, str) and all(isinstance(sub, int) for sub in sub_list)
+
+
 def _labels_of(sub_list: Union[List, str], available: List[str]) -> List:
     """``sub_list`` as subject labels: every one of ``available`` for
     ``'all'``, a lone label in a list, indexes into ``available`` as the
-    labels they pick."""
+    labels they pick (counted from the end when negative, as Python's
+    indexes always were). An index beyond ``available`` stays as it is: a
+    subject the data set lacks (it stopped the run with an IndexError)."""
     if sub_list == 'all':
         return list(available)
     if isinstance(sub_list, str):
         return [sub_list]
-    if sub_list and all(isinstance(sub, int) for sub in sub_list):
-        return [available[i] for i in sub_list]
+    if _are_indexes(sub_list):
+        return [available[i] if -len(available) <= i < len(available) else i for i in sub_list]
     return list(sub_list)
 
 
 def requested_subjects(sub_list: Union[List, str], available: List[str]) -> Tuple[List, List]:
     """The subjects of ``sub_list`` (``'all'``, a label, labels or indexes)
     that ``available`` (a dataset's subject labels) holds, in the order
-    asked, and those it lacks."""
+    asked, and those it lacks (labels, or the indexes beyond its subjects)."""
     labels = _labels_of(sub_list, available)
     return [sub for sub in labels if sub in available], [sub for sub in labels if sub not in available]
+
+
+#: What a run says of the requested subjects a data set lacks, asked for by
+#: label (False) or by index (True; the number of its subjects in the braces).
+_NOT_FOUND = {False: 'Could NOT find these subs in your data set. Check the subject IDs:',
+              True: 'Could NOT find these subject indexes in your data set, which has {} subject(s):'}
 
 
 def check_sub_list(sub_list: Union[List[str], str], dataset):
@@ -608,10 +622,10 @@ def check_sub_list(sub_list: Union[List[str], str], dataset):
         # KeyError: 'subject'; the caller skips the dataset and moves on.
         print('___MEGqc___: ', 'No subjects with recordings found in this data set.')
         return None
+    not_found = _NOT_FOUND[_are_indexes(sub_list)].format(len(available_subs))
     sub_list, sub_list_missing = requested_subjects(sub_list, available_subs)
     if sub_list_missing:
-        print('___MEGqc___: ', 'Could NOT find these subs in your data set. Check the subject IDs:',
-              sub_list_missing)
+        print('___MEGqc___: ', not_found, sub_list_missing)
     if not sub_list:
         # Not "already processed": there was nothing of them to process.
         print('___MEGqc___: ', 'None of the requested subjects is in this data set: nothing was computed for it.')

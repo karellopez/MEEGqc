@@ -419,6 +419,27 @@ def _missing_and_processed(tmp_path, monkeypatch):
                                                          memory_guard=False)
 
 
+def _indexes_missing(tmp_path, monkeypatch):
+    """M3.0e: every requested index is beyond the dataset's subjects: named
+    as indexes with how many subjects it has, and the run says nothing was
+    computed (it stopped with IndexError)."""
+    recorder = Recorder(tmp_path, {})
+    _install(monkeypatch, recorder)
+    ds = _dataset(tmp_path / "ds")
+    return recorder, lambda: pipe.make_derivative_meg_qc(str(SETTINGS), str(INTERNAL), str(ds), sub_list=[2, -3],
+                                                         memory_guard=False)
+
+
+def _some_indexes_missing(tmp_path, monkeypatch):
+    """M3.0e: one requested index beyond the subjects (named), the other,
+    counted from the end, computed."""
+    recorder = Recorder(tmp_path, {})
+    _install(monkeypatch, recorder)
+    ds = _dataset(tmp_path / "ds")
+    return recorder, lambda: pipe.make_derivative_meg_qc(str(SETTINGS), str(INTERNAL), str(ds), sub_list=[5, -1],
+                                                         n_jobs=1, memory_guard=False)
+
+
 CASES = {
     "two_datasets": _two_datasets,
     "every_core": _every_core,
@@ -435,6 +456,8 @@ CASES = {
     "subject_missing": _subject_missing,
     "some_subjects_missing": _some_subjects_missing,
     "missing_and_processed": _missing_and_processed,
+    "indexes_missing": _indexes_missing,
+    "some_indexes_missing": _some_indexes_missing,
 }
 
 
@@ -1891,6 +1914,182 @@ EXPECTED = {
                 'ds',
                 None,
                 ['setup', 'finish'],
+                'Run',
+                1,
+                0,
+                ['name', 'phases', 'run', 'span', 'workers']]],
+     'returned': ['<tmp>/ds/derivatives/MEEGqc'],
+     'raised': None},
+    # M3.0e (2026-11-30): requested indexes beyond the dataset's subjects are named as indexes, with how
+    # many subjects it has (they stopped the run with IndexError); a negative one counts from the end.
+    'indexes_missing': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
+                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Could NOT find these subject indexes in your data set, which has 2 subject(s): [2, '
+                '-3]',
+                '___MEGqc___:  None of the requested subjects is in this data set: nothing was computed for it.',
+                '___MEGqc___:  No valid subjects to process for this dataset.',
+                '___MEGqc___: Calculation of ds took <duration>.',
+                '___MEGqc___: Timings written to '
+                '<tmp>/ds/derivatives/MEEGqc/logs/<started>_calculation_timings.tsv and '
+                '<started>_calculation_stages.tsv',
+                '___MEGqc___: Log written to <tmp>/ds/derivatives/MEEGqc/logs/<started>_calculation.log',
+                '---------------------------------------------------------------',
+                'CALCULATION MODULE FINISHED in <duration>.'],
+     'logs': [['  Dataset: <tmp>/ds',
+               '  Output: <tmp>/ds/derivatives/MEEGqc',
+               '  File layout: meegqc',
+               '  Settings: <repo>/meg_qc/settings/settings.ini',
+               '  Subjects: [2, -3]',
+               '  Jobs: 5',
+               '  Analysis mode: non-profile',
+               '  Memory guard: off',
+               '',
+               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> WARNING  Could NOT find these subject indexes in your data set, which has 2 subject(s): [2, '
+               '-3]',
+               '<now> INFO     None of the requested subjects is in this data set: nothing was computed for it.',
+               '<now> INFO     No valid subjects to process for this dataset.',
+               '<now> INFO     Calculation of ds took <duration>.',
+               '<now> INFO     Timings written to '
+               '<tmp>/ds/derivatives/MEEGqc/logs/<started>_calculation_timings.tsv and '
+               '<started>_calculation_stages.tsv',
+               '',
+               'Finished <time>. 0 error line(s), 1 warning line(s).']],
+     'files': ['ds/dataset_description.json',
+               'ds/derivatives/MEEGqc/dataset_description.json',
+               'ds/derivatives/MEEGqc/logs/<started>_calculation.log',
+               'ds/derivatives/MEEGqc/logs/<started>_calculation_stages.tsv',
+               'ds/derivatives/MEEGqc/logs/<started>_calculation_timings.tsv',
+               'ds/sub-01/meg/sub-01_task-noise_meg.fif',
+               'ds/sub-01/meg/sub-01_task-rest_meg.fif',
+               'ds/sub-02/meg/sub-02_task-noise_meg.fif',
+               'ds/sub-02/meg/sub-02_task-rest_meg.fif'],
+     'contents': {},
+     'calls': [['timings',
+                '<tmp>/ds/derivatives/MEEGqc',
+                0,
+                'ds',
+                None,
+                ['setup', 'finish'],
+                'Run',
+                1,
+                0,
+                ['name', 'phases', 'run', 'span', 'workers']]],
+     'returned': ['<tmp>/ds/derivatives/MEEGqc'],
+     'raised': None},
+    'some_indexes_missing': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
+                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Could NOT find these subject indexes in your data set, which has 2 subject(s): [5]',
+                "___MEGqc___:  Requested subjects found in your data set: ['02'] Only these subjects will be "
+                'processed.',
+                "___MEGqc___:  Requested sub_list to process:  ['02']",
+                '___MEGqc___: 2 recording(s) over 1 worker(s)',
+                '___MEGqc___: Dataset summaries (meg) written: a recording was computed again.',
+                '___MEGqc___: sub-02: 2 recording(s) written, 0 failed/skipped',
+                'Removing directory: <tmp>/ds/derivatives/MEEGqc/.tmp',
+                '___MEGqc___: Calculation of ds took <duration>.',
+                '___MEGqc___: Timings written to '
+                '<tmp>/ds/derivatives/MEEGqc/logs/<started>_calculation_timings.tsv and '
+                '<started>_calculation_stages.tsv',
+                '___MEGqc___: Log written to <tmp>/ds/derivatives/MEEGqc/logs/<started>_calculation.log',
+                '---------------------------------------------------------------',
+                'CALCULATION MODULE FINISHED in <duration>.'],
+     'logs': [['  Dataset: <tmp>/ds',
+               '  Output: <tmp>/ds/derivatives/MEEGqc',
+               '  File layout: meegqc',
+               '  Settings: <repo>/meg_qc/settings/settings.ini',
+               '  Subjects: [5, -1]',
+               '  Jobs: 1',
+               '  Analysis mode: non-profile',
+               '  Memory guard: off',
+               '',
+               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> WARNING  Could NOT find these subject indexes in your data set, which has 2 subject(s): [5]',
+               "<now> INFO     Requested subjects found in your data set: ['02'] Only these subjects will be "
+               'processed.',
+               "<now> INFO     Requested sub_list to process:  ['02']",
+               '<now> INFO     2 recording(s) over 1 worker(s)',
+               '<now> INFO     Dataset summaries (meg) written: a recording was computed again.',
+               '<now> INFO     sub-02: 2 recording(s) written, 0 failed/skipped',
+               '<now> INFO     Removing directory: <tmp>/ds/derivatives/MEEGqc/.tmp',
+               '<now> INFO     Calculation of ds took <duration>.',
+               '<now> INFO     Timings written to '
+               '<tmp>/ds/derivatives/MEEGqc/logs/<started>_calculation_timings.tsv and '
+               '<started>_calculation_stages.tsv',
+               '',
+               'Finished <time>. 0 error line(s), 1 warning line(s).']],
+     'files': ['ds/dataset_description.json',
+               'ds/derivatives/MEEGqc/.progress/sub-02.jsonl',
+               'ds/derivatives/MEEGqc/config/desc-UsedSettingsDate<D>Time<T>_settings.ini',
+               'ds/derivatives/MEEGqc/config/desc-UsedSettingsDate<D>Time<T>_settings.json',
+               'ds/derivatives/MEEGqc/dataset_description.json',
+               'ds/derivatives/MEEGqc/logs/<started>_calculation.log',
+               'ds/derivatives/MEEGqc/logs/<started>_calculation_stages.tsv',
+               'ds/derivatives/MEEGqc/logs/<started>_calculation_timings.tsv',
+               'ds/derivatives/MEEGqc/profile_manifest.json',
+               'ds/sub-01/meg/sub-01_task-noise_meg.fif',
+               'ds/sub-01/meg/sub-01_task-rest_meg.fif',
+               'ds/sub-02/meg/sub-02_task-noise_meg.fif',
+               'ds/sub-02/meg/sub-02_task-rest_meg.fif'],
+     'contents': {'ds/derivatives/MEEGqc/profile_manifest.json': '{"analysis_id": null, "analysis_mode": '
+                                                                 '"non-profile", "config_file_name": '
+                                                                 '"settings.ini", "config_file_path": '
+                                                                 '"config/desc-UsedSettingsDate<D>Time<T>_settings.ini", '
+                                                                 '"existing_config_policy": "provided", '
+                                                                 '"output_format": "meegqc", '
+                                                                 '"processed_subjects_policy": "skip", '
+                                                                 '"timestamp": "<time>"}'},
+     'calls': [['memory guard',
+                1,
+                ['sub-02_task-noise_meg.fif', 'sub-02_task-rest_meg.fif'],
+                [['enabled', False], ['expansion', 4.0], ['mem_fraction', 0.5], ['mem_reserve_gb', None]]],
+               ['Parallel', 1, []],
+               ['recording',
+                True,
+                [],
+                ['all_qc_params',
+                 'analysis',
+                 'data_file',
+                 'duration_format',
+                 'internal_qc_params',
+                 'run_log',
+                 'settings_sha256',
+                 'sub'],
+                '02',
+                'sub-02_task-noise_meg.fif',
+                'compact',
+                '<tmp>/ds/derivatives/MEEGqc',
+                64,
+                ['mag', 'grad', 'eeg'],
+                True],
+               ['recording',
+                True,
+                [],
+                ['all_qc_params',
+                 'analysis',
+                 'data_file',
+                 'duration_format',
+                 'internal_qc_params',
+                 'run_log',
+                 'settings_sha256',
+                 'sub'],
+                '02',
+                'sub-02_task-rest_meg.fif',
+                'compact',
+                '<tmp>/ds/derivatives/MEEGqc',
+                64,
+                ['mag', 'grad', 'eeg'],
+                True],
+               ['summarize', '<tmp>/ds/derivatives/MEEGqc', ['sub-02_task-noise', 'sub-02_task-rest'], [True]],
+               ['write_for', '<tmp>/ds/derivatives/MEEGqc', ['sub-02_task-noise', 'sub-02_task-rest'], 'Computed'],
+               ['column descriptions', '<tmp>/ds/derivatives/MEEGqc'],
+               ['gqi', '<tmp>/ds/derivatives/MEEGqc', '<repo>/meg_qc/settings/settings.ini'],
+               ['timings',
+                '<tmp>/ds/derivatives/MEEGqc',
+                2,
+                'ds',
+                1,
+                ['setup', 'computing', 'dataset_summaries', 'run_files', 'gqi_tables', 'finish'],
                 'Run',
                 1,
                 0,

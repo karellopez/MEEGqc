@@ -238,6 +238,24 @@ def _filter_edge(section, key: str, why: str) -> Optional[float]:
         raise _setting_error('Filtering', key, text, why) from None
 
 
+def _downsample_to_hz(section):
+    """``[Filtering] downsample_to_hz``: the whole number of hertz to
+    resample to, or False to skip resampling (False, 0, no, none or blank;
+    0 was kept as 0 Hz). A negative number or any other value is a
+    SettingError."""
+    why = "it must be a whole number of hertz (1000, for example), or False to skip resampling"
+    try:
+        rate = section.getint('downsample_to_hz')
+    except (ValueError, TypeError):
+        text = section.get('downsample_to_hz', '')
+        if text.strip().lower() in ('false', 'no', 'none', ''):
+            return False
+        raise _setting_error('Filtering', 'downsample_to_hz', text, why) from None
+    if rate is not None and rate < 0:
+        raise _setting_error('Filtering', 'downsample_to_hz', section.get('downsample_to_hz'), why)
+    return False if rate == 0 else rate
+
+
 #: The epoching strategies MEEGqc knows, the default first: 'auto' (events,
 #: with a fixed-length fallback when too few events are found), 'events'
 #: (events only, no fallback), 'fixed' (fixed-length segmentation whatever
@@ -348,16 +366,7 @@ def get_all_config_params(config_file_path: str):
     hfreq = _filter_edge(filtering_section, 'h_freq',
                          "it must be a number of hertz (140, for example), or empty for no low-pass filter")
 
-    try:
-        downsample_val = filtering_section.getint('downsample_to_hz')
-    except (ValueError, TypeError):
-        # Allows setting downsample_to_hz = False in the config to skip resampling
-        raw_val = filtering_section.get('downsample_to_hz', '').strip().lower()
-        downsample_val = False if raw_val in ('false', '0', 'no', 'none', '') else None
-        if downsample_val is None:
-            raise _setting_error('Filtering', 'downsample_to_hz', filtering_section.get('downsample_to_hz'),
-                                 "it must be a whole number of hertz (1000, for example), or False to "
-                                 "skip resampling") from None
+    downsample_val = _downsample_to_hz(filtering_section)
 
     all_qc_params['Filtering'] = dict({
         'apply_filtering': filtering_section.getboolean('apply_filtering'),
@@ -2406,17 +2415,20 @@ def _hz(rate) -> str:
     return f"{float(rate):g}"
 
 
-def _low_pass_edge(filtering_settings: dict, sfreq: float) -> Optional[float]:
-    """``[Filtering] h_freq`` for a recording sampled at ``sfreq`` Hz: None
-    when it is blank (no low-pass filter). One above the Nyquist frequency
-    less 1 Hz is set to that, said, and written into ``filtering_settings``
-    (as it always was)."""
-    if filtering_settings['h_freq'] is not None and filtering_settings['h_freq'] > sfreq / 2 - 1:
-        filtering_settings['h_freq'] = sfreq / 2 - 1
+def _low_pass_edge(h_freq: Optional[float], sfreq: float) -> Optional[float]:
+    """The low-pass edge of a recording sampled at ``sfreq`` Hz for
+    ``[Filtering] h_freq`` (None, blank: no low-pass filter): one above the
+    Nyquist frequency less 1 Hz is lowered to that, and said.
+
+    The edge is this recording's only: the settings keep the h_freq they
+    hold. It used to be written into them, and the recordings a process
+    computed after this one were filtered at it."""
+    if h_freq is not None and h_freq > sfreq / 2 - 1:
+        h_freq = sfreq / 2 - 1
         print('___MEGqc___: ',
               'High frequency for filtering is higher than Nyquist frequency. High frequency was set to Nyquist frequency:',
-              filtering_settings['h_freq'])
-    return filtering_settings['h_freq']
+              h_freq)
+    return h_freq
 
 
 def _filter(raw, filtering_settings: dict, meg_system: str) -> Optional[float]:
@@ -2428,7 +2440,7 @@ def _filter(raw, filtering_settings: dict, meg_system: str) -> Optional[float]:
     the data unchanged and its IIR filter (MEEGqc's default method) fails
     (KeyError 'padlen', MNE 1.13), so the data are left as they are."""
     l_freq = filtering_settings['l_freq']
-    h_freq = _low_pass_edge(filtering_settings, raw.info['sfreq'])
+    h_freq = _low_pass_edge(filtering_settings['h_freq'], raw.info['sfreq'])
     if h_freq is None and not l_freq:
         print('___MEGqc___: ', 'Data not filtered: l_freq and h_freq in [Filtering] ask for neither a '
                                'high-pass nor a low-pass filter.')

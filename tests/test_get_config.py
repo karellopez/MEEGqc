@@ -98,6 +98,9 @@ def _raw_settings_with(tmp_path, section, key, value):
                                    "empty for no low-pass filter"),
     ("Epoching", "epoching_strategy", "sliding", "[Epoching] epoching_strategy = sliding: it must be one of auto, "
                                                  "events, fixed"),
+    # M3.0e: a negative rate was kept, and MNE asked to resample to it.
+    ("Filtering", "downsample_to_hz", "-500", "[Filtering] downsample_to_hz = -500: it must be a whole number of "
+                                              "hertz (1000, for example), or False to skip resampling"),
 ], ids=lambda v: v if isinstance(v, str) and len(v) < 25 else None)
 def test_an_invalid_setting_is_named_with_its_value_and_why(tmp_path, section, key, value, sentence):
     """M3.0b item 6: every invalid value made the parser return None, which
@@ -136,6 +139,19 @@ def test_what_may_be_blank_or_false_still_reads(tmp_path):
     assert params["Filtering"]["downsample_to_hz"] is False
     assert params["Filtering"]["l_freq"] is None
     assert params["default"]["crop_tmax"] is None
+
+
+@pytest.mark.parametrize("value, expected", [("0", False), (" 0 ", False), ("00", False), ("False", False),
+                                             ("false", False), ("no", False), ("none", False), ("", False),
+                                             ("500", 500), (" 1000 ", 1000), ("2400", 2400)],
+                         ids=lambda v: repr(v))
+def test_downsample_to_hz_0_is_false_as_the_reader_meant(tmp_path, value, expected):
+    """M3.0e: 0 is one of the reader's spellings of False (skip resampling);
+    it was read as 0 Hz, because the whole number was read first."""
+    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    read = get_all_config_params(_raw_settings_with(tmp_path, "Filtering", "downsample_to_hz", value))
+    assert read["Filtering"]["downsample_to_hz"] == expected
+    assert type(read["Filtering"]["downsample_to_hz"]) is type(expected)
 
 
 @pytest.mark.parametrize("value, expected", [("", None), (" ", None), ("0", 0.0), ("1.5", 1.5), (None, None)],

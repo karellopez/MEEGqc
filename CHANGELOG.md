@@ -30,6 +30,28 @@ Updates page.
 - A subject list (`--subs`, the GUI's subjects) that names subjects the dataset does not
   have names them, and when none of them is there the run says that nothing was computed;
   it said all requested subjects were already processed.
+- A recording sampled too slowly for `[Filtering] h_freq` (below 282 Hz with the default 140
+  Hz) is low-pass filtered at its own Nyquist frequency less 1 Hz, as before, and only it.
+  That lower edge was written into the run's settings, so every recording computed after it
+  in the same process was filtered at it too: with one job (`--n_jobs 1`, or when the memory
+  guard lowers the jobs to one) every later recording of the run, other datasets of the run
+  included; rarely also with more jobs. Those later recordings' standard deviation,
+  peak-to-peak, spectra and muscle values change, and with them their noisy and flat
+  channels, summaries, reports and Global Quality Index: compute such datasets again.
+- With a `[PTP_manual] max_pair_dist_sec` shorter than an epoch, the peak-to-peak amplitude
+  per epoch of a recording that is resampled (sampled above `[Filtering] downsample_to_hz`)
+  pairs its peaks within the time the setting gives. Its epochs were measured with the
+  resampled rate, which shortened that time: to 1000/1200 of it on a 1200 Hz recording and
+  1000/2400 on a 2400 Hz one with the default `downsample_to_hz`. Those values change; with
+  the default `max_pair_dist_sec` (20 s, longer than any epoch) nothing changes.
+- `[Filtering] downsample_to_hz = 0` skips resampling, as `False` does; it was read as 0 Hz,
+  so with filtering the recording was resampled to five times `h_freq`, and without filtering
+  or with a blank `h_freq` every recording failed. A negative value stops the run with a
+  sentence that names the setting.
+- A subject index beyond the dataset's subjects (the Python function's `sub_list`, for
+  example `[0, 5]`) is named as a subject the dataset does not have, with how many subjects
+  it has, and the run goes on with the others; it stopped the run with an `IndexError`. A
+  negative index still counts from the last subject.
 - The tables of noisy and flat epochs (`desc-NoisyEpochsOnSTDBase<type>`,
   `desc-FlatEpochsOnPtPBase<type>`, ...) give in their `mean` column the share (0 to 1) of
   the epochs in which the channel is noisy (or flat). It held True (1.0 with pandas 2) for

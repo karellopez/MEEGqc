@@ -231,3 +231,42 @@ def test_meegqc_needs_no_numba():
     assert imports == []
     # Nor caps the testbench numba's threads (an inert NUMBA_NUM_THREADS).
     assert "numba" not in (REPO / "tests" / "testbench" / "testbench.py").read_text(encoding="utf-8").lower()
+
+
+def test_epochs_pair_peaks_at_their_own_rate_not_the_resampled_one(tmp_path):
+    """M3.0e: the epochs are cut from the filtered recording (2400 Hz here),
+    the whole-recording values from the resampled one (1000 Hz); each pairs
+    its peaks within ``max_pair_dist_sec / 2`` at its own rate (the epochs
+    were paired at the resampled one's: 1000/2400 of the window). Without
+    effect at the default 20 s, longer than any epoch."""
+    from meg_qc.calculation import initial_meg_qc as imq
+    from meg_qc.outputs import Analysis, recording_from_raw
+    rate, seconds = 2400.0, 20.0
+    rng = np.random.default_rng(0)
+    info = mne.create_info([f"MEG{i:03d}1" for i in range(1, 9)] + ["STI101"], rate, ["mag"] * 8 + ["stim"])
+    data = np.vstack([1e-12 * rng.standard_normal((8, int(seconds * rate))), np.zeros((1, int(seconds * rate)))])
+    data[-1, ::int(rate)] = 1
+    path = tmp_path / "ds" / "sub-01" / "meg" / "sub-01_task-rest_meg.fif"
+    path.parent.mkdir(parents=True)
+    mne.io.RawArray(data, info, verbose=False).save(path, verbose=False)
+    params = imq.get_all_config_params(str(REPO / "meg_qc" / "settings" / "settings.ini"))
+    params["default"]["m_or_g_chosen"] = ["mag"]
+    out = tmp_path / "derivatives"
+    (_, epochs, chs_by_lobe, channels, _, resampled_path, *_), _ = quiet(
+        imq.initial_processing, default_settings=params["default"], filtering_settings=params["Filtering"],
+        epoching_params=params["Epoching"], file_path=str(path), analysis=Analysis(root=out, source=out,
+                                                                                   dataset=out.parent),
+        recording=recording_from_raw(str(path)), eeg_settings=params.get("EEG_settings"))
+    whole_recording = imq.load_data(resampled_path)[0]
+    assert (epochs["mag"].info["sfreq"], whole_recording.info["sfreq"]) == (2400.0, 1000.0)
+    settings = dict(params["PTP_manual"], max_pair_dist_sec=0.01)
+    lvl, names = settings["ptp_thresh_lvl"], channels["mag"]
+    (derivs, _, _), _ = quiet(ptp.PP_manual_meg_qc, settings, channels, chs_by_lobe, epochs, resampled_path, ["mag"])
+    (table,) = [d.content.set_index("Name") for d in derivs if d.name.startswith("PtPsManual")]
+    per_epoch = table.loc[names, [f"PtP epoch_{e}" for e in range(len(epochs["mag"]))]].to_numpy(dtype=float)
+    own_rate, _ = quiet(ptp.get_ptp_epochs, names, epochs["mag"], 2400.0, lvl, 0.01)
+    resampled_rate, _ = quiet(ptp.get_ptp_epochs, names, epochs["mag"], 1000.0, lvl, 0.01)
+    assert np.array_equal(per_epoch, own_rate.values)
+    assert not np.array_equal(own_rate.values, resampled_rate.values)  # the test can tell them apart
+    whole, _ = quiet(ptp.get_ptp_all_data, whole_recording, names, 1000.0, lvl, 0.01)
+    assert np.array_equal(table.loc[names, "PtP all"].to_numpy(dtype=float), [whole[name] for name in names])
