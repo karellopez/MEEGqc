@@ -22,6 +22,99 @@ from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
 SUPPORTED_CH_TYPES = {'mag', 'grad', 'eeg'}
 
 
+class SettingError(ValueError):
+    """A setting of a settings file that MEEGqc cannot use. The message
+    names its section and key, its value and why: ``[STD] std_lvl = high:
+    it must be a whole number``, ``[Filtering] method is missing``, ``the
+    section [STD] is missing``."""
+
+
+def _setting_error(section: str, key: Optional[str] = None, value: Optional[str] = None,
+                   why: str = "") -> SettingError:
+    if key is None:
+        return SettingError(f"the section [{section}] is missing")
+    if value is None:
+        return SettingError(f"[{section}] {key} is missing")
+    shown = f"[{section}] {key} = {value}" if str(value).strip() else f"[{section}] {key} is empty"
+    return SettingError(f"{shown}: {why}")
+
+
+class _SettingsFile(configparser.ConfigParser):
+    """A settings file whose readings name the setting they fail on
+    (:class:`SettingError`): a missing section or key, a value that is not
+    of its type, a value configparser cannot interpolate."""
+
+    def __getitem__(self, section):
+        if section != self.default_section and not self.has_section(section):
+            raise _setting_error(section)
+        return _Section(self, section)
+
+    def get(self, section, option, **kwargs):
+        try:
+            return super().get(section, option, **kwargs)
+        except configparser.InterpolationError as exc:
+            raise _setting_error(section, option, super().get(section, option, raw=True),
+                                 f"it cannot be read ({exc.message})") from None
+
+    def _typed(self, read, what: str, section, option, **kwargs):
+        try:
+            return read(section, option, **kwargs)
+        except SettingError:
+            raise
+        except ValueError:
+            raise _setting_error(section, option, self.get(section, option, raw=True),
+                                 f"it must be {what}") from None
+
+    def getint(self, section, option, **kwargs):
+        return self._typed(super().getint, "a whole number", section, option, **kwargs)
+
+    def getfloat(self, section, option, **kwargs):
+        return self._typed(super().getfloat, "a number", section, option, **kwargs)
+
+    def getboolean(self, section, option, **kwargs):
+        return self._typed(super().getboolean, "true or false", section, option, **kwargs)
+
+
+class _Section(configparser.SectionProxy):
+    """A section of a :class:`_SettingsFile`: a missing key is a SettingError."""
+
+    def __getitem__(self, key):
+        if not self.parser.has_option(self.name, key):
+            raise _setting_error(self.name, key)
+        return self.parser.get(self.name, key)
+
+
+def _required_number(section, key: str) -> float:
+    """The number ``section[key]`` holds; missing or blank, a SettingError
+    (the GQI weights are summed)."""
+    value = _number_or(section, key, None)
+    if value is None:
+        raise _setting_error(section.name, key, "", "it must be a number")
+    return value
+
+
+def _numbers(section_name: str, key: str, text: str) -> List[float]:
+    """The comma-separated numbers of a setting's ``text``."""
+    try:
+        return [float(item) for item in str(text).split(',')]
+    except ValueError:
+        raise _setting_error(section_name, key, text, "it must be numbers separated by commas") from None
+
+
+def _number(section_name: str, key: str, text) -> float:
+    """The number a setting's ``text`` is."""
+    try:
+        return float(text)
+    except ValueError:
+        raise _setting_error(section_name, key, str(text), "it must be a number") from None
+
+
+def _number_or(section, key: str, empty):
+    """The number ``section[key]`` holds; ``empty`` when it is blank."""
+    text = section[key]
+    return _number(section.name, key, text) if text else empty
+
+
 def _report_ignored_settings(config: configparser.ConfigParser) -> None:
     """Name the settings this MEEGqc does not read, so a changed behavior is
     never silent: a typo, a plugin that is not installed, or an option that
@@ -137,8 +230,7 @@ def _eeg_typed_mode(section, kind: str) -> str:
     from meg_qc.calculation.metrics.physio_leads import MODES
     mode = (section.get('eeg_typed_channels', '') or 'suggest').strip().lower()
     if mode not in MODES:
-        print(f"___MEGqc___: [{kind}] eeg_typed_channels = {mode}: it must be one of {', '.join(MODES)}.")
-        raise ValueError(f'[{kind}] eeg_typed_channels = {mode}')
+        raise _setting_error(kind, 'eeg_typed_channels', mode, f"it must be one of {', '.join(MODES)}")
     return mode
 
 
@@ -159,11 +251,18 @@ def get_all_config_params(config_file_path: str):
     all_qc_params: dict
         A dictionary with all the parameters from the config file.
 
+    Raises
+    ------
+    SettingError
+        For a setting MEEGqc cannot use (a missing section or key, a value
+        that is not of its type or names nothing MEEGqc knows), naming its
+        section and key, its value and why.
+
     """
 
     all_qc_params = {}
 
-    config = configparser.ConfigParser()
+    config = _SettingsFile()
     config.read(config_file_path)
 
     # Backward/forward compatible handling:
@@ -174,11 +273,11 @@ def get_all_config_params(config_file_path: str):
         default_section = config["DEFAULT"]
 
     m_or_g_chosen = default_section['ch_types']
+    if not any(chosen.strip() in SUPPORTED_CH_TYPES for chosen in m_or_g_chosen.split(",")):
+        raise _setting_error(default_section.name, 'ch_types', m_or_g_chosen,
+                             "it names none of the channel types MEEGqc analyzes ("
+                             + ", ".join(sorted(SUPPORTED_CH_TYPES)) + ")")
     m_or_g_chosen = [chosen.strip() for chosen in m_or_g_chosen.split(",")]
-    if not any(ch in SUPPORTED_CH_TYPES for ch in m_or_g_chosen):
-        print('___MEGqc___: ', f'No valid channel types to analyze. '
-              f'Supported: {SUPPORTED_CH_TYPES}. Got: {m_or_g_chosen}')
-        return None
 
     # TODO: save list of mags and grads here and use later everywhere? because for CTF types are messed up.
 
@@ -190,241 +289,216 @@ def get_all_config_params(config_file_path: str):
     run_Head = default_section.getboolean('Head')
     run_Muscle = default_section.getboolean('Muscle')
 
-    tmin = default_section['data_crop_tmin']
-    tmax = default_section['data_crop_tmax']
+    tmin = _number_or(default_section, 'data_crop_tmin', 0)
+    tmax = _number_or(default_section, 'data_crop_tmax', None)
     # The file layout of the outputs (absent from settings files of 1.2.0 and
     # earlier: the default). A value that names no layout stops the run.
     output_format = output_format_named(default_section.get(OUTPUT_FORMAT),
                                         f"{OUTPUT_FORMAT} in {config_file_path}")
+    default_params = dict({
+        'm_or_g_chosen': m_or_g_chosen,
+        'run_STD': run_STD,
+        'run_PSD': run_PSD,
+        'run_PTP_manual': run_PTP_manual,
+        'run_ECG': run_ECG,
+        'run_EOG': run_EOG,
+        'run_Head': run_Head,
+        'run_Muscle': run_Muscle,
+        'crop_tmin': tmin,
+        'crop_tmax': tmax,
+        'output_format': output_format})
+    all_qc_params['default'] = default_params
+
+    filtering_section = config['Filtering']
     try:
-        if not tmin:
-            tmin = 0
-        else:
-            tmin = float(tmin)
-        if not tmax:
-            tmax = None
-        else:
-            tmax = float(tmax)
+        lfreq = filtering_section.getfloat('l_freq')
+    except ValueError:
+        lfreq = None
 
-        default_params = dict({
-            'm_or_g_chosen': m_or_g_chosen,
-            'run_STD': run_STD,
-            'run_PSD': run_PSD,
-            'run_PTP_manual': run_PTP_manual,
-            'run_ECG': run_ECG,
-            'run_EOG': run_EOG,
-            'run_Head': run_Head,
-            'run_Muscle': run_Muscle,
-            'crop_tmin': tmin,
-            'crop_tmax': tmax,
-            'output_format': output_format})
-        all_qc_params['default'] = default_params
+    try:
+        hfreq = filtering_section.getfloat('h_freq')
+    except ValueError:
+        hfreq = None
 
-        filtering_section = config['Filtering']
-        try:
-            lfreq = filtering_section.getfloat('l_freq')
-        except Exception:
-            lfreq = None
+    try:
+        downsample_val = filtering_section.getint('downsample_to_hz')
+    except (ValueError, TypeError):
+        # Allows setting downsample_to_hz = False in the config to skip resampling
+        raw_val = filtering_section.get('downsample_to_hz', '').strip().lower()
+        downsample_val = False if raw_val in ('false', '0', 'no', 'none', '') else None
+        if downsample_val is None:
+            raise _setting_error('Filtering', 'downsample_to_hz', filtering_section.get('downsample_to_hz'),
+                                 "it must be a whole number of hertz (1000, for example), or False to "
+                                 "skip resampling") from None
 
-        try:
-            hfreq = filtering_section.getfloat('h_freq')
-        except Exception:
-            hfreq = None
+    all_qc_params['Filtering'] = dict({
+        'apply_filtering': filtering_section.getboolean('apply_filtering'),
+        'l_freq': lfreq,
+        'h_freq': hfreq,
+        'method': filtering_section['method'],
+        'downsample_to_hz': downsample_val})
 
-        try:
-            downsample_val = filtering_section.getint('downsample_to_hz')
-        except (ValueError, TypeError):
-            # Allows setting downsample_to_hz = False in the config to skip resampling
-            raw_val = filtering_section.get('downsample_to_hz', '').strip().lower()
-            downsample_val = False if raw_val in ('false', '0', 'no', 'none', '') else None
-            if downsample_val is None:
-                raise ValueError(
-                    f"Invalid value for 'downsample_to_hz' in config: '{filtering_section.get('downsample_to_hz')}'. "
-                    f"Expected an integer (e.g. 1000) or False to skip resampling."
-                )
+    epoching_section = config['Epoching']
+    stim_channel = epoching_section['stim_channel']
+    stim_channel = stim_channel.replace(" ", "")
+    stim_channel = stim_channel.split(",")
+    if stim_channel == ['']:
+        stim_channel = None
 
-        all_qc_params['Filtering'] = dict({
-            'apply_filtering': filtering_section.getboolean('apply_filtering'),
-            'l_freq': lfreq,
-            'h_freq': hfreq,
-            'method': filtering_section['method'],
-            'downsample_to_hz': downsample_val})
+    # preferred_stim_channels: combined trigger channels preferred over individual bit channels.
+    # Split on comma, strip surrounding whitespace from each token, preserve internal spaces
+    # (e.g. "STI 101" is a valid channel name with an internal space).
+    preferred_raw = epoching_section.get('preferred_stim_channels', '')
+    preferred_stim_channels = [c.strip() for c in preferred_raw.split(',') if c.strip()]
 
-        epoching_section = config['Epoching']
-        stim_channel = epoching_section['stim_channel']
-        stim_channel = stim_channel.replace(" ", "")
-        stim_channel = stim_channel.split(",")
-        if stim_channel == ['']:
-            stim_channel = None
+    # noisy_stim_channels: channels known to carry DC-offset noise rather than real events.
+    noisy_raw = epoching_section.get('noisy_stim_channels', '')
+    noisy_stim_channels = [c.strip() for c in noisy_raw.split(',') if c.strip()]
 
-        # preferred_stim_channels: combined trigger channels preferred over individual bit channels.
-        # Split on comma, strip surrounding whitespace from each token, preserve internal spaces
-        # (e.g. "STI 101" is a valid channel name with an internal space).
-        preferred_raw = epoching_section.get('preferred_stim_channels', '')
-        preferred_stim_channels = [c.strip() for c in preferred_raw.split(',') if c.strip()]
+    # epoching_strategy: 'auto' (events, with a fixed-length fallback when too
+    # few events are found), 'events' (events only, no fallback), or 'fixed'
+    # (force fixed-length segmentation regardless of any events).
+    strategy_raw = epoching_section.get('epoching_strategy', 'auto').strip().lower()
+    epoching_strategy = strategy_raw if strategy_raw in ('auto', 'events', 'fixed') else 'auto'
 
-        # noisy_stim_channels: channels known to carry DC-offset noise rather than real events.
-        noisy_raw = epoching_section.get('noisy_stim_channels', '')
-        noisy_stim_channels = [c.strip() for c in noisy_raw.split(',') if c.strip()]
+    epoching_params = dict({
+        'event_dur': epoching_section.getfloat('event_dur'),
+        'epoch_tmin': epoching_section.getfloat('epoch_tmin'),
+        'epoch_tmax': epoching_section.getfloat('epoch_tmax'),
+        'stim_channel': stim_channel,
+        'preferred_stim_channels': preferred_stim_channels,
+        'noisy_stim_channels': noisy_stim_channels,
+        'event_repeated': epoching_section['event_repeated'],
+        'epoching_strategy': epoching_strategy,
+        'fixed_epoch_duration': epoching_section.getfloat('fixed_epoch_duration'),
+        'fixed_epoch_overlap': epoching_section.getfloat('fixed_epoch_overlap')})
+    all_qc_params['Epoching'] = epoching_params
 
-        # epoching_strategy: 'auto' (events, with a fixed-length fallback when too
-        # few events are found), 'events' (events only, no fallback), or 'fixed'
-        # (force fixed-length segmentation regardless of any events).
-        strategy_raw = epoching_section.get('epoching_strategy', 'auto').strip().lower()
-        epoching_strategy = strategy_raw if strategy_raw in ('auto', 'events', 'fixed') else 'auto'
+    std_section = config['STD']
+    all_qc_params['STD'] = dict({
+        'std_lvl': std_section.getint('std_lvl'),
+        'allow_percent_noisy_flat_epochs': std_section.getfloat('allow_percent_noisy_flat_epochs'),
+        'noisy_channel_multiplier': std_section.getfloat('noisy_channel_multiplier'),
+        'flat_multiplier': std_section.getfloat('flat_multiplier'), })
 
-        epoching_params = dict({
-            'event_dur': epoching_section.getfloat('event_dur'),
-            'epoch_tmin': epoching_section.getfloat('epoch_tmin'),
-            'epoch_tmax': epoching_section.getfloat('epoch_tmax'),
-            'stim_channel': stim_channel,
-            'preferred_stim_channels': preferred_stim_channels,
-            'noisy_stim_channels': noisy_stim_channels,
-            'event_repeated': epoching_section['event_repeated'],
-            'epoching_strategy': epoching_strategy,
-            'fixed_epoch_duration': epoching_section.getfloat('fixed_epoch_duration'),
-            'fixed_epoch_overlap': epoching_section.getfloat('fixed_epoch_overlap')})
-        all_qc_params['Epoching'] = epoching_params
+    psd_section = config['PSD']
+    freq_min = _number_or(psd_section, 'freq_min', 0)
+    freq_max = _number_or(psd_section, 'freq_max', np.inf)
 
-        std_section = config['STD']
-        all_qc_params['STD'] = dict({
-            'std_lvl': std_section.getint('std_lvl'),
-            'allow_percent_noisy_flat_epochs': std_section.getfloat('allow_percent_noisy_flat_epochs'),
-            'noisy_channel_multiplier': std_section.getfloat('noisy_channel_multiplier'),
-            'flat_multiplier': std_section.getfloat('flat_multiplier'), })
+    all_qc_params['PSD'] = dict({
+        'freq_min': freq_min,
+        'freq_max': freq_max,
+        'psd_step_size': psd_section.getfloat('psd_step_size')})
 
-        psd_section = config['PSD']
-        freq_min = psd_section['freq_min']
-        freq_max = psd_section['freq_max']
-        if not freq_min:
-            freq_min = 0
-        else:
-            freq_min = float(freq_min)
-        if not freq_max:
-            freq_max = np.inf
-        else:
-            freq_max = float(freq_max)
-
-        all_qc_params['PSD'] = dict({
-            'freq_min': freq_min,
-            'freq_max': freq_max,
-            'psd_step_size': psd_section.getfloat('psd_step_size')})
-
-        ptp_manual_section = config['PTP_manual']
-        all_qc_params['PTP_manual'] = dict({
-            'max_pair_dist_sec': ptp_manual_section.getfloat('max_pair_dist_sec'),
-            'ptp_thresh_lvl': ptp_manual_section.getfloat('ptp_thresh_lvl'),
-            'allow_percent_noisy_flat_epochs': ptp_manual_section.getfloat('allow_percent_noisy_flat_epochs'),
-            'ptp_top_limit': ptp_manual_section.getfloat('ptp_top_limit'),
-            'ptp_bottom_limit': ptp_manual_section.getfloat('ptp_bottom_limit'),
-            'std_lvl': ptp_manual_section.getfloat('std_lvl'),
-            'noisy_channel_multiplier': ptp_manual_section.getfloat('noisy_channel_multiplier'),
-            'flat_multiplier': ptp_manual_section.getfloat('flat_multiplier')})
+    ptp_manual_section = config['PTP_manual']
+    all_qc_params['PTP_manual'] = dict({
+        'max_pair_dist_sec': ptp_manual_section.getfloat('max_pair_dist_sec'),
+        'ptp_thresh_lvl': ptp_manual_section.getfloat('ptp_thresh_lvl'),
+        'allow_percent_noisy_flat_epochs': ptp_manual_section.getfloat('allow_percent_noisy_flat_epochs'),
+        'ptp_top_limit': ptp_manual_section.getfloat('ptp_top_limit'),
+        'ptp_bottom_limit': ptp_manual_section.getfloat('ptp_bottom_limit'),
+        'std_lvl': ptp_manual_section.getfloat('std_lvl'),
+        'noisy_channel_multiplier': ptp_manual_section.getfloat('noisy_channel_multiplier'),
+        'flat_multiplier': ptp_manual_section.getfloat('flat_multiplier')})
 
 
-        ecg_section = config['ECG']
-        ecg_fixed_ch = ecg_section.get('fixed_channel_names', '')
-        ecg_fixed_ch = [name.strip() for name in ecg_fixed_ch.split(',') if name.strip()]
-        all_qc_params['ECG'] = dict({
-            'drop_bad_ch': ecg_section.getboolean('drop_bad_ch'),
-            'n_breaks_bursts_allowed_per_10min': ecg_section.getint('n_breaks_bursts_allowed_per_10min'),
-            'allowed_range_of_peaks_stds': ecg_section.getfloat('allowed_range_of_peaks_stds'),
-            'norm_lvl': ecg_section.getfloat('norm_lvl'),
-            'gaussian_sigma': ecg_section.getint('gaussian_sigma'),
-            'thresh_lvl_peakfinder': ecg_section.getfloat('thresh_lvl_peakfinder'),
-            'height_multiplier': ecg_section.getfloat('height_multiplier'),
-            'fixed_channel_names': ecg_fixed_ch,
-            'eeg_typed_channels': _eeg_typed_mode(ecg_section, 'ECG')})
+    ecg_section = config['ECG']
+    ecg_fixed_ch = ecg_section.get('fixed_channel_names', '')
+    ecg_fixed_ch = [name.strip() for name in ecg_fixed_ch.split(',') if name.strip()]
+    all_qc_params['ECG'] = dict({
+        'drop_bad_ch': ecg_section.getboolean('drop_bad_ch'),
+        'n_breaks_bursts_allowed_per_10min': ecg_section.getint('n_breaks_bursts_allowed_per_10min'),
+        'allowed_range_of_peaks_stds': ecg_section.getfloat('allowed_range_of_peaks_stds'),
+        'norm_lvl': ecg_section.getfloat('norm_lvl'),
+        'gaussian_sigma': ecg_section.getint('gaussian_sigma'),
+        'thresh_lvl_peakfinder': ecg_section.getfloat('thresh_lvl_peakfinder'),
+        'height_multiplier': ecg_section.getfloat('height_multiplier'),
+        'fixed_channel_names': ecg_fixed_ch,
+        'eeg_typed_channels': _eeg_typed_mode(ecg_section, 'ECG')})
 
-        eog_section = config['EOG']
-        eog_fixed_ch = eog_section.get('fixed_channel_names', '')
-        eog_fixed_ch = [name.strip() for name in eog_fixed_ch.split(',') if name.strip()]
-        all_qc_params['EOG'] = dict({
-            'norm_lvl': eog_section.getfloat('norm_lvl'),
-            'gaussian_sigma': eog_section.getint('gaussian_sigma'),
-            'thresh_lvl_peakfinder': eog_section.getfloat('thresh_lvl_peakfinder'),
-            'fixed_channel_names': eog_fixed_ch,
-            'eeg_typed_channels': _eeg_typed_mode(eog_section, 'EOG')})
+    eog_section = config['EOG']
+    eog_fixed_ch = eog_section.get('fixed_channel_names', '')
+    eog_fixed_ch = [name.strip() for name in eog_fixed_ch.split(',') if name.strip()]
+    all_qc_params['EOG'] = dict({
+        'norm_lvl': eog_section.getfloat('norm_lvl'),
+        'gaussian_sigma': eog_section.getint('gaussian_sigma'),
+        'thresh_lvl_peakfinder': eog_section.getfloat('thresh_lvl_peakfinder'),
+        'fixed_channel_names': eog_fixed_ch,
+        'eeg_typed_channels': _eeg_typed_mode(eog_section, 'EOG')})
 
-        from meg_qc.calculation.metrics.Head_meg_qc import DEFAULTS as _HEAD_DEFAULTS
-        head_section = config['Head_movement'] if 'Head_movement' in config else {}
-        all_qc_params['Head'] = {}
-        for key, default in _HEAD_DEFAULTS.items():
-            value = float(head_section.get(key, '') or default)
-            all_qc_params['Head'][key] = int(value) if isinstance(default, int) else value
+    from meg_qc.calculation.metrics.Head_meg_qc import DEFAULTS as _HEAD_DEFAULTS
+    head_section = config['Head_movement'] if 'Head_movement' in config else {}
+    all_qc_params['Head'] = {}
+    for key, default in _HEAD_DEFAULTS.items():
+        value = _number('Head_movement', key, head_section.get(key, '') or default)
+        all_qc_params['Head'][key] = int(value) if isinstance(default, int) else value
 
-        muscle_section = config['Muscle']
-        list_thresholds = muscle_section['threshold_muscle']
-        # separate values in list_thresholds based on coma, remove spaces and convert them to floats:
-        list_thresholds = [float(i) for i in list_thresholds.split(',')]
-        muscle_freqs = [float(i) for i in muscle_section['muscle_freqs'].split(',')]
-        muscle_freqs_eeg = [float(i) for i in muscle_section.get('muscle_freqs_eeg', '20, 100').split(',')]
+    muscle_section = config['Muscle']
+    # separate values in list_thresholds based on coma, remove spaces and convert them to floats:
+    list_thresholds = _numbers('Muscle', 'threshold_muscle', muscle_section['threshold_muscle'])
+    muscle_freqs = _numbers('Muscle', 'muscle_freqs', muscle_section['muscle_freqs'])
+    muscle_freqs_eeg = _numbers('Muscle', 'muscle_freqs_eeg', muscle_section.get('muscle_freqs_eeg', '20, 100'))
 
-        all_qc_params['Muscle'] = dict({
-            'threshold_muscle': list_thresholds,
-            'min_distance_between_different_muscle_events': muscle_section.getfloat(
-                'min_distance_between_different_muscle_events'),
-            'muscle_freqs': muscle_freqs,
-            'muscle_freqs_eeg': muscle_freqs_eeg,
-            'min_length_good': muscle_section.getfloat('min_length_good')})
+    all_qc_params['Muscle'] = dict({
+        'threshold_muscle': list_thresholds,
+        'min_distance_between_different_muscle_events': muscle_section.getfloat(
+            'min_distance_between_different_muscle_events'),
+        'muscle_freqs': muscle_freqs,
+        'muscle_freqs_eeg': muscle_freqs_eeg,
+        'min_length_good': muscle_section.getfloat('min_length_good')})
 
-        # ── EEG-specific settings (optional section) ───────────────────────
-        eeg_settings = {'reference_method': 'average', 'montage': 'auto'}
-        if 'EEG' in config:
-            eeg_sec = config['EEG']
-            eeg_settings['reference_method'] = eeg_sec.get('reference_method', 'average').strip()
-            eeg_settings['montage'] = eeg_sec.get('montage', 'auto').strip()
-        all_qc_params['EEG_settings'] = eeg_settings
+    # ── EEG-specific settings (optional section) ───────────────────────
+    eeg_settings = {'reference_method': 'average', 'montage': 'auto'}
+    if 'EEG' in config:
+        eeg_sec = config['EEG']
+        eeg_settings['reference_method'] = eeg_sec.get('reference_method', 'average').strip()
+        eeg_settings['montage'] = eeg_sec.get('montage', 'auto').strip()
+    all_qc_params['EEG_settings'] = eeg_settings
 
-        # ── Plugins: each may own one section of settings.ini ─────────────
-        all_qc_params['PLUGINS'] = plugin_settings_for_run(config)
-        _report_ignored_settings(config)
+    # ── Plugins: each may own one section of settings.ini ─────────────
+    all_qc_params['PLUGINS'] = plugin_settings_for_run(config)
+    _report_ignored_settings(config)
 
-        gqi_section = config['GlobalQualityIndex']
+    gqi_section = config['GlobalQualityIndex']
 
-        compute_gqi = gqi_section.getboolean('compute_gqi', fallback=True)
-        include_corr = gqi_section.getboolean('include_ecg_eog', fallback=True)
+    compute_gqi = gqi_section.getboolean('compute_gqi', fallback=True)
+    include_corr = gqi_section.getboolean('include_ecg_eog', fallback=True)
 
-        weights = {
-            'ch': gqi_section.getfloat('bad_ch_weight'),
-            'corr': gqi_section.getfloat('correlation_weight'),
-            'mus': gqi_section.getfloat('muscle_weight'),
-            'psd': gqi_section.getfloat('psd_noise_weight'),
-        }
-        total_w = sum(weights.values())
-        if total_w == 0:
-            total_w = 1
-        weights = {k: v / total_w for k, v in weights.items()}
-        all_qc_params['GlobalQualityIndex'] = {
-            'compute_gqi': compute_gqi,
-            'include_ecg_eog': include_corr,
-            'exclude_synthetic_references': gqi_section.getboolean('exclude_synthetic_references', fallback=False),
-            'ch':   {
-                'start': gqi_section.getfloat('bad_ch_start'),
-                'end': gqi_section.getfloat('bad_ch_end'),
-                'weight': weights['ch']
-            },
-            'corr': {
-                'start': gqi_section.getfloat('correlation_start'),
-                'end': gqi_section.getfloat('correlation_end'),
-                'weight': weights['corr']
-            },
-            'mus':  {
-                'start': gqi_section.getfloat('muscle_start'),
-                'end': gqi_section.getfloat('muscle_end'),
-                'weight': weights['mus']
-            },
-            'psd':  {
-                'start': gqi_section.getfloat('psd_noise_start'),
-                'end': gqi_section.getfloat('psd_noise_end'),
-                'weight': weights['psd']
-            },
-        }
-
-    except Exception:
-        print('___MEGqc___: ',
-              'Invalid setting in config file! Please check instructions for each setting. \nGeneral directions: \nDon`t write any parameter as None. Don`t use quotes.\nLeaving blank is only allowed for parameters: \n- stim_channel, \n- data_crop_tmin, data_crop_tmax, \n- freq_min and freq_max in Filtering section, \n- all parameters of Filtering section if apply_filtering is set to False.')
-        return None
+    weights = {
+        'ch': _required_number(gqi_section, 'bad_ch_weight'),
+        'corr': _required_number(gqi_section, 'correlation_weight'),
+        'mus': _required_number(gqi_section, 'muscle_weight'),
+        'psd': _required_number(gqi_section, 'psd_noise_weight'),
+    }
+    total_w = sum(weights.values())
+    if total_w == 0:
+        total_w = 1
+    weights = {k: v / total_w for k, v in weights.items()}
+    all_qc_params['GlobalQualityIndex'] = {
+        'compute_gqi': compute_gqi,
+        'include_ecg_eog': include_corr,
+        'exclude_synthetic_references': gqi_section.getboolean('exclude_synthetic_references', fallback=False),
+        'ch':   {
+            'start': gqi_section.getfloat('bad_ch_start'),
+            'end': gqi_section.getfloat('bad_ch_end'),
+            'weight': weights['ch']
+        },
+        'corr': {
+            'start': gqi_section.getfloat('correlation_start'),
+            'end': gqi_section.getfloat('correlation_end'),
+            'weight': weights['corr']
+        },
+        'mus':  {
+            'start': gqi_section.getfloat('muscle_start'),
+            'end': gqi_section.getfloat('muscle_end'),
+            'weight': weights['mus']
+        },
+        'psd':  {
+            'start': gqi_section.getfloat('psd_noise_start'),
+            'end': gqi_section.getfloat('psd_noise_end'),
+            'weight': weights['psd']
+        },
+    }
 
     return all_qc_params
 
@@ -625,7 +699,7 @@ def _build_epoch_summary_html(event_summary: dict) -> str:
     Parameters
     ----------
     event_summary : dict
-        As returned by Epoch_meg — keys: source, id_to_trial_type,
+        As returned by Epoch_meg, with the keys source, id_to_trial_type,
         count_before_merge, count_after_merge, total_before_merge,
         total_after_merge, dropped_count, all_ids.
 
@@ -661,7 +735,7 @@ def _build_epoch_summary_html(event_summary: dict) -> str:
     if dropped:
         html += (
             f' &nbsp; (<b>{dropped}</b> event(s) dropped or merged because of '
-            f'overlapping onset times — see <code>event_repeated</code> setting)'
+            f'overlapping onset times; see the <code>event_repeated</code> setting)'
         )
     html += '</p>'
 
@@ -830,7 +904,7 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None):
             parts.append(f'grad: {len(epochs_grad)}')
         if epochs_eeg is not None:
             parts.append(f'eeg: {len(epochs_eeg)}')
-        print(f'___MEGqc___: Epochs created — {", ".join(parts)}')
+        print(f'___MEGqc___: Epochs created: {", ".join(parts)}')
 
     # ── 1. Try BIDS events TSV (most reliable) ────────────────────────────────
     bids_events = None
@@ -859,7 +933,7 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None):
                     stim_channel = clean
                     print(f'___MEGqc___: Using stim channel(s) (noise channels excluded): {stim_channel}')
                 else:
-                    print(f'___MEGqc___: Warning — only noisy stim channels found; trying anyway: {stim_channel}')
+                    print(f'___MEGqc___: Warning: only noisy stim channels found; trying anyway: {stim_channel}')
             try:
                 events = mne.find_events(data, stim_channel=stim_channel,
                                          min_duration=event_dur, uint_cast=True, verbose=False)
@@ -944,7 +1018,7 @@ def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
     IMPORTANT: This function works on a **copy** of ``m_or_g_chosen`` so
     that the caller's original list (e.g. the config dict) is never mutated.
     This is critical when the pipeline processes both MEG and EEG files in the
-    same subject loop — mutating the shared config list would permanently
+    same subject loop: mutating the shared config list would permanently
     remove channel types discovered absent in one file but present in another.
 
     Parameters
@@ -1230,7 +1304,7 @@ def load_data(file_path, preload: bool = False):
             if not _has_any_meg_ch:
                 meg_system = 'EEG'
                 modality = 'eeg'
-                print('___MEGqc___: CTF .ds file has suffix _meg but contains no MEG channels — '
+                print('___MEGqc___: CTF .ds file has suffix _meg but contains no MEG channels: '
                       'reclassifying as independent EEG recording (safeguard).')
 
         if _bids_suffix_is_eeg_ctf:
@@ -1291,7 +1365,7 @@ def load_data(file_path, preload: bool = False):
             if not _has_any_meg_ch:
                 meg_system = 'EEG'
                 modality = 'eeg'
-                print('___MEGqc___: FIF file has suffix _meg but contains no MEG channels — '
+                print('___MEGqc___: FIF file has suffix _meg but contains no MEG channels: '
                       'reclassifying as independent EEG recording (safeguard).')
 
         if _bids_suffix_is_eeg:
@@ -1634,7 +1708,7 @@ def _apply_bids_channel_types(raw, file_path):
     channels_tsv_path = os.path.join(base_dir, name_no_suffix + '_channels.tsv')
 
     if not os.path.isfile(channels_tsv_path):
-        print(f'___MEGqc___: No channels.tsv found at {channels_tsv_path} — skipping channel type correction.')
+        print(f'___MEGqc___: No channels.tsv found at {channels_tsv_path}; skipping channel type correction.')
         return raw, correction_str
 
     try:
@@ -1644,7 +1718,7 @@ def _apply_bids_channel_types(raw, file_path):
         return raw, correction_str
 
     if 'name' not in channels_df.columns or 'type' not in channels_df.columns:
-        print('___MEGqc___: channels.tsv missing required columns (name, type) — skipping.')
+        print('___MEGqc___: channels.tsv missing required columns (name, type); skipping.')
         return raw, correction_str
 
     # BIDS type → MNE type mapping
@@ -1721,7 +1795,7 @@ def _apply_bids_channel_types(raw, file_path):
             correction_str = f'Failed to apply BIDS channel type corrections: {exc}'
             print(f'___MEGqc___: WARNING: {correction_str}')
     else:
-        print('___MEGqc___: BIDS channels.tsv found — all channel types already match MNE detection.')
+        print('___MEGqc___: BIDS channels.tsv found: all channel types already match MNE detection.')
 
     return raw, correction_str
 
@@ -1770,7 +1844,7 @@ def apply_eeg_montage(raw, eeg_settings):
                     if mne.channel_type(raw.info, idx) == 'eeg']
 
     if not eeg_ch_names:
-        return raw, 'No EEG channels found — montage not applied.'
+        return raw, 'No EEG channels found: montage not applied.'
 
     if montage_name == 'auto':
         # --- Pass 1: try matching raw channel names directly ---

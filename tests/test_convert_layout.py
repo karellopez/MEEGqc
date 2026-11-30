@@ -20,6 +20,7 @@ import importlib.util
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -426,8 +427,12 @@ def test_files_no_kind_matches_are_copied_to_their_place_and_listed(built, tmp_p
     ignored = (copy / "calculation" / ".bidsignore").read_text().splitlines()
     expected = ["# Files here that MEEGqc did not write.", "/readme.md", "/sub-009/ses-1/meg/notes [[]1].txt"]
     assert ignored[-3:] == expected
+    # The one at the top of the MEEGqc folder in that folder's .bidsignore (M3.0b item 9).
+    holder = ["# Files here that MEEGqc did not write.", "/my notes.txt"]
+    assert (copy / ".bidsignore").read_text().splitlines()[-2:] == holder
     write_description(_analysis(copy, "bids"), "subject reports")
     assert (copy / "calculation" / ".bidsignore").read_text().splitlines()[-3:] == expected
+    assert (copy / ".bidsignore").read_text().splitlines()[-2:] == holder
 
 
 @pytest.mark.parametrize("kind, generation, rel", trees.RETIRED, ids=[r[0] for r in trees.RETIRED])
@@ -753,14 +758,16 @@ def test_the_reports_and_the_gqi_refuse_a_meg_qc_folder_and_say_how_to_convert_i
     1.0.7 (``Meg_QC``); the sentence names ``meegqc-convert-layout`` and the
     command for each dataset's folder; that very command converts it, and
     then the GQI reads it in place."""
-    from meg_qc.test import run_convert_layout, run_gqi_dispatch, run_plotting_dispatch
+    from meg_qc.test import LegacyOutputs, run_convert_layout, run_gqi_dispatch, run_plotting_dispatch
     settings = REPO / "meg_qc" / "settings" / "settings.ini"
     ds = trees.dataset(tmp_path)
     old = trees.released(ds / "derivatives" / "Meg_QC", "0.9.0")
     before = _hashes(ds)
     said = []
-    assert run_plotting_dispatch([str(ds)], qa_dataset=True, logger=said.append) == {}
-    run_gqi_dispatch([str(ds)], str(settings), logger=said.append)
+    with pytest.raises(LegacyOutputs):
+        run_plotting_dispatch([str(ds)], qa_dataset=True, logger=said.append)
+    with pytest.raises(LegacyOutputs):
+        run_gqi_dispatch([str(ds)], str(settings), logger=said.append)
     command = f"meegqc-convert-layout {old} --to meegqc --in-place"
     hint = ("___MEGqc___: Outputs written by MEEGqc 1.0.7 or earlier found: they are in a folder named 'Meg_QC', "
             "which the reports and the Global Quality Index of this version do not read. Convert them first with "
@@ -772,6 +779,55 @@ def test_the_reports_and_the_gqi_refuse_a_meg_qc_folder_and_say_how_to_convert_i
     assert run_convert_layout(command.split()[1:]) == 0
     run_gqi_dispatch([str(ds)], str(settings), logger=lambda _line: None)
     assert find(analysis_for(ds), "gqi_table", attempt="1", modality="meg")
+
+
+@pytest.mark.parametrize("command", ["run-meegqc-plotting", "globalqualityindex"])
+def test_the_commands_that_refuse_a_meg_qc_folder_exit_with_status_1(tmp_path, command):
+    """M3.0b item 10: both exited 0 after refusing (the plotting dispatcher
+    returned {}, the GQI's None), so a script could not tell. The lines that
+    say why and how to convert are printed, then the command ends with 1
+    (through its console script's ``sys.exit``); nothing is written."""
+    ds = trees.dataset(tmp_path)
+    old = trees.released(ds / "derivatives" / "Meg_QC", "0.9.0")
+    before = _hashes(ds)
+    function = "get_plots" if command == "run-meegqc-plotting" else "run_gqi"
+    extra = ', "--qa-dataset"' if command == "run-meegqc-plotting" else ""
+    code = (f"import sys; sys.argv = [{command!r}, '--inputdata', {str(ds)!r}{extra}]; "
+            f"from meg_qc.test import {function}; sys.exit({function}())")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
+                          env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert f"meegqc-convert-layout {old} --to meegqc --in-place" in done.stdout
+    assert "Traceback" not in done.stderr
+    assert _hashes(ds) == before, "nothing written"
+
+
+def test_the_gui_s_worker_ends_a_refused_gqi_with_status_1_and_its_lines(tmp_path):
+    """The GUI runs the GQI dispatcher in a worker process
+    (``worker_entry``): it ended 0 after the refusal, so the GUI said "GQI
+    finished". Now the worker ends with the refusal's status, 1, after the
+    lines (no traceback), and the GUI says "GQI error ...: Process exited
+    with code 1" below them. Its plotting checks the folder itself before
+    starting a worker (the "Incompatible derivatives" dialog)."""
+    ds = trees.dataset(tmp_path)
+    old = trees.released(ds / "derivatives" / "Meg_QC", "0.9.0")
+    payload = json.dumps({"args": [[str(ds)], str(REPO / "meg_qc" / "settings" / "settings.ini")], "kwargs": {}})
+    done = subprocess.run([sys.executable, "-m", "meg_qc.miscellaneous.GUI.worker_entry",
+                           "--func", "meg_qc.test:run_gqi_dispatch", "--args", payload],
+                          capture_output=True, text=True, timeout=300,
+                          env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert f"meegqc-convert-layout {old} --to meegqc --in-place" in done.stdout
+    assert "Traceback" not in done.stderr
+
+
+def test_the_gui_s_worker_still_shows_the_traceback_of_any_other_error():
+    payload = json.dumps({"args": [[]], "kwargs": {}})
+    done = subprocess.run([sys.executable, "-m", "meg_qc.miscellaneous.GUI.worker_entry",
+                           "--func", "meg_qc.test:run_gqi_dispatch", "--args", payload],
+                          capture_output=True, text=True, timeout=300,
+                          env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert done.returncode == 5 and "Traceback" in done.stderr
 
 
 # --------------------------------------------------------------------------- #

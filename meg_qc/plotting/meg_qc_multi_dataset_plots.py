@@ -29,7 +29,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 import meg_qc
-from meg_qc.outputs import Analysis, analysis_for, path_for, scan, write
+from meg_qc.outputs import Analysis, analysis_for, path_for, report_path, scan, write
 from meg_qc.outputs.kinds import STAMP_FORMAT
 from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_path
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
@@ -46,7 +46,6 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     _hex_to_rgba,
     _lazy_payload_script_tags_html,
     _load_settings_snapshot,
-    _resolve_dataset_report_path,
     _make_ecdf_figure,
     _normalize_n_jobs,
     _plot_summary_distribution_recordings,
@@ -932,7 +931,7 @@ def _build_multi_metric_details_section(
         tab_name,
         df_all,
         metric_name="PSD mains ratio",
-        value_label="Relative power (unitless)",
+        value_label="Relative amplitude (unitless)",
         default_variant="Mean",
         run_col_by_variant={"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"},
         channel_extractor_by_variant={
@@ -947,8 +946,8 @@ def _build_multi_metric_details_section(
         fingerprint_spec=(
             "mains_ratio",
             "mains_harmonics_ratio",
-            "Mains relative power per recording",
-            "Harmonics relative power per recording",
+            "Mains relative amplitude per recording",
+            "Harmonics relative amplitude per recording",
         ),
         topomap_attr="psd_topomap_by_condition",
         tab_token=tab_token,
@@ -1076,7 +1075,7 @@ def _build_multi_cumulative_section(
 
     std_ecdf = _make_ecdf_figure(std_vals, "STD ECDF (all datasets/tasks)", f"STD ({amplitude_unit})")
     ptp_ecdf = _make_ecdf_figure(ptp_vals, "PtP ECDF (all datasets/tasks)", f"PtP ({amplitude_unit})")
-    psd_ecdf = _make_ecdf_figure(psd_vals, "Mains relative power ECDF (all datasets/tasks)", "Mains ratio")
+    psd_ecdf = _make_ecdf_figure(psd_vals, "Mains relative amplitude ECDF (all datasets/tasks)", "Mains ratio")
     ecg_ecdf = _make_ecdf_figure(ecg_vals, "ECG |r| ECDF (all datasets/tasks)", "|r|")
     eog_ecdf = _make_ecdf_figure(eog_vals, "EOG |r| ECDF (all datasets/tasks)", "|r|")
     muscle_ecdf = _make_ecdf_figure(muscle_vals, "Muscle score ECDF (all datasets/tasks)", "Muscle score")
@@ -1087,7 +1086,7 @@ def _build_multi_cumulative_section(
         "<p>Each curve corresponds to one '<dataset> | <task>' group plus '<dataset> | all tasks'.</p>"
         + _figure_block(std_ecdf, "Cumulative distribution of channel-level STD summaries across all datasets/tasks.")
         + _figure_block(ptp_ecdf, "Cumulative distribution of channel-level PtP summaries across all datasets/tasks.")
-        + _figure_block(psd_ecdf, "Cumulative distribution of mains relative power across all datasets/tasks.")
+        + _figure_block(psd_ecdf, "Cumulative distribution of mains relative amplitude across all datasets/tasks.")
         + _figure_block(ecg_ecdf, "Cumulative distribution of ECG correlation magnitudes across all datasets/tasks.")
         + _figure_block(eog_ecdf, "Cumulative distribution of EOG correlation magnitudes across all datasets/tasks.")
         + _figure_block(muscle_ecdf, "Cumulative distribution of muscle-score summaries across all datasets/tasks.")
@@ -1105,7 +1104,7 @@ def _summary_distribution_cards_html(
     metric_defs = [
         ("STD", "std_mean", f"STD ({amplitude_unit})", "#2A6FBB"),
         ("PtP", "ptp_mean", f"PtP ({amplitude_unit})", "#2B9348"),
-        ("PSD", "mains_ratio", "Mains relative power", "#E07A00"),
+        ("PSD", "mains_ratio", "Mains relative amplitude", "#E07A00"),
         ("ECG", "ecg_mean_abs_corr", "ECG |r| mean", "#C23B22"),
         ("EOG", "eog_mean_abs_corr", "EOG |r| mean", "#7B5CC4"),
         ("Muscle", "muscle_mean", "Muscle mean score", "#0B8F8C"),
@@ -1152,7 +1151,7 @@ def _summary_distribution_cards_html(
             "<div class='summary-shared-note'><strong>How to interpret:</strong> "
             "Each panel is one metric. One dot is one recording summary (subject x task x run); hover shows recording entities. "
             "Violin + box represent pooled recording distribution. "
-            "Units: STD/PtP use amplitude units shown on each y-axis, PSD is mains relative power, ECG/EOG are |r| magnitudes, and Muscle is score."
+            "Units: STD/PtP use amplitude units shown on each y-axis, PSD is mains relative amplitude, ECG/EOG are |r| magnitudes, and Muscle is score."
             "</div>"
         )
     )
@@ -1291,7 +1290,7 @@ def _summary_distribution_dataset_cards_html(
     metric_defs = [
         ("STD", "std_mean", f"STD ({amplitude_unit})", "#2A6FBB"),
         ("PtP", "ptp_mean", f"PtP ({amplitude_unit})", "#2B9348"),
-        ("PSD", "mains_ratio", "Mains relative power", "#E07A00"),
+        ("PSD", "mains_ratio", "Mains relative amplitude", "#E07A00"),
         ("ECG", "ecg_mean_abs_corr", "ECG |r| mean", "#C23B22"),
         ("EOG", "eog_mean_abs_corr", "EOG |r| mean", "#7B5CC4"),
         ("Muscle", "muscle_mean", "Muscle mean score", "#0B8F8C"),
@@ -1346,7 +1345,7 @@ def _summary_distribution_dataset_cards_html(
             "standard deviation across its recordings and their range. Violin + box describe the spread "
             "<em>between</em> datasets, so a dataset sitting far from the bulk is an outlier relative to the "
             "rest of the collection rather than to individual recordings. "
-            "Units: STD/PtP use amplitude units shown on each y-axis, PSD is mains relative power, "
+            "Units: STD/PtP use amplitude units shown on each y-axis, PSD is mains relative amplitude, "
             "ECG/EOG are |r| magnitudes, and Muscle is score."
             "</div>"
         )
@@ -1517,7 +1516,7 @@ def _build_multi_summary_distributions_section(
     topo_specs = [
         ("STD", "std_topomap_by_condition", "std_topomap_count_by_condition", f"STD ({amplitude_unit})"),
         ("PtP", "ptp_topomap_by_condition", "ptp_topomap_count_by_condition", f"PtP ({amplitude_unit})"),
-        ("PSD", "psd_topomap_by_condition", "psd_topomap_count_by_condition", "Mains relative power"),
+        ("PSD", "psd_topomap_by_condition", "psd_topomap_count_by_condition", "Mains relative amplitude"),
         ("ECG", "ecg_topomap_by_condition", "ecg_topomap_count_by_condition", "ECG |r| mean"),
         ("EOG", "eog_topomap_by_condition", "eog_topomap_count_by_condition", "EOG |r| mean"),
         ("Muscle", "", "", "Muscle mean score"),
@@ -1724,7 +1723,7 @@ def _build_multi_dataset_report_html(
     # Title/"Datasets" line list only the datasets actually compared in THIS
     # (per-modality) report — the caller passes the modality-specific bundles.
     sample_names = ", ".join(bundle.sample_id for bundle in bundles)
-    title_suffix = f" — {modality_label}" if modality_label else ""
+    title_suffix = f" ({modality_label})" if modality_label else ""
 
     tab_buttons = []
     tab_divs = []
@@ -2775,7 +2774,7 @@ def make_multi_dataset_plots_meg_qc(
         if output_report_path is None:
             return write(bundles[0].analysis, "multi_qa_report", report_html, stamp=run_id, modality=modality)
         default_name = path_for(bundles[0].analysis, "multi_qa_report", stamp=run_id, modality=modality).name
-        path = _resolve_dataset_report_path(output_report_path, modality, default_name)
+        path = report_path(output_report_path, modality, default_name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(report_html, encoding="utf-8")
         return path

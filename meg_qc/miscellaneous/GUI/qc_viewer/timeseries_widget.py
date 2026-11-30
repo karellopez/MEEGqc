@@ -1,5 +1,5 @@
 """
-qc_viewer_timeseries_widget.py – Interactive MEG time-series viewer built on pyqtgraph.
+qc_viewer_timeseries_widget.py: interactive MEG time-series viewer built on pyqtgraph.
 
 Features
 --------

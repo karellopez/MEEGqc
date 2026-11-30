@@ -141,6 +141,23 @@ def path_for(analysis: Analysis, kind, recording: Optional[Recording] = None, **
     return _base_of(analysis, k.name).joinpath(*rel.split("/"))
 
 
+def report_path(given, modality: str, default_name: str) -> Path:
+    """Where one modality's report goes when a command was given a path for
+    it (``--output_report``; one rule for every report): beside a file path,
+    the modality in its name (``report.html`` gives ``report_meg.html``: a
+    dataset can yield a MEG and an EEG report); into a folder (an existing
+    one, a path ending in a separator, or one without a suffix) under its
+    name in the analysis folder, ``default_name``."""
+    path = Path(given)
+    return path.with_name(f"{path.stem}_{modality}{path.suffix}") if names_a_file(given) else path / default_name
+
+
+def names_a_file(given) -> bool:
+    """True when a report path given names a file (:func:`report_path`)."""
+    path = Path(given)
+    return bool(path.suffix) and not str(given).endswith(("/", os.sep)) and not path.is_dir()
+
+
 def _values(k: K.Kind, params) -> Tuple[Tuple[str, str], ...]:
     """A kind's values as a :class:`Found` holds them (strings, in its order)."""
     return tuple((p, "" if params.get(p) is None else str(params[p])) for p in k.params)
@@ -492,7 +509,8 @@ def is_analysis_folder(folder) -> bool:
 def _analysis_folders(folder: Path) -> List[Path]:
     """The analysis folders in ``folder``: itself when it is one, the MEEGqc
     folders (today's name or the old one) in it or in its ``derivatives``,
-    and the profiles of each. A dataset's own files are never walked."""
+    and the profiles of each (a hidden folder is none). A dataset's own
+    files are never walked."""
     holders = [folder] if is_analysis_folder(folder) else []
     for name in (MEEGQC_FOLDER, OLD_MEEGQC_FOLDER):
         holders += [folder / name, folder / DERIVATIVES_FOLDER / name]
@@ -503,7 +521,7 @@ def _analysis_folders(folder: Path) -> List[Path]:
         out.append(holder)
         profiles = holder / PROFILES_FOLDER
         if profiles.is_dir():
-            out += sorted(p for p in profiles.iterdir() if p.is_dir())
+            out += sorted(p for p in profiles.iterdir() if p.is_dir() and not p.name.startswith("."))
     return out
 
 

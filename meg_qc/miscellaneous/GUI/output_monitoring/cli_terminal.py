@@ -1,14 +1,14 @@
 """
-cli_terminal.py – Open the host OS terminal with the MEEGqc venv pre-activated.
+cli_terminal.py: open the host OS terminal with the MEEGqc venv pre-activated.
 
 Strategy
 --------
-* macOS  – writes a ``.command`` file and opens it with the ``open`` command.
+* macOS: writes a ``.command`` file and opens it with the ``open`` command.
            macOS always opens ``.command`` files in a **new** Terminal.app window;
            no AppleScript is required (and AppleScript ``make new window`` is
-           unreliable when Terminal is not already running — error -10000).
-* Windows – ``.bat`` file opened via ``cmd /k`` or Windows Terminal.
-* Linux  – gnome-terminal / konsole / xfce4-terminal / xterm using
+           unreliable when Terminal is not already running: error -10000).
+* Windows: ``.bat`` file opened via ``cmd /k`` or Windows Terminal.
+* Linux: gnome-terminal / konsole / xfce4-terminal / xterm using
            ``bash --init-file``.
 """
 
@@ -64,7 +64,7 @@ def _write_startup_script(activate_cmd: str, shell: str = "zsh",
     """Write activation + banner to a temp file and return its path.
 
     The script ends with ``exec <shell>`` which replaces the script process
-    with a live interactive shell — keeping the terminal window open.
+    with a live interactive shell, keeping the terminal window open.
     The script deletes itself (``rm -f "$0"``) just before handing off so no
     temp files are left on disk.
     """

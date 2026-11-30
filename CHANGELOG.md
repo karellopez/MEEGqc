@@ -8,6 +8,30 @@ Updates page.
 
 ### Fixed
 
+- The tables of noisy and flat epochs (`desc-NoisyEpochsOnSTDBase<type>`,
+  `desc-FlatEpochsOnPtPBase<type>`, ...) give in their `mean` column the share (0 to 1) of
+  the epochs in which the channel is noisy (or flat). It held True (1.0 with pandas 2) for
+  every channel. No report, summary or Global Quality Index reads that column: they are
+  unchanged.
+- A settings file with a value MEEGqc cannot use stops the run with a sentence that names
+  the setting, its value and why, for example `[Filtering] downsample_to_hz = abc: it must be a
+  whole number of hertz (1000, for example), or False to skip resampling`; a missing section
+  or setting is named too. Any such value was reported as a problem of `ch_types`.
+- `--output_report` (and the GUI's output report) may name a folder for every dataset-level
+  report: each report goes into it under its usual name. The dataset QC and multi-dataset QC
+  reports failed on a folder, or wrote a file named like it. The report of both modalities
+  that those two also write goes only to a file path, as without `--output_report`.
+- A hidden folder in `profiles/` (its name starts with a dot) is not a profile: the GUI's
+  list of profiles, `latest-profile` and the QC Viewer took it for one.
+- In the BIDS layout, a file or folder at the top of the MEEGqc folder that MEEGqc did not
+  write is listed in that folder's `.bidsignore`, as such files in `calculation/` are in its
+  own; a BIDS validator reported it.
+- `run-meegqc-plotting` and `globalqualityindex` end with exit status 1 when they refuse the
+  outputs of 1.0.7 or earlier (a `Meg_QC` folder); they ended with 0, so a script could not
+  tell. In the GUI, the GQI then ends with "GQI error ...: Process exited with code 1" below
+  the lines that say how to convert the folder, instead of "GQI finished".
+- The cards of an EEG dataset's QC report count its channels; they said "N channels=0",
+  taking the ECG metric's count of 0 for a recording without an ECG reference.
 - Outputs that 1.0.7 and 1.1.0 named with `run-1` for a raw file named `run-01` (through
   ancpbids) are matched to the settings they were computed with: `meegqc-summarize` and a
   layout conversion wrote their summaries without the settings' hash.
@@ -158,6 +182,20 @@ Updates page.
 
 ### Changed
 
+- Messages, logs, report texts, labels and window titles have no em or en dashes (a colon, a
+  period, a comma or parentheses instead; a range is written with a hyphen). The QC Viewer's
+  window is titled "MEEGqc QC Viewer".
+- Report labels say amplitude where they called the values of the PSD tables power: those
+  tables hold the amplitude spectral density (the square root of the power spectral density),
+  and the mains and harmonics shares, the PSD noise percent and the band shares are made from
+  it ("Mains relative amplitude"; the dataset report's PSD profile is drawn against
+  "Amplitude spectral density"). The values are unchanged; the column descriptions say so too.
+- The column descriptions say what the summary row `noisy < <N> perc` (`flat < <N> perc`) of
+  the tables of flagged epochs holds: True when more than N percent of the channels are noisy
+  (flat) in the epoch, whatever its name suggests (name and values kept); that the GQI
+  table's `Muscle_events_total` counts the samples the muscle z-score was computed at, not
+  events (value kept); and that the `Time series`, `Muscle` and `Head` columns of the channel
+  tables are not filled by this version, and where those values are.
 - The reports and the Global Quality Index still build nothing from outputs of 1.0.7 or
   earlier (a `Meg_QC` folder), and now say how to convert them, with the command for each
   dataset (`meegqc-convert-layout <its Meg_QC folder> --to meegqc --in-place`); they asked for

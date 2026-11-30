@@ -52,7 +52,8 @@ from meg_qc.plotting.meg_qc_plots import (
 
 import meg_qc
 from meg_qc.outputs import (
-    Analysis, Found, Inventory, analysis_for, gqi_of, listed_name, path_for, read, scan, select, write,
+    Analysis, Found, Inventory, analysis_for, gqi_of, listed_name, names_a_file, path_for, read, report_path,
+    scan, select, write,
 )
 from meg_qc.outputs.kinds import CURRENT, MODALITIES, STAMP_FORMAT
 from meg_qc.outputs.location import (
@@ -227,7 +228,7 @@ COMPONENTS: Dict[str, List[ComponentSpec]] = {
         ComponentSpec(
             "psd_noise",
             "PSD noise burden",
-            "% relative power",
+            "% relative amplitude",
             mag_col="PSD_noise_mag_percentage",
             grad_col="PSD_noise_grad_percentage",
             eeg_col="PSD_noise_eeg_percentage",
@@ -808,7 +809,7 @@ def _summary_distribution_components(df: pd.DataFrame, view: str) -> List[Tuple[
         ("GQI", "GQI (%)", gqi),
         ("STD", "STD pooled noisy/flat channels (% channels)", std),
         ("PtP", "PtP pooled noisy/flat channels (% channels)", ptp),
-        ("PSD", "PSD noise burden (% relative power)", psd),
+        ("PSD", "PSD noise burden (% relative amplitude)", psd),
         ("ECG", "ECG high-correlation channels (% channels)", ecg),
         ("EOG", "EOG high-correlation channels (% channels)", eog),
         ("Muscle", "Muscle events (count)", muscle),
@@ -1935,6 +1936,13 @@ def _summary_distribution_grid_html(
             v = pd.to_numeric(pd.Series([row[col]]), errors="coerce").iloc[0]
             return float(v) if np.isfinite(v) else None
 
+        def _total(col: str) -> Optional[float]:
+            # The channels the ECG or EOG metric correlated: 0 when it had no
+            # reference (an EEG recording without an ECG channel), which is no
+            # count of the recording's channels.
+            v = _row_val(col)
+            return v if v else None
+
         def _num_pct(num_col: str, pct_col: str) -> Optional[float]:
             num = _row_val(num_col)
             pct = _row_val(pct_col)
@@ -1945,8 +1953,8 @@ def _summary_distribution_grid_html(
 
         if view == "mag":
             candidates = [
-                _row_val("ECG_mag_total_channels"),
-                _row_val("EOG_mag_total_channels"),
+                _total("ECG_mag_total_channels"),
+                _total("EOG_mag_total_channels"),
                 _num_pct("STD_ts_noisy_channels_mag_num", "STD_ts_noisy_channels_mag_percentage"),
                 _num_pct("PTP_ts_noisy_channels_mag_num", "PTP_ts_noisy_channels_mag_percentage"),
                 _num_pct("STD_ts_flat_channels_mag_num", "STD_ts_flat_channels_mag_percentage"),
@@ -1956,8 +1964,8 @@ def _summary_distribution_grid_html(
             return int(round(c)) if c is not None else None
         if view == "grad":
             candidates = [
-                _row_val("ECG_grad_total_channels"),
-                _row_val("EOG_grad_total_channels"),
+                _total("ECG_grad_total_channels"),
+                _total("EOG_grad_total_channels"),
                 _num_pct("STD_ts_noisy_channels_grad_num", "STD_ts_noisy_channels_grad_percentage"),
                 _num_pct("PTP_ts_noisy_channels_grad_num", "PTP_ts_noisy_channels_grad_percentage"),
                 _num_pct("STD_ts_flat_channels_grad_num", "STD_ts_flat_channels_grad_percentage"),
@@ -1967,8 +1975,8 @@ def _summary_distribution_grid_html(
             return int(round(c)) if c is not None else None
         if view == "eeg":
             candidates = [
-                _row_val("ECG_eeg_total_channels"),
-                _row_val("EOG_eeg_total_channels"),
+                _total("ECG_eeg_total_channels"),
+                _total("EOG_eeg_total_channels"),
                 _num_pct("STD_ts_noisy_channels_eeg_num", "STD_ts_noisy_channels_eeg_percentage"),
                 _num_pct("PTP_ts_noisy_channels_eeg_num", "PTP_ts_noisy_channels_eeg_percentage"),
                 _num_pct("STD_ts_flat_channels_eeg_num", "STD_ts_flat_channels_eeg_percentage"),
@@ -1978,16 +1986,16 @@ def _summary_distribution_grid_html(
             return int(round(c)) if c is not None else None
 
         mag_candidates = [
-            _row_val("ECG_mag_total_channels"),
-            _row_val("EOG_mag_total_channels"),
+            _total("ECG_mag_total_channels"),
+            _total("EOG_mag_total_channels"),
             _num_pct("STD_ts_noisy_channels_mag_num", "STD_ts_noisy_channels_mag_percentage"),
             _num_pct("PTP_ts_noisy_channels_mag_num", "PTP_ts_noisy_channels_mag_percentage"),
             _num_pct("STD_ts_flat_channels_mag_num", "STD_ts_flat_channels_mag_percentage"),
             _num_pct("PTP_ts_flat_channels_mag_num", "PTP_ts_flat_channels_mag_percentage"),
         ]
         grad_candidates = [
-            _row_val("ECG_grad_total_channels"),
-            _row_val("EOG_grad_total_channels"),
+            _total("ECG_grad_total_channels"),
+            _total("EOG_grad_total_channels"),
             _num_pct("STD_ts_noisy_channels_grad_num", "STD_ts_noisy_channels_grad_percentage"),
             _num_pct("PTP_ts_noisy_channels_grad_num", "PTP_ts_noisy_channels_grad_percentage"),
             _num_pct("STD_ts_flat_channels_grad_num", "STD_ts_flat_channels_grad_percentage"),
@@ -2883,9 +2891,9 @@ def _build_report_html(
     # overflows its box).
     settings_pairs = []
     for ds_name in sorted(general_settings_snapshots):
-        settings_pairs.append((f"General settings — {ds_name}", general_settings_snapshots[ds_name]))
+        settings_pairs.append((f"General settings: {ds_name}", general_settings_snapshots[ds_name]))
     for ds_name in sorted(gqi_settings_snapshots):
-        settings_pairs.append((f"GQI attempt settings — {ds_name}", gqi_settings_snapshots[ds_name]))
+        settings_pairs.append((f"GQI attempt settings: {ds_name}", gqi_settings_snapshots[ds_name]))
     settings_tab_id = f"qc-top-tab-{len(active_tabs)}"
     settings_content = build_settings_tab_html(
         settings_pairs,
@@ -3595,27 +3603,15 @@ def _build_report_html(
 # ---------------------------------------------------------------------------
 
 
-def _resolve_qc_report_path(
-    output_html: str,
-    modality: str,
-    default_name: str,
-) -> Path:
-    """Where a per-modality QC dataset report goes when the caller names a path.
-
-    Without ``output_html`` it goes into the analysis folder
-    (:func:`_write_qc_report`). With it the caller decides, so a report can
-    be produced from derivatives that are read-only or shared. A dataset can
-    yield both a MEG and an EEG report, so the modality is inserted before
-    the suffix to avoid one overwriting the other; a path ending in a
-    separator (or an existing directory) is treated as a directory and keeps
-    the default BIDS-style filename.
-    """
-    p = Path(output_html)
-    if str(output_html).endswith(("/", os.sep)) or p.is_dir():
-        return p / default_name
-    if p.suffix:
-        return p.with_name(f"{p.stem}_{modality}{p.suffix}")
-    return p / default_name
+def _write_combined_report(report_html: str, output_html: Optional[str]) -> Optional[Path]:
+    """Write the report of both modalities where the path given names a
+    file; None, and nothing written, without a path or for a folder."""
+    if not output_html or not names_a_file(output_html):
+        return None
+    path = Path(output_html)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(report_html, encoding="utf-8")
+    return path
 
 
 def _write_qc_report(bundle: QCDatasetBundle, report_html: str, modality: str,
@@ -3628,7 +3624,7 @@ def _write_qc_report(bundle: QCDatasetBundle, report_html: str, modality: str,
                      modality=modality)
     default_name = path_for(bundle.analysis, "dataset_qc_report", attempt=bundle.attempt,
                             modality=modality).name
-    path = _resolve_qc_report_path(output_html, modality, default_name)
+    path = report_path(output_html, modality, default_name)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(report_html, encoding="utf-8")
     return path
@@ -3694,14 +3690,11 @@ def make_dataset_qc_plots_meg_qc(
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
     )
 
-    if output_html:
-        out_path = Path(output_html)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(report_html, encoding="utf-8")
+    # The report of both modalities only at a file path given (into a folder,
+    # as into the analysis folder, only the per-modality reports go).
+    out_path = _write_combined_report(report_html, output_html)
+    if out_path:
         print(f"___MEGqc___: QC dataset report created: {out_path}")
-    else:
-        # Only per-modality reports; no combined agnostic report at top level
-        out_path = None
 
     if out_path:
         print(f"___MEGqc___: Source TSV used: {bundle.tsv_path}")
@@ -3838,37 +3831,28 @@ def make_dataset_qc_plots_multi_meg_qc(
         gqi_settings_snapshots=gqi_snapshots,
     )
 
-    if output_html:
-        out_path = Path(output_html)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(report_html, encoding="utf-8")
+    out_path = _write_combined_report(report_html, output_html)
+    if out_path:
         print(f"___MEGqc___: QC multi-dataset report created: {out_path}")
-        for b in bundles:
-            print(f"___MEGqc___:   {b.dataset_name} -> {b.tsv_path}")
-    else:
-        # Only per-modality reports; no combined agnostic report at top level
-        out_path = None
-        for b in bundles:
-            print(f"___MEGqc___:   {b.dataset_name} -> {b.tsv_path}")
+    for b in bundles:
+        print(f"___MEGqc___:   {b.dataset_name} -> {b.tsv_path}")
 
     # ── Per-modality separate HTML reports ──────────────────────────────
-    # Keep per-modality reports beside the explicitly requested combined report,
-    # or in the first dataset's analysis folder when no output was given.
+    # Per-modality reports beside the report path given (or in the folder
+    # given), or in the first dataset's analysis folder when no output was given.
     # Generic filename (no dataset list — long names break some file systems)
     # plus the GQI attempt and a unique run id so repeated runs never collide
     # and names are identical across operating systems.
     run_id = dt.datetime.now().strftime(STAMP_FORMAT)
-    requested = out_path
 
     def _write_multi(report_html: str, modality: str) -> Path:
-        """Into the first dataset's analysis folder; or beside the combined
-        report the caller named, with the modality in the name
-        (``report_meg.html``, as a dataset's), not in a folder of the
-        modality's."""
+        """Into the first dataset's analysis folder; or where the path given
+        says, as a dataset's report: beside it with the modality in the name
+        (``report_meg.html``), or in it when it is a folder."""
         values = dict(attempt=attempt, stamp=run_id, modality=modality)
-        if requested is None:
+        if not output_html:
             return write(bundles[0].analysis, "multi_qc_report", report_html, **values)
-        path = requested.with_name(f"{requested.stem}_{modality}{requested.suffix}")
+        path = report_path(output_html, modality, path_for(bundles[0].analysis, "multi_qc_report", **values).name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(report_html, encoding="utf-8")
         return path

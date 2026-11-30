@@ -39,7 +39,7 @@ def _ensure_xcb_cursor() -> None:
     """Make sure ``libxcb-cursor.so.0`` is loadable on Linux.
 
     Only runs on Linux.  Strategy:
-      1. Try to load the lib from the default search path — return if OK.
+      1. Try to load the lib from the default search path; return if OK.
       2. If a cached copy already exists in ``<venv>/lib/megqc_xcb/``,
          preload it globally via ``ctypes.CDLL(..., RTLD_GLOBAL)`` so Qt's
          xcb plugin finds it.  No process restart needed.
@@ -118,7 +118,7 @@ def _fetch_xcb_cursor_lib(dest_dir: str) -> None:
     """Download ``libxcb-cursor0`` and extract the ``.so`` into *dest_dir*.
 
     Uses ``apt-get download`` (works without root on Debian/Ubuntu) and
-    ``dpkg-deb -x`` to extract — both are always present on these systems.
+    ``dpkg-deb -x`` to extract; both are always present on these systems.
     """
     os.makedirs(dest_dir, exist_ok=True)
 

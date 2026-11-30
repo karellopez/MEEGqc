@@ -253,14 +253,16 @@ def timestamp_analysis_id() -> str:
 def _scan_profile_dir(profiles_root: str) -> List[Tuple[str, float]]:
     """Scan one profiles directory and return ``(name, mtime)`` pairs sorted by mtime desc.
 
-    Returns an empty list when the directory does not exist.
+    A hidden folder (its name starts with a dot: a conversion's staging
+    folder, a tool's cache) is not a profile. Returns an empty list when the
+    directory does not exist.
     """
     if not os.path.isdir(profiles_root):
         return []
     candidates = []
     for entry in os.listdir(profiles_root):
         full = os.path.join(profiles_root, entry)
-        if os.path.isdir(full):
+        if os.path.isdir(full) and not entry.startswith("."):
             try:
                 mtime = os.path.getmtime(full)
             except OSError:

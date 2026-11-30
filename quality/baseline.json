@@ -275,6 +275,7 @@
   "meg_qc/outputs/convert_plan.py": 29.08,
   "meg_qc/outputs/dataset_files.py": 60.09,
   "meg_qc/outputs/files.py": 22.38,
+  "meg_qc/outputs/foreign.py": 73.06,
   "meg_qc/outputs/kinds.py": 54.18,
   "meg_qc/outputs/layout_bids.py": 48.98,
   "meg_qc/outputs/layout_meegqc.py": 50.42,
@@ -424,6 +425,7 @@
    "meg_qc.outputs",
    "meg_qc.outputs.columns",
    "meg_qc.outputs.dataset_files",
+   "meg_qc.outputs.foreign",
    "meg_qc.outputs.kinds",
    "meg_qc.outputs.location"
   ],
@@ -568,6 +570,10 @@
    "meg_qc.outputs.names",
    "meg_qc.plugins.registry",
    "meg_qc.timing"
+  ],
+  "meg_qc/outputs/foreign.py": [
+   "meg_qc.outputs.dataset_files",
+   "meg_qc.outputs.kinds"
   ],
   "meg_qc/outputs/kinds.py": [],
   "meg_qc/outputs/layout_bids.py": [
@@ -725,7 +731,7 @@
   ]
  },
  "blast_radius": {
-  "meg_qc/__init__.py": 54,
+  "meg_qc/__init__.py": 55,
   "meg_qc/__main__.py": 0,
   "meg_qc/bids_files.py": 9,
   "meg_qc/calculation/initial_meg_qc.py": 17,
@@ -749,7 +755,7 @@
   "meg_qc/create_plots.py": 0,
   "meg_qc/derivative_description.py": 10,
   "meg_qc/get_config.py": 0,
-  "meg_qc/logs.py": 49,
+  "meg_qc/logs.py": 50,
   "meg_qc/miscellaneous/GUI/_update_helper.py": 2,
   "meg_qc/miscellaneous/GUI/log_panel.py": 1,
   "meg_qc/miscellaneous/GUI/megqcGUI.py": 0,
@@ -771,18 +777,19 @@
   "meg_qc/miscellaneous/examples/run_calculation_module.py": 0,
   "meg_qc/miscellaneous/examples/run_plotting_module.py": 0,
   "meg_qc/miscellaneous/optimizations/artifact_detection_ancp.py": 7,
-  "meg_qc/outputs/__init__.py": 49,
+  "meg_qc/outputs/__init__.py": 50,
   "meg_qc/outputs/columns.py": 33,
   "meg_qc/outputs/convert.py": 3,
   "meg_qc/outputs/convert_changes.py": 5,
   "meg_qc/outputs/convert_plan.py": 4,
-  "meg_qc/outputs/dataset_files.py": 11,
-  "meg_qc/outputs/files.py": 49,
-  "meg_qc/outputs/kinds.py": 53,
-  "meg_qc/outputs/layout_bids.py": 50,
-  "meg_qc/outputs/layout_meegqc.py": 51,
-  "meg_qc/outputs/location.py": 49,
-  "meg_qc/outputs/names.py": 52,
+  "meg_qc/outputs/dataset_files.py": 12,
+  "meg_qc/outputs/files.py": 50,
+  "meg_qc/outputs/foreign.py": 11,
+  "meg_qc/outputs/kinds.py": 54,
+  "meg_qc/outputs/layout_bids.py": 51,
+  "meg_qc/outputs/layout_meegqc.py": 52,
+  "meg_qc/outputs/location.py": 50,
+  "meg_qc/outputs/names.py": 53,
   "meg_qc/outputs/released.py": 5,
   "meg_qc/plotting/meg_qc_dataset_plots.py": 6,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 4,
@@ -802,11 +809,11 @@
   "meg_qc/plugins/megnet/applies.py": 1,
   "meg_qc/plugins/megnet/run.py": 1,
   "meg_qc/plugins/registry.py": 48,
-  "meg_qc/preferences.py": 51,
+  "meg_qc/preferences.py": 52,
   "meg_qc/raw_dataset.py": 15,
   "meg_qc/summaries.py": 30,
   "meg_qc/test.py": 2,
-  "meg_qc/timing.py": 49
+  "meg_qc/timing.py": 50
  },
  "duplication": {
   "lines": 34340,

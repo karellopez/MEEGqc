@@ -63,7 +63,8 @@ _CHANNEL_HEAD: Dict[str, str] = {
                          "coordinates for MEG, head coordinates for EEG).",
     "Sensor_location_1": "Sensor position, y (m).",
     "Sensor_location_2": "Sensor position, z (m).",
-    "Time series": "Empty: a field of MEEGqc's channel record that no metric fills.",
+    "Time series": "Empty: not filled by this version (a field of MEEGqc's channel record that no metric "
+                   "fills); the channel's signal is in the recording itself.",
     "STD all": f"Standard deviation of the channel's whole analyzed signal, in {_UNITS} (filled in "
                "the STDs table, empty in the others).",
     "STD epoch": "Empty: the STDs table gives the per-epoch values in STD epoch_<n> columns "
@@ -104,8 +105,12 @@ for _kind, _what in (("ecg", "heartbeat"), ("eog", "blink")):
     })
 
 _CHANNEL_TAIL: Dict[str, str] = {
-    "Muscle": "Empty: a field of MEEGqc's channel record that no metric fills.",
-    "Head": "Empty: a field of MEEGqc's channel record that no metric fills.",
+    "Muscle": "Empty: not filled by this version (a field of MEEGqc's channel record that no metric fills); "
+              "the muscle metric scores the recording, not each channel: its z-scores are in the Muscle "
+              "table (desc-Muscle), one row per sample.",
+    "Head": "Empty: not filled by this version (a field of MEEGqc's channel record that no metric fills); "
+            "head movement is the recording's, not a channel's: it is in the Head and HeadMotion tables "
+            "(desc-Head, desc-HeadMotion; in the BIDS layout the head motion is also the motion file).",
 }
 
 #: The columns of every per-channel table, in their order.
@@ -127,9 +132,14 @@ def _flagged(metric: str, adjective: str, comparison: str) -> Dict[str, str]:
         f"Epoch {{n}}: True when the channel's {metric} in the epoch was {comparison} times its mean "
         f"{metric} over the epochs (the channel is {adjective} there), else False; in the summary rows "
         "the count, the percent, and True when more than the allowed percent of channels were.")
-    table["mean"] = ("True for every channel (written 1.0 with pandas 2): the column of the channel's mean "
-                     "read as true or false (not a flag; it is never zero for a channel with a signal); empty "
-                     "in the summary rows.")
+    table[""] = (f"Channel name; below the channels, three summary rows: number {adjective} channels (how many "
+                 f"channels are {adjective} in the epoch), % {adjective} channels (their percent of the "
+                 f"channels), and {adjective} < <N> perc, where N is the allowed percent "
+                 f"(allow_percent_noisy_flat_epochs): True when MORE than N percent of the channels are "
+                 f"{adjective} in the epoch, which makes the epoch {adjective} (epoch_too_{adjective} in the "
+                 "simple metrics), whatever the less-than sign in the row's name suggests.")
+    table["mean"] = (f"Share of the epochs (0 to 1) in which the channel is {adjective}: the mean of its epoch "
+                     "columns; empty in the summary rows.")
     return table
 
 
@@ -326,11 +336,13 @@ COLUMNS: Dict[str, Dict[str, str]] = {
                                    "(FlatEpochsOnSTDBase table).",
         "ptp_noisy_epochs_percent": "Percent of epochs in which the channel's PtP was unusually high.",
         "ptp_flat_epochs_percent": "Percent of epochs in which the channel's PtP was unusually low.",
-        "mains_ratio": "Share of the channel's power within 1 Hz of the mains frequency (50 or 60 Hz, "
-                       "from the median PSD), 0 to 1 (what the dataset PSD topography averages).",
-        "mains_harmonics_ratio": "Share of the channel's power within 1 Hz of the mains harmonics, 0 to 1.",
-        "mains_peak_ratio": "PSD at the mains peak (45 to 65 Hz) over the channel's median PSD from 1 "
-                            "to 40 Hz (what the recording's PSD topography shows).",
+        "mains_ratio": "Share of the channel's amplitude spectrum (the sum of its amplitude spectral density) "
+                       "within 1 Hz of the mains frequency (50 or 60 Hz, from the median spectrum), 0 to 1 "
+                       "(what the dataset PSD topography averages).",
+        "mains_harmonics_ratio": "Share of the channel's amplitude spectrum within 1 Hz of the mains "
+                                 "harmonics, 0 to 1.",
+        "mains_peak_ratio": "Amplitude spectral density at the mains peak (45 to 65 Hz) over the channel's "
+                            "median from 1 to 40 Hz (what the recording's PSD topography shows).",
         "ecg_abs_r": "Absolute correlation of the channel with the ECG reference (or its similarity score).",
         "eog_abs_r": "Absolute correlation of the channel with the EOG reference (or its similarity score).",
     },
@@ -399,8 +411,10 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "PSD_noise_{type}_percentage": "Percent of the {type} channels' average spectrum in the noise peaks "
                                        "the PSD metric found.",
         "Muscle_events_num": "Number of muscle events.",
-        "Muscle_events_total": "The muscle metric's total_number_of_events, which holds the number of "
-                               "scored samples, not of events.",
+        "Muscle_events_total": "Number of samples the muscle z-score was computed at (the rows of the "
+                               "recording's Muscle table), not a number of events, though the muscle metric "
+                               "stores it as total_number_of_events; the GQI's muscle measure "
+                               "(GQI_muscle_pct) is Muscle_events_num over it, in percent.",
         "GQI_penalty_{part}": "Points the {part} component took off the GQI (ch: noisy and flat channels, "
                               "corr: ECG and EOG correlation, mus: muscle, psd: line noise).",
         "GQI_bad_pct": "GQI measure: mean of the STD and PtP percent of noisy and flat channels, before any "
@@ -410,7 +424,8 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "GQI_ecg_pct": "GQI measure: percent of channels with |r| above 0.8 with the ECG, mean over types.",
         "GQI_eog_pct": "GQI measure: percent of channels with |r| above 0.8 with the EOG, mean over types.",
         "GQI_muscle_pct": "GQI measure: muscle events per scored sample, in percent.",
-        "GQI_psd_noise_pct": "GQI measure: percent of power in noise frequencies, mean over types.",
+        "GQI_psd_noise_pct": "GQI measure: percent of the amplitude spectrum in noise frequencies, mean over "
+                             "types.",
         "ecg_signal_source": "Where the ECG reference came from: recorded, mne_reconstructed, a plugin's "
                              "name, or none.",
         "eog_signal_source": "Where the EOG reference came from.",
@@ -448,8 +463,9 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "ptp_upper_tail": "95th percentile over channels of each channel's 99th percentile PtP over epochs.",
         "ptp_median_norm": "Median of the channels' 95th percentile PtP, robustly normalized.",
         "ptp_upper_tail_norm": "95th percentile of the channels' 95th percentile PtP, robustly normalized.",
-        "mains_ratio": "Mean over channels of the share of power at the mains frequency.",
-        "mains_harmonics_ratio": "Mean over channels of the share of power at the mains harmonics.",
+        "mains_ratio": "Mean over channels of the share of the amplitude spectrum at the mains frequency.",
+        "mains_harmonics_ratio": "Mean over channels of the share of the amplitude spectrum at the mains "
+                                 "harmonics.",
         "ecg_mean_abs_corr": "Mean over channels of |r| with the ECG reference.",
         "ecg_p95_abs_corr": "95th percentile over channels of |r| with the ECG reference.",
         "eog_mean_abs_corr": "Mean over channels of |r| with the EOG reference.",
@@ -484,7 +500,8 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "gqi_ecg_pct": "GQI measure: percent of channels with |r| above 0.8 with the ECG, mean over types.",
         "gqi_eog_pct": "GQI measure: percent of channels with |r| above 0.8 with the EOG, mean over types.",
         "gqi_muscle_pct": "GQI measure: muscle events per scored sample, in percent.",
-        "gqi_psd_noise_pct": "GQI measure: percent of power in noise frequencies, mean over types.",
+        "gqi_psd_noise_pct": "GQI measure: percent of the amplitude spectrum in noise frequencies, mean over "
+                             "types.",
         "meegqc_version": "MEEGqc version that computed the recording's metrics.",
         "settings_sha256": "SHA-256 of the settings snapshot the recording was computed with.",
     },
@@ -606,7 +623,8 @@ COLUMNS["bids_channels"] = {
     **{c: _SUMMARY[c].replace(" (NoisyEpochsOnSTDBase table)", "").replace(" (FlatEpochsOnSTDBase table)", "")
        for c in ("std_noisy_epochs_percent", "std_flat_epochs_percent", "ptp_noisy_epochs_percent",
                  "ptp_flat_epochs_percent")},
-    "mains_ratio": "Share of the channel's power within 1 Hz of the mains frequency (50 or 60 Hz), 0 to 1.",
+    "mains_ratio": "Share of the channel's amplitude spectrum (the sum of its amplitude spectral density) within "
+                   "1 Hz of the mains frequency (50 or 60 Hz), 0 to 1.",
     "mains_harmonics_ratio": _SUMMARY["mains_harmonics_ratio"],
     **{f"{kind}_{part}": text.format(what=what, kind=kind.upper())
        for kind, what in (("ecg", "heartbeat"), ("eog", "blink"))

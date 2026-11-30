@@ -1,4 +1,5 @@
 import os
+import configparser
 import gc
 import re
 import time
@@ -15,7 +16,7 @@ from joblib import Parallel, delayed
 import datetime as dt
 
 from meg_qc.calculation.initial_meg_qc import (
-    SUPPORTED_CH_TYPES,
+    SettingError,
     delete_temp_folder,
     get_all_config_params,
     get_internal_config_params,
@@ -279,14 +280,14 @@ def get_files_list(sid: str, recordings: RawRecordings, m_or_g_chosen: list = No
     if has_meg and has_eeg:
         if _user_wants_eeg and _user_wants_meg:
             print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-                  'Config requests both MEG and EEG channels — processing all files.')
+                  'Config requests both MEG and EEG channels: processing all files.')
         elif _user_wants_eeg and not _user_wants_meg:
             print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-                  'Config requests EEG channels — processing EEG files only.')
+                  'Config requests EEG channels: processing EEG files only.')
             has_meg = False
         elif _user_wants_meg and not _user_wants_eeg:
             print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-                  'Config requests MEG channels — processing MEG files only.')
+                  'Config requests MEG channels: processing MEG files only.')
             has_eeg = False
         else:
             # Unspecified — default to MEG (legacy behavior)
@@ -674,7 +675,7 @@ def _run_metric_safe(metric_name: str, func, *args, n_outputs: int, empty_output
             "timestamp": _utc_timestamp(),
         }
         print(
-            f"___MEGqc___: Metric '{metric_name}' FAILED — subject will continue "
+            f"___MEGqc___: Metric '{metric_name}' FAILED; the subject will continue "
             f"without this metric.\n  {type(exc).__name__}: {exc}\n{tb_str}"
         )
         return (*empty_outputs, error_info)
@@ -822,7 +823,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 raw_cropped_filtered_resampled,
                 m_or_g_chosen,
                 n_outputs=3,
-                empty_outputs=[[], [], '⚠ STD metric failed — see excluded_subjects_errors.json for details.'],
+                empty_outputs=[[], [], '⚠ STD metric failed (see excluded_subjects_errors.json for details).'],
             )
         if _err:
             metric_errors.append(_err)
@@ -843,7 +844,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 raw_cropped_filtered,
                 m_or_g_chosen,
                 n_outputs=4,
-                empty_outputs=[[], [], '⚠ PSD metric failed — see excluded_subjects_errors.json for details.', None],
+                empty_outputs=[[], [], '⚠ PSD metric failed (see excluded_subjects_errors.json for details).', None],
                 helper_plots=False,
             )
         if _err:
@@ -865,7 +866,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 raw_cropped_filtered_resampled,
                 m_or_g_chosen,
                 n_outputs=3,
-                empty_outputs=[[], [], '⚠ PTP manual metric failed — see excluded_subjects_errors.json for details.'],
+                empty_outputs=[[], [], '⚠ PTP manual metric failed (see excluded_subjects_errors.json for details).'],
             )
         if _err:
             metric_errors.append(_err)
@@ -905,7 +906,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 m_or_g_chosen,
                 references=references,
                 n_outputs=4,
-                empty_outputs=[[], [], '⚠ ECG metric failed — see excluded_subjects_errors.json for details.', []],
+                empty_outputs=[[], [], '⚠ ECG metric failed (see excluded_subjects_errors.json for details).', []],
             )
         if _err:
             metric_errors.append(_err)
@@ -931,7 +932,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 m_or_g_chosen,
                 references=references,
                 n_outputs=4,
-                empty_outputs=[[], [], '⚠ EOG metric failed — see excluded_subjects_errors.json for details.', []],
+                empty_outputs=[[], [], '⚠ EOG metric failed (see excluded_subjects_errors.json for details).', []],
             )
         if _err:
             metric_errors.append(_err)
@@ -960,7 +961,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 raw_cropped,
                 all_qc_params.get('Head'),
                 n_outputs=5,
-                empty_outputs=[[], [], '⚠ Head metric failed — see excluded_subjects_errors.json for details.', None, None],
+                empty_outputs=[[], [], '⚠ Head metric failed (see excluded_subjects_errors.json for details).', None, None],
             )
         if _err:
             metric_errors.append(_err)
@@ -987,7 +988,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 analysis,
                 recording,
                 n_outputs=4,
-                empty_outputs=[[], [], '⚠ Muscle metric failed — see excluded_subjects_errors.json for details.', None],
+                empty_outputs=[[], [], '⚠ Muscle metric failed (see excluded_subjects_errors.json for details).', None],
                 attach_dummy=True,
                 cut_dummy=True,
             )
@@ -1435,22 +1436,18 @@ def flatten_summary_metrics(js: dict) -> dict:
 def _read_settings(config_file_path: str) -> dict:
     """The settings in ``config_file_path``, or a ValueError that names the
     file and says why it cannot be read (a run cannot do what it was asked
-    without them)."""
-    reason = None
+    without them): the setting, its section, its value and why
+    (:class:`meg_qc.calculation.initial_meg_qc.SettingError`), or what made
+    the file unreadable."""
     if not os.path.isfile(config_file_path):
         reason = "there is no such file"
     else:
         try:
-            params = get_all_config_params(config_file_path)
-        except KeyError as exc:
-            reason = f"it lacks the section or setting {exc}"
-        except Exception as exc:
+            return get_all_config_params(config_file_path)
+        except SettingError as exc:
+            reason = str(exc)
+        except (ValueError, configparser.Error) as exc:
             reason = f"{type(exc).__name__}: {exc}"
-        else:
-            if params is not None:
-                return params
-            reason = ("its ch_types names none of the channel types MEEGqc analyzes ("
-                      + ", ".join(sorted(SUPPORTED_CH_TYPES)) + ")")
     raise ValueError(f"The settings file {config_file_path} could not be read: {reason}.")
 
 
@@ -1858,7 +1855,7 @@ def make_derivative_meg_qc(
                         f"{len(partial_subjects_errors)} partial failure(s): {list(partial_subjects_errors.keys())}"
                     )
                 print(
-                    "___MEGqc___: Subject errors detected — "
+                    "___MEGqc___: Subject errors detected: "
                     + " | ".join(summary_parts)
                     + f"\n  Detailed errors → {excl_json_path}"
                 )

@@ -4,27 +4,27 @@ This module centralizes the "classic" flattened topographic map so the subject
 report and all dataset reports render the same upright (nose-up), interpolated
 view, for MEG (any manufacturer) and EEG montages. Two public entry points:
 
-- ``make_flat_topomap_figure`` — an interpolated scalar field with sensor
+- ``make_flat_topomap_figure``: an interpolated scalar field with sensor
   markers, used for the per-channel metric topomaps (STD, PtP, PSD, ECG, EOG).
-- ``make_flat_sensor_figure`` — a lobe-colored sensor scatter (no field), used
+- ``make_flat_sensor_figure``: a lobe-colored sensor scatter (no field), used
   for the 2D sensor-position layout.
 
 Design (mirrors mne.viz.plot_topomap)
 -------------------------------------
-* **Projection** — azimuthal-equidistant about a sphere-fit vertex axis, so the
+* **Projection**: azimuthal-equidistant about a sphere-fit vertex axis, so the
   projected radius equals the polar angle (theta) from the vertex. The head
   equator sits at theta = pi/2, which we map to the head-circle radius 1.0. MEG
   helmet sensors reach theta > pi/2 and therefore land *outside* the head
-  circle; EEG electrodes stay on/inside it — exactly like MNE.
-* **Orientation** — re-oriented from MEEGqc anatomical *lobe* labels (frontal to
+  circle; EEG electrodes stay on/inside it, exactly as in MNE.
+* **Orientation**: re-oriented from MEEGqc anatomical *lobe* labels (frontal to
   top, occipital to bottom, left/right reflection), which are derived from
   channel-name conventions and so are independent of the acquisition system's
   coordinate frame. Falls back to ``+Y front / +Z up`` when lobes are missing.
-* **Interpolation/extrapolation** — Clough-Tocher (cubic) over the sensors plus a
+* **Interpolation/extrapolation**: Clough-Tocher (cubic) over the sensors plus a
   ring of extra points on the (sensor-encompassing) clip circle whose values are
   the mean of their neighboring sensors (``border='mean'`` in MNE). This makes
   the field fade smoothly beyond the sensors instead of filling a hard square.
-* **Extent controls** — the field is always a disc clipped to ``clip_radius``
+* **Extent controls**: the field is always a disc clipped to ``clip_radius``
   (which encompasses the sensors). Interactive buttons then reveal it
   *outside head* (to clip_radius), *adjusted to head* (to the head circle), or
   *local* (to the sensor convex hull). Sensors can be shown as dots, color

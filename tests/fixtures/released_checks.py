@@ -360,10 +360,10 @@ def reports_show(analysis: Path, holds: dict) -> dict:
     std = [c for c in shown["qa"] if c[0] == "STD"]
     if not std or std[0][2] != holds["std_channels"]:
         problems.append(f"the dataset QA report's STD counts {std[:1]}, the source {holds['std_channels']} channels")
-    # The QC report's first card counts the channels of MEG recordings only
-    # (an EEG dataset's says N channels=0, a fresh run's too: reported in 2.6b).
-    meg = all(key.endswith("_meg") for key in holds["per_subject"])
-    expected = (holds["recordings"], holds["std_channels"] if meg else 0)
+    # The QC report's first card counts the recordings' channels of their
+    # modality, EEG's too (it said N channels=0 for an EEG dataset up to
+    # M3.0b item 11).
+    expected = (holds["recordings"], holds["std_channels"])
     if not shown["qc"] or shown["qc"][0][1:] != expected:
         problems.append(f"the dataset QC report's counts {shown['qc'][:1]}, the source {holds['recordings']} "
                         f"recording(s), {holds['std_channels']} channels")

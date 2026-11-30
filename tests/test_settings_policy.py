@@ -95,8 +95,9 @@ def _snapshot_in(ds: Path, stamp: str) -> Path:
     return path
 
 
-class _Snapshot(Exception):
-    pass
+class _Snapshot(ValueError):
+    """What reading settings raises for a file it cannot use (a ValueError, as
+    ``initial_meg_qc.SettingError``)."""
 
 
 def test_a_calculation_with_latest_saved_reads_the_snapshot(tmp_path, monkeypatch, given):

@@ -43,7 +43,123 @@ def test_eeg_typed_channels_default_to_suggest(tmp_path):
     assert "allowed_range_of_peaks_stds" not in params["EOG"]
 
 
-def test_a_mistyped_eeg_typed_channels_stops_with_a_sentence(tmp_path, capsys):
+def test_a_mistyped_eeg_typed_channels_stops_with_a_sentence(tmp_path):
+    from meg_qc.calculation.initial_meg_qc import SettingError, get_all_config_params
+    with pytest.raises(SettingError) as caught:
+        get_all_config_params(_settings_with(tmp_path, "EOG", "eeg_typed_channels", "always"))
+    assert str(caught.value) == "[EOG] eeg_typed_channels = always: it must be one of off, suggest, use"
+
+
+def _settings_without(tmp_path, section, key=None):
+    from importlib.resources import files
+    cp = configparser.RawConfigParser()
+    cp.read(files("meg_qc") / "settings" / "settings.ini")
+    if key is None:
+        cp.remove_section(section)
+    else:
+        cp.remove_option(section, key)
+    path = tmp_path / "settings.ini"
+    with open(path, "w") as fh:
+        cp.write(fh)
+    return str(path)
+
+
+def _raw_settings_with(tmp_path, section, key, value):
+    """As :func:`_settings_with`, written without interpolation (a value may hold %)."""
+    from importlib.resources import files
+    cp = configparser.RawConfigParser()
+    cp.read(files("meg_qc") / "settings" / "settings.ini")
+    cp.set(section, key, value)
+    path = tmp_path / "settings.ini"
+    with open(path, "w") as fh:
+        cp.write(fh)
+    return str(path)
+
+
+@pytest.mark.parametrize("section, key, value, sentence", [
+    ("Filtering", "downsample_to_hz", "abc", "[Filtering] downsample_to_hz = abc: it must be a whole number of "
+                                             "hertz (1000, for example), or False to skip resampling"),
+    ("STD", "std_lvl", "high", "[STD] std_lvl = high: it must be a whole number"),
+    ("GENERAL", "STD", "maybe", "[GENERAL] STD = maybe: it must be true or false"),
+    ("GENERAL", "data_crop_tmin", "start", "[GENERAL] data_crop_tmin = start: it must be a number"),
+    ("GENERAL", "ch_types", "fnirs", "[GENERAL] ch_types = fnirs: it names none of the channel types MEEGqc "
+                                     "analyzes (eeg, grad, mag)"),
+    ("PSD", "freq_max", "high", "[PSD] freq_max = high: it must be a number"),
+    ("Muscle", "threshold_muscle", "5,", "[Muscle] threshold_muscle = 5,: it must be numbers separated by commas"),
+    ("Head_movement", "fd_threshold_mm", "q", "[Head_movement] fd_threshold_mm = q: it must be a number"),
+    ("GlobalQualityIndex", "bad_ch_weight", "", "[GlobalQualityIndex] bad_ch_weight is empty: it must be a number"),
+    ("Epoching", "event_dur", "50%", "[Epoching] event_dur = 50%: it cannot be read ('%' must be followed by "
+                                     "'%' or '(', found: '%')"),
+], ids=lambda v: v if isinstance(v, str) and len(v) < 25 else None)
+def test_an_invalid_setting_is_named_with_its_value_and_why(tmp_path, section, key, value, sentence):
+    """M3.0b item 6: every invalid value made the parser return None, which
+    its callers reported as a ch_types problem."""
+    from meg_qc.calculation.initial_meg_qc import SettingError, get_all_config_params
+    with pytest.raises(SettingError) as caught:
+        get_all_config_params(_raw_settings_with(tmp_path, section, key, value))
+    assert str(caught.value) == sentence
+
+
+@pytest.mark.parametrize("section, key, sentence", [
+    ("Filtering", "method", "[Filtering] method is missing"),
+    ("Muscle", "muscle_freqs", "[Muscle] muscle_freqs is missing"),
+    ("STD", None, "the section [STD] is missing"),
+    ("GlobalQualityIndex", None, "the section [GlobalQualityIndex] is missing"),
+])
+def test_a_missing_setting_is_named(tmp_path, section, key, sentence):
+    from meg_qc.calculation.initial_meg_qc import SettingError, get_all_config_params
+    with pytest.raises(SettingError) as caught:
+        get_all_config_params(_settings_without(tmp_path, section, key))
+    assert str(caught.value) == sentence
+
+
+def test_what_may_be_blank_or_false_still_reads(tmp_path):
+    """The tolerant readings are kept: a blank crop end, no filter
+    frequency, downsample_to_hz = False."""
     from meg_qc.calculation.initial_meg_qc import get_all_config_params
-    assert get_all_config_params(_settings_with(tmp_path, "EOG", "eeg_typed_channels", "always")) is None
-    assert "[EOG] eeg_typed_channels = always: it must be one of off, suggest, use." in capsys.readouterr().out
+    path = _raw_settings_with(tmp_path, "Filtering", "downsample_to_hz", "False")
+    cp = configparser.RawConfigParser()
+    cp.read(path)
+    cp.set("GENERAL", "data_crop_tmax", "")
+    cp.set("Filtering", "l_freq", "")
+    with open(path, "w") as fh:
+        cp.write(fh)
+    params = get_all_config_params(path)
+    assert params["Filtering"]["downsample_to_hz"] is False
+    assert params["Filtering"]["l_freq"] is None
+    assert params["default"]["crop_tmax"] is None
+
+
+def test_a_programming_error_is_not_read_as_an_invalid_setting(tmp_path, monkeypatch):
+    """Only what the parsing raises is a setting's fault: anything else is
+    not caught (it was reported as an invalid setting)."""
+    from meg_qc.calculation import initial_meg_qc
+
+    def broken(_config):
+        raise AttributeError("a bug")
+
+    monkeypatch.setattr(initial_meg_qc, "plugin_settings_for_run", broken)
+    with pytest.raises(AttributeError, match="a bug"):
+        initial_meg_qc.get_all_config_params(_settings_with(tmp_path, "GENERAL", "ch_types", "mag"))
+
+
+def test_a_conversion_says_which_setting_of_a_snapshot_it_cannot_use(tmp_path):
+    """``meegqc-convert-layout`` makes the BIDS events files with the settings
+    a recording was computed with; a snapshot it cannot use is named with
+    the setting (it said only "could not be read as settings")."""
+    from types import SimpleNamespace
+
+    from meg_qc import bids_files
+    from meg_qc.outputs.convert_changes import _computed
+    said = []
+    bad = SimpleNamespace(path=_raw_settings_with(tmp_path, "Muscle", "threshold_muscle", "high"),
+                          relpath="config/desc-UsedSettings_settings.ini")
+    assert _computed(bad, {}, said.append) == bids_files.Computed()
+    assert said == ["___MEGqc___:   config/desc-UsedSettings_settings.ini could not be read as settings "
+                    "([Muscle] threshold_muscle = high: it must be numbers separated by commas): the BIDS events "
+                    "files made with it have no muscle bursts."]
+    (tmp_path / "good").mkdir()
+    good = SimpleNamespace(path=_raw_settings_with(tmp_path / "good", "Muscle", "threshold_muscle", "7"),
+                           relpath="config/x.ini")
+    assert _computed(good, {}, said.append).muscle_threshold == 7.0
+    assert len(said) == 1

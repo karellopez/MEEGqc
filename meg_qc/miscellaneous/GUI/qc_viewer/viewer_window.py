@@ -1,5 +1,5 @@
 """
-qc_viewer_viewer_window.py – Main QC Viewer window.
+qc_viewer_viewer_window.py: the main QC Viewer window.
 
 A QMainWindow with:
   • Left panel: file explorer (FilePanel)
@@ -35,7 +35,7 @@ class QCViewerWindow(QMainWindow):
 
     def __init__(self, parent=None, initial_dir: Optional[str] = None):
         super().__init__(parent)
-        self.setWindowTitle("MEEGqc – QC Viewer")
+        self.setWindowTitle("MEEGqc QC Viewer")
         self.resize(1400, 900)
         self.setMinimumSize(800, 500)
 

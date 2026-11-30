@@ -76,6 +76,29 @@ def test_profiles_come_after_the_folder_itself_newest_first_and_need_a_calculati
     assert found[1].holder == meegqc
 
 
+def test_a_hidden_folder_in_profiles_is_no_profile(tmp_path):
+    """M3.0b item 8: every folder in profiles/ was a profile, a hidden one too
+    (a conversion's staging folder, a tool's cache), the newest one even
+    when it was hidden: the GUI's profile list, latest-profile, the QC
+    Viewer and the layout check all read it as one."""
+    from meg_qc.outputs import analysis_for, detect
+    from meg_qc.outputs.location import list_analysis_profiles, resolve_analysis_root
+    raw = dataset(tmp_path)
+    ds = tmp_path / "ds"
+    profiles = ds / DERIVATIVES_FOLDER / MEEGQC_FOLDER / PROFILES_FOLDER
+    p1 = results(profiles / "p1")
+    hidden = results(profiles / ".p2.123.converting")
+    # A file only the BIDS layout writes: detect would report that layout.
+    (hidden / K.CALCULATION / K.DESCRIPTION_FILE).write_text("{}")
+    os.utime(p1, (1_000_000, 1_000_000))
+    os.utime(hidden, (2_000_000, 2_000_000))
+    assert list_analysis_profiles(str(ds)) == ["p1"]
+    assert resolve_analysis_root(str(ds), analysis_mode="latest-profile")[3] == "p1"
+    assert analysis_for(ds, analysis_mode="latest-profile").profile == "p1"
+    assert roots(analyses_near(raw)) == [p1]
+    assert detect(ds) == detect(p1) and not {layout for layout, _ in detect(ds)} - {"meegqc"}
+
+
 def test_a_dataset_with_only_profiles(tmp_path):
     raw = dataset(tmp_path)
     p1 = results(tmp_path / "ds" / DERIVATIVES_FOLDER / MEEGQC_FOLDER / PROFILES_FOLDER / "p1")

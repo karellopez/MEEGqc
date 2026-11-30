@@ -573,8 +573,8 @@ def plot_stim_events_comparison_table(found: Found) -> List[QC_derivative]:
         # Totals row
         cell_ids.append('<b>Total</b>')
         cell_tt.append('')
-        cell_before.append(f"<b>{event_summary.get('total_before_merge', '—')}</b>")
-        cell_after.append(f"<b>{event_summary.get('total_after_merge', '—')}</b>")
+        cell_before.append(f"<b>{event_summary.get('total_before_merge', 'n/a')}</b>")
+        cell_after.append(f"<b>{event_summary.get('total_after_merge', 'n/a')}</b>")
 
         fig_summary = go.Figure(data=[go.Table(
             header=dict(values=header_vals,
@@ -585,7 +585,7 @@ def plot_stim_events_comparison_table(found: Found) -> List[QC_derivative]:
                        align='center', font=dict(size=12)),
         )])
         dropped = event_summary.get('dropped_count', 0)
-        drop_note = (f' — {dropped} event(s) dropped/merged due to overlapping onsets'
+        drop_note = (f'; {dropped} event(s) dropped or merged due to overlapping onsets'
                      if dropped else '')
         fig_summary.update_layout(
             title=dict(
@@ -2350,7 +2350,7 @@ def _psd_mains_ratio_df(found: Found, ch_type: str):
 
 
 def plot_3d_topomap_psd_csv(found: Found, ch_type: str):
-    """Create 3D topomap for PSD mains relative power per channel."""
+    """Create 3D topomap for PSD mains relative amplitude per channel."""
     df_ch, ch_tit = _psd_mains_ratio_df(found, ch_type)
     if df_ch is None:
         return []
@@ -2358,10 +2358,10 @@ def plot_3d_topomap_psd_csv(found: Found, ch_type: str):
         df_ch,
         ch_type,
         '__psd_mains_ratio__',
-        metric_title=f'PSD channel-wise topomap (3D): mains relative power for {ch_tit}',
+        metric_title=f'PSD channel-wise topomap (3D): mains relative amplitude for {ch_tit}',
         unit_title='ratio',
         fig_name=f'PSD_channel_wise_topomap_3D_{ch_tit}',
-        description_for_user='Per-channel scalar is mains relative power (mains-band PSD divided by low-frequency baseline PSD).',
+        description_for_user='Per-channel scalar is the mains relative amplitude (the amplitude spectral density at the mains peak divided by the channel\'s low-frequency baseline).',
     )
 
 
@@ -2461,7 +2461,7 @@ def _plot_2d_channel_metric_csv(
 
 
 def plot_2d_topomap_psd_csv(found: Found, ch_type: str):
-    """Create flattened 2D topomap for PSD mains relative power per channel."""
+    """Create flattened 2D topomap for PSD mains relative amplitude per channel."""
     df_ch, ch_tit = _psd_mains_ratio_df(found, ch_type)
     if df_ch is None:
         return []
@@ -2469,11 +2469,11 @@ def plot_2d_topomap_psd_csv(found: Found, ch_type: str):
         df_ch,
         ch_type,
         '__psd_mains_ratio__',
-        title=f'PSD channel-wise flat topomap (2D): mains relative power for {ch_tit}',
+        title=f'PSD channel-wise flat topomap (2D): mains relative amplitude for {ch_tit}',
         unit_title='ratio',
         color_title='ratio',
         fig_name=f'PSD_channel_wise_topomap_2D_{ch_tit}',
-        description_for_user='Per-channel scalar is mains relative power (mains-band PSD divided by low-frequency baseline PSD).',
+        description_for_user='Per-channel scalar is the mains relative amplitude (the amplitude spectral density at the mains peak divided by the channel\'s low-frequency baseline).',
     )
 
 
@@ -2628,7 +2628,7 @@ def add_log_buttons(fig: go.Figure):
 def Plot_psd_csv(m_or_g:str, found: Found, method: str):
 
     """
-    Plotting Power Spectral Density for all channels based on dtaa from tsv file.
+    Plotting the amplitude spectral density of all channels from the tsv file.
 
     Parameters
     ----------

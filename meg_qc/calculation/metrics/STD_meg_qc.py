@@ -126,6 +126,15 @@ def get_std_epochs(channels: List, epochs_mg: mne.Epochs):
 
 
 
+def flagged_share(df_flags: pd.DataFrame, n_channels: int, n_epochs: int) -> np.ndarray:
+    """Per channel (the first ``n_channels`` rows of a table of flagged
+    epochs), the share of its ``n_epochs`` epochs (the first columns) in
+    which it is flagged, as floats from 0 to 1; NaN without epochs."""
+    if n_epochs == 0:
+        return np.full(n_channels, np.nan)
+    return df_flags.iloc[:n_channels, :n_epochs].to_numpy(dtype=float).mean(axis=1)
+
+
 def get_noisy_flat_std_ptp_epochs(df_std: pd.DataFrame, ch_type: str, std_or_ptp: str, noisy_channel_multiplier: float, flat_multiplier: float, percent_noisy_flat_allowed: float):
     
     """
@@ -188,10 +197,8 @@ def get_noisy_flat_std_ptp_epochs(df_std: pd.DataFrame, ch_type: str, std_or_ptp
     # of zero as missing data. Subsequent comparisons will skip these entries.
     mean_series = df_std_with_mean['mean'].replace(0, np.nan)
 
-    #TODO: check mwhy all mean tuen into 1 in tsv???
-
-
     # Compare mean std of each channel to std of this channel for every epoch and convert to boolean type
+    # (the 'mean' column is made the channel's share of flagged epochs after the loop)
     df_noisy_epoch = df_std_with_mean.copy().astype(bool)
     df_flat_epoch = df_std_with_mean.copy().astype(bool)
     df_epoch_vs_mean = df_std_with_mean.copy()
@@ -237,6 +244,11 @@ def get_noisy_flat_std_ptp_epochs(df_std: pd.DataFrame, ch_type: str, std_or_ptp
         df_noisy_epoch.loc['noisy < %s perc' % percent_noisy_flat_allowed, ep] = df_noisy_epoch.iloc[:-3,ep].sum() > n_channels * percent_noisy_flat_allowed / 100
         df_flat_epoch.loc['flat < %s perc' % percent_noisy_flat_allowed, ep] = df_flat_epoch.iloc[:-3,ep].sum() > n_channels * percent_noisy_flat_allowed / 100
 
+    # The 'mean' column of the flag tables: the share (0 to 1) of the epochs in
+    # which the channel is noisy (flat), a float; empty in the summary rows.
+    # It was the channel's mean STD cast to bool with the flags: True everywhere.
+    for df_flags in (df_noisy_epoch, df_flat_epoch):
+        df_flags['mean'] = np.append(flagged_share(df_flags, n_channels, len(epochs)), [np.nan] * 3)
 
     # Create derivatives. The names are BIDS-valid (alphanumeric CamelCase) desc
     # labels composed directly here, e.g. STDPerEpochVsMeanRatioMag.

@@ -302,9 +302,9 @@ def _human_derivative_tab_label(metric_key: str, raw_name: str) -> str:
         if "all_data" in name_l:
             return "PSD curves by channel"
         if "noise" in name_l:
-            return "Relative power (noise frequencies)"
+            return "Relative amplitude (noise frequencies)"
         if "waves" in name_l:
-            return "Relative power (canonical bands)"
+            return "Relative amplitude (canonical bands)"
     if "ecg" in metric_l:
         if "topomap" in name_l:
             return f"Channel-wise ECG topomap ({_dim})"

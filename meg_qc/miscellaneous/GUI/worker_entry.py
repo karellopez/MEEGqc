@@ -72,7 +72,12 @@ def main() -> int:
 
     try:
         func(*args, **kwargs)
-    except Exception:  # noqa: BLE001 - propagate stack trace to stderr
+    except Exception as exc:  # noqa: BLE001 - propagate stack trace to stderr
+        status = getattr(exc, "exit_status", None)
+        if isinstance(status, int):
+            # A refusal that has said why already (its lines are in the
+            # output): its exit status, no traceback.
+            return status
         traceback.print_exc()
         return 5
 

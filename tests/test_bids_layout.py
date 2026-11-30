@@ -189,6 +189,40 @@ def test_a_whole_run_in_the_bids_layout_follows_meegqc_s_bids_rules(tmp_path, pr
     assert own["DatasetType"] == "derivative" and own["GeneratedBy"][-1]["Name"] == "MEEGqc"
 
 
+@pytest.mark.parametrize("profile", [None, "p1"], ids=["without profiles", "profile"])
+def test_what_meegqc_did_not_write_at_the_top_of_its_folder_is_in_its_bidsignore(tmp_path, profile):
+    """M3.0b item 9: a file (or folder) at the top of a BIDS-layout MEEGqc
+    folder that MEEGqc did not write was in no .bidsignore (only the
+    derivative dataset's named such files), so a BIDS validator reading the
+    MEEGqc folder as the derivative dataset it describes reported it. It is
+    named as the derivative dataset's are (anchored, wildcards literal), by
+    every writer of the file; the operating system's files, a run's
+    temporary folders and hidden names are not, as there."""
+    from meg_qc.outputs import foreign
+    dataset = _dataset(tmp_path)
+    holder = dataset / "derivatives" / "MEEGqc"
+    root = holder / "profiles" / profile if profile else holder
+    analysis = Analysis(root=root, source=root, dataset=dataset, layout="bids",
+                        holder=holder if profile else None, profile=profile)
+    dd.write_description(analysis, "calculation", calculation=True)
+    (holder / "my notes.txt").write_text("x")
+    (holder / "notes [1].txt").write_text("x")
+    (holder / "mine").mkdir()
+    (holder / "mine" / "a.txt").write_text("x")
+    for name in ("Thumbs.db", ".hidden"):
+        (holder / name).write_text("x")
+    (holder / K.OLD_TEMPORARY).mkdir()
+    expected = ["# Files here that MEEGqc did not write.", "/mine/", "/my notes.txt", "/notes [[]1].txt"]
+    for step in ("subject reports", "Global Quality Index"):
+        dd.write_description(analysis, step)
+        assert (holder / ".bidsignore").read_text(encoding="utf-8").splitlines()[-4:] == expected, step
+    assert [p for p in rules.meegqc_folder_problems(holder)
+            if not p.startswith(("Thumbs.db", K.OLD_TEMPORARY))] == []
+    assert foreign.at_top(holder / "not there", "bids") == []
+    # The derivative dataset's own .bidsignore is unchanged by them.
+    assert "# Files here that MEEGqc did not write." not in (root / "calculation" / ".bidsignore").read_text()
+
+
 def test_the_readmes_name_the_folders_the_layout_writes(tmp_path):
     dataset = _dataset(tmp_path)
     root = dataset / "derivatives" / "MEEGqc"

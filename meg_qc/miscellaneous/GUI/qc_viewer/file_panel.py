@@ -1,5 +1,5 @@
 """
-qc_viewer_file_panel.py – Left-hand file-explorer widget.
+qc_viewer_file_panel.py: the left-hand file-explorer widget.
 
 Uses QTreeView + QFileSystemModel with MEG/HTML/BIDS-aware filtering.
 Emits ``fileSelected(str)`` when the user clicks a file.

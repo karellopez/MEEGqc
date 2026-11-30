@@ -1,5 +1,5 @@
 """
-live_terminal.py – Floating, minimisable window that streams real-time
+live_terminal.py: floating, minimizable window that streams real-time
 stdout/stderr from MEEGqc background worker processes.
 """
 
@@ -21,11 +21,11 @@ from meg_qc.miscellaneous.GUI import typefaces
 class LiveTerminalDialog(QDialog):
     """Floating window that streams real-time stdout/stderr from worker processes.
 
-    * Non-modal – stays open while the user interacts with the main window.
-    * Minimisable – has a standard title-bar with a minimize button.
-    * Singleton – only one instance is ever shown at a time; call
+    * Non-modal: stays open while the user interacts with the main window.
+    * Minimizable: has a standard title-bar with a minimize button.
+    * Singleton: only one instance is ever shown at a time; call
       ``LiveTerminalDialog.get_instance()`` instead of the constructor.
-    * Auto-scroll – scrolls to the newest line unless the user unticks the
+    * Auto-scroll: scrolls to the newest line unless the user unticks the
       "Auto-scroll" checkbox.
     """
 

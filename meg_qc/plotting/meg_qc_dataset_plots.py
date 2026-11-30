@@ -47,7 +47,7 @@ from plotly.utils import PlotlyJSONEncoder
 from plotly.subplots import make_subplots
 
 import meg_qc
-from meg_qc.outputs import Analysis, Inventory, analysis_for, listed_as, path_for, scan, write
+from meg_qc.outputs import Analysis, Inventory, analysis_for, listed_as, path_for, report_path, scan, write
 from meg_qc.outputs.location import NON_PROFILE
 from meg_qc.plotting.topomap_2d import make_flat_topomap_figure, BLUE_RED_COLORSCALE
 from meg_qc.plotting.universal_plots import _add_colormap_menu_3d
@@ -551,7 +551,7 @@ def plot_psd_median_band(
         psd_quantiles,
         title=title,
         x_title="Frequency (Hz)",
-        y_title="Relative power",
+        y_title="Amplitude spectral density",
     )
     if fig is None:
         return None
@@ -1558,7 +1558,7 @@ def _auto_figure_details(fig: Optional[go.Figure]) -> str:
         )
     if "psd" in context_blob or "frequency" in context_blob or "mains" in context_blob:
         details.append(
-            "PSD-based plots use frequency in Hz on the x-axis. Relative-power peaks around mains frequency and harmonics indicate narrow-band dominance in spectral content."
+            "PSD-based plots use frequency in Hz on the x-axis. Peaks of the amplitude spectral density around the mains frequency and its harmonics indicate narrow-band dominance in spectral content."
         )
     if "ecg" in context_blob or "eog" in context_blob or "|r|" in context_blob or "corr" in context_blob:
         details.append(
@@ -3984,15 +3984,15 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
     )
     psd_violin = plot_violin_channel_distribution(
         acc.psd_ratio_by_condition,
-        "Mains relative power distribution by task",
-        "Mains relative power (unitless)",
+        "Mains relative amplitude distribution by task",
+        "Mains relative amplitude (unitless)",
     )
     psd_topomaps = _topomap_blocks(
         payloads_by_condition=acc.psd_topomap_by_condition,
-        title_prefix="Mains relative power spatial footprint",
+        title_prefix="Mains relative amplitude spatial footprint",
         color_title="Mains ratio",
         interpretation=(
-            "Axes: spatial coordinates from stored channel geometry; color is unitless relative power. "
+            "Axes: spatial coordinates from stored channel geometry; color is the unitless relative amplitude. "
             "Each marker is one channel aggregated across recordings in this task (Global QA). "
             "Typical appearance: mild spatial variation. Suspicious appearance: strong localized hotspots. "
             "Limitation: Global QA does not identify subjects."
@@ -4023,7 +4023,7 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
 
     std_ecdf = _make_ecdf_figure(acc.std_dist_by_condition, f"STD ECDF{suffix}", f"STD ({amplitude_unit})")
     ptp_ecdf = _make_ecdf_figure(acc.ptp_dist_by_condition, f"PtP ECDF{suffix}", f"PtP ({amplitude_unit})")
-    psd_ecdf = _make_ecdf_figure(acc.psd_ratio_by_condition, "Mains relative power ECDF", "Mains ratio")
+    psd_ecdf = _make_ecdf_figure(acc.psd_ratio_by_condition, "Mains relative amplitude ECDF", "Mains ratio")
     ecg_ecdf = _make_ecdf_figure(acc.ecg_corr_by_condition, "ECG |r| ECDF", "|r|")
     eog_ecdf = _make_ecdf_figure(acc.eog_corr_by_condition, "EOG |r| ECDF", "|r|")
     muscle_ecdf = _make_ecdf_figure(acc.muscle_scalar_by_condition, "Muscle score ECDF", "Muscle score")
@@ -4103,7 +4103,7 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
         + _figure_block(
             psd_profile,
             (
-                "X-axis is frequency in Hz; y-axis is power spectral density (relative power). "
+                "X-axis is frequency in Hz; y-axis is the amplitude spectral density. "
                 "Each profile summarizes channels pooled across recordings (Global QA). "
                 "Typical appearance: smooth broad-band shape. Suspicious appearance: strong mains peaks and harmonics."
             ),
@@ -4111,7 +4111,7 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
         + _figure_block(
             psd_violin,
             (
-                "Y-axis is mains relative power (unitless). "
+                "Y-axis is mains relative amplitude (unitless). "
                 "Each observation represents one channel summarized for one recording. "
                 "Typical appearance: moderate distribution. Suspicious appearance: heavy upper tail with strong mains contribution."
             ),
@@ -4158,7 +4158,7 @@ def _build_global_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_un
         "<h3>QA Distributions (Statistical)</h3>"
         + _figure_block(std_ecdf, "ECDF of global channel summaries. Right-shifted curves indicate larger values.")
         + _figure_block(ptp_ecdf, "ECDF of global channel summaries. Right-shifted curves indicate larger values.")
-        + _figure_block(psd_ecdf, "ECDF of global mains relative power by channel.")
+        + _figure_block(psd_ecdf, "ECDF of global mains relative amplitude by channel.")
         + _figure_block(ecg_ecdf, "ECDF of global ECG correlation magnitude by channel.")
         + _figure_block(eog_ecdf, "ECDF of global EOG correlation magnitude by channel.")
         + _figure_block(muscle_ecdf, "ECDF of global recording-level muscle summaries.")
@@ -4204,7 +4204,7 @@ def _build_subject_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_u
     )
     mains_violin = plot_subject_condition_violin(
         df, "mains_ratio",
-        "Mains relative power by task with subject-aware points",
+        "Mains relative amplitude by task with subject-aware points",
         "Mains ratio (unitless)",
     )
 
@@ -4229,8 +4229,8 @@ def _build_subject_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_u
         "mains_ratio",
         "mains_harmonics_ratio",
         "Recording fingerprint scatter (PSD mains)",
-        "Mains relative power (unitless)",
-        "Harmonics relative power (unitless)",
+        "Mains relative amplitude (unitless)",
+        "Harmonics relative amplitude (unitless)",
     )
     ecg_scatter = plot_run_fingerprint_scatter(
         df,
@@ -4318,7 +4318,7 @@ def _build_subject_qa_section(acc: ChTypeAccumulator, tab_name: str, amplitude_u
             ),
         )
         + _figure_block(ptp_scatter, "Each point = one recording. Axes represent central and upper-tail PtP summaries.")
-        + _figure_block(mains_scatter, "Each point = one recording. Axes summarize mains and harmonics relative power.")
+        + _figure_block(mains_scatter, "Each point = one recording. Axes summarize mains and harmonics relative amplitude.")
         + _figure_block(ecg_scatter, "Each point = one recording. Axes summarize mean and upper-tail ECG correlation magnitude.")
         + _figure_block(eog_scatter, "Each point = one recording. Axes summarize mean and upper-tail EOG correlation magnitude.")
         + _figure_block(muscle_scatter, "Each point = one recording. Axes summarize median and upper-tail muscle scores.")
@@ -4478,7 +4478,7 @@ def _build_summary_distributions_section(
     metric_defs = [
         ("STD", "std_mean", f"STD ({amplitude_unit})", "#2A6FBB", std_nch_total),
         ("PtP", "ptp_mean", f"PtP ({amplitude_unit})", "#2B9348", ptp_nch_total),
-        ("PSD", "mains_ratio", "Mains relative power", "#E07A00", psd_nch_total),
+        ("PSD", "mains_ratio", "Mains relative amplitude", "#E07A00", psd_nch_total),
         ("ECG", "ecg_mean_abs_corr", "ECG |r| mean", "#C23B22", ecg_nch_total),
         ("EOG", "eog_mean_abs_corr", "EOG |r| mean", "#7B5CC4", eog_nch_total),
         ("Muscle", "muscle_mean", "Muscle mean score", "#0B8F8C", muscle_nch_total),
@@ -4512,7 +4512,7 @@ def _build_summary_distributions_section(
     topo_specs = [
         ("STD", acc.std_topomap_by_condition, acc.std_topomap_count_by_condition, f"STD ({amplitude_unit})"),
         ("PtP", acc.ptp_topomap_by_condition, acc.ptp_topomap_count_by_condition, f"PtP ({amplitude_unit})"),
-        ("PSD", acc.psd_topomap_by_condition, acc.psd_topomap_count_by_condition, "Mains relative power"),
+        ("PSD", acc.psd_topomap_by_condition, acc.psd_topomap_count_by_condition, "Mains relative amplitude"),
         ("ECG", acc.ecg_topomap_by_condition, acc.ecg_topomap_count_by_condition, "ECG |r| mean"),
         ("EOG", acc.eog_topomap_by_condition, acc.eog_topomap_count_by_condition, "EOG |r| mean"),
         ("Muscle", {}, None, "Muscle mean score"),
@@ -4588,7 +4588,7 @@ def _build_summary_distributions_section(
             "<div class='summary-shared-note'><strong>How to interpret:</strong> "
             "Each panel is one metric. One dot is one recording summary (subject x task x run); hover shows recording entities. "
             "Violin + box represent pooled recording distribution. "
-            "Units: STD/PtP use amplitude units shown on each y-axis, PSD is mains relative power, ECG/EOG are |r| magnitudes, and Muscle is score."
+            "Units: STD/PtP use amplitude units shown on each y-axis, PSD is mains relative amplitude, ECG/EOG are |r| magnitudes, and Muscle is score."
             + (" Head motion (recordings with continuous head localization): the largest "
                "distance of the head origin from where it started, the mean framewise "
                "displacement between consecutive seconds (MRIQC's measure), the share of "
@@ -4613,7 +4613,7 @@ def _build_cohort_overview_section(acc: ChTypeAccumulator, amplitude_unit: str, 
     metric_specs = [
         ("std_upper_tail", f"STD upper tail ({amp_label})"),
         ("ptp_upper_tail", f"PtP upper tail ({amp_label})"),
-        ("mains_ratio", "Mains relative power"),
+        ("mains_ratio", "Mains relative amplitude"),
         ("ecg_p95_abs_corr", "ECG |r| upper tail"),
         ("eog_p95_abs_corr", "EOG |r| upper tail"),
         ("muscle_p95", "Muscle upper tail"),
@@ -4748,9 +4748,9 @@ def _build_condition_effect_section(acc: ChTypeAccumulator, amplitude_unit: str,
             "name": "PSD mains ratio",
             "default": "Mean",
             "variants": {
-                "Median": ("mains_ratio", "Mains relative power"),
-                "Mean": ("mains_ratio", "Mains relative power"),
-                "Upper tail": ("mains_harmonics_ratio", "Harmonics relative power"),
+                "Median": ("mains_ratio", "Mains relative amplitude"),
+                "Mean": ("mains_ratio", "Mains relative amplitude"),
+                "Upper tail": ("mains_harmonics_ratio", "Harmonics relative amplitude"),
             },
         },
         {
@@ -5222,7 +5222,7 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
             {"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"},
         ),
         epoch_variants=_ordered_variant_specs("Mean", {"Median": {}, "Mean": {}, "Upper tail": {}}, {"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"}),
-        unit_label="Relative power (unitless)",
+        unit_label="Relative amplitude (unitless)",
         formula_a="Mean/Median: mean_c mains_ratio[c]; Upper tail: mean_c harmonics_ratio[c].",
         formula_b="Mean/Median: mains_ratio[c] per channel c; Upper tail: harmonics_ratio[c] per channel c.",
         formula_c="Not available: epoch-wise PSD summaries are not stored in run derivatives.",
@@ -5230,8 +5230,8 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
         fingerprint_spec=(
             "mains_ratio",
             "mains_harmonics_ratio",
-            "Mains relative power per recording",
-            "Harmonics relative power per recording",
+            "Mains relative amplitude per recording",
+            "Harmonics relative amplitude per recording",
         ),
     ) + _condition_figure_blocks(
         {
@@ -5416,8 +5416,8 @@ def _build_subject_drilldown_section(acc: ChTypeAccumulator, amplitude_unit: str
         "mains_ratio",
         "mains_harmonics_ratio",
         "Recording fingerprint (PSD mains/harmonics)",
-        "Mains relative power",
-        "Harmonics relative power",
+        "Mains relative amplitude",
+        "Harmonics relative amplitude",
     )
     ecg_scatter = plot_run_fingerprint_scatter(
         df,
@@ -5473,7 +5473,7 @@ def _build_subject_drilldown_section(acc: ChTypeAccumulator, amplitude_unit: str
         )
         + _figure_block(
             mains_scatter,
-            "Each point is one recording. Axes summarize mains and harmonics relative power.",
+            "Each point is one recording. Axes summarize mains and harmonics relative amplitude.",
         )
         + _figure_block(
             ecg_scatter,
@@ -5507,7 +5507,7 @@ def _build_statistical_appendix_section(acc: ChTypeAccumulator, amplitude_unit: 
     suffix = " (all channels)" if is_combined else ""
     std_ecdf = _make_ecdf_figure(acc.std_dist_by_condition, f"STD ECDF{suffix}", f"STD ({amplitude_unit})")
     ptp_ecdf = _make_ecdf_figure(acc.ptp_dist_by_condition, f"PtP ECDF{suffix}", f"PtP ({amplitude_unit})")
-    psd_ecdf = _make_ecdf_figure(acc.psd_ratio_by_condition, "Mains relative power ECDF", "Mains ratio")
+    psd_ecdf = _make_ecdf_figure(acc.psd_ratio_by_condition, "Mains relative amplitude ECDF", "Mains ratio")
     ecg_ecdf = _make_ecdf_figure(acc.ecg_corr_by_condition, "ECG |r| ECDF", "|r|")
     eog_ecdf = _make_ecdf_figure(acc.eog_corr_by_condition, "EOG |r| ECDF", "|r|")
     muscle_ecdf = _make_ecdf_figure(acc.muscle_scalar_by_condition, "Muscle score ECDF", "Muscle score")
@@ -5518,7 +5518,7 @@ def _build_statistical_appendix_section(acc: ChTypeAccumulator, amplitude_unit: 
         "<p>Supplementary distribution views for readers who prefer cumulative representations.</p>"
         + _figure_block(std_ecdf, "Cumulative distribution of channel-level STD summaries.")
         + _figure_block(ptp_ecdf, "Cumulative distribution of channel-level PtP summaries.")
-        + _figure_block(psd_ecdf, "Cumulative distribution of mains relative power summaries.")
+        + _figure_block(psd_ecdf, "Cumulative distribution of mains relative amplitude summaries.")
         + _figure_block(ecg_ecdf, "Cumulative distribution of ECG correlation magnitude summaries.")
         + _figure_block(eog_ecdf, "Cumulative distribution of EOG correlation magnitude summaries.")
         + _figure_block(muscle_ecdf, "Cumulative distribution of recording-level muscle summaries.")
@@ -6864,33 +6864,6 @@ def _provenance_html(sentence: str) -> str:
     return f"<p><strong>Versions:</strong> {html.escape(sentence)}</p>" if sentence else ""
 
 
-def _resolve_dataset_report_path(
-    output_report_path: str,
-    modality: str,
-    default_name: str,
-) -> Path:
-    """Where a dataset-level report goes when the caller names a path.
-
-    Without ``output_report_path`` the report goes into the analysis folder it
-    was built from (:func:`_write_dataset_report`). With it, the caller
-    decides - which is what allows a report to be produced without writing
-    into the dataset's derivatives tree (read-only inputs, shared results,
-    interim runs).
-
-    A dataset can yield both a MEG and an EEG report, so a single explicit path
-    would collide. When both exist the modality is inserted before the suffix:
-    ``report.html`` becomes ``report_meg.html`` / ``report_eeg.html``. A path
-    ending in ``/`` (or an existing directory) is treated as a directory and
-    keeps the default BIDS-style filename.
-    """
-    p = Path(output_report_path)
-    if str(output_report_path).endswith(("/", os.sep)) or p.is_dir():
-        return p / default_name
-    if p.suffix:
-        return p.with_name(f"{p.stem}_{modality}{p.suffix}")
-    return p / default_name
-
-
 def _write_dataset_report(analysis: Analysis, report_html: str, modality: str,
                           output_report_path: Optional[str]) -> Path:
     """Write one modality's dataset QA report: into the analysis folder
@@ -6898,7 +6871,7 @@ def _write_dataset_report(analysis: Analysis, report_html: str, modality: str,
     if not output_report_path:
         return write(analysis, "dataset_qa_report", report_html, modality=modality)
     default_name = path_for(analysis, "dataset_qa_report", modality=modality).name
-    path = _resolve_dataset_report_path(output_report_path, modality, default_name)
+    path = report_path(output_report_path, modality, default_name)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(report_html, encoding="utf-8")
     return path

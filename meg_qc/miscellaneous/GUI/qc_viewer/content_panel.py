@@ -1,5 +1,5 @@
 """
-qc_viewer_content_panel.py – Right-hand content viewer.
+qc_viewer_content_panel.py: the right-hand content viewer.
 
 A QStackedWidget that switches between:
   0. Welcome / placeholder page
@@ -497,7 +497,7 @@ class ContentPanel(QWidget):
             self._text_table.resizeColumnsToContents()
             self._stack.setCurrentIndex(4)
             self.statusMessage.emit(
-                f"TSV: {len(df)} rows × {len(df.columns)} cols – {Path(filepath).name}")
+                f"TSV: {len(df)} rows × {len(df.columns)} cols ({Path(filepath).name})")
         except Exception as e:
             self._show_text_fallback(filepath, f"Error reading TSV: {e}")
 

@@ -1,5 +1,5 @@
 """
-qc_viewer – Integrated QC data & report viewer for MEEGqc.
+qc_viewer: integrated QC data & report viewer for MEEGqc.
 
 Subpackage modules
 ------------------

@@ -50,6 +50,28 @@ from meg_qc.outputs.location import (
 )
 
 
+class LegacyOutputs(Exception):
+    """The reports or the Global Quality Index refused the outputs of MEEGqc
+    1.0.7 or earlier (decision D3), after :func:`_refuse_legacy` logged why
+    and how to convert them: their commands, and the GUI's worker process,
+    then end with :attr:`exit_status`."""
+
+    #: The exit status of a process that ends here (its lines said why).
+    exit_status = 1
+
+
+def _refuse_legacy(datasets, outputs, output_layout: str, logger) -> None:
+    """Log the lines of :func:`meg_qc.outputs.released.legacy_refusal` and
+    raise :class:`LegacyOutputs` when there are any."""
+    from meg_qc.outputs.released import legacy_refusal
+
+    lines = legacy_refusal(datasets, outputs, output_layout)
+    for line in lines:
+        logger(line)
+    if lines:
+        raise LegacyOutputs(lines[0])
+
+
 #: How each plotting log's run is named when it says how long it took.
 _REPORT_KINDS = {
     "plotting-subject": "Subject reports",
@@ -482,8 +504,6 @@ def run_plotting_dispatch(
         make_dataset_qc_plots_meg_qc,
         make_dataset_qc_plots_multi_meg_qc,
     )
-    from meg_qc.outputs.released import legacy_refusal
-
     use_duration_format()
     # Its number of steps (each kind of report for each dataset, and those
     # across datasets) is known once the datasets are checked (below).
@@ -502,12 +522,9 @@ def run_plotting_dispatch(
     }
 
     # Refuse to build reports from the outputs of MEEGqc 1.0.7 or earlier (a
-    # 'Meg_QC' folder) and say how to convert them first (decision D3).
-    refused = legacy_refusal(ds_list, dataset_outputs, output_layout)
-    if refused:
-        for line in refused:
-            logger(line)
-        return {}
+    # 'Meg_QC' folder) and say how to convert them first (decision D3):
+    # LegacyOutputs, exit status 1 for the command.
+    _refuse_legacy(ds_list, dataset_outputs, output_layout, logger)
 
     effective_mode = str(analysis_mode or NON_PROFILE).strip().lower()
     effective_id = analysis_id
@@ -1151,7 +1168,9 @@ def get_plots():
 
     This command supports explicit QA and QC modes with one-shot execution.
     It can run subject-level, dataset-level, and multi-dataset reports depending
-    on provided flags and number of datasets.
+    on provided flags and number of datasets. Returns the exit status: 1 when
+    it refused outputs of MEEGqc 1.0.7 or earlier (the lines say how to
+    convert them), else None (0).
     """
     utf8_console()
     cmd = _invocation_name("run-megqc-plotting")
@@ -1319,6 +1338,8 @@ def get_plots():
             analysis_id=args.analysis_id,
             logger=print,
         )
+    except LegacyOutputs as exc:
+        return exc.exit_status  # the lines that say why and how to convert were printed
     except ValueError as exc:
         dataset_path_parser.error(str(exc))
 
@@ -1338,8 +1359,6 @@ def run_gqi_dispatch(
     Each dataset's GQI log ends with its timings; the last one records the
     whole run's elapsed time (:class:`meg_qc.timing.Run`)."""
     from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
-    from meg_qc.outputs.released import legacy_refusal
-
     use_duration_format()
     ds_list = _normalize_dataset_paths(dataset_paths)
     if not ds_list:
@@ -1356,11 +1375,8 @@ def run_gqi_dispatch(
         for ds in ds_list
     }
 
-    refused = legacy_refusal(ds_list, dataset_outputs, output_layout)
-    if refused:
-        for line in refused:
-            logger(line)
-        return
+    # As the reports (decision D3): LegacyOutputs, exit status 1.
+    _refuse_legacy(ds_list, dataset_outputs, output_layout, logger)
 
     effective_mode = str(analysis_mode or NON_PROFILE).strip().lower()
     effective_id = analysis_id
@@ -1509,7 +1525,9 @@ def run_all_dispatch(
 
 
 def run_gqi():
-    """Recalculate Global Quality Index reports using existing metrics."""
+    """Recalculate Global Quality Index reports using existing metrics.
+    Returns the exit status: 1 when it refused outputs of MEEGqc 1.0.7 or
+    earlier (the lines say how to convert them), else None (0)."""
     utf8_console()
     parser = argparse.ArgumentParser(
         prog=_invocation_name("globalqualityindex"),
@@ -1583,19 +1601,22 @@ def run_gqi():
         parser.error(str(exc))
         return
 
-    _refused_by_layout(
-        parser,
-        run_gqi_dispatch,
-        dataset_paths=args.inputdata,
-        default_config_file_path=default_config,
-        derivatives_output=args.derivatives_output,
-        output_layout=args.output_layout,
-        global_config_file_path=args.config,
-        config_per_dataset=config_per_dataset,
-        analysis_mode=args.analysis_mode,
-        analysis_id=args.analysis_id,
-        logger=print,
-    )
+    try:
+        _refused_by_layout(
+            parser,
+            run_gqi_dispatch,
+            dataset_paths=args.inputdata,
+            default_config_file_path=default_config,
+            derivatives_output=args.derivatives_output,
+            output_layout=args.output_layout,
+            global_config_file_path=args.config,
+            config_per_dataset=config_per_dataset,
+            analysis_mode=args.analysis_mode,
+            analysis_id=args.analysis_id,
+            logger=print,
+        )
+    except LegacyOutputs as exc:
+        return exc.exit_status  # the lines that say why and how to convert were printed
 
 
 def run_summarize(argv: Optional[Sequence[str]] = None) -> int:

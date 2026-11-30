@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import List
 
 from meg_qc.outputs import LAYOUTS, Analysis, Found, found_for, header, path_for, read, scan, select, write
-from meg_qc.outputs import columns, dataset_files
+from meg_qc.outputs import columns, dataset_files, foreign
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs.kinds import DESCRIPTION_FILE, NotInLayout
 from meg_qc.outputs.location import profiles_folder
@@ -319,21 +319,17 @@ def _holder_readme(analysis: Analysis) -> str:
     ])
 
 
-#: A ``.bidsignore`` pattern's wildcards, each as the class that matches it alone.
-_LITERAL = str.maketrans({"*": "[*]", "?": "[?]", "[": "[[]"})
-
-
 def _bidsignore(analysis: Analysis, kind: str) -> str:
     """The ``.bidsignore`` ``kind`` (``bidsignore`` or ``holder_bidsignore``).
-    The derivative dataset's also names each file there no kind of MEEGqc's
-    matches (a user's, or one a layout conversion kept unchanged: the scan's
-    ``unknown``, all in it), by its path from there, anchored, its
-    wildcards written as literals."""
+    Each also names every file there that MEEGqc did not write
+    (:mod:`meg_qc.outputs.foreign`): the derivative dataset's, each file no
+    kind of MEEGqc's matches (the scan's ``unknown``, all in it); the MEEGqc
+    folder's, each file and folder at its top that is not MEEGqc's."""
     what = ("MEEGqc's files that no BIDS rule defines" if kind == "bidsignore"
             else "MEEGqc's files and folders here other than its description and README")
     lines = dataset_files.bidsignore_lines(analysis.layout, kind)
-    others = ["/" + rel.split("/", 1)[1].translate(_LITERAL) for rel in scan(analysis).unknown] \
-        if kind == "bidsignore" else []
+    others = (foreign.in_results(scan(analysis).unknown) if kind == "bidsignore"
+              else foreign.at_top(path_for(analysis, kind).parent, analysis.layout))
     if others:
         lines += ["# Files here that MEEGqc did not write."] + others
     return f"# {what} (written by MEEGqc, see README).\n" + "".join(line + "\n" for line in lines)

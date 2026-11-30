@@ -10,7 +10,8 @@ write a table or a recording's Info. See the modules for the details:
 ``output_format`` setting, and which layout a folder's files are in),
 :mod:`.columns` (what every
 column of every table holds), :mod:`.dataset_files` (the names a derivative
-dataset's README and ``.bidsignore`` are made of), :mod:`.convert` with
+dataset's README and ``.bidsignore`` are made of), :mod:`.foreign` (the
+``.bidsignore`` lines of the files MEEGqc did not write), :mod:`.convert` with
 :mod:`.convert_plan` and :mod:`.convert_changes` (converting an analysis
 folder from one layout to the other, ``meegqc-convert-layout``; imported by
 its command only).
@@ -29,10 +30,12 @@ from .files import (
     held,
     listed_as,
     listed_name,
+    names_a_file,
     newest_first,
     next_attempt,
     path_for,
     read,
+    report_path,
     scan,
     select,
     write,
@@ -46,6 +49,6 @@ from .names import ENTITY_ORDER, NameParts, Recording, UnknownEntity, parse_name
 __all__ = [
     "Analysis", "ENTITY_ORDER", "Found", "Inventory", "KINDS", "Kind", "LAYOUTS", "MixedLayouts", "NameParts",
     "NotDecided", "NotInLayout", "Recording", "UnknownEntity", "analyses_in", "analyses_near", "analysis_for", "beside", "detect", "find",
-    "find_one", "found_for", "gqi_of", "header", "held", "kind", "listed_as", "listed_name", "kind_for_desc", "kind_for_old_desc", "newest_first", "next_attempt", "parse_name",
-    "path_for", "read", "recording_from_raw", "scan", "select", "write", "write_beside",
+    "find_one", "found_for", "gqi_of", "header", "held", "kind", "listed_as", "listed_name", "kind_for_desc", "kind_for_old_desc", "names_a_file", "newest_first", "next_attempt", "parse_name",
+    "path_for", "read", "recording_from_raw", "report_path", "scan", "select", "write", "write_beside",
 ]

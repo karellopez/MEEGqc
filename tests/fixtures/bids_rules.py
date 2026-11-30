@@ -141,14 +141,17 @@ def parse(name: str) -> Tuple[Optional[List[Tuple[str, str]]], Optional[str], Op
 
 def _ignored(rel: str, lines: List[str]) -> bool:
     """Whether a ``.bidsignore`` of ``lines`` (gitignore patterns: a pattern
-    without a slash matches the name at any depth; ``dir/`` a folder) leaves
-    out ``rel``."""
+    without a slash matches the name at any depth; ``dir/`` a folder, and
+    ``/dir/`` that folder at the top) leaves out ``rel``."""
     parts = rel.split("/")
     for line in lines:
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        if line.endswith("/"):
+        if line.startswith("/") and line.endswith("/"):
+            if any(fnmatch.fnmatchcase("/".join(parts[:i]), line[1:-1]) for i in range(1, len(parts))):
+                return True
+        elif line.endswith("/"):
             if any(fnmatch.fnmatchcase(part, line[:-1]) for part in parts[:-1]):
                 return True
         elif "/" not in line:

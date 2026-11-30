@@ -334,11 +334,14 @@ def _computed(snapshot: Optional[Found], cache: dict, say: Callable[[str], None]
         return bids_files.Computed()
     key = str(snapshot.path)
     if key not in cache:
+        import configparser
         from meg_qc.calculation.initial_meg_qc import get_all_config_params
-        params = get_all_config_params(key)
-        if not params:
-            say(f"___MEGqc___:   {snapshot.relpath} could not be read as settings: the BIDS events files made "
-                "with it have no muscle bursts.")
+        try:
+            params = get_all_config_params(key)
+        except (ValueError, configparser.Error) as exc:  # a setting it cannot use, or an unreadable file
+            say(f"___MEGqc___:   {snapshot.relpath} could not be read as settings ({exc}): the BIDS events "
+                "files made with it have no muscle bursts.")
+            params = None
         cache[key] = bids_files.Computed.from_settings(params) if params else bids_files.Computed()
     return cache[key]
 

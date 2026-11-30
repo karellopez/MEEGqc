@@ -172,6 +172,60 @@ def test_the_multi_dataset_reports_go_straight_where_the_path_given_says(tmp_pat
     assert not list(first.rglob("*multiDataset*")), "nothing in the first dataset's analysis"
 
 
+@pytest.mark.parametrize("form", ["existing folder", "separator at the end", "no suffix"])
+def test_every_dataset_level_report_goes_into_a_folder_given(tmp_path, form):
+    """M3.0b item 7: one rule for every report. The dataset QC and the
+    multi-dataset QC reports wrote their report of both modalities at the
+    path given, so a folder failed (IsADirectoryError) or became a file named
+    like it; the QA reports took a folder. Into a folder each report goes
+    under its name in the analysis folder, and the report of both
+    modalities, which has no such name, is not written (as without a path)."""
+    first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
+    folder = tmp_path / "into"
+    if form == "existing folder":
+        folder.mkdir()
+    given = str(folder) + ("/" if form == "separator at the end" else "")
+    qa = dsp.make_dataset_plots_meg_qc(str(first), output_report_path=given, analysis_mode="non-profile")
+    qc = qcp.make_dataset_qc_plots_meg_qc(str(first), output_html=given, analysis_mode="non-profile")
+    multi_qa = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], output_report_path=given)
+    multi_qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], output_html=given)
+    assert folder.is_dir()
+    assert qa["report"] == folder / "desc-datasetQaReport_meg.html"
+    assert qc == folder / "desc-datasetQcReportAttempt1_meg.html"
+    assert multi_qa["meg_report"].parent == folder and multi_qc.parent == folder
+    assert re.fullmatch(r"desc-multiDatasetQcReportDate\d{8}Time\d{6}_meg\.html", multi_qc.name), multi_qc.name
+    assert all(p.is_file() for p in folder.iterdir()) and len(list(folder.iterdir())) == 4
+    for dataset in (first, second):
+        assert not list((dataset / "derivatives" / "MEEGqc").rglob("*Report*.html")), "nothing in the analyses"
+
+
+def test_every_dataset_level_report_goes_beside_a_file_given(tmp_path):
+    """A file path: each modality's report beside it with the modality in
+    its name; the QC reports also write the report of both modalities at it."""
+    first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
+    given = tmp_path / "out" / "report.html"
+    qa = dsp.make_dataset_plots_meg_qc(str(first), output_report_path=str(given), analysis_mode="non-profile")
+    assert qa["report"] == given.with_name("report_meg.html")
+    qc = qcp.make_dataset_qc_plots_meg_qc(str(first), output_html=str(given.with_name("qc.html")),
+                                          analysis_mode="non-profile")
+    assert qc == given.with_name("qc.html") and given.with_name("qc_meg.html").is_file()
+    multi_qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)],
+                                                      output_html=str(given.with_name("multi.html")))
+    assert multi_qc == given.with_name("multi.html") and given.with_name("multi_meg.html").is_file()
+    assert sorted(p.name for p in given.parent.iterdir()) == [
+        "multi.html", "multi_meg.html", "qc.html", "qc_meg.html", "report_meg.html"]
+
+
+def test_the_rule_a_report_path_follows(tmp_path):
+    from meg_qc.outputs import names_a_file, report_path
+    (tmp_path / "dir.html").mkdir()
+    assert names_a_file(tmp_path / "a.html") and not names_a_file(tmp_path / "a")
+    assert not names_a_file(str(tmp_path / "a.html") + "/") and not names_a_file(tmp_path / "dir.html")
+    assert report_path(tmp_path / "a.html", "eeg", "x_eeg.html") == tmp_path / "a_eeg.html"
+    assert report_path(tmp_path / "a", "eeg", "x_eeg.html") == tmp_path / "a" / "x_eeg.html"
+    assert report_path(tmp_path / "dir.html", "meg", "x_meg.html") == tmp_path / "dir.html" / "x_meg.html"
+
+
 def test_an_output_folder_is_named_from_its_parent(tmp_path):
     """External and literal output folders: the derivatives folder is named
     from the parent of the output folder given, the dataset by its name."""
@@ -351,3 +405,43 @@ def test_a_settings_snapshot_in_another_encoding_is_shown(tmp_path, found_file):
     path.write_bytes("[GENERAL]\r\n# M\u00fcller's settings\r\nch_types = mag\r\n".encode("cp1252"))
     snapshot = parse_ini_settings_to_sections(found_file(path, "used_settings"))
     assert snapshot == {"source": path.name, "sections": [{"name": "GENERAL", "items": [("ch_types", "mag")]}]}
+
+
+def _gqi_rows(modality: str, totals) -> pd.DataFrame:
+    """Two recordings' rows of a GQI table: 62 channels of ``modality``
+    (MEG: 102 mag and 204 grad), the ECG and EOG totals given (0: the metric
+    had no reference), 1 of 62 noisy (1.6 %) in the second."""
+    rows = []
+    for subject, (ecg, eog) in zip(("sub-01", "sub-02"), totals):
+        row = {"subject": subject, "task": "rest", "session": "", "GQI": 90.0, "modality": modality, "dataset": "ds"}
+        for kind in ("mag", "grad", "eeg"):
+            for metric in ("STD", "PTP"):
+                for flag in ("noisy", "flat"):
+                    row[f"{metric}_ts_{flag}_channels_{kind}_num"] = 0.0
+                    row[f"{metric}_ts_{flag}_channels_{kind}_percentage"] = 0.0
+            row[f"ECG_{kind}_total_channels"] = 0
+            row[f"EOG_{kind}_total_channels"] = 0
+        types = ("eeg",) if modality == "eeg" else ("mag", "grad")
+        for kind in types:
+            size = {"eeg": 62, "mag": 102, "grad": 204}[kind]
+            row[f"ECG_{kind}_total_channels"] = size if ecg else 0
+            row[f"EOG_{kind}_total_channels"] = size if eog else 0
+        if subject == "sub-02":
+            row["STD_ts_noisy_channels_eeg_num"], row["STD_ts_noisy_channels_eeg_percentage"] = 1.0, 1.6
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def test_the_qc_report_counts_the_channels_of_the_recordings_modality():
+    """M3.0b item 11: an EEG dataset's QC report said "N channels=0" on every
+    card: the first count it took was the ECG metric's total, 0 for a
+    recording without an ECG reference. A total of 0 is no count: the next
+    one is taken (the EOG total, then the noisy and flat channels' number
+    over their percent). The MEG counts are what they were."""
+    eeg = qcp._summary_distribution_grid_html(qcp._prepare_table(_gqi_rows("eeg", [(False, True), (False, False)])),
+                                              view="eeg", view_label="EEG", summary_group_id="g")
+    assert set(re.findall(r"N recordings=2; N channels=(\w+)", eeg)) == {"124"}
+    meg = qcp._summary_distribution_grid_html(qcp._prepare_table(_gqi_rows("meg", [(True, True), (True, False)])),
+                                              view="combined", view_label="Combined (mag+grad)",
+                                              summary_group_id="g")
+    assert set(re.findall(r"N recordings=2; N channels=(\w+)", meg)) == {"612"}

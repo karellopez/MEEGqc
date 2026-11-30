@@ -94,9 +94,10 @@ def test_the_calculation_returns_the_analyses_it_wrote_into(tmp_path):
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("content, why", [
     (None, "there is no such file"),
-    ("[GENERAL]\nch_types = fnirs\n", "its ch_types names none of the channel types MEEGqc analyzes"),
-    ("[GENERAL]\nch_types = mag\n", "it lacks the section or setting"),
-], ids=["missing", "no channel type", "a section missing"])
+    ("[GENERAL]\nch_types = fnirs\n",
+     "[GENERAL] ch_types = fnirs: it names none of the channel types MEEGqc analyzes (eeg, grad, mag)."),
+    ("[GENERAL]\nch_types = mag\n", "[GENERAL] data_crop_tmin is missing."),
+], ids=["missing", "no channel type", "a setting missing"])
 def test_a_settings_file_that_cannot_be_read_stops_before_any_dataset(tmp_path, content, why):
     """It returned from the loop over datasets: the first dataset had its
     folders and description written, every other dataset was skipped, and
@@ -109,6 +110,23 @@ def test_a_settings_file_that_cannot_be_read_stops_before_any_dataset(tmp_path, 
         pipe.make_derivative_meg_qc(str(settings), str(INTERNAL), [str(first), str(second)], mem_reserve_gb=0)
     assert str(caught.value).startswith(f"The settings file {settings} could not be read: {why}")
     assert not (first / "derivatives").exists() and not (second / "derivatives").exists()
+
+
+def test_an_invalid_value_is_named_with_its_section_key_and_why(tmp_path):
+    """M3.0b item 6: any invalid value was reported as a ch_types problem
+    (``get_all_config_params`` returned None for every bad value)."""
+    import configparser
+    cp = configparser.ConfigParser()
+    cp.read(SETTINGS)
+    cp.set("Filtering", "downsample_to_hz", "abc")
+    settings = tmp_path / "s.ini"
+    with open(settings, "w") as fh:
+        cp.write(fh)
+    with pytest.raises(ValueError) as caught:
+        pipe.make_derivative_meg_qc(str(settings), str(INTERNAL), [str(_dataset(tmp_path / "a"))], mem_reserve_gb=0)
+    assert str(caught.value) == (
+        f"The settings file {settings} could not be read: [Filtering] downsample_to_hz = abc: it must be a "
+        "whole number of hertz (1000, for example), or False to skip resampling.")
 
 
 def test_the_command_line_stops_on_unreadable_settings_too(tmp_path, monkeypatch):
@@ -125,9 +143,10 @@ def test_the_command_line_stops_on_unreadable_settings_too(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("content, why", [
     (None, "there is no such file"),
-    ("[GENERAL]\nch_types = fnirs\n", "its ch_types names none of the channel types MEEGqc analyzes"),
-    ("[GENERAL]\nch_types = mag\n", "it lacks the section or setting"),
-], ids=["missing", "no channel type", "a section missing"])
+    ("[GENERAL]\nch_types = fnirs\n",
+     "[GENERAL] ch_types = fnirs: it names none of the channel types MEEGqc analyzes (eeg, grad, mag)."),
+    ("[GENERAL]\nch_types = mag\n", "[GENERAL] data_crop_tmin is missing."),
+], ids=["missing", "no channel type", "a setting missing"])
 def test_the_gqi_stops_on_unreadable_settings_before_anything_is_made(tmp_path, monkeypatch, content, why):
     """``globalqualityindex`` with such a file stopped with ``KeyError:
     'ch_types'`` (or, for a file naming no channel type, silently) after it
@@ -155,7 +174,7 @@ def test_the_gqi_reads_settings_as_the_calculation_does(tmp_path):
     dataset = _dataset(tmp_path / "a")
     analysis = analysis_for(dataset, create=True)
     before = sorted(p for p in analysis.root.rglob("*"))
-    with pytest.raises(ValueError, match="names none of the channel types"):
+    with pytest.raises(ValueError, match="ch_types = fnirs: it names none of the channel types"):
         generate_gqi_summary(analysis, str(settings))
     assert sorted(p for p in analysis.root.rglob("*")) == before
 
