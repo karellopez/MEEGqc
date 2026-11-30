@@ -32,3 +32,13 @@ __pycache__/
 
 # local test runner output (tests/run_local.py)
 tests/_local/
+
+# scripts/quality_metrics.py writes these on every run; only quality/baseline.json
+# is committed. Coverage data and JUnit files it reads (CONTRIBUTING.md).
+quality/metrics.json
+quality/REPORT.md
+.coverage
+.coverage.*
+coverage.json
+coverage.xml
+junit/

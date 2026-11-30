@@ -75,6 +75,10 @@ dev = [
     "pytest-cov>=5,<=7.1.0",
     "ruff>=0.15,<=0.17.6",
     "codespell>=2.4.1,<=2.4.3",
+    # Complexity and maintainability in scripts/quality_metrics.py. One version:
+    # the committed quality/baseline.json holds radon's numbers (a test checks
+    # that this pin, quality.yml's and the baseline's agree).
+    "radon>=6.0.1,<=6.0.1",
     "pre-commit>=3,<=4.7.0",
     "mne-bids>=0.17,<=0.20.0",
 ]

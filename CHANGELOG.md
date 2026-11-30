@@ -327,6 +327,12 @@ Updates page.
   Linux). Any other value is refused when a command starts, with a sentence naming the two.
 - Code-quality checks for contributors: ruff, codespell, a quality workflow, pre-commit hooks
   and `CONTRIBUTING.md`.
+- Code-quality metrics for contributors: `scripts/quality_metrics.py` measures the cyclomatic
+  complexity of every function, the maintainability index of every module, the duplication
+  ratio with the duplicated blocks, each module's fan-in, fan-out, instability and blast
+  radius, each class's coupling, line and branch coverage and the tests, and writes
+  `quality/REPORT.md`. CI holds them against the committed `quality/baseline.json`: nothing may
+  get worse than the baseline (`CONTRIBUTING.md`, "Code-quality metrics").
 - For contributors: `scripts/golden_runs.py` runs five whole analyses (calculation, Global
   Quality Index and reports, in each place an output can go) on a source tree or a commit, and
   `scripts/compare_outputs.py` compares their outputs with a reference run, so a change that

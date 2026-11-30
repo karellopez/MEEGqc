@@ -1,8 +1,10 @@
 name: quality
 
-# Code quality on every push and pull request: lint, spelling, and the tests
-# that need no data, with their coverage. Fast (a few minutes on one runner);
-# the full suite with real recordings on every system is tests.yml.
+# Code quality on every push and pull request: lint, spelling, the tests that
+# need no data with their coverage, and the code-quality metrics held against
+# quality/baseline.json (scripts/quality_metrics.py --check). Fast (a few
+# minutes on one runner); the full suite with real recordings on every system
+# is tests.yml.
 
 on:
   push:
@@ -26,7 +28,7 @@ jobs:
       - name: Install the checkers
         run: python -m pip install "ruff>=0.15,<=0.17.6" "codespell>=2.4.1,<=2.4.3"
       - name: Ruff (errors that break or silently change a program)
-        run: ruff check --output-format=github meg_qc tests plugins
+        run: ruff check --output-format=github meg_qc tests plugins scripts
       - name: Codespell (US spelling)
         run: codespell
 
@@ -55,19 +57,24 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -m pytest tests --ignore=tests/gui --ignore=tests/realdata \
-            -p no:cacheprovider --cov --cov-report=term --cov-report=xml -q
+            -p no:cacheprovider --cov --cov-report=term --cov-report=xml -q \
+            --junitxml=junit/unit.xml
       - name: GUI tests, one file per process (judged by exit code)
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           status=0
           for f in tests/gui/test_*.py; do
-            python -m pytest "$f" -p no:cacheprovider --cov --cov-append -q || status=1
+            python -m pytest "$f" -p no:cacheprovider --cov --cov-append -q \
+              --junitxml="junit/gui-$(basename "$f" .py).xml" || status=1
           done
           exit $status
       - name: Coverage summary
         if: always()
         run: |
+          # Unit and GUI tests together: what the metrics job checks.
+          python -m coverage xml -o coverage.xml || true
+          python -m coverage json -o coverage.json || true
           python -m coverage report --format=markdown > coverage.md || true
           {
             echo "## Coverage (tests without data)"
@@ -87,3 +94,39 @@ jobs:
           path: |
             coverage.xml
             coverage.md
+            coverage.json
+            junit/
+
+  metrics:
+    name: code-quality metrics against the baseline
+    # Reads the coverage the tests job measured (its artifact).
+    needs: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the metric tool
+        # The radon of pyproject.toml's dev extra and of quality/baseline.json
+        # (tests/test_quality_metrics.py checks that the three agree). The
+        # script reads MEEGqc's source and does not import it.
+        run: python -m pip install "radon>=6.0.1,<=6.0.1"
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage
+          path: coverage-data
+      - name: Measure, and compare with quality/baseline.json
+        run: |
+          python scripts/quality_metrics.py --check \
+            --coverage coverage-data/coverage.json --junit coverage-data/junit/*.xml
+      - name: Report in the job summary
+        if: always() && hashFiles('quality/REPORT.md') != ''
+        run: cat quality/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: quality-report
+          path: |
+            quality/REPORT.md
+            quality/metrics.json
