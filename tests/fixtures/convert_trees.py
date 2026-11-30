@@ -22,7 +22,13 @@ released version named and placed them (``0.7.0``: ``calculation/sub-X/``,
 underscore names; ``0.9.0``: ``calculation/<mod>/sub-X/``, underscore names;
 ``1.0.8``: the same with today's names; ``1.1.1``: ``calculation/<mod>/sub-X/ses-Y/``,
 a split recording's names with ``split-01``), with a settings snapshot
-without ``output_format`` and a manifest without it, as 1.2.0 wrote them.
+without ``output_format`` and a manifest without it, as 1.2.0 wrote them,
+the second recording's one-byte stimulus file (it has no stimulus channel),
+and the first subject's report and the dataset's QA and QC reports as that
+release named them (``0.7.0``: ``reports/QA_group_report_<dataset>.html``,
+MEG only and with no modality in the name, as the released 0.7.9 run wrote
+it). ``RETIRED`` names a file of each kind no version writes any more, in the
+form of the release that last wrote it.
 """
 from __future__ import annotations
 
@@ -159,6 +165,46 @@ def analysis(ds: Path, layout: str, *, profile=None):
 RELEASED_RAWS = ("sub-01_ses-1_task-rest_meg.fif", "sub-02_ses-1_task-rest_meg.fif")
 
 
+#: The first subject's report and the dataset's QA and QC reports of each
+#: released form (the dataset is named ``ds``), as the release names them
+#: (meg_qc.outputs.layout_meegqc.OLD_PATHS).
+RELEASED_REPORTS = {
+    "0.7.0": ("reports/sub-01/sub-01_desc-subject_qa_report_meg.html", "reports/QA_group_report_ds.html",
+              "reports/QC_group_report_ds_attempt_1.html"),
+    "0.9.0": ("reports/meg/sub-01/sub-01_desc-subject_qa_report_meg.html", "reports/meg/QA_group_report_ds_meg.html",
+              "reports/meg/QC_group_report_ds_attempt_1_meg.html"),
+    "1.0.8": ("reports/meg/sub-01/sub-01_desc-subjectQaReport_meg.html", "reports/meg/desc-datasetQaReport_meg.html",
+              "reports/meg/desc-datasetQcReportAttempt1_meg.html"),
+    "1.1.1": ("reports/meg/sub-01/sub-01_desc-subjectQaReport_meg.html", "reports/meg/desc-datasetQaReport_meg.html",
+              "reports/meg/desc-datasetQcReportAttempt1_meg.html"),
+}
+#: A file of each kind no version writes any more: (kind, the generation of
+#: the folder it is in, its path there), each as the release that last wrote
+#: it named it (meg_qc.outputs.layout_meegqc.OLD_PATHS, kinds.KINDS).
+RETIRED = (
+    ("gqi_figure", "0.7.0", "summary_reports/group_metrics/Global_Quality_Index_attempt_1.png"),
+    ("metric_report", "0.7.0", "reports/sub-01/sub-01_ses-1_task-rest_desc-STDs_meg.html"),
+    ("summary_qc_report", "0.7.0", "reports/sub-01/sub-01_ses-1_task-rest_desc-summary_qc_report_meg.html"),
+    ("ptp_auto_annotations", "0.9.0", "calculation/meg/sub-01/sub-01_ses-1_task-rest_desc-ptp_amplitude_annots_mag_meg.tsv"),
+)
+
+
+#: The ``dataset_description.json`` every version up to 1.2.0 wrote into its
+#: MEEGqc folder: ancpbids' copy of the raw dataset's description (the
+#: released 1.1.2 run's, its raw dataset's values replaced by the test
+#: dataset's), and the stub 0.7.x wrote into a profile's folder.
+ANCPBIDS_COPY = {
+    "name": "dataset_description.json", "extension": None, "uri": None, "contents": None, "Name": "A study",
+    "BIDSVersion": "BIDS 1.2.0", "HEDVersion": None, "DatasetType": None, "License": "CC0",
+    "HowToAcknowledge": None, "DatasetDOI": "10.18112/openneuro.ds000000.v1.0.0",
+    "Authors": ["A. Author"], "Funding": [], "EthicsApprovals": [], "ReferencesAndLinks": [],
+    "GeneratedBy": {"Name": "MEG QC Pipeline", "Version": None, "Description": None, "CodeURL": None,
+                    "Container": []},
+    "SourceDatasets": []}
+PROFILE_STUB = {"Name": "MEG QC Pipeline", "BIDSVersion": "1.0.1", "DatasetType": "derivative",
+                "GeneratedBy": [{"Name": "MEG QC Pipeline"}]}
+
+
 def _old_desc(desc: str) -> str:
     from meg_qc.outputs import kind_for_desc
     from meg_qc.outputs import kinds as K
@@ -190,14 +236,16 @@ def _write_old(path: Path, form: str, content) -> None:
         path.write_text(json.dumps(content, indent=4))
 
 
-def released(root: Path, generation: str) -> Path:
+def released(root: Path, generation: str, raws=RELEASED_RAWS, listed=None) -> Path:
     """The MEEGqc folder ``root`` as release ``generation`` wrote it (see the
     module docstring): two MEG recordings' metric tables (no summary: they
-    came in M2.3), its settings snapshot and manifest. Returns ``root``."""
+    came in M2.3), named after ``raws``, its settings snapshot listing
+    ``listed`` (the raw files' names; ``raws`` when None) and its manifest.
+    Returns ``root``."""
     from meg_qc.outputs import kind, recording_from_raw
     from meg_qc.outputs import kinds as K
 
-    raws = list(RELEASED_RAWS)
+    raws = list(raws)
     if generation == "1.1.1":
         raws[0] = "sub-01_ses-1_task-rest_split-01_meg.fif"
     for raw in raws:
@@ -212,13 +260,21 @@ def released(root: Path, generation: str) -> Path:
             desc = K.fill(k.desc, dict(params))
             written = _old_desc(desc) if generation in ("0.7.0", "0.9.0") else desc
             _write_old(folder / f"{stem}_desc-{written}_{rec.modality}{k.extension}", k.form, content)
+        if raw == raws[-1]:
+            # The second recording has no stimulus channel: up to 1.2.0 a
+            # one-byte file, no header (the released 1.0.7 run's EEG recordings).
+            (folder / f"{stem}_desc-stimulus_{rec.modality}.tsv").write_bytes(b"\n")
+    for rel in RELEASED_REPORTS[generation]:
+        path = Path(root).joinpath(*rel.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"<html><body><h1>{rel}</h1></body></html>", encoding="utf-8")
     config = Path(root) / "config"
     config.mkdir(parents=True, exist_ok=True)
     text = SETTINGS.read_text(encoding="utf-8").replace("\noutput_format = meegqc\n", "\n")
     suffix = "meg" if generation == "0.7.0" else "settings"
     (config / f"desc-UsedSettings{STAMP}_{suffix}.ini").write_text(text, encoding="utf-8")
     (config / f"desc-UsedSettings{STAMP}_{suffix}.json").write_text(
-        json.dumps({f"UsedSettings{STAMP}": raws}, indent=4))
+        json.dumps({f"UsedSettings{STAMP}": list(listed or raws)}, indent=4))
     (Path(root) / "profile_manifest.json").write_text(json.dumps(
         {"analysis_mode": "non-profile", "analysis_id": None, "timestamp": "2026-07-16T10:00:00",
          "config_file_path": "/home/user/settings.ini", "meg_qc_version": "1.1.2"}, indent=2))

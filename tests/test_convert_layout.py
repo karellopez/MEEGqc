@@ -28,6 +28,7 @@ import pytest
 from meg_qc.outputs import Analysis, analysis_for, detect, find, held, read, scan, select, write
 from meg_qc.outputs import convert
 from meg_qc.outputs import convert_changes as C
+from meg_qc.outputs.released import EMPTY_WHY
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs.location import MEEGQC_FOLDER, PROFILES_FOLDER
 
@@ -429,23 +430,74 @@ def test_files_no_kind_matches_are_copied_to_their_place_and_listed(built, tmp_p
     assert (copy / "calculation" / ".bidsignore").read_text().splitlines()[-3:] == expected
 
 
-def test_a_form_no_version_writes_any_more_is_kept_and_a_bids_folder_refuses_it(built, tmp_path):
+@pytest.mark.parametrize("kind, generation, rel", trees.RETIRED, ids=[r[0] for r in trees.RETIRED])
+def test_a_file_of_a_kind_no_version_writes_any_more_is_kept_unchanged_and_read_by_no_command(tmp_path, kind,
+                                                                                               generation, rel):
     """A released version's file of a kind today's layouts have no place for
-    (the GQI figure of 0.6.4) is copied unchanged in the MEEGqc layout; in
-    the BIDS layout it would make the folder hold both layouts, which the
-    check finds."""
-    root = _copy_of(built, "meegqc", tmp_path)
-    figure = root / K.SUMMARY_REPORTS / K.GROUP_METRICS / "Global_Quality_Index_attempt_1.png"
-    figure.write_bytes(b"\x89PNG")
+    (the GQI figure and the per-metric reports of 0.6.4, PtP auto's
+    annotations of 0.9.x). Converted to the MEEGqc layout it stays at its
+    place; to the BIDS layout it would make the folder hold both layouts
+    (every later run would refuse it), so it is kept, unchanged, in the
+    analysis folder's ``retired/`` folder, which no kind reads and the
+    BIDS layout's MEEGqc folder's ``.bidsignore`` and README name. Both are said (the
+    lines, the log, the last lines); nothing is dropped; and that BIDS
+    folder converted back to the MEEGqc layout keeps ``retired/`` as it is
+    and is today's form, which every command reads."""
+    root = trees.released(trees.dataset(tmp_path) / "derivatives" / MEEGQC_FOLDER, generation)
+    path = root.joinpath(*rel.split("/"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"written by MEEGqc " + generation.encode())
+    assert {f.kind for f in scan(_analysis(root, "meegqc")).found} >= {kind}
+    said = "kept unchanged, written by an earlier version, read by no command"
+    for target, place in (("meegqc", rel), ("bids", f"{K.RETIRED}/{rel}")):
+        lines = []
+        done = convert.convert(root, target, say=lines.append)
+        assert done.status == 0, done.problems
+        copy = root.parent / f"MEEGqc-{target}"
+        assert (copy / place).read_bytes() == path.read_bytes()
+        assert detect(copy) == ({("bids", "unreleased")} if target == "bids" else
+                                {("meegqc", K.CURRENT), ("meegqc", "0.6.1" if generation == "0.7.0" else "0.9.0")})
+        assert any(said in line for line in lines) and f"___MEGqc___:     {rel}: " in "\n".join(lines)
+        kept = "___MEGqc___: Kept unchanged, written by an earlier version, read by no command: 1 file(s), in "
+        assert [line for line in lines if line.startswith(kept)] == [
+            kept + (f"{copy / K.RETIRED}." if target == "bids" else f"{copy} (at their places).")]
+        (log,) = (copy / "logs").glob("*_convert-layout.log")
+        assert said in log.read_text()
+        if target == "bids":
+            assert f"\n{K.RETIRED}/\n" in (copy / ".bidsignore").read_text()
+            assert f"{K.RETIRED}/, when there is one: the files an earlier version wrote" in " ".join(
+                (copy / "README").read_text().split())
+            # One layout: no later run refuses it (roadmap 2.5's rule is this judgment).
+            assert held(copy).layouts == {"bids"}
+    # The BIDS folder back to the MEEGqc layout: retired/ kept as it is.
     lines = []
-    assert convert.convert(root, "meegqc", output=tmp_path / "out", say=lines.append).status == 0
-    assert (tmp_path / "out" / MEEGQC_FOLDER / figure.relative_to(root)).read_bytes() == b"\x89PNG"
-    assert any("gqi_figure, a form no version writes any more (no place in the MEEGqc layout)" in line
-               for line in lines)
-    done = convert.convert(root, "bids", **QUIET)
-    assert done.status == 1 and not (root.parent / "MEEGqc-bids").exists()
-    assert done.problems == [f"{root}: the converted folder holds files of the MEEGqc layout (among the files "
-                             f"copied unchanged: {figure.relative_to(root).as_posix()})"]
+    back = tmp_path / "back"
+    assert convert.convert(root.parent / "MEEGqc-bids", "meegqc", output=back, say=lines.append).status == 0
+    assert (back / MEEGQC_FOLDER / K.RETIRED / rel).read_bytes() == path.read_bytes()
+    assert detect(back / MEEGQC_FOLDER) == {("meegqc", K.CURRENT)}
+    assert any(f"{K.RETIRED}/{rel}: at its place" in line for line in lines)
+    assert select(scan(_analysis(back / MEEGQC_FOLDER, "meegqc")), "std_per_channel")
+
+
+def test_each_per_metric_report_of_0_6_4_is_kept_none_is_taken_for_an_older_copy(tmp_path):
+    """0.6.4 wrote one report per metric of a recording, the metric as its
+    desc (the released 0.6.4 run: STDs, PSDs, ECGs, EOGs, Muscle, stimulus):
+    each is a file of its own, none an older copy of another, so every one
+    is kept in both layouts."""
+    root = trees.released(trees.dataset(tmp_path) / "derivatives" / MEEGQC_FOLDER, "0.7.0")
+    metrics = ("STDs", "PSDs", "ECGs", "EOGs", "Muscle", "stimulus")
+    rels = [f"reports/sub-01/sub-01_ses-1_task-rest_desc-{metric}_meg.html" for metric in metrics]
+    for n, rel in enumerate(rels):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(f"<html>{rel}</html>")
+        os.utime(root / rel, (n + 1, n + 1))
+    inventory = scan(_analysis(root, "meegqc"))
+    assert inventory.duplicates == ()
+    assert sorted(f.param("report") for f in select(inventory, "metric_report")) == sorted(metrics)
+    for target, place in (("meegqc", ""), ("bids", f"{K.RETIRED}/")):
+        assert convert.convert(root, target, **QUIET).status == 0
+        copy = root.parent / f"MEEGqc-{target}"
+        assert [(copy / f"{place}{rel}").read_text() for rel in rels] == [f"<html>{rel}</html>" for rel in rels]
 
 
 def test_an_older_copy_of_a_file_is_not_converted_and_said_so(built, tmp_path):
@@ -599,13 +651,28 @@ def test_a_released_form_converts_to_either_layout(tmp_path, generation, name):
     root = trees.released(trees.dataset(tmp_path) / "derivatives" / name, generation)
     source = scan(_analysis(root, "meegqc"))
     tables = [f for f in source.found if f.kind in K.IN_RECORDING_FOLDER]
+    reports = [f for f in source.found if f.kind in ("subject_report", "dataset_qa_report", "dataset_qc_report")]
+    assert len(reports) == 3
+    (empty,) = [f for f in source.found if f.kind == "stimulus"]
     for target in ("meegqc", "bids"):
-        assert convert.convert(root, target, **QUIET).status == 0
+        done = convert.convert(root, target, **QUIET)
+        assert done.status == 0, done.problems
+        assert not [kept for part in done.plan.parts for kept in part.kept], "every file has a place"
+        # The one-byte stimulus file holds nothing (a recording without a stimulus channel).
+        assert (empty.relpath, EMPTY_WHY) in done.plan.parts[0].left
         copy = _analysis(root.parent / f"MEEGqc-{target}", target)
         assert detect(copy.root) == {(target, convert.LAYOUTS[target].VARIANT)}
         inventory = scan(copy)
         by_key = {(f.kind, f.recording, f.params): f for f in inventory.found}
+        for found in reports:
+            # At today's place, as it was (0.7.x computed MEG only: its dataset reports are the MEG ones).
+            converted = by_key[(found.kind, found.recording, found.params)]
+            assert converted.relpath == convert.LAYOUTS[target].relpath(found.kind, None, dict(found.params))
+            assert Path(converted.path).read_bytes() == Path(found.path).read_bytes()
+        assert not select(inventory, "stimulus")
         for found in tables:
+            if found == empty:
+                continue
             converted = by_key[(found.kind, found.recording, found.params)]
             assert converted.relpath == convert.LAYOUTS[target].relpath(found.kind, found.recording,
                                                                         dict(found.params))
@@ -620,11 +687,91 @@ def test_a_released_form_converts_to_either_layout(tmp_path, generation, name):
     assert same <= set(b) and all(a[rel] == b[rel] for rel in same)
 
 
+def test_a_run_label_written_without_its_zeros_is_the_raw_file_s_run(tmp_path):
+    """MEEGqc 1.0.7 and 1.1.0 named the outputs of a raw ``run-01`` with
+    ``run-1`` (through ancpbids; their released runs on ds_eeg_example_1),
+    and listed the raw file under its own name in the settings snapshot's
+    list. ``run-01`` is ``run-1`` (an index), so the summaries a conversion
+    writes find the snapshot the metrics were computed with and record its
+    hash, as they do for every other folder."""
+    raws = ("sub-01_ses-1_task-rest_run-1_meg.fif", "sub-02_ses-1_task-rest_run-1_meg.fif")
+    root = trees.released(trees.dataset(tmp_path) / "derivatives" / MEEGQC_FOLDER, "1.0.8", raws=raws,
+                          listed=[raw.replace("run-1", "run-01") for raw in raws])
+    assert convert.convert(root, "bids", **QUIET).status == 0
+    inventory = scan(_analysis(root.parent / "MEEGqc-bids", "bids"))
+    (snapshot,) = select(inventory, "used_settings")
+    summaries = select(inventory, "recording_summary")
+    assert len(summaries) == 2
+    assert {read_json(f)["settings_sha256"] for f in summaries} == {C.file_sha256(snapshot.path)}
+
+
+@pytest.mark.parametrize("profile, literal", [(False, False), (True, False), (True, True)],
+                         ids=["non-profile", "profile", "literal-profile"])
+def test_a_description_meegqc_did_not_write_itself_becomes_meegqc_s_own(tmp_path, profile, literal):
+    """Every version up to 1.2.0 let ancpbids write the MEEGqc folder's
+    description: a copy of the raw dataset's (its Name, Authors, license and
+    DOI, ``DatasetType`` null, a GeneratedBy "MEG QC Pipeline" without a
+    version), and 0.7.x a stub in a profile's folder. Carried over, the
+    BIDS layout's derivative dataset would claim to be the raw dataset. A
+    conversion writes MEEGqc's own description in their place, as the next
+    step of today's version would (the version the manifest names as the one
+    that computed it, the raw dataset's DOI as SourceDatasets), with the
+    conversion's entry, and says so. In a literal output folder no dataset
+    is beside it: the raw dataset's name and DOI are those of the copy."""
+    holder = (tmp_path / "out" if literal else trees.dataset(tmp_path) / "derivatives") / MEEGQC_FOLDER
+    root = trees.released(holder / PROFILES_FOLDER / "p1" if profile else holder, "1.1.1")
+    (holder / "dataset_description.json").write_text(json.dumps(trees.ANCPBIDS_COPY, indent=2))
+    if profile:
+        (root / "dataset_description.json").write_text(json.dumps(trees.PROFILE_STUB, indent=2))
+    own = {"Name": "MEEGqc quality assessment and control of A study", "BIDSVersion": "1.10.0",
+           "DatasetType": "derivative",
+           "GeneratedBy": [{"Name": "MEEGqc", "Version": "1.1.2", "CodeURL": "https://github.com/ANCPLabOldenburg/MEEGqc",
+                            "Description": "Written by this version: calculation."}],
+           "SourceDatasets": [{"DOI": "doi:10.18112/openneuro.ds000000.v1.0.0"}]}
+    for target in ("meegqc", "bids"):
+        lines = []
+        assert convert.convert(holder, target, say=lines.append).status == 0
+        copy = holder.parent / f"MEEGqc-{target}"
+        analysis = copy / PROFILES_FOLDER / "p1" if profile else copy
+        places = [copy / "dataset_description.json"]
+        places.append(analysis / "calculation" / "dataset_description.json" if target == "bids"
+                      else analysis / "dataset_description.json")
+        for place in dict.fromkeys(places):
+            _only_the_entry(own, json.loads(place.read_text()), ("meegqc",), target)
+        assert sum("a description that names no version of MEEGqc" in line for line in lines) == 1 + profile
+
+
 def test_a_meg_qc_folder_converted_in_place_takes_today_s_name(tmp_path):
     root = trees.released(trees.dataset(tmp_path) / "derivatives" / "Meg_QC", "0.9.0")
     assert convert.convert(root, "meegqc", in_place=True, **QUIET).status == 0
     assert _entries(root.parent) == [MEEGQC_FOLDER]
     assert detect(root.parent / MEEGQC_FOLDER) == {("meegqc", K.CURRENT)}
+
+
+def test_the_reports_and_the_gqi_refuse_a_meg_qc_folder_and_say_how_to_convert_it(tmp_path):
+    """Decision D3: no report and no GQI is built from a folder named as up to
+    1.0.7 (``Meg_QC``); the sentence names ``meegqc-convert-layout`` and the
+    command for each dataset's folder; that very command converts it, and
+    then the GQI reads it in place."""
+    from meg_qc.test import run_convert_layout, run_gqi_dispatch, run_plotting_dispatch
+    settings = REPO / "meg_qc" / "settings" / "settings.ini"
+    ds = trees.dataset(tmp_path)
+    old = trees.released(ds / "derivatives" / "Meg_QC", "0.9.0")
+    before = _hashes(ds)
+    said = []
+    assert run_plotting_dispatch([str(ds)], qa_dataset=True, logger=said.append) == {}
+    run_gqi_dispatch([str(ds)], str(settings), logger=said.append)
+    command = f"meegqc-convert-layout {old} --to meegqc --in-place"
+    hint = ("___MEGqc___: Outputs written by MEEGqc 1.0.7 or earlier found: they are in a folder named 'Meg_QC', "
+            "which the reports and the Global Quality Index of this version do not read. Convert them first with "
+            "`meegqc-convert-layout <that folder> --to meegqc --in-place`: the folder becomes 'derivatives/MEEGqc' "
+            "in today's form, every value kept (without --in-place the converted copy is written beside it). Or "
+            "run the calculation again.")
+    assert said == [hint, f"___MEGqc___:   {ds}: {command}"] * 2
+    assert _hashes(ds) == before, "nothing written"
+    assert run_convert_layout(command.split()[1:]) == 0
+    run_gqi_dispatch([str(ds)], str(settings), logger=lambda _line: None)
+    assert find(analysis_for(ds), "gqi_table", attempt="1", modality="meg")
 
 
 # --------------------------------------------------------------------------- #

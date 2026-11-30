@@ -213,6 +213,55 @@ whole G1 run in each layout to the other and compares it with the other
 layout's run (`compare_outputs.py --strict-order`), then runs the GQI and a
 dataset QA report on the converted BIDS folder.
 
+## Outputs of released versions
+
+`scripts/released_outputs.py` runs released versions of MEEGqc (0.6.4,
+0.7.9, 1.0.7, 1.1.0 and 1.1.2 from PyPI, 1.2.0 from its commit through
+`git archive`) on copies of the bundle's G1 and G4 datasets, each in an
+environment of its own built by uv with `--exclude-newer` a day after the
+release (uv's Pythons and cache inside the work folder, `--no-bin`), with the
+release's own default settings, two jobs, its calculation, GQI and every
+report: in the dataset without profiles for every release, with a profile
+and into the external BIDS-style folder for 0.7.9, the literal placement
+with a profile for 1.2.0, G4 from 1.0.7 on. One manifest per output folder
+(release, Python, the commands with their exit codes and durations, the
+folder, its files; a release that cannot be installed or run within 30
+minutes is recorded as skipped, with the reason;
+`tests/test_released_outputs_tool.py` checks its table and commands without
+running a release). About 25 minutes, most of it the releases' own reports:
+
+```bash
+MEEGQC_TEST_DATA=/path/to/meegqc_test_data \
+  python scripts/released_outputs.py --work /tmp/meegqc_released [--only 1.1.2,1.2.0]
+```
+
+`tests/realdata/test_released_outputs.py` reads them (`MEEGQC_RELEASED_OUTPUTS`,
+the work folder; skipped without it, and a run its manifest says was skipped
+is skipped with its reason): `detect` names the form each release wrote; a
+copy converted to each layout by the installed `meegqc-convert-layout` is
+today's form, every table cell, JSON value and setting of the released folder
+in it (files paired by their names and read with pandas and json alone,
+`tests/fixtures/released_checks.py`); today's GQI and every report read each
+converted folder where it is and show the recordings, metrics and channels
+the release computed; one folder of each release converted in place (every
+placement, MEG and EEG, both layouts). About
+20 minutes (three conversions at a time):
+
+```bash
+MEEGQC_RELEASED_OUTPUTS=/tmp/meegqc_released MEEGQC_TEST_DATA=/path/to/meegqc_test_data \
+  QT_QPA_PLATFORM=offscreen python -m pytest tests/realdata/test_released_outputs.py -q
+```
+
+The fast suite has what those folders showed the synthetic trees had missed
+(`tests/fixtures/convert_trees.py`, `tests/test_convert_layout.py`): 0.7.x's
+dataset reports without a modality in their names (MEG), 0.6.4's per-metric
+reports (one per metric of a recording, none an older copy of another), the
+one-byte stimulus file of a recording without a stimulus channel (left out),
+the `run-1` names 1.0.7 and 1.1.0 gave a raw `run-01`, the copy of the raw
+dataset's description every version up to 1.2.0 left (MEEGqc's own written in
+its place), each kind no version writes any more (kept, in `retired/` in the
+BIDS layout), and the refusal of a `Meg_QC` folder naming its conversion.
+
 ## The summaries: do they hold what the reports compute?
 
 `tests/fixtures/summary_equality.py` reads an analysis folder's summaries

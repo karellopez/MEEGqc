@@ -482,10 +482,7 @@ def run_plotting_dispatch(
         make_dataset_qc_plots_meg_qc,
         make_dataset_qc_plots_multi_meg_qc,
     )
-    from meg_qc.outputs.location import (
-        has_only_legacy_derivatives,
-        LEGACY_DERIVATIVES_HINT,
-    )
+    from meg_qc.outputs.released import legacy_refusal
 
     use_duration_format()
     # Its number of steps (each kind of report for each dataset, and those
@@ -504,21 +501,12 @@ def run_plotting_dispatch(
         for ds in ds_list
     }
 
-    # Refuse to build reports from derivatives produced by an older MEEGqc
-    # version (old 'Meg_QC' folder / non-BIDS names): they are incompatible.
-    legacy_only = [
-        d
-        for d in ds_list
-        if has_only_legacy_derivatives(
-            d,
-            dataset_outputs[d],
-            output_layout=output_layout,
-        )
-    ]
-    if legacy_only:
-        logger("___MEGqc___: " + LEGACY_DERIVATIVES_HINT)
-        for d in legacy_only:
-            logger(f"___MEGqc___:   legacy 'Meg_QC' derivatives found, re-run calculation for: {d}")
+    # Refuse to build reports from the outputs of MEEGqc 1.0.7 or earlier (a
+    # 'Meg_QC' folder) and say how to convert them first (decision D3).
+    refused = legacy_refusal(ds_list, dataset_outputs, output_layout)
+    if refused:
+        for line in refused:
+            logger(line)
         return {}
 
     effective_mode = str(analysis_mode or NON_PROFILE).strip().lower()
@@ -1350,10 +1338,7 @@ def run_gqi_dispatch(
     Each dataset's GQI log ends with its timings; the last one records the
     whole run's elapsed time (:class:`meg_qc.timing.Run`)."""
     from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
-    from meg_qc.outputs.location import (
-        has_only_legacy_derivatives,
-        LEGACY_DERIVATIVES_HINT,
-    )
+    from meg_qc.outputs.released import legacy_refusal
 
     use_duration_format()
     ds_list = _normalize_dataset_paths(dataset_paths)
@@ -1371,19 +1356,10 @@ def run_gqi_dispatch(
         for ds in ds_list
     }
 
-    legacy_only = [
-        d
-        for d in ds_list
-        if has_only_legacy_derivatives(
-            d,
-            dataset_outputs[d],
-            output_layout=output_layout,
-        )
-    ]
-    if legacy_only:
-        logger("___MEGqc___: " + LEGACY_DERIVATIVES_HINT)
-        for d in legacy_only:
-            logger(f"___MEGqc___:   legacy 'Meg_QC' derivatives found, re-run calculation for: {d}")
+    refused = legacy_refusal(ds_list, dataset_outputs, output_layout)
+    if refused:
+        for line in refused:
+            logger(line)
         return
 
     effective_mode = str(analysis_mode or NON_PROFILE).strip().lower()

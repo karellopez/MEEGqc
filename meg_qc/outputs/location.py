@@ -319,12 +319,11 @@ def list_analysis_profiles(
 
 
 LEGACY_DERIVATIVES_HINT = (
-    "Incompatible derivatives detected. This MEEGqc version writes BIDS-compliant "
-    "derivative names under 'derivatives/MEEGqc' (the folder was previously named "
-    "'derivatives/Meg_QC', and some metric file names were not BIDS-valid). "
-    "Derivatives produced by an older MEEGqc version cannot be used to build "
-    "reports. Please re-run the CALCULATION module first to regenerate the "
-    "derivatives, then generate the reports."
+    f"Outputs written by MEEGqc 1.0.7 or earlier found: they are in a folder named '{OLD_MEEGQC_FOLDER}', "
+    "which the reports and the Global Quality Index of this version do not read. Convert them first with "
+    f"`{CONVERT_COMMAND} <that folder> --to meegqc --in-place`: the folder becomes "
+    f"'{DERIVATIVES_FOLDER}/{MEEGQC_FOLDER}' in today's form, every value kept (without --in-place the "
+    "converted copy is written beside it). Or run the calculation again."
 )
 
 

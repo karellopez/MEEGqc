@@ -200,16 +200,18 @@ RELEASED = (
      {"attempt": "", "modality": "meg"}, "dd42ece4 meg_qc_group_qc_plots.py:3633"),
     ("0.9.0", "reports/meg/QA_multi_sample_report_ds_a_vs_ds_b_meg.html", "multi_qa_report",
      {"modality": "meg"}, "dd42ece4 meg_qc_multi_sample_group_plots.py:2466"),
-    ("0.7.0", "reports/QA_group_report_ds_meg_example_1.html", "dataset_qa_report", {"modality": ""},
+    # 0.7.0 to 0.7.9 computed MEG only: a dataset's report is the MEG one
+    # (released 0.7.9 run: reports/QA_group_report_ds_meg_example_1.html).
+    ("0.7.0", "reports/QA_group_report_ds_meg_example_1.html", "dataset_qa_report", {"modality": "meg"},
      "12a387f6 meg_qc_group_plots.py:7938"),
     ("0.7.0", "reports/QC_group_report_ds_meg_example_1_attempt_1.html", "dataset_qc_report",
-     {"attempt": "1", "modality": ""}, "12a387f6 meg_qc_group_qc_plots.py:3212"),
-    ("0.7.0", "reports/QC_group_report_multi_ds_a_ds_b.html", "multi_qc_report", {"attempt": "", "modality": ""},
+     {"attempt": "1", "modality": "meg"}, "12a387f6 meg_qc_group_qc_plots.py:3212"),
+    ("0.7.0", "reports/QC_group_report_multi_ds_a_ds_b.html", "multi_qc_report", {"attempt": "", "modality": "meg"},
      "12a387f6 meg_qc_group_qc_plots.py:3284"),
-    ("0.7.0", "reports/QA_multi_sample_report_ds_a_vs_ds_b.html", "multi_qa_report", {"modality": ""},
+    ("0.7.0", "reports/QA_multi_sample_report_ds_a_vs_ds_b.html", "multi_qa_report", {"modality": "meg"},
      "12a387f6 meg_qc_multi_sample_group_plots.py:2383"),
     # reports written per metric through ancpbids, up to 0.6.4
-    ("0.6.1", f"reports/sub-009/{_STEM}_desc-STDs_meg.html", "metric_report", {},
+    ("0.6.1", f"reports/sub-009/{_STEM}_desc-STDs_meg.html", "metric_report", {"report": "STDs"},
      "a66c6c50 meg_qc_plots.py:746, 751ba29e:649 (desc = the metric)"),
     ("0.6.1", f"reports/sub-009/{_STEM}_desc-summary_qc_report_meg.html", "summary_qc_report", {},
      "751ba29e meg_qc_plots.py:660"),
@@ -352,7 +354,7 @@ _REC = recording_from_raw("sub-009_ses-1_task-deduction_run-1_meg.fif", "meg")
 _ANY_VALUES = {"ch": "Grad", "source": "", "metric": "ECG", "attempt": "2", "stamp": "Date20261126Time101010",
                "started": "2026-11-26_101010", "run": "calculation", "n": "", "subject": "009", "modality": "meg",
                "run_log": "2026-11-26_101010_calculation", "step": "FILTERED", "hash": "0123456789ab",
-               "plugin": "megnet", "task": "rest", "matrix": "STDs", "table": "STDs"}
+               "plugin": "megnet", "task": "rest", "matrix": "STDs", "table": "STDs", "report": "STDs"}
 
 
 def _values(kind_name):
@@ -663,6 +665,7 @@ def test_the_bids_layout_s_bidsignore_lists_every_meegqc_file_and_no_bids_one():
                                                                         "split"))
     holder = dataset_files.bidsignore_lines("bids", "holder_bidsignore")
     assert holder[0] == "profiles/" and "calculation/" in holder and "reports/" in holder
+    assert holder[-1] == f"{K.RETIRED}/", "where a conversion keeps what only earlier versions wrote"
     assert not any(line.startswith(".") for line in holder)
     for name in ("dataset_description.json", "README", ".bidsignore"):
         assert not any(fnmatch.fnmatchcase(name, line.rstrip("/")) for line in holder), name

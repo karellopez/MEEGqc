@@ -293,6 +293,14 @@ the summaries a folder of an earlier version lacks are written; and each
 conversion. Files MEEGqc did not write are copied unchanged and listed. The
 conversion's log is in the converted folder's `logs/`.
 
+It also converts the outputs of earlier versions (0.6.4 to 1.2.0: a
+`Meg_QC` folder, the older names and folders) to today's form of either
+layout; this version builds reports from a `Meg_QC` folder only once it is
+converted (`--to meegqc --in-place`). Files only an earlier version wrote,
+which no command reads any more (0.6.4's per-metric reports and GQI figures),
+are kept unchanged: at their place in the MEEGqc layout, in the analysis
+folder's `retired/` in the BIDS layout.
+
 The GQI is written per-modality:
 `summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt<n>_meg.tsv` and
 `summary_reports/group_metrics/eeg/desc-GlobalQualityIndexAttempt<n>_eeg.tsv`.

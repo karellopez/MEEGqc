@@ -198,16 +198,20 @@ OLD_PATHS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
      "0.9.0", {}),
     (_join(K.REPORTS, "{modality}", "QA_multi_sample_report_{any}_{modality}.html"), "multi_qa_report",
      "0.9.0", {}),
-    # 12a387f6 to 9f217b50: no modality folder.
-    (_join(K.REPORTS, "QC_group_report_multi_{any}[_attempt_{attempt}].html"), "multi_qc_report", "0.7.0", {}),
-    (_join(K.REPORTS, "QC_group_report_{any}[_attempt_{attempt}].html"), "dataset_qc_report", "0.7.0", {}),
-    (_join(K.REPORTS, "QA_group_report_{any}.html"), "dataset_qa_report", "0.7.0", {}),
-    (_join(K.REPORTS, "QA_multi_sample_report_{any}.html"), "multi_qa_report", "0.7.0", {}),
+    # 12a387f6 to 9f217b50: no modality folder; MEG only (EEG came with the
+    # modality folder in 0.9.0), so a dataset's report is the MEG one.
+    (_join(K.REPORTS, "QC_group_report_multi_{any}[_attempt_{attempt}].html"), "multi_qc_report", "0.7.0",
+     {"modality": "meg"}),
+    (_join(K.REPORTS, "QC_group_report_{any}[_attempt_{attempt}].html"), "dataset_qc_report", "0.7.0",
+     {"modality": "meg"}),
+    (_join(K.REPORTS, "QA_group_report_{any}.html"), "dataset_qa_report", "0.7.0", {"modality": "meg"}),
+    (_join(K.REPORTS, "QA_multi_sample_report_{any}.html"), "multi_qa_report", "0.7.0", {"modality": "meg"}),
     # Reports written per metric through ancpbids, a66c6c50 and 751ba29e
-    # (meg_qc_plots.make_plots_meg_qc: desc = the metric).
+    # (meg_qc_plots.make_plots_meg_qc: desc = the metric, so one report per
+    # metric of a recording: the released 0.6.4 run wrote seven).
     (_join(K.REPORTS, "sub-{sub}", "{stem}_desc-summary_qc_report_{mod}.html"), "summary_qc_report",
      "0.6.1", {}),
-    (_join(K.REPORTS, "sub-{sub}", "{stem}_desc-{any}_{mod}.html"), "metric_report", "0.6.1", {}),
+    (_join(K.REPORTS, "sub-{sub}", "{stem}_desc-{report}_{mod}.html"), "metric_report", "0.6.1", {}),
 )
 
 # Files a plugin's working folder holds.

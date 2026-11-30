@@ -2231,11 +2231,28 @@ def _lists(listing: Found, recording: Recording) -> bool:
     return any(_names(name, recording) for names in (content or {}).values() for name in (names or []))
 
 
+#: The entities whose label is an index (BIDS: a non-negative integer, with
+#: or without leading zeros): ``run-01`` and ``run-1`` are one run.
+_INDEX_ENTITIES = frozenset({"run", "echo", "flip", "inv", "chunk"})
+
+
+def _as_index(key: str, label: str) -> str:
+    return str(int(label)) if key in _INDEX_ENTITIES and label.isdigit() else label
+
+
 def _names(raw_name: str, recording: Recording) -> bool:
+    """True when the raw file ``raw_name`` is ``recording``: the same
+    entities, an index's label compared as the number it is. Versions up to
+    1.1.0 named the outputs through ancpbids, which wrote ``run-1`` for a raw
+    ``run-01`` (MEEGqc 1.0.7 and 1.1.0 on ds_eeg_example_1); today's names
+    keep the raw labels."""
     try:
-        return recording_from_raw(raw_name, recording.modality).stem == recording.stem
+        raw = recording_from_raw(raw_name, recording.modality)
     except (KeyError, ValueError):
         return False
+    return len(raw.entities) == len(recording.entities) and all(
+        key == other and _as_index(key, label) == _as_index(other, its)
+        for (key, label), (other, its) in zip(raw.entities, recording.entities))
 
 
 # --------------------------------------------------------------------------- #

@@ -91,8 +91,9 @@ def bidsignore_lines(layout_name: str, kind: str = "bidsignore") -> List[str]:
     information, and the column descriptions; then the patterns of the files
     a BIDS rule defines whose names put them outside their rule
     (:func:`_rule_lines`). ``holder_bidsignore``, the MEEGqc folder's: the
-    profiles' folder and every folder and file an analysis puts at its top
-    (without profiles the MEEGqc folder is the analysis folder), so that a
+    profiles' folder, every folder and file an analysis puts at its top
+    (without profiles the MEEGqc folder is the analysis folder) and the
+    folder a layout conversion keeps earlier versions' files in, so that a
     BIDS validator reads the MEEGqc folder as the derivative dataset its
     description says it is and each analysis's derivative dataset on its
     own. Hidden names are left out: BIDS validators skip them."""
@@ -118,7 +119,8 @@ def bidsignore_lines(layout_name: str, kind: str = "bidsignore") -> List[str]:
             entry = top + sep
             if not top.startswith(".") and entry not in lines:
                 lines.append(entry)
-    return lines
+    # Where a layout conversion keeps the files earlier versions wrote.
+    return lines + [K.RETIRED + "/"]
 
 
 def places(layout_name: str) -> Dict[str, str]:

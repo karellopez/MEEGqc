@@ -46,6 +46,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 from . import convert_changes as C
 from . import formats
 from . import kinds as K
+from . import released
 from .convert_plan import (DESCRIPTIONS, LAYOUT_TEXTS, Part, Plan, Refused, apart, final_root, how_to_use, key,
                            plan, plan_lines, staging_of, unit_of)
 from .files import LAYOUTS, Found, detect, found_for, held, os_path, read, scan, write
@@ -128,17 +129,20 @@ def _description_contents(part: Part) -> Dict[str, Optional[dict]]:
     folder's), the MEEGqc folder's from the source's MEEGqc folder's (else
     the analysis's); in a layout that keeps one description in a MEEGqc
     folder without profiles, that is the MEEGqc folder's. Without either, as
-    any step describes the analysis."""
-    from meg_qc.derivative_description import describe
-
+    any step describes the analysis. A description MEEGqc did not write
+    itself (the copy of the raw dataset's description ancpbids wrote up to
+    1.2.0, a 0.7.x profile's stub) is replaced by MEEGqc's own description
+    of the source's folder, as the next step of today's version would write
+    it (the versions its profile manifests name, the raw dataset's DOI)."""
     own, folder = part.descriptions.get("description"), part.descriptions.get("holder_description")
     analysis_file = own or folder
     if part.target.profile is None and not apart(part.target.layout):
         analysis_file = folder or own
+    raw = released.raw_copy_of(part.source)
     out = {}
     for kind, found in (("description", analysis_file), ("holder_description", folder or own)):
         try:
-            out[kind] = read(found) if found is not None else describe(part.target, kind)
+            out[kind] = released.description_of(found, part.source, part.target, kind, raw)
         except ValueError:
             continue  # a kind the analysis has no file of (a profile's MEEGqc folder in the MEEGqc layout)
     return out
@@ -449,6 +453,9 @@ def _run(the_plan: Plan, say: Callable[[str], None]) -> Converted:
         say(f"___MEGqc___: The original's files could not all be removed: they are in {left_behind}.")
     say(f"___MEGqc___: Converted {the_plan.unit.folder} to {formats.layout_name(the_plan.layout)} in "
         f"{format_duration(time.time() - started)}.")
+    kept = released.kept_line([(final_root(the_plan, p), p.kept, p.target.root) for p in the_plan.parts])
+    if kept:
+        say(kept)
     say(how_to_use(the_plan))
     return Converted(0, the_plan)
 

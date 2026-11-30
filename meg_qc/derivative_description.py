@@ -130,7 +130,7 @@ def _computed_by(analyses: List[Analysis]) -> List[str]:
     return versions
 
 
-def _meegqc_entries(existing: dict) -> List[dict]:
+def meegqc_entries(existing: dict) -> List[dict]:
     """The GeneratedBy entries MEEGqc wrote in an earlier description (with a
     version). None in a copy of the raw description, nor in the stub 1.2.0's
     plotting wrote ("MEG QC Pipeline")."""
@@ -145,7 +145,7 @@ def _history(existing: dict, analyses: List[Analysis]) -> List[dict]:
     """The GeneratedBy entries kept from an earlier description: MEEGqc's,
     with a version. Without any, the versions in the profile manifests start
     the history (see :func:`_computed_by`)."""
-    kept = _meegqc_entries(existing)
+    kept = meegqc_entries(existing)
     if kept:
         return kept
     return [{"Name": GENERATOR, "Version": version, "CodeURL": CODE_URL,
@@ -189,7 +189,7 @@ def describe(analysis: Analysis, kind: str = "description", step: str = "") -> d
     raw = _raw_description(analysis.dataset)
     # A name is kept only from MEEGqc's own description (the user may have
     # edited it), never from a copy of the raw one or an older stub.
-    name = existing.get("Name") if _meegqc_entries(existing) else None
+    name = existing.get("Name") if meegqc_entries(existing) else None
     if not name:
         source = str(raw.get("Name") or Path(analysis.dataset).name).strip()
         name = f"MEEGqc quality assessment and control of {source}" if source else "MEEGqc quality assessment and control"
@@ -309,7 +309,9 @@ def _holder_readme(analysis: Analysis) -> str:
             "first dataset of such a report);"),
         (1, f"{at['gqi']}: the Global Quality Index of each attempt;"),
         (1, f"{at['settings']}: the settings each calculation ran with;"),
-        (1, f"{at['logs']}: the log of every run, with its timings."),
+        (1, f"{at['logs']}: the log of every run, with its timings;"),
+        (1, f"{K.RETIRED}/, when there is one: the files an earlier version wrote that no command reads, "
+            "kept unchanged by a layout conversion."),
         (0, "dataset_description.json: MEEGqc's own description of this folder."),
         (0, ".bidsignore: everything here but this description and README, so that a BIDS validator reads "
             f"this folder as the derivative dataset it is, and each {at['results']} folder on its own."),

@@ -56,6 +56,13 @@ OLD_TEMPORARY = "temp"
 PLUGIN_RECORDINGS = "plugins"
 #: A plugin's working folder in ``.tmp``.
 PLUGIN_CACHE = "{plugin}_cache"
+#: Files an earlier version wrote that no command reads and that a layout
+#: has no place for (the GQI figure of 0.6.4, its per-metric reports, a
+#: report across datasets named without its clock): a conversion into that
+#: layout keeps them here, unchanged, each at its relative path below it
+#: (meg_qc.outputs.convert_plan). No kind and no layout names a file in it,
+#: and the BIDS layout's ``.bidsignore`` leaves it out.
+RETIRED = "retired"
 
 DESCRIPTION_FILE = "dataset_description.json"
 PROFILE_MANIFEST_FILE = "profile_manifest.json"
@@ -133,6 +140,8 @@ RUN_NAME = "{started}_{run}[-{n}]"
 #: :data:`STAMP_FORMAT`, ``started`` :data:`STARTED_FORMAT`; ``step`` the
 #: steps that made a temporary copy, in order (``FILTERED``, and
 #: ``FILTERED_MUSCLE_FILTERED`` for the muscle metric's copy of that copy);
+#: ``report`` the metric of a per-metric report of 0.6.4 (``STDs``,
+#: ``PtPsManual``, ``stimulus``: the desc it was written under);
 #: ``any`` is free text of released versions' names (a dataset name), matched
 #: and not kept.
 PATTERNS: Dict[str, str] = {
@@ -158,6 +167,7 @@ PATTERNS: Dict[str, str] = {
     "task": r"[a-zA-Z0-9]+",
     "matrix": r"STDs|PtPsManual",
     "table": r"[a-zA-Z0-9]+",
+    "report": r"[a-zA-Z0-9]+",
     "any": r".+?",
 }
 
@@ -442,7 +452,8 @@ KINDS: Tuple[Kind, ...] = (
     _recording("ptp_auto_annotations", "ptp_amplitude_annots_{ch_low}", params=("ch",),
                until="0.9.5"),
     Kind("gqi_figure", "dataset", None, ".png", "image", ("attempt",), since="0.6.4", until="0.6.4"),
-    Kind("metric_report", "recording", None, ".html", "html", (), since="<=0.6.2", until="0.6.4"),
+    # One per metric of a recording: its metric is in the name (``report``).
+    Kind("metric_report", "recording", None, ".html", "html", ("report",), since="<=0.6.2", until="0.6.4"),
     Kind("summary_qc_report", "recording", "summary_qc_report", ".html", "html", (),
          since="0.6.4", until="0.6.4"),
 )

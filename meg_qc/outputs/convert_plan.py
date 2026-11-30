@@ -25,7 +25,15 @@ target layout (:mod:`meg_qc.outputs.convert`); a file no kind matches, or of
 a kind the target layout has no place for, is copied unchanged to the same
 place; what is not carried over is listed with its reason (an older copy of
 a converted file, a run's temporary files, the operating system's files).
-An analysis folder already in the target layout's form is copied as it is.
+A file an earlier version wrote that the target layout has no place for (a
+kind no version writes any more, a name without a value today's names need)
+is kept unchanged too, read by no command: at its place, unless the target
+layout's folder would then hold a file another layout writes there (MEEGqc
+never mixes two layouts in one folder); then in the analysis folder's
+``retired/`` folder (:data:`meg_qc.outputs.kinds.RETIRED`), at its relative
+path below it, where no kind names a file and which the BIDS layout's
+``.bidsignore`` leaves out. An analysis folder already in the target
+layout's form is copied as it is.
 """
 from __future__ import annotations
 
@@ -38,6 +46,8 @@ from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 from . import convert_changes as C
 from . import formats
 from . import kinds as K
+from . import released
+from .released import RETIRED_WHY
 from .files import (LAYOUTS, MEEGQC_FOLDER_FILES, Found, Inventory, found_for, held, is_analysis_folder, read,
                     scan)
 from .location import DERIVATIVES_FOLDER, MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, Analysis
@@ -274,7 +284,9 @@ def _walk_unmatched(part: Part, inventory: Inventory) -> None:
         why = _unmatched(rel, is_link) or ("its place in the converted folder is a converted file's"
                                            if target in taken else None)
         if why is None:
-            part.kept.append((rel, path, target, "no kind of MEEGqc's"))
+            # Kept by an earlier conversion (in retired/), or a file of the user's.
+            part.kept.append((rel, path, target, RETIRED_WHY if rel.startswith(K.RETIRED + "/")
+                              else "no kind of MEEGqc's"))
         else:
             _leave(part, rel, why)
 
@@ -283,10 +295,9 @@ def _add_move(part: Part, found: Found) -> None:
     try:
         target = found_for(part.target, found.kind, found.recording, **dict(found.params))
     except (K.NotInLayout, ValueError, KeyError):
-        rel = found.relpath
-        why = (f"{found.kind}, a form no version writes any more (no place in "
-               f"{formats.layout_name(part.target.layout)})")
-        part.kept.append((rel, Path(found.path), Path(part.target.root).joinpath(*rel.split("/")), why))
+        place = released.retired_place(part.target, found.relpath)
+        part.kept.append((found.relpath, Path(found.path), Path(part.target.root).joinpath(*place.split("/")),
+                          RETIRED_WHY))
         return
     part.moves.append(Move(found, target))
 
@@ -295,6 +306,8 @@ def _sort(part: Part, found: Found) -> None:
     """Where a file of the source goes in the plan."""
     if not part.converts:
         _add_move(part, found)
+    elif released.empty_table(found):
+        part.left.append((found.relpath, released.EMPTY_WHY))
     elif found.kind in DESCRIPTIONS:
         part.descriptions[found.kind] = found
     elif found.kind in LAYOUT_TEXTS:
@@ -337,6 +350,8 @@ def _part(unit: Unit, layout: str, source_root: Path, target_root: Path, *, prof
                   for f in inventory.duplicates]
     _walk_unmatched(part, inventory)
     _one_description(part)
+    if part.converts:
+        part.left += released.raw_copies(part.descriptions.values())
     _count_recordings(part, inventory)
     if profile is not None:
         stat = os.stat(source_root)
@@ -488,7 +503,9 @@ def part_lines(part: Part, layout: str) -> List[str]:
             f"___MEGqc___:   written in {name}: {len(part.moves)} file(s), {moved} at another place, changed "
             f"where they name the layout or a file's hash: {', '.join(changed) or 'none'}.",
             f"___MEGqc___:   made: {_made(part, layout)}."]
-    out += _listed("copied unchanged to the same place", [(rel, why) for rel, _s, _t, why in part.kept])
+    out += _listed("copied unchanged to the same place",
+                   [(rel, why) for rel, _s, _t, why in part.kept if why != RETIRED_WHY])
+    out += _listed(f"kept unchanged, {RETIRED_WHY}", released.kept_where(part.kept, part.target.root))
     return out + _listed("not carried over", _not_carried(part, layout))
 
 

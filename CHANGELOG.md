@@ -8,6 +8,9 @@ Updates page.
 
 ### Fixed
 
+- Outputs that 1.0.7 and 1.1.0 named with `run-1` for a raw file named `run-01` (through
+  ancpbids) are matched to the settings they were computed with: `meegqc-summarize` and a
+  layout conversion wrote their summaries without the settings' hash.
 - A calculation that finds no subject to compute records the time spent reading the settings
   and listing the recordings as the "Settings and the list of recordings" stage; it was
   counted as "Description and temporary files".
@@ -155,6 +158,10 @@ Updates page.
 
 ### Changed
 
+- The reports and the Global Quality Index still build nothing from outputs of 1.0.7 or
+  earlier (a `Meg_QC` folder), and now say how to convert them, with the command for each
+  dataset (`meegqc-convert-layout <its Meg_QC folder> --to meegqc --in-place`); they asked for
+  the calculation to be run again.
 - Results are kept in a folder per subject first, then the modality:
   `calculation/sub-01/[ses-1/]meg/` (up to 1.2.0 `calculation/meg/sub-01/[ses-1/]`), and a
   subject's report and metric logs in `reports/sub-01/meg/` (up to 1.2.0 `reports/meg/sub-01/`).
@@ -336,6 +343,16 @@ Updates page.
   log, with its timings, in the converted folder's `logs/`. Exit status 0 converted (or the
   folder is in that layout already), 1 a difference or an error stopped it, 2 refused before
   anything was written (the destination exists, for example).
+- `meegqc-convert-layout` converts the outputs of the released versions 0.6.4, 0.7.9, 1.0.7,
+  1.1.0, 1.1.2 and 1.2.0 (in the dataset, in an output folder, with profiles) to today's form
+  of either layout, every value kept; this was checked on folders those versions wrote. What
+  becomes of what only earlier versions wrote: their `dataset_description.json`, a copy of the
+  raw dataset's description, is replaced by MEEGqc's own (the version that computed the
+  results, the raw dataset's DOI as `SourceDatasets`); the one-byte stimulus file of a
+  recording without a stimulus channel is left out; files no command reads any more (0.6.4's
+  per-metric reports and GQI figures) are kept unchanged, at their place in the MEEGqc layout
+  and in `retired/` in the BIDS layout, named in its `.bidsignore` and README. The conversion
+  lists each of these.
 - Every table's columns are described: at the top of `calculation/`, one JSON file per kind of
   table (`desc-STDs_meg.json` for the `desc-STDs` tables, `_eeg` for EEG) says what each
   column of those tables holds, with its unit. BIDS applies such a file to every table of that
