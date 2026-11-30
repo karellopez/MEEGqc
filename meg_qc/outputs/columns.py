@@ -559,13 +559,16 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "name": "The dataset's folder name, or the recording's name.",
         "stage": "The stage, in words: for the dataset, Settings and the list of recordings, Computing the "
                  "recordings, Recording and dataset summaries, Settings snapshot, description and error "
-                 "files, Global Quality Index tables, Description and temporary files; for a recording, "
+                 "files, Global Quality Index tables, Description and temporary files; for a conversion "
+                 "between the file layouts, Writing the files in the other layout, Summaries, files the "
+                 "layout defines and descriptions, Every file read in both layouts and compared; for a "
+                 "recording, "
                  "Initial processing, a metric (STD, PSD, Peak-to-peak, ECG, EOG, Head motion, Muscle), "
                  "Plugin references, Writing results, Summaries, BIDS-defined files, or Other (setup, "
                  "cleanup), the time in no stage.",
         "stage_id": "The stage as MEEGqc names it: setup, computing, dataset_summaries, run_files, gqi_tables, "
-                    "finish; initial_processing, STD, PSD, PTP_manual, ECG, EOG, Head, Muscle, references, "
-                    "write, summaries, bids_files, other.",
+                    "finish; conversion_files, conversion_completed, conversion_check; initial_processing, STD, "
+                    "PSD, PTP_manual, ECG, EOG, Head, Muscle, references, write, summaries, bids_files, other.",
         "started": "When the stage started (local time, ISO 8601, to the millisecond).",
         "ended": "When the stage ended (local time, ISO 8601, to the millisecond).",
         "elapsed_seconds": "How long the stage took, in seconds (ended - started).",

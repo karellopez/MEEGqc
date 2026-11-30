@@ -35,7 +35,7 @@ def test_the_console_scripts_are_the_ones_this_test_knows():
     assert set(ENTRY_POINTS) == {
         "meg_qc.miscellaneous.GUI.megqcGUI:run_megqc_gui", "meg_qc.test:run_megqc",
         "meg_qc.test:get_plots", "meg_qc.test:get_config", "meg_qc.test:run_gqi",
-        "meg_qc.plugins.cli:main", "meg_qc.test:run_summarize",
+        "meg_qc.plugins.cli:main", "meg_qc.test:run_summarize", "meg_qc.test:run_convert_layout",
         "meg_qc.miscellaneous.GUI.worker_entry:main"}
 
 
@@ -93,6 +93,7 @@ _COMMAND_LINES = {
     "meg_qc.test:get_config": ("get-megqc-config", "get-meegqc-config"),
     "meg_qc.test:run_gqi": ("globalqualityindex",),
     "meg_qc.test:run_summarize": ("meegqc-summarize",),
+    "meg_qc.test:run_convert_layout": ("meegqc-convert-layout",),
     "meg_qc.plugins.cli:main": ("meegqc-plugins",),
 }
 

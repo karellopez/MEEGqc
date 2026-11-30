@@ -1679,3 +1679,61 @@ def run_summarize(argv: Optional[Sequence[str]] = None) -> int:
                     print(f"___MEGqc___:   {name} could not be summarized: {why}")
     print(f"___MEGqc___: Summaries finished in {format_duration(clock.elapsed())}.")
     return status
+
+
+def run_convert_layout(argv: Optional[Sequence[str]] = None) -> int:
+    """``meegqc-convert-layout``: convert a MEEGqc folder (with its profiles)
+    or one profile's folder from one file layout to the other
+    (:func:`meg_qc.outputs.convert.convert`). Returns the exit status: 0
+    converted (or in that layout already), 1 a difference or an error
+    stopped it (nothing was put in place) or the folder holds no output, 2
+    it was refused before anything was written."""
+    utf8_console()
+    parser = argparse.ArgumentParser(
+        prog=_invocation_name("meegqc-convert-layout"),
+        description=(
+            "Convert MEEGqc outputs from one file layout to the other (the MEEGqc layout, which every "
+            "release writes, or the BIDS layout). The converted folder is written into a temporary "
+            "folder first and checked: every file is read in both layouts and must hold the same values. "
+            "Only then is it put in place. Without --output or --in-place the original is not touched."),
+    )
+    parser.add_argument(
+        "folder", metavar="FOLDER",
+        help=("A MEEGqc folder (derivatives/MEEGqc, or <output>/MEEGqc), converted with all its profiles, "
+              "or one profile's folder (derivatives/MEEGqc/profiles/<id>)."))
+    parser.add_argument(
+        "--to", required=True, choices=tuple(LAYOUTS),
+        help="The layout to convert to: meegqc (the MEEGqc layout) or bids (the BIDS layout).")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument(
+        "--output", metavar="DIR",
+        help=("Write the converted copy into DIR, as DIR/MEEGqc, which every command reads with "
+              "--derivatives_output DIR --output_layout literal. Without --output or --in-place the copy "
+              "is written beside FOLDER, as <FOLDER>-<layout> (a profile <id>-<layout>)."))
+    where.add_argument(
+        "--in-place", action="store_true",
+        help=("Replace FOLDER with its converted copy: written beside it first and checked, then put in "
+              "its place; a failure leaves FOLDER as it was."))
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Say what would be converted, made, copied and left out, and where; write nothing.")
+    args = parser.parse_args(argv)
+    try:
+        use_duration_format()
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    from meg_qc.outputs import convert
+
+    try:
+        done = convert.convert(args.folder, args.to, output=args.output, in_place=args.in_place,
+                               dry_run=args.dry_run)
+    except convert.Refused as exc:
+        parser.exit(2, f"{parser.prog}: error: {exc}\n")
+    except convert.SwapFailed as exc:
+        print(f"___MEGqc___: The conversion stopped: {exc}")
+        return 1
+    except OSError as exc:
+        print(f"___MEGqc___: The conversion stopped ({type(exc).__name__}: {exc}); nothing was put in place.")
+        return 1
+    return done.status

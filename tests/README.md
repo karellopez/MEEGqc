@@ -187,6 +187,32 @@ passes `--output_format` to the calculation, and the pairing of two runs
 (`tests/fixtures/third_layout.py`) maps the layout a run's settings copy and
 manifest name, and the hashes that follow from it, as it maps paths.
 
+## Converting between the layouts
+
+`tests/test_convert_layout.py` checks `meegqc-convert-layout`
+(`meg_qc/outputs/convert*.py`) on analysis folders written by today's
+writers in either layout (`tests/fixtures/convert_trees.py`: three
+recordings' tables, their summaries, the BIDS-defined files, reports showing
+the settings, a GQI attempt, logs, progress records, every clock fixed) and on
+the forms released versions wrote (0.7.0, 0.9.0, 1.0.8, 1.1.1, the `Meg_QC`
+folder): a conversion gives byte for byte what today's writers write in the
+target layout but the descriptions' conversion entry and the conversion's
+log; the round trip gives the source back; the summaries' hashes name the
+converted settings copy (nothing stale); a real calculation converted in
+place takes a `latest_saved` rerun and the GQI without a refusal; the copy,
+`--output`, `--in-place` and `--dry-run` (nothing written); the refusals
+(destination exists or inside, a profile beside an analysis of the other
+layout); a failure while writing, a difference found by the check, a failure
+during the swap (the original put back, or said where it is); folder renames
+retried; files no kind matches copied and listed (and in the BIDS layout's
+`.bidsignore`); a form no version writes any more; older copies; a folder of
+both layouts; a folder already in the target layout; profiles and their
+order; each form of the check finding a difference; the command's exit
+codes and sentences. `tests/realdata/test_convert_layout.py` converts a
+whole G1 run in each layout to the other and compares it with the other
+layout's run (`compare_outputs.py --strict-order`), then runs the GQI and a
+dataset QA report on the converted BIDS folder.
+
 ## The summaries: do they hold what the reports compute?
 
 `tests/fixtures/summary_equality.py` reads an analysis folder's summaries

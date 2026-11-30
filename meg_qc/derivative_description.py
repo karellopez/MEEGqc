@@ -14,7 +14,11 @@ profiles.
 
 ``GeneratedBy`` keeps every MEEGqc version that wrote into the folder, each
 with what it did, so an output computed by one version and given reports by
-a later one says so. A new version adds an entry; it never replaces one.
+a later one says so. A new version adds an entry; it never replaces one. A
+conversion of the folder from one file layout to the other
+(``meegqc-convert-layout``, meg_qc.outputs.convert) adds an entry of its own,
+which names both layouts and the date; a later step of the same version
+names itself in a new entry after it, never in the conversion's.
 
 MEEGqc 1.2 and earlier let ancpbids write this file, which copied the raw
 dataset's own description into it (its Name, Authors, DOI) under a single
@@ -58,6 +62,10 @@ DOCUMENTATION_URL = "https://ancplaboldenburg.github.io/megqc_documentation/"
 BIDS_VERSION = "1.10.0"
 #: What a version did is written as "<lead><step>, <step>.".
 _LEAD = "Written by this version: "
+#: How the GeneratedBy entry of a conversion from one file layout to the
+#: other begins (meg_qc.outputs.convert_changes.conversion_entry): an entry
+#: of its own, never the one a later step names itself in (:func:`describe`).
+CONVERTED_LEAD = "Converted from "
 
 
 def _read(found: Found) -> dict:
@@ -153,6 +161,16 @@ def _source_datasets(raw: dict, existing: dict) -> list:
     return [{"DOI": doi if doi.lower().startswith("doi:") else f"doi:{doi}"}]
 
 
+def _current(history: List[dict], version: str) -> dict:
+    """The entry of ``history`` this version names its steps in: its last,
+    when it is this version's and not a layout conversion's (which begins
+    with :data:`CONVERTED_LEAD`); else a new one after it."""
+    last = history[-1] if history else {}
+    if last.get("Version") != version or str(last.get("Description", "")).startswith(CONVERTED_LEAD):
+        history.append({"Name": GENERATOR, "Version": version, "CodeURL": CODE_URL})
+    return history[-1]
+
+
 def describe(analysis: Analysis, kind: str = "description", step: str = "") -> dict:
     """The description ``kind`` of ``analysis`` (``description``, its own;
     ``holder_description``, the MEEGqc folder's above a profile) should hold
@@ -162,9 +180,7 @@ def describe(analysis: Analysis, kind: str = "description", step: str = "") -> d
 
     existing = _read(found_for(analysis, kind))
     history = _history(existing, _described(analysis, kind))
-    if not history or history[-1].get("Version") != __version__:
-        history.append({"Name": GENERATOR, "Version": __version__, "CodeURL": CODE_URL})
-    current = history[-1]
+    current = _current(history, __version__)
     steps = _steps(current)
     if step and step not in steps:
         steps.append(step)
@@ -301,11 +317,23 @@ def _holder_readme(analysis: Analysis) -> str:
     ])
 
 
+#: A ``.bidsignore`` pattern's wildcards, each as the class that matches it alone.
+_LITERAL = str.maketrans({"*": "[*]", "?": "[?]", "[": "[[]"})
+
+
 def _bidsignore(analysis: Analysis, kind: str) -> str:
-    """The ``.bidsignore`` ``kind`` (``bidsignore`` or ``holder_bidsignore``)."""
+    """The ``.bidsignore`` ``kind`` (``bidsignore`` or ``holder_bidsignore``).
+    The derivative dataset's also names each file there no kind of MEEGqc's
+    matches (a user's, or one a layout conversion kept unchanged: the scan's
+    ``unknown``, all in it), by its path from there, anchored, its
+    wildcards written as literals."""
     what = ("MEEGqc's files that no BIDS rule defines" if kind == "bidsignore"
             else "MEEGqc's files and folders here other than its description and README")
     lines = dataset_files.bidsignore_lines(analysis.layout, kind)
+    others = ["/" + rel.split("/", 1)[1].translate(_LITERAL) for rel in scan(analysis).unknown] \
+        if kind == "bidsignore" else []
+    if others:
+        lines += ["# Files here that MEEGqc did not write."] + others
     return f"# {what} (written by MEEGqc, see README).\n" + "".join(line + "\n" for line in lines)
 
 

@@ -312,7 +312,30 @@ Updates page.
   (or profile, or output folder) that holds the other, or a report or Global Quality Index run
   that would, stops before writing anything, with a sentence saying which layout the folder
   holds and what to do: choose that layout, write into another folder, or convert the folder
-  with `meegqc convert-layout`. Profiles of both layouts can sit in one MEEGqc folder.
+  with `meegqc-convert-layout`. Profiles of both layouts can sit in one MEEGqc folder.
+- `meegqc-convert-layout FOLDER --to meegqc|bids` converts MEEGqc outputs from one file layout
+  to the other without computing anything: a MEEGqc folder with all its profiles, or one
+  profile's folder. By default it writes a converted copy beside the original
+  (`derivatives/MEEGqc-bids`; a profile's as `<id>-bids` beside it) and leaves the original
+  as it is; `--output DIR` writes the copy as `DIR/MEEGqc`, which every command reads with
+  `--derivatives_output DIR --output_layout literal`; `--in-place` replaces the folder with
+  its converted copy; `--dry-run` says per analysis what it holds, what will be converted,
+  made, copied unchanged and left out, and where, and writes nothing. The converted folder is
+  written into a temporary folder first and checked: every file is read in both layouts and
+  must hold the same values, or nothing is put in place and the differences are listed. A
+  failure, also while the folder is being swapped in place, leaves the original as it was.
+  The converted folder is complete: its settings copies and profile manifest say its layout
+  (so a rerun with `existing_config_policy = latest_saved`, the GQI and the reports add to it
+  without a refusal), its summaries stay up to date, the summaries outputs of earlier versions
+  lack are written, the BIDS layout's channels, events, physio and motion files are made from
+  the tables, and each `dataset_description.json` gets a `GeneratedBy` entry for the
+  conversion. Files MEEGqc did not write are copied unchanged and listed (in the BIDS layout's
+  `calculation/` also in its `.bidsignore`); a run's temporary files are not copied. Files in
+  the forms earlier versions wrote that MEEGqc reads (the modality folder before the subject,
+  names with `split-01`, the `Meg_QC` folder) are converted to today's places. Each conversion writes its
+  log, with its timings, in the converted folder's `logs/`. Exit status 0 converted (or the
+  folder is in that layout already), 1 a difference or an error stopped it, 2 refused before
+  anything was written (the destination exists, for example).
 - Every table's columns are described: at the top of `calculation/`, one JSON file per kind of
   table (`desc-STDs_meg.json` for the `desc-STDs` tables, `_eeg` for EEG) says what each
   column of those tables holds, with its unit. BIDS applies such a file to every table of that

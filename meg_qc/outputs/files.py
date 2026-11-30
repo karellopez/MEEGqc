@@ -478,7 +478,11 @@ _ANALYSIS_ENTRIES = (K.CALCULATION, K.SUMMARY_REPORTS, K.REPORTS, K.CONFIG, K.LO
                      K.PROFILE_MANIFEST_FILE, PROFILES_FOLDER)
 
 
-def _is_analysis_folder(folder: Path) -> bool:
+def is_analysis_folder(folder) -> bool:
+    """True when ``folder`` is a MEEGqc folder (today's name or the old one),
+    a profile's folder, or holds what an analysis folder holds at its top
+    (one entry is enough). Names only."""
+    folder = Path(folder)
     if folder.name in (MEEGQC_FOLDER, OLD_MEEGQC_FOLDER) or folder.parent.name == PROFILES_FOLDER:
         return True
     results = tuple(layout.RESULTS_FOLDER for layout in LAYOUTS.values())
@@ -489,7 +493,7 @@ def _analysis_folders(folder: Path) -> List[Path]:
     """The analysis folders in ``folder``: itself when it is one, the MEEGqc
     folders (today's name or the old one) in it or in its ``derivatives``,
     and the profiles of each. A dataset's own files are never walked."""
-    holders = [folder] if _is_analysis_folder(folder) else []
+    holders = [folder] if is_analysis_folder(folder) else []
     for name in (MEEGQC_FOLDER, OLD_MEEGQC_FOLDER):
         holders += [folder / name, folder / DERIVATIVES_FOLDER / name]
     out = []

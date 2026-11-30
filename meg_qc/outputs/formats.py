@@ -41,8 +41,9 @@ SECTION = "GENERAL"
 DEFAULT_OUTPUT_FORMAT = "meegqc"
 #: Each layout as a sentence names it.
 LAYOUT_NAMES = {"meegqc": "the MEEGqc layout", "bids": "the BIDS layout"}
-#: The command that converts a folder from one layout to the other.
-CONVERT_COMMAND = "meegqc convert-layout"
+#: The command that converts a folder from one layout to the other
+#: (meg_qc.outputs.convert).
+CONVERT_COMMAND = "meegqc-convert-layout"
 
 
 def layout_name(layout: str) -> str:

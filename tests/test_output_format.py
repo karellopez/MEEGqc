@@ -30,7 +30,7 @@ SETTINGS = Path(meg_qc.__file__).parent / "settings"
 REC = recording_from_raw("sub-009_ses-1_task-deduction_run-1_meg.fif")
 EEG = recording_from_raw("sub-01_task-rest_eeg.set")
 #: The sentence's end, in both directions.
-CONVERT = "`meegqc convert-layout`"
+CONVERT = "`meegqc-convert-layout`"
 
 
 def _load(name: str, path: Path):

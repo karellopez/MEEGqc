@@ -2206,18 +2206,29 @@ def provenance_of(inventory: Inventory, recording: Recording) -> Provenance:
             version = read(manifest[0]).get("meg_qc_version")
         except Exception:
             version = None
-    settings = None
+    snapshot = settings_of(inventory, recording)
+    return Provenance(version, sha256_of(snapshot) if snapshot is not None else None)
+
+
+def settings_of(inventory: Inventory, recording: Recording) -> Optional[Found]:
+    """The settings snapshot a recording's metrics were computed with, as an
+    analysis folder records it: the newest snapshot whose list of recordings
+    (``used_settings_recordings``) names the recording's raw file; None when
+    none does."""
     snapshots = {f.param("stamp"): f for f in select(inventory, "used_settings")}
     for listing in newest_first(select(inventory, "used_settings_recordings")):
-        try:
-            content = read(listing)
-        except Exception:
-            continue
-        raw_files = [name for names in (content or {}).values() for name in (names or [])]
-        if any(_names(name, recording) for name in raw_files) and listing.param("stamp") in snapshots:
-            settings = sha256_of(snapshots[listing.param("stamp")])
-            break
-    return Provenance(version, settings)
+        if listing.param("stamp") in snapshots and _lists(listing, recording):
+            return snapshots[listing.param("stamp")]
+    return None
+
+
+def _lists(listing: Found, recording: Recording) -> bool:
+    """True when a snapshot's list of recordings names ``recording``'s raw file."""
+    try:
+        content = read(listing)
+    except Exception:
+        return False
+    return any(_names(name, recording) for names in (content or {}).values() for name in (names or []))
 
 
 def _names(raw_name: str, recording: Recording) -> bool:

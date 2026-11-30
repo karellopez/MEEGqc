@@ -240,6 +240,10 @@ PHASE_LABELS = {
     "run_files": "Settings snapshot, description and error files",
     "gqi_tables": "Global Quality Index tables",
     "finish": "Description and temporary files",
+    # A conversion from one file layout to the other (meg_qc.outputs.convert).
+    "conversion_files": "Writing the files in the other layout",
+    "conversion_completed": "Summaries, files the layout defines and descriptions",
+    "conversion_check": "Every file read in both layouts and compared",
 }
 
 #: How many of the slowest recordings the table names.

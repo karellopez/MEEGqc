@@ -10,7 +10,10 @@ write a table or a recording's Info. See the modules for the details:
 ``output_format`` setting, and which layout a folder's files are in),
 :mod:`.columns` (what every
 column of every table holds), :mod:`.dataset_files` (the names a derivative
-dataset's README and ``.bidsignore`` are made of).
+dataset's README and ``.bidsignore`` are made of), :mod:`.convert` with
+:mod:`.convert_plan` and :mod:`.convert_changes` (converting an analysis
+folder from one layout to the other, ``meegqc-convert-layout``; imported by
+its command only).
 """
 from .files import (
     LAYOUTS,

@@ -148,6 +148,10 @@ globalqualityindex --inputdata /path/to/bids_dataset
 #    versions ahead of the reports (the dataset reports write those they lack)
 meegqc-summarize /path/to/bids_dataset
 
+# 6. (optional) Convert the outputs to the other file layout (see "Converting
+#    outputs between layouts" below)
+meegqc-convert-layout /path/to/bids_dataset/derivatives/MEEGqc --to bids
+
 # Pipeline in one command (calculation + plotting)
 run-meegqc --inputdata /path/to/bids_dataset --config ./config/settings.ini --run-all
 ```
@@ -163,6 +167,7 @@ Both naming families work, you can mix and match. Every `meeg*` command is an al
 | `globalqualityindex`  | (no alias)                 | Recompute the GQI summaries on existing derivatives      |
 | `meegqc-plugins`      | (no alias)                 | List, install and remove plugins                         |
 | `meegqc-summarize`    | (no alias)                 | Write the summaries outputs of earlier versions lack     |
+| `meegqc-convert-layout` | (no alias)               | Convert outputs between the MEEGqc and the BIDS layout   |
 
 Note the two flag spellings: `run-megqc` uses `--n_jobs` (with underscore); `run-megqc-plotting` uses `--njobs` (no underscore). They are not interchangeable.
 
@@ -253,6 +258,40 @@ folder holding one layout is never written in the other:
 ```bash
 run-meegqc --inputdata /path/to/dataset --output_format bids
 ```
+
+### Converting outputs between layouts
+
+`meegqc-convert-layout` converts a MEEGqc folder (with all its profiles) or one
+profile's folder from one layout to the other, without computing anything:
+
+```bash
+# A converted copy beside the original: derivatives/MEEGqc-bids
+meegqc-convert-layout /path/to/dataset/derivatives/MEEGqc --to bids
+
+# A copy in another folder, /path/to/out/MEEGqc, which every command reads
+# with --derivatives_output /path/to/out --output_layout literal
+meegqc-convert-layout /path/to/dataset/derivatives/MEEGqc --to bids --output /path/to/out
+
+# The folder itself replaced by its converted copy
+meegqc-convert-layout /path/to/dataset/derivatives/MEEGqc --to meegqc --in-place
+
+# What would be converted, made, copied and left out, and where; nothing written
+meegqc-convert-layout /path/to/dataset/derivatives/MEEGqc --to bids --dry-run
+```
+
+The converted folder is written into a temporary folder beside the
+destination first. Every file of the original is then read in its layout and
+compared with its converted file read in the new one; only when they hold the
+same values is the converted folder put in place (in place: the original is
+moved aside, the converted folder moved in, the original removed). Any
+difference or failure leaves the original as it was. The settings copies, the
+profile manifest and the summaries name the new layout, so later runs, the
+GQI and the reports add to the converted folder in its layout; the BIDS
+layout's channels, events, physio and motion files are made from the tables;
+the summaries a folder of an earlier version lacks are written; and each
+`dataset_description.json` gets one more `GeneratedBy` entry for the
+conversion. Files MEEGqc did not write are copied unchanged and listed. The
+conversion's log is in the converted folder's `logs/`.
 
 The GQI is written per-modality:
 `summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt<n>_meg.tsv` and
