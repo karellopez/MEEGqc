@@ -345,7 +345,8 @@ def get_all_config_params(config_file_path: str):
     filtering_section = config['Filtering']
     lfreq = _filter_edge(filtering_section, 'l_freq',
                          "it must be a number of hertz (0, for example), or empty for no high-pass filter")
-    hfreq = _filter_edge(filtering_section, 'h_freq', "it must be a number of hertz (140, for example)")
+    hfreq = _filter_edge(filtering_section, 'h_freq',
+                         "it must be a number of hertz (140, for example), or empty for no low-pass filter")
 
     try:
         downsample_val = filtering_section.getint('downsample_to_hz')
@@ -2400,6 +2401,104 @@ def bids_events_info(file_path: str, raw, dataset_path: str = None) -> dict:
         return {}
 
 
+def _hz(rate) -> str:
+    """A rate in hertz as a sentence shows it: 500, 1004, 512.5."""
+    return f"{float(rate):g}"
+
+
+def _low_pass_edge(filtering_settings: dict, sfreq: float) -> Optional[float]:
+    """``[Filtering] h_freq`` for a recording sampled at ``sfreq`` Hz: None
+    when it is blank (no low-pass filter). One above the Nyquist frequency
+    less 1 Hz is set to that, said, and written into ``filtering_settings``
+    (as it always was)."""
+    if filtering_settings['h_freq'] is not None and filtering_settings['h_freq'] > sfreq / 2 - 1:
+        filtering_settings['h_freq'] = sfreq / 2 - 1
+        print('___MEGqc___: ',
+              'High frequency for filtering is higher than Nyquist frequency. High frequency was set to Nyquist frequency:',
+              filtering_settings['h_freq'])
+    return filtering_settings['h_freq']
+
+
+def _filter(raw, filtering_settings: dict, meg_system: str) -> Optional[float]:
+    """Filter the loaded ``raw`` in place between ``[Filtering] l_freq`` and
+    ``h_freq``, and say so; return the low-pass edge used (None: none).
+
+    MNE reads an ``l_freq`` of 0, like a blank one, as no high-pass filter.
+    With neither edge MNE has nothing to filter: its FIR filter then passes
+    the data unchanged and its IIR filter (MEEGqc's default method) fails
+    (KeyError 'padlen', MNE 1.13), so the data are left as they are."""
+    l_freq = filtering_settings['l_freq']
+    h_freq = _low_pass_edge(filtering_settings, raw.info['sfreq'])
+    if h_freq is None and not l_freq:
+        print('___MEGqc___: ', 'Data not filtered: l_freq and h_freq in [Filtering] ask for neither a '
+                               'high-pass nor a low-pass filter.')
+        return None
+    raw.filter(l_freq=l_freq, h_freq=h_freq, picks='eeg' if meg_system == 'EEG' else 'meg',
+               method=filtering_settings['method'], iir_params=None)
+    if h_freq is None:
+        print('___MEGqc___: ', 'Data filtered from', l_freq, 'Hz up: no low-pass filter.')
+    else:
+        print('___MEGqc___: ', 'Data filtered from', l_freq, 'to', h_freq, 'Hz.')
+    return h_freq
+
+
+def resampling_target(sfreq: float, downsample_to_hz, h_freq: Optional[float], filtered: bool):
+    """The rate a recording sampled at ``sfreq`` Hz is resampled to, and the
+    sentence the log and the report say it with: ``(rate, sentence)``, the
+    rate None when it is not resampled.
+
+    The rate asked for is ``downsample_to_hz`` (False: none); filtered data
+    are resampled to at least five times their low-pass edge ``h_freq``
+    (None, no low-pass filter: no such floor). A recording is never
+    resampled to a rate at or above its own: that would add samples
+    interpolated between those recorded, not information."""
+    if downsample_to_hz is False:
+        return None, 'Data not resampled. '
+    target, asked = downsample_to_hz, f'the {_hz(downsample_to_hz)} Hz asked for'
+    if filtered and h_freq is not None and downsample_to_hz < h_freq * 5:
+        target, asked = h_freq * 5, f'{_hz(h_freq * 5)} Hz, five times h_freq'
+        # frequency to resample is 5 times higher than the maximum chosen frequency of the function
+        sentence = ('Chosen "downsample_to_hz" value set was too low, it must be at least 5 time higher than '
+                    'the highest filer frequency. Data resampled to ' + str(target) + ' Hz. ')
+    elif not filtered and downsample_to_hz < 500:
+        sentence = ('Data resampled to ' + str(downsample_to_hz) + ' Hz. Keep in mind: resampling to less than '
+                    '500Hz is not recommended, since it might result in high frequency data loss (for example of '
+                    'the CHPI coils signal. ')
+    else:
+        sentence = 'Data resampled to ' + str(downsample_to_hz) + ' Hz. '
+    if target > sfreq:
+        return None, f'Data not resampled: its sampling rate, {_hz(sfreq)} Hz, is below {asked}. '
+    if target == sfreq:
+        return None, f'Data not resampled: its sampling rate is already {asked}. '
+    return target, sentence
+
+
+def filter_and_resample(raw, filtering_settings: dict, meg_system: str, save) -> tuple:
+    """Filter the cropped recording ``raw`` (changed in place) and resample
+    it, as ``[Filtering]`` asks (:func:`resampling_target`); without
+    filtering it is loaded first. ``save(raw, step)`` writes a temporary copy
+    and returns its path. Returns ``(filtered path, resampled path, the
+    resampling sentence)``: the resampled path is the filtered one when the
+    recording is not resampled, and without filtering both are the copy of
+    the cropped recording."""
+    filtered = filtering_settings['apply_filtering'] is True
+    if filtered:
+        h_freq = _filter(raw, filtering_settings, meg_system)
+        filtered_path = save(raw, "FILTERED")
+    else:
+        print('___MEGqc___: ', 'Data not filtered.')
+        # Load data into memory before any saving or resampling
+        raw.load_data()
+        h_freq = None
+        # No filtering: the copy of the cropped recording serves as the filtered one.
+        filtered_path = save(raw, "CROPPED")
+    target, resample_str = resampling_target(raw.info['sfreq'], filtering_settings['downsample_to_hz'],
+                                             h_freq, filtered)
+    resampled_path = filtered_path if target is None else save(raw.resample(sfreq=target), "FILTERED_RESAMPLED")
+    print('___MEGqc___: ', resample_str)
+    return filtered_path, resampled_path, resample_str
+
+
 def initial_processing(default_settings: dict, filtering_settings: dict, epoching_params: dict, file_path: str,
                        analysis: Analysis, recording: Recording, eeg_settings: dict = None):
     """
@@ -2504,79 +2603,15 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
         else:
             raw_cropped_path = save_meg_with_suffix(file_path, analysis, recording, raw_cropped, final_suffix="CROPPED")
 
-        raw_cropped_filtered = raw_cropped
+    # Filtered and resampled in place; without filtering, the copy of the
+    # cropped recording is the unfiltered recording too.
+    raw_cropped_filtered_path, raw_cropped_filtered_resampled_path, resample_str = filter_and_resample(
+        raw_cropped, filtering_settings, meg_system,
+        save=lambda data, step: save_meg_with_suffix(file_path, analysis, recording, data, final_suffix=step))
+    if filtering_settings['apply_filtering'] is not True:
+        raw_cropped_path = raw_cropped_filtered_path
 
-        # if filtering_settings['h_freq'] is higher than the Nyquist frequency, set it to Nyquist frequency:
-        if filtering_settings['h_freq'] > raw_cropped_filtered.info['sfreq'] / 2 - 1:
-            filtering_settings['h_freq'] = raw_cropped_filtered.info['sfreq'] / 2 - 1
-            print('___MEGqc___: ',
-                  'High frequency for filtering is higher than Nyquist frequency. High frequency was set to Nyquist frequency:',
-                  filtering_settings['h_freq'])
-
-        raw_cropped_filtered.filter(l_freq=filtering_settings['l_freq'], h_freq=filtering_settings['h_freq'],
-                                    picks='eeg' if meg_system == 'EEG' else 'meg',
-                                    method=filtering_settings['method'], iir_params=None)
-        print('___MEGqc___: ', 'Data filtered from', filtering_settings['l_freq'], 'to', filtering_settings['h_freq'],
-              'Hz.')
-
-        # Save filtered signal
-        raw_cropped_filtered_path = save_meg_with_suffix(file_path, analysis, recording, raw_cropped_filtered,
-                                                         final_suffix="FILTERED")
-
-        if filtering_settings['downsample_to_hz'] is False:
-            raw_cropped_filtered_resampled = raw_cropped_filtered
-            raw_cropped_filtered_resampled_path = raw_cropped_filtered_path
-            resample_str = 'Data not resampled. '
-            print('___MEGqc___: ', resample_str)
-        elif filtering_settings['downsample_to_hz'] >= filtering_settings['h_freq'] * 5:
-            raw_cropped_filtered_resampled = raw_cropped_filtered.resample(sfreq=filtering_settings['downsample_to_hz'])
-            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, analysis, recording,
-                                                                       raw_cropped_filtered_resampled,
-                                                                       final_suffix="FILTERED_RESAMPLED")
-            resample_str = 'Data resampled to ' + str(filtering_settings['downsample_to_hz']) + ' Hz. '
-            print('___MEGqc___: ', resample_str)
-        else:
-            raw_cropped_filtered_resampled = raw_cropped_filtered.resample(sfreq=filtering_settings['h_freq'] * 5)
-            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, analysis, recording,
-                                                                       raw_cropped_filtered_resampled,
-                                                                       final_suffix="FILTERED_RESAMPLED")
-            # frequency to resample is 5 times higher than the maximum chosen frequency of the function
-            resample_str = 'Chosen "downsample_to_hz" value set was too low, it must be at least 5 time higher than the highest filer frequency. Data resampled to ' + str(
-                filtering_settings['h_freq'] * 5) + ' Hz. '
-            print('___MEGqc___: ', resample_str)
-
-
-    else:
-        print('___MEGqc___: ', 'Data not filtered.')
-        raw_cropped_filtered = raw_cropped
-        # Load data into memory before any saving or resampling
-        raw_cropped_filtered.load_data()
-        # Save the unfiltered cropped data; both CROPPED and FILTERED paths point
-        # to the same file because no filtering was applied.
-        raw_cropped_path = save_meg_with_suffix(file_path, analysis, recording,
-                                                raw_cropped_filtered, final_suffix="CROPPED")
-        raw_cropped_filtered_path = raw_cropped_path  # identical data — no filtering done
-
-        # And downsample:
-        if filtering_settings['downsample_to_hz'] is not False:
-            raw_cropped_filtered_resampled = raw_cropped_filtered.resample(sfreq=filtering_settings['downsample_to_hz'])
-            raw_cropped_filtered_resampled_path = save_meg_with_suffix(file_path, analysis, recording,
-                                                                       raw_cropped_filtered_resampled,
-                                                                       final_suffix="FILTERED_RESAMPLED")
-            if filtering_settings['downsample_to_hz'] < 500:
-                resample_str = 'Data resampled to ' + str(filtering_settings[
-                                                              'downsample_to_hz']) + ' Hz. Keep in mind: resampling to less than 500Hz is not recommended, since it might result in high frequency data loss (for example of the CHPI coils signal. '
-                print('___MEGqc___: ', resample_str)
-            else:
-                resample_str = 'Data resampled to ' + str(filtering_settings['downsample_to_hz']) + ' Hz. '
-                print('___MEGqc___: ', resample_str)
-        else:
-            raw_cropped_filtered_resampled = raw_cropped_filtered
-            raw_cropped_filtered_resampled_path = raw_cropped_filtered_path  # same file, no resampling
-            resample_str = 'Data not resampled. '
-            print('___MEGqc___: ', resample_str)
-
-    del raw_cropped_filtered, raw_cropped_filtered_resampled, raw_cropped, raw
+    del raw_cropped, raw
     gc.collect()
 
     # Load data

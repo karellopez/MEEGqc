@@ -558,6 +558,27 @@ def check_ds_paths(ds_paths: Union[List[str], str]):
     return ds_paths
 
 
+def _labels_of(sub_list: Union[List, str], available: List[str]) -> List:
+    """``sub_list`` as subject labels: every one of ``available`` for
+    ``'all'``, a lone label in a list, indexes into ``available`` as the
+    labels they pick."""
+    if sub_list == 'all':
+        return list(available)
+    if isinstance(sub_list, str):
+        return [sub_list]
+    if sub_list and all(isinstance(sub, int) for sub in sub_list):
+        return [available[i] for i in sub_list]
+    return list(sub_list)
+
+
+def requested_subjects(sub_list: Union[List, str], available: List[str]) -> Tuple[List, List]:
+    """The subjects of ``sub_list`` (``'all'``, a label, labels or indexes)
+    that ``available`` (a dataset's subject labels) holds, in the order
+    asked, and those it lacks."""
+    labels = _labels_of(sub_list, available)
+    return [sub for sub in labels if sub in available], [sub for sub in labels if sub not in available]
+
+
 def check_sub_list(sub_list: Union[List[str], str], dataset):
     """
     Check if the given subjects are in the data set.
@@ -571,8 +592,9 @@ def check_sub_list(sub_list: Union[List[str], str], dataset):
 
     Returns
     -------
-    sub_list : list
-        Updated list of subjects to run the QC on.
+    sub_list : list or None
+        Updated list of subjects to run the QC on; None, said, when the data
+        set has none of them (or no subject at all).
 
     """
 
@@ -586,29 +608,17 @@ def check_sub_list(sub_list: Union[List[str], str], dataset):
         # KeyError: 'subject'; the caller skips the dataset and moves on.
         print('___MEGqc___: ', 'No subjects with recordings found in this data set.')
         return None
-    if sub_list == 'all':
-        sub_list = available_subs
-    elif isinstance(sub_list, str) and sub_list != 'all':
-        sub_list = [sub_list]
-        # check if this sub is available:
-        if sub_list[0] not in available_subs:
-            print('___MEGqc___: ',
-                  'The subject you want to run the QC on is not in your data set. Check the subject ID.')
-            return
-    elif isinstance(sub_list, list):
-        # if they are given as str - IDs:
-        if all(isinstance(sub, str) for sub in sub_list):
-            sub_list_missing = [sub for sub in sub_list if sub not in available_subs]
-            sub_list = [sub for sub in sub_list if sub in available_subs]
-            if sub_list_missing:
-                print('___MEGqc___: ', 'Could NOT find these subs in your data set. Check the subject IDs:',
-                      sub_list_missing)
-                print('___MEGqc___: ', 'Requested subjects found in your data set:', sub_list,
-                      'Only these subjects will be processed.')
-
-        # if they are given as int - indexes:
-        elif all(isinstance(sub, int) for sub in sub_list):
-            sub_list = [available_subs[i] for i in sub_list]
+    sub_list, sub_list_missing = requested_subjects(sub_list, available_subs)
+    if sub_list_missing:
+        print('___MEGqc___: ', 'Could NOT find these subs in your data set. Check the subject IDs:',
+              sub_list_missing)
+    if not sub_list:
+        # Not "already processed": there was nothing of them to process.
+        print('___MEGqc___: ', 'None of the requested subjects is in this data set: nothing was computed for it.')
+        return None
+    if sub_list_missing:
+        print('___MEGqc___: ', 'Requested subjects found in your data set:', sub_list,
+              'Only these subjects will be processed.')
 
     print('___MEGqc___: ', 'Requested sub_list to process: ', sub_list)
 

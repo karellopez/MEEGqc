@@ -8,6 +8,28 @@ Updates page.
 
 ### Fixed
 
+- A recording sampled at or below `[Filtering] downsample_to_hz` (1000 Hz by default) is no
+  longer resampled to it: MEEGqc never resamples to a higher rate. Most EEG recordings (500,
+  256 or 250 Hz) were upsampled to 1000 Hz with the default settings, so their standard
+  deviation and peak-to-peak over the whole recording were computed on samples interpolated
+  between those recorded, two to four times as many (a 20-minute recording at 500 Hz took
+  twice the memory and 1.6 times the time). Their peak-to-peak values change (by a few
+  percent on most channels), their standard deviations very little, and with them the noisy
+  and flat channels, the summaries, the reports and the Global Quality Index: compute such
+  recordings again. The spectra, the per-epoch standard deviations, ECG, EOG and muscle
+  are unchanged. The log and the report say why a recording was not resampled, for example
+  "Data not resampled: its sampling rate, 500 Hz, is below the 1000 Hz asked for." A
+  recording sampled at exactly the rate asked for says "its sampling rate is already the
+  1000 Hz asked for" (its data were never changed). Recordings sampled above the rate asked
+  for are resampled as before.
+- A blank `[Filtering] h_freq` means no low-pass filter, as a blank `l_freq` means no
+  high-pass filter; every recording failed with it. The data are then resampled to
+  `downsample_to_hz` (never to a higher rate), with no floor of five times `h_freq`. With
+  neither a low-pass filter nor a high-pass filter (a blank or 0 `l_freq`) the data are not
+  filtered, and the log says so.
+- A subject list (`--subs`, the GUI's subjects) that names subjects the dataset does not
+  have names them, and when none of them is there the run says that nothing was computed;
+  it said all requested subjects were already processed.
 - The tables of noisy and flat epochs (`desc-NoisyEpochsOnSTDBase<type>`,
   `desc-FlatEpochsOnPtPBase<type>`, ...) give in their `mean` column the share (0 to 1) of
   the epochs in which the channel is noisy (or flat). It held True (1.0 with pandas 2) for

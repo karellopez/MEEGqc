@@ -93,7 +93,9 @@ def _raw_settings_with(tmp_path, section, key, value):
     # M3.0c (a): these three were read silently as no filter and as auto.
     ("Filtering", "l_freq", "abc", "[Filtering] l_freq = abc: it must be a number of hertz (0, for example), or "
                                    "empty for no high-pass filter"),
-    ("Filtering", "h_freq", "abc", "[Filtering] h_freq = abc: it must be a number of hertz (140, for example)"),
+    # M3.0d: a blank h_freq is no low-pass filter, and the sentence says so.
+    ("Filtering", "h_freq", "abc", "[Filtering] h_freq = abc: it must be a number of hertz (140, for example), or "
+                                   "empty for no low-pass filter"),
     ("Epoching", "epoching_strategy", "sliding", "[Epoching] epoching_strategy = sliding: it must be one of auto, "
                                                  "events, fixed"),
 ], ids=lambda v: v if isinstance(v, str) and len(v) < 25 else None)

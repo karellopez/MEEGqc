@@ -115,7 +115,8 @@ def test_a_settings_file_that_cannot_be_read_stops_before_any_dataset(tmp_path, 
 @pytest.mark.parametrize("section, key, sentence", [
     ("Filtering", "l_freq", "[Filtering] l_freq = abc: it must be a number of hertz (0, for example), or empty for "
                             "no high-pass filter."),
-    ("Filtering", "h_freq", "[Filtering] h_freq = abc: it must be a number of hertz (140, for example)."),
+    ("Filtering", "h_freq", "[Filtering] h_freq = abc: it must be a number of hertz (140, for example), or empty for "
+                            "no low-pass filter."),
     ("Epoching", "epoching_strategy", "[Epoching] epoching_strategy = abc: it must be one of auto, events, fixed."),
 ])
 def test_an_invalid_filter_edge_or_strategy_stops_before_any_dataset(tmp_path, section, key, sentence):
