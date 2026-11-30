@@ -279,18 +279,21 @@ def test_a_recording_s_summary_records_what_computed_it(calculated, tmp_path):
     """The version and the SHA-256 of the settings snapshot that lists the
     recording: the snapshot as written (here completed with a plugin's
     section the settings file lacks), which a run knows before writing it."""
+    from meg_qc.calculation.initial_meg_qc import settings_snapshot
     from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot, _write_profile_manifest
-    from meg_qc.outputs.files import settings_snapshot
 
     given = tmp_path / "given.ini"
     given.write_text("[DEFAULT]\nch_types = mag, grad\n", encoding="utf-8")
-    stamp = _write_settings_snapshot(calculated, str(given), ["sub-01_ses-1_task-rest_run-1_meg.fif"])
+    stamp = _write_settings_snapshot(calculated, settings_snapshot(given, calculated.layout),
+                                     ["sub-01_ses-1_task-rest_run-1_meg.fif"])
     _write_profile_manifest(calculated, analysis_mode="non-profile", config_file_path=str(given),
                             existing_config_policy="provided", processed_subjects_policy="skip",
                             settings_stamp=stamp)
     (snapshot,) = select(scan(calculated), "used_settings")
     written = snapshot.path.read_bytes()
-    assert S.settings_sha256(settings_snapshot(given)) == hashlib.sha256(written).hexdigest()
+    assert S.settings_sha256(settings_snapshot(given, calculated.layout)) == hashlib.sha256(written).hexdigest()
+    # An older file without the setting: the snapshot says the layout the run wrote.
+    assert written.decode("utf-8").startswith("[DEFAULT]\nch_types = mag, grad\noutput_format = meegqc\n")
     S.summarize(calculated)
     inventory = scan(calculated)
     summary = {f.recording.stem: json.loads(f.path.read_text()) for f in select(inventory, "recording_summary")}

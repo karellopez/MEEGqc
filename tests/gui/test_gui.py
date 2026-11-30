@@ -1,6 +1,7 @@
 """Headless GUI tests (offscreen). Cover construction, the profile-mode controls,
 and the settings-dialog gray-out system."""
 import os
+from pathlib import Path
 
 import pytest
 
@@ -666,3 +667,147 @@ def test_eeg_typed_channels_are_chosen_from_a_list(settings_dialog, qapp):
         assert combo.currentText() == "suggest"
     # The EOG settings that were never read are not offered any more.
     assert ("EOG", "allowed_range_of_peaks_stds") not in settings_dialog.widgets
+
+
+# ── file layout (output_format, roadmap 2.5) ─────────────────────────────
+# Chosen beside the output folder options, named so that it is not taken for
+# the folder placement (output_layout); it is the calculation's choice, which
+# the reports and the GQI then follow.
+
+def _form_rows(form):
+    from PyQt6.QtWidgets import QFormLayout
+    rows = {}
+    for row in range(form.rowCount()):
+        label = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+        field = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
+        if label is not None and field is not None:
+            rows[label.widget().text()] = field.widget()
+    return rows
+
+
+def test_the_file_layout_is_chosen_beside_the_output_folder_options(main_window, qapp):
+    from PyQt6.QtCore import Qt
+    from meg_qc.outputs import LAYOUTS
+    w = main_window
+    combo = w.output_format
+    rows = _form_rows(combo.parentWidget().layout())
+    assert rows["File layout:"] is combo and rows["Folder placement:"] is w.output_layout
+    assert "Derivatives output:" in rows, "in the output folder's section"
+    assert [combo.itemData(i) for i in range(combo.count())] == list(LAYOUTS) == ["meegqc", "bids"]
+    assert [combo.itemText(i) for i in range(combo.count())] == ["MEEGqc (default)", "BIDS"]
+    assert combo.currentData() == "meegqc" and w._output_format() == "meegqc"
+    # One sentence on what each is, and on what the choice does.
+    for i in range(combo.count()):
+        tip = combo.itemData(i, Qt.ItemDataRole.ToolTipRole)
+        assert tip and tip.endswith(".") and tip.count(". ") == 0, tip
+    assert "output_format" in combo.toolTip() and "never written in the other" in combo.toolTip()
+    label = combo.parentWidget().layout().labelForField(combo)
+    assert label.toolTip() == combo.toolTip()
+    # Whether or not an output folder is set (unlike the folder placement).
+    assert combo.isEnabled() and not w.output_layout.isEnabled()
+
+
+@pytest.mark.parametrize("button", ["start_calc", "start_all"])
+def test_choosing_bids_reaches_the_run_and_its_settings(main_window, qapp, monkeypatch, tmp_path, button):
+    """What the Run button hands to the worker process, then that very call
+    run here: the analysis is the BIDS layout's, and the settings snapshot
+    the run keeps says so (the GUI's settings file says meegqc)."""
+    import json
+    from meg_qc.miscellaneous.GUI import megqcGUI
+    from meg_qc.outputs import analysis_for, held, scan, select
+    sent = []
+    monkeypatch.setattr(megqcGUI.Worker, "start", lambda self: sent.append(
+        (self.func, json.loads(self._build_payload()))))
+    ds = tmp_path / "ds"
+    (ds / "sub-01" / "meg").mkdir(parents=True)
+    (ds / "dataset_description.json").write_text('{"Name": "ds", "BIDSVersion": "1.9.0"}')
+    (ds / "sub-01" / "meg" / "sub-01_task-rest_meg.fif").write_bytes(b"not a FIF file" * 100)
+    w = main_window
+    monkeypatch.setattr(w, "_collect_dataset_paths", lambda: [str(ds)])
+    w._set_analysis_mode("non-profile")
+    getattr(w, button)()
+    assert sent[-1][1]["kwargs"]["output_format"] == "meegqc"
+    w.workers.clear()
+    w.output_format.setCurrentIndex(w.output_format.findData("bids"))
+    qapp.processEvents()
+    getattr(w, button)()
+    w.workers.clear()
+    func, payload = sent[-1]
+    assert payload["kwargs"]["output_format"] == "bids"
+    if button == "start_all":
+        return  # the same keyword; the calculation's path is the one below
+    func(*payload["args"], **payload["kwargs"])
+    assert held(ds / "derivatives" / "MEEGqc").layouts == {"bids"}
+    (snapshot,) = select(scan(analysis_for(ds)), "used_settings")
+    assert "\noutput_format = bids\n" in snapshot.path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("button", ["start_plot", "start_gqi"])
+def test_the_reports_and_the_gqi_follow_the_analysis_s_layout(main_window, qapp, monkeypatch, tmp_path, button):
+    import json
+    from meg_qc.miscellaneous.GUI import megqcGUI
+    sent = []
+    monkeypatch.setattr(megqcGUI.Worker, "start", lambda self: sent.append(json.loads(self._build_payload())))
+    w = main_window
+    ds = tmp_path / "ds"
+    ds.mkdir()
+    monkeypatch.setattr(w, "_collect_dataset_paths", lambda: [str(ds)])
+    w._set_analysis_mode("non-profile")
+    w.output_format.setCurrentIndex(w.output_format.findData("bids"))
+    getattr(w, button)()
+    assert len(sent) == 1 and "output_format" not in sent[0]["kwargs"]
+    w.workers.clear()
+
+
+def test_the_settings_editor_leaves_the_file_layout_to_the_window(qapp, tmp_path):
+    """One control per choice: the editor does not show output_format, and
+    keeps the file's value when it saves."""
+    import configparser
+    import meg_qc
+    from meg_qc.miscellaneous.GUI.megqcGUI import SettingsEditorDialog
+    defaults = Path(meg_qc.__file__).parent / "settings" / "settings.ini"
+    source = tmp_path / "settings.ini"
+    source.write_text(defaults.read_text(encoding="utf-8").replace("output_format = meegqc", "output_format = bids"),
+                      encoding="utf-8")
+    dialog = SettingsEditorDialog(source, defaults, "test")
+    try:
+        assert ("GENERAL", "output_format") not in dialog.widgets
+        assert ("GENERAL", "data_crop_tmax") in dialog.widgets
+        dialog._write_to_source()
+    finally:
+        dialog.close()
+    saved = configparser.ConfigParser()
+    saved.read(source)
+    assert saved["GENERAL"]["output_format"] == "bids"
+
+
+def test_no_gui_path_writes_outside_the_settings_dir_when_it_is_set(qapp, monkeypatch, tmp_path):
+    """The runtime copies of the settings went to the user's configuration
+    folder even in a test or scratch session (_runtime_config_dir ignored
+    MEEGQC_SETTINGS_DIR), and the Linux folder move could touch ~/.config."""
+    from PyQt6.QtCore import QStandardPaths
+    from meg_qc.miscellaneous.GUI import megqcGUI
+    from meg_qc import timing
+    home, appconfig = tmp_path / "home", tmp_path / "appconfig"
+    (home / ".config" / "MEGqc").mkdir(parents=True)          # a legacy folder to (not) move
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(megqcGUI.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(QStandardPaths, "writableLocation", staticmethod(lambda *a: str(appconfig)))
+    folder = Path(os.environ["MEEGQC_SETTINGS_DIR"])
+    assert megqcGUI._runtime_config_dir() == folder / "runtime_configs"
+    megqcGUI._migrate_legacy_megqc_state()
+    w = megqcGUI.MainWindow()
+    try:
+        for path in (w._runtime_global_settings_path(), w._runtime_dataset_settings_path(str(tmp_path / "ds"))):
+            w._ensure_runtime_settings_copy(path)
+            dialog = megqcGUI.SettingsEditorDialog(path, w.default_settings_path, "test")
+            dialog._write_to_source()
+            dialog.close()
+            assert path.parent == folder / "runtime_configs" and path.is_file()
+        w._persist_parallel_options()
+        w.apply_theme(next(iter(w.themes)))
+        timing.save_duration_format("fixed")
+    finally:
+        w.close()
+    assert sorted(p.relative_to(home).as_posix() for p in home.rglob("*")) == [".config", ".config/MEGqc"]
+    assert not appconfig.exists()

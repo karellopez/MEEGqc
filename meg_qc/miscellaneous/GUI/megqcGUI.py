@@ -261,7 +261,7 @@ from meg_qc.test import (
     validate_plot_request,
 )
 from meg_qc.logs import utf8_console
-from meg_qc.outputs.location import dataset_derivatives_output, list_analysis_profiles
+from meg_qc.outputs.location import OUTPUT_FORMAT, dataset_derivatives_output, list_analysis_profiles
 from meg_qc.plugins.api import USES as REFERENCE_USES
 from meg_qc.plugins.registry import plugins as registry_plugins, reference_providers
 from meg_qc.calculation.resource_budget import (
@@ -281,7 +281,7 @@ from meg_qc.timing import (
 from .output_monitoring import LiveTerminalDialog, open_cli_terminal
 from .log_panel import LogPanel
 from . import typefaces
-from .settings_store import settings_store
+from .settings_store import SETTINGS_DIR_ENV, settings_store
 
 def _use_c_time_locale() -> None:
     """Put the TIME locale back to "C" after Qt has started.
@@ -571,8 +571,12 @@ class Worker(QObject):
 
 
 def _runtime_config_dir() -> Path:
-    """Return and create the writable folder used for runtime config copies."""
-    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppConfigLocation)
+    """Return and create the writable folder used for runtime config copies:
+    in ``MEEGQC_SETTINGS_DIR`` when it is set (tests and scratch runs never
+    write the user's folders, as every GUI store, settings_store.py), else in
+    the application's configuration folder."""
+    base = (os.environ.get(SETTINGS_DIR_ENV, "").strip()
+            or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppConfigLocation))
     if not base:
         base = str(Path.home() / ".config" / "MEEGqc")
     path = Path(base) / "runtime_configs"
@@ -647,7 +651,16 @@ def _migrate_legacy_megqc_state() -> None:
         pass
 
     # 2. Linux config dir migration: ~/.config/MEGqc -> ~/.config/MEEGqc
-    #    Only acts when the new dir doesn't already exist.
+    _move_legacy_config_dir()
+
+
+def _move_legacy_config_dir() -> None:
+    """Move the Linux fallback config folder ``~/.config/MEGqc`` to
+    ``~/.config/MEEGqc``: only when the new one does not exist yet, and never
+    in a session whose preferences are redirected (``MEEGQC_SETTINGS_DIR``:
+    tests and scratch runs leave the user's folders alone)."""
+    if os.environ.get(SETTINGS_DIR_ENV, "").strip():
+        return
     try:
         legacy_dir = Path.home() / ".config" / "MEGqc"
         new_dir = Path.home() / ".config" / "MEEGqc"
@@ -655,6 +668,22 @@ def _migrate_legacy_megqc_state() -> None:
             shutil.move(str(legacy_dir), str(new_dir))
     except Exception:
         pass
+
+
+#: Settings the main window chooses itself, so the settings editor does not
+#: show them (one control per choice): the file layout, in the output section
+#: ("File layout"). The editor keeps their values in the file as they are.
+_CHOSEN_IN_THE_WINDOW = frozenset({("GENERAL", OUTPUT_FORMAT)})
+
+#: The file layouts the window offers (meg_qc.outputs.files.LAYOUTS),
+#: with what each is called and a sentence on what it is.
+_FILE_LAYOUTS = (
+    ("meegqc", "MEEGqc (default)",
+     "The layout every earlier MEEGqc version wrote, which tools such as CBRAIN read."),
+    ("bids", "BIDS",
+     "The results folder becomes a BIDS derivative dataset, with the files BIDS defines (channels, events, "
+     "physio, head motion) beside MEEGqc's tables, so that BIDS tools read them."),
+)
 
 
 class SettingsEditorDialog(QDialog):
@@ -978,7 +1007,8 @@ class SettingsEditorDialog(QDialog):
         return sections
 
     def _section_items(self, section: str):
-        return list(self.config[section].items())
+        return [(key, value) for key, value in self.config[section].items()
+                if (section, key) not in _CHOSEN_IN_THE_WINDOW]
 
     @staticmethod
     def _read_defaults(path: Path) -> str:
@@ -1201,6 +1231,8 @@ class SettingsEditorDialog(QDialog):
         for section, values in self._kept_sections.items():
             if section not in out:
                 out[section] = values
+        for section, key in _CHOSEN_IN_THE_WINDOW & {(s, k) for s in self.config for k in self.config[s]}:
+            out[section][key] = self.config[section][key]
         return out
 
     def _reset_to_defaults(self):
@@ -2427,7 +2459,22 @@ class MainWindow(QMainWindow):
         self.output_layout.setEnabled(False)
         self.derivatives_dir.textChanged.connect(
             lambda text: self.output_layout.setEnabled(bool(text.strip())))
-        output_form.addRow("Layout:", self.output_layout)
+        output_form.addRow("Folder placement:", self.output_layout)
+        # The file layout: how the calculation names and arranges its files
+        # (output_format), whether or not an output folder is set.
+        self.output_format = QComboBox()
+        for value, label, sentence in _FILE_LAYOUTS:
+            self.output_format.addItem(label, value)
+            self.output_format.setItemData(self.output_format.count() - 1, sentence,
+                                           Qt.ItemDataRole.ToolTipRole)
+        layout_tip = (
+            "How the calculation names and arranges its files (output_format). The reports and the "
+            "Global Quality Index follow the layout an analysis was calculated in, and a folder that "
+            "holds one layout is never written in the other.")
+        self.output_format.setToolTip(layout_tip)
+        format_label = QLabel("File layout:")
+        format_label.setToolTip(layout_tip)
+        output_form.addRow(format_label, self.output_format)
         self.section_output = CollapsibleDetachableSection("Output folder (optional)", output_box, parent=w)
         lay.addWidget(self.section_output)
 
@@ -3300,6 +3347,10 @@ class MainWindow(QMainWindow):
                 f"Now: {avail / gb:.1f} GB available, so up to "
                 f"{usable / gb:.1f} GB for recordings at once.")
 
+    def _output_format(self) -> str:
+        """The chosen file layout (output_format): meegqc or bids."""
+        return str(self.output_format.currentData() or "meegqc")
+
     def _output_layout(self) -> str:
         """The chosen output layout; "bids" whenever no output folder is set."""
         if not self.derivatives_dir.text().strip():
@@ -3621,7 +3672,7 @@ class MainWindow(QMainWindow):
             analysis_mode, analysis_id, cfg_policy, sub_policy, False, False,
         )
         worker = Worker(run_calculation_dispatch, *args, output_layout=self._output_layout(),
-                        **self._memory_guard_kwargs())
+                        output_format=self._output_format(), **self._memory_guard_kwargs())
         self._set_active_run_task("calc")
 
         def on_started():
@@ -3861,6 +3912,7 @@ class MainWindow(QMainWindow):
             False, False, not requested_any_scope,
         )
         worker = Worker(run_all_dispatch, *args, output_layout=self._output_layout(),
+                        output_format=self._output_format(),
                         **self._memory_guard_kwargs())
         self._set_active_run_task("all")
 

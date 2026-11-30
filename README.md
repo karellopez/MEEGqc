@@ -239,6 +239,21 @@ make_derivative_meg_qc(
 )
 ```
 
+The files inside the MEEGqc folder follow one of two file layouts. `meegqc`,
+the default, is what every earlier version wrote and what tools such as CBRAIN
+read. `bids` makes `calculation/` a BIDS derivative dataset with a README, a
+`.bidsignore` and, beside MEEGqc's tables, the files BIDS defines (each
+recording's `desc-meegqc_channels.tsv` and `desc-meegqc_events.tsv`, a plugin's
+synthetic ECG and EOG as physio, a MEG recording's head motion in `motion/`).
+Choose it with `output_format = bids` in `[GENERAL]` of the settings file, with
+`--output_format bids`, or in the GUI with "File layout". The Global Quality
+Index and the reports follow the layout an analysis was calculated in, and a
+folder holding one layout is never written in the other:
+
+```bash
+run-meegqc --inputdata /path/to/dataset --output_format bids
+```
+
 The GQI is written per-modality:
 `summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt<n>_meg.tsv` and
 `summary_reports/group_metrics/eeg/desc-GlobalQualityIndexAttempt<n>_eeg.tsv`.

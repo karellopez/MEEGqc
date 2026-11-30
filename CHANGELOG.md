@@ -8,6 +8,12 @@ Updates page.
 
 ### Fixed
 
+- A calculation that finds no subject to compute records the time spent reading the settings
+  and listing the recordings as the "Settings and the list of recordings" stage; it was
+  counted as "Description and temporary files".
+- With `MEEGQC_SETTINGS_DIR` set (tests, scripts), the GUI keeps its copies of the settings in
+  that folder too, and does not move the old `~/.config/MEGqc` folder; they went to the user's
+  own configuration folder.
 - The peak-to-peak amplitude (PtP manual) follows the documented method again. The default,
   `numba_version = True`, counted a sample as a peak when it was above its two neighbors and
   above the threshold measured from zero (a negative peak: below minus the threshold). A
@@ -164,6 +170,13 @@ Updates page.
   (in the output folder when one is given). Up to 1.2.0 both were in `reports/meg/` and
   `reports/eeg/`, beside the subjects' folders. Reports of earlier versions in those folders are
   still found.
+- With an explicit report path (`run-meegqc-plotting --output_report`, the GUI's report path),
+  the multi-dataset QA and QC reports go beside it with the modality in their name
+  (`comparison_meg.html`), as a dataset's reports do; they were put in a `meg/` or `eeg/`
+  folder beside it. A folder given as the path receives the multi-dataset QA report under its
+  usual name; it went to `<parent>/meg/<folder name>_meg.html`, outside the folder.
+- The GUI's choice of where the MEEGqc folder sits in an output folder is now labeled "Folder
+  placement" (it was "Layout"), so that it is not taken for the new "File layout".
 - A recording saved in parts (`split-01`, `split-02`) is one recording, as MNE reads it, so its
   results are named without `split`: `sub-01_task-rest_desc-STDs_meg.tsv`, up to 1.2.0
   `sub-01_task-rest_split-01_desc-STDs_meg.tsv`. The same goes for its log, its Global Quality
@@ -282,6 +295,24 @@ Updates page.
 
 ### Added
 
+- The outputs can be written in one of two file layouts. `meegqc`, the default, is the layout
+  of every earlier version, which tools such as CBRAIN read. `bids` makes `calculation/` a BIDS
+  derivative dataset: beside MEEGqc's tables it holds a README, a `.bidsignore` and the files
+  BIDS defines, which BIDS tools read: per recording `desc-meegqc_channels.tsv` (each channel
+  with its quality measures), `desc-meegqc_events.tsv` (the heartbeats, blinks and muscle
+  bursts MEEGqc found), a plugin's synthetic ECG and EOG as `recording-<plugin>_physio.tsv.gz`,
+  and a MEG recording's head motion in `motion/`, each with its JSON. Choose it with
+  `output_format = bids` in the `[GENERAL]` section of the settings file, with
+  `run-meegqc --output_format bids` (which overrides the file), or in the GUI with "File layout"
+  under the output folder. The calculation's choice is kept in its settings copy and in
+  `profile_manifest.json`; the Global Quality Index, the reports, `meegqc-summarize` and the QC
+  Viewer read each analysis in the layout it was calculated in. A value that names no layout
+  is refused with a sentence naming the two.
+- MEEGqc never writes both layouts into one folder. A calculation in one layout into a folder
+  (or profile, or output folder) that holds the other, or a report or Global Quality Index run
+  that would, stops before writing anything, with a sentence saying which layout the folder
+  holds and what to do: choose that layout, write into another folder, or convert the folder
+  with `meegqc convert-layout`. Profiles of both layouts can sit in one MEEGqc folder.
 - Every table's columns are described: at the top of `calculation/`, one JSON file per kind of
   table (`desc-STDs_meg.json` for the `desc-STDs` tables, `_eeg` for EEG) says what each
   column of those tables holds, with its unit. BIDS applies such a file to every table of that

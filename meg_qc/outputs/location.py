@@ -1,11 +1,18 @@
 """Where an analysis folder is: the MEEGqc folder, profiles, the external and
-literal output folders, and how each path is written into an output.
+literal output folders, how each path is written into an output, and which
+file layout an analysis is in.
 
 An analysis writes into ONE folder (``<M>``): ``<dataset>/derivatives/MEEGqc``
 (in the dataset), ``<out>/<dataset>/derivatives/MEEGqc`` (an external
 BIDS-style folder) or ``<out>/MEEGqc`` (literal), and in profile mode
 ``.../MEEGqc/profiles/<id>`` below that. :func:`analysis_for` gives it as one
 :class:`Analysis`; :func:`resolve_analysis_root` is the rule it follows.
+
+The file layout an analysis writes (:attr:`Analysis.layout`) is the
+``output_format`` setting for a calculation, and the layout its outputs are
+in for every other step (:mod:`meg_qc.outputs.formats`, whose names this
+module gives the package: ``OUTPUT_FORMAT``, ``DEFAULT_OUTPUT_FORMAT``,
+``MixedLayouts``, ...).
 """
 from __future__ import annotations
 
@@ -16,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+from . import formats
+from .formats import CONVERT_COMMAND, DEFAULT_OUTPUT_FORMAT, OUTPUT_FORMAT, MixedLayouts, layout_name  # noqa: F401
 from .kinds import DESCRIPTION_FILE
 
 OUTPUT_LAYOUTS = ("bids", "literal")
@@ -29,13 +38,6 @@ OLD_MEEGQC_FOLDER = "Meg_QC"
 PROFILES_FOLDER = "profiles"
 #: The derivatives folder of a BIDS dataset.
 DERIVATIVES_FOLDER = "derivatives"
-
-#: The layout every analysis writes (:attr:`Analysis.layout`, a name in
-#: :data:`meg_qc.outputs.files.LAYOUTS`): the MEEGqc layout. Roadmap 2.5 makes
-#: it the ``output_format`` setting. Read when an analysis is made, so the
-#: test that proves no caller depends on where a file lives
-#: (tests/test_outputs_third_layout.py) can make every analysis write another.
-WRITTEN_LAYOUT = "meegqc"
 
 #: The analysis mode without profiles: write straight to derivatives/MEEGqc,
 #: no versioning. The default of every function that takes a mode.
@@ -91,6 +93,16 @@ def stored_path(path, root) -> str:
         return where.relative_to(Path(root).resolve()).as_posix()
     except (ValueError, OSError):
         return name.name
+
+
+def output_format_named(value, where: str = "") -> str:
+    """The layout ``value`` (an ``output_format``) names, of the layouts'
+    names (:data:`meg_qc.outputs.files.LAYOUTS`); the default when it is
+    None or blank; a ValueError naming the accepted ones for any other value
+    (``where``: where it came from)."""
+    from .files import LAYOUTS  # files imports this module
+
+    return formats.named(value, tuple(LAYOUTS), where)
 
 
 def normalize_output_layout(output_layout: str) -> str:
@@ -351,12 +363,15 @@ def resolve_analysis_root(
     analysis_id: Optional[str] = None,
     create_if_missing: bool = False,
     output_layout: str = "bids",
+    *,
+    missing_ok: bool = False,
 ) -> Tuple[str, str, str, Optional[str], List[str]]:
     """Resolve output roots plus profile-specific MEGqc folder.
 
     Without ``create_if_missing`` nothing is created or written: the folders
     are only named (a check that refuses to report must leave an output
-    folder as it found it).
+    folder as it found it). ``missing_ok`` names a ``reuse-profile`` folder
+    that is not there yet, as ``create_if_missing`` would make it.
 
     Returns
     -------
@@ -394,24 +409,7 @@ def resolve_analysis_root(
         external_derivatives_root,
         output_layout=output_layout,
     )
-
-    if mode == "new-profile":
-        resolved_id = resolved_id or timestamp_analysis_id()
-    elif mode == "reuse-profile":
-        if not resolved_id:
-            raise ValueError("analysis_mode='reuse-profile' requires analysis_id.")
-        if resolved_id not in available and not create_if_missing:
-            raise FileNotFoundError(
-                f"Profile '{resolved_id}' not found under {profiles_root}."
-            )
-    elif mode == "latest-profile":
-        if available:
-            resolved_id = available[0]
-        else:
-            raise FileNotFoundError(
-                f"No analysis profiles found under {profiles_root}. "
-                "Use analysis_mode='new-profile' to create one, or 'non-profile'."
-            )
+    resolved_id = _profile_id(mode, resolved_id, available, profiles_root, create_if_missing or missing_ok)
 
     profile_root = os.path.join(profiles_root, str(resolved_id))
     if create_if_missing:
@@ -419,6 +417,29 @@ def resolve_analysis_root(
 
     analysis_segments = [PROFILES_FOLDER, str(resolved_id)]
     return output_root, derivatives_root, profile_root, resolved_id, analysis_segments
+
+
+def _profile_id(mode: str, given: Optional[str], available: List[str], profiles_root: str, new_ok: bool) -> str:
+    """The profile a profile mode names: ``new-profile`` the given id or a new
+    one (the time now), ``latest-profile`` the newest there is,
+    ``reuse-profile`` the given id, which must be there unless ``new_ok``
+    (it is being made)."""
+    if mode == "new-profile":
+        return given or timestamp_analysis_id()
+    if mode == "latest-profile":
+        if not available:
+            raise FileNotFoundError(
+                f"No analysis profiles found under {profiles_root}. "
+                "Use analysis_mode='new-profile' to create one, or 'non-profile'."
+            )
+        return available[0]
+    if not given:
+        raise ValueError("analysis_mode='reuse-profile' requires analysis_id.")
+    if given not in available and not new_ok:
+        raise FileNotFoundError(
+            f"Profile '{given}' not found under {profiles_root}."
+        )
+    return given
 
 
 @dataclass(frozen=True)
@@ -434,8 +455,9 @@ class Analysis:
     source: Path
     #: The raw dataset.
     dataset: Path
-    #: The file layout ``write`` uses (:data:`WRITTEN_LAYOUT`).
-    layout: str = WRITTEN_LAYOUT
+    #: The file layout ``write`` uses: a calculation's ``output_format``, the
+    #: layout the outputs are in for any other step (:func:`analysis_for`).
+    layout: str = DEFAULT_OUTPUT_FORMAT
     #: The MEEGqc folder above a profile's folder; None in non-profile mode.
     holder: Optional[Path] = None
     #: ``<out>/<dataset>`` of an external BIDS-style output folder.
@@ -446,7 +468,8 @@ class Analysis:
 
 def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bids",
                  analysis_mode: str = NON_PROFILE, analysis_id: Optional[str] = None,
-                 *, create: bool = False, calculation: bool = False) -> Analysis:
+                 *, output_format: Optional[str] = None, create: bool = False,
+                 calculation: bool = False) -> Analysis:
     """The analysis of one dataset, by the rule of :func:`resolve_analysis_root`
     (``create`` is its ``create_if_missing``: the folders are made, and the
     external folder's description is written where the analysis's layout
@@ -458,17 +481,20 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
     read from the dataset's own MEEGqc folder of the same profile. A
     calculation run (``calculation=True``) reads only its own folder: what it
     computed before and its settings snapshots are where it writes.
+
+    ``layout``: ``output_format`` when given (a calculation's choice,
+    :func:`output_format_named`); else the layout the outputs it adds to are
+    in (``source``'s, then ``root``'s, :func:`meg_qc.outputs.files.held`), so
+    the GQI, the reports and the summaries follow the calculation; the
+    default when neither holds any. With ``create``, a run that would write
+    one layout into a folder holding another is refused before anything is
+    made (:class:`MixedLayouts`, :func:`meg_qc.outputs.formats.refuse`).
     """
+    dataset, given = os.fspath(dataset_path), None if derivatives_output is None else os.fspath(derivatives_output)
     output_root, _derivatives, megqc_root, resolved_id, segments = resolve_analysis_root(
-        os.fspath(dataset_path),
-        None if derivatives_output is None else os.fspath(derivatives_output),
-        analysis_mode,
-        analysis_id,
-        create_if_missing=create,
-        output_layout=output_layout,
-    )
+        dataset, given, analysis_mode, analysis_id, output_layout=output_layout, missing_ok=create)
     root = Path(megqc_root)
-    layout = WRITTEN_LAYOUT
+    judged = _judged()
     source = root
     if not calculation and derivatives_output is not None and not holds_calculation(root):
         source = Path(dataset_path, DERIVATIVES_FOLDER, MEEGQC_FOLDER, *segments)
@@ -476,12 +502,26 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
     external = None
     if derivatives_output is not None and normalize_output_layout(output_layout) == "bids":
         external = Path(output_root)
+    from .files import LAYOUTS, MEEGQC_FOLDER_FILES  # files imports this module
+
+    layout = formats.layout_for(output_format, (source, root), judged, tuple(LAYOUTS))
     analysis = Analysis(root=root, source=source, dataset=Path(dataset_path), layout=layout,
                         holder=Path(holder) if holder else None, external_root=external,
                         profile=resolved_id)
     if create:
+        formats.refuse(analysis, judged, LAYOUTS, MEEGQC_FOLDER_FILES, chosen=output_format is not None)
+        resolve_analysis_root(dataset, given, analysis_mode, resolved_id or analysis_id,
+                              create_if_missing=True, output_layout=output_layout)
         ensure_root_description(analysis)
     return analysis
+
+
+def _judged() -> "formats.Judged":
+    """The layouts each folder holds (:func:`meg_qc.outputs.files.held`),
+    judged once per folder."""
+    from .files import held  # files imports this module
+
+    return formats.Judged(held)
 
 
 def results_folders() -> Tuple[str, ...]:
@@ -506,11 +546,10 @@ def results_depth() -> int:
     layout's ``.../motion/``; 1.2.0's ``calculation/<mod>/sub-X/ses-Y/`` as
     deep). Asked of the layouts, so a layout nesting deeper is searched as
     deep."""
-    from .files import LAYOUTS  # files imports this module
+    from .files import LAYOUTS, Recording  # files imports this module; Recording is names'
     from .kinds import IN_RECORDING_FOLDER, NotInLayout
-    from .names import ordered
 
-    recording = ordered((("sub", "x"), ("ses", "y"), ("task", "z")), "meg")
+    recording = Recording((("sub", "x"), ("ses", "y"), ("task", "z")), "meg")
     values = {"ch": "Mag", "source": "x", "metric": "ECG"}
     deepest = 0
     for layout in LAYOUTS.values():
@@ -556,7 +595,7 @@ def _analysis_at(root: Path, dataset: Optional[Path]) -> Analysis:
     """The :class:`Analysis` whose folder is ``root``, spelled as given: a
     profile when ``root`` is in a ``profiles`` folder; its external output
     folder when it sits in the ``derivatives`` of a folder other than the
-    dataset."""
+    dataset; in the layout its outputs are in."""
     profile = root.name if root.parent.name == PROFILES_FOLDER else None
     holder = root.parent.parent if profile is not None else None
     outside = (holder if holder is not None else root).parent
@@ -566,7 +605,10 @@ def _analysis_at(root: Path, dataset: Optional[Path]) -> Analysis:
     external = None
     if in_derivatives and not _same_folder(outside.parent, dataset):
         external = outside.parent
-    return Analysis(root=root, source=root, dataset=Path(dataset), layout=WRITTEN_LAYOUT,
+    from .files import LAYOUTS  # files imports this module
+
+    layout = formats.layout_read((root,), _judged(), tuple(LAYOUTS))
+    return Analysis(root=root, source=root, dataset=Path(dataset), layout=layout,
                     holder=holder, external_root=external, profile=profile)
 
 

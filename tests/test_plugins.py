@@ -396,13 +396,14 @@ def test_settings_this_meegqc_does_not_read_are_named(installed, tmp_path, capsy
 
 def test_the_runs_settings_copy_keeps_a_non_utf8_file_and_adds_the_plugin(installed, tmp_path):
     """A settings.ini saved as ANSI on Windows used to stop the run's save."""
+    from meg_qc.calculation.initial_meg_qc import settings_snapshot
     from meg_qc.outputs import Analysis, write
     installed(("fakeref", fake_plugin))
     src = tmp_path / "settings.ini"
     original = "[GENERAL]\n# J\xfcrgen\nSTD = True\n".encode("cp1252")
     src.write_bytes(original)
     dst = write(Analysis(root=tmp_path / "M", source=tmp_path / "M", dataset=tmp_path),
-                "used_settings", src, stamp="Date20261125Time193347")
+                "used_settings", settings_snapshot(src), stamp="Date20261125Time193347")
     out = dst.read_bytes()
     assert out.startswith(original) and b"[FAKEREF]" in out
 

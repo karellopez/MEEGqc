@@ -536,7 +536,11 @@ _PAYLOAD = re.compile(r"<script id='([^']+)' type='application/json'>(.*?)</scri
 _ANY_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script>", re.S)
 _IMG = re.compile(r"data:image/[a-z+]+;base64,[A-Za-z0-9+/=]+")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?")
-_DURATION = re.compile(r"\d+ d \d{2} h \d{2} min \d{2} s|\d+(?:\.\d+)? s\b")
+#: A duration in every form meg_qc.timing.format_duration writes, masked whole:
+#: compact (``0.4 s``, ``42 s``, ``6 min 13 s``, ``2 h 05 min 03 s``,
+#: ``1 d 03 h 00 min 12 s``) and fixed width (``0 d 00 h 06 min 13 s``,
+#: ``0 d 00 h 00 min 02.6 s``).
+_DURATION = re.compile(r"(?:\d+ d )?(?:\d+ h )?(?:\d+ min )?\d+(?:\.\d+)? s\b")
 _VERSION = re.compile(r"(MEEGqc version:</strong> |MEEGqc )\d+\.\d+\.\d+\S*")
 
 

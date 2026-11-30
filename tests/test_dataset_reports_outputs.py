@@ -152,6 +152,26 @@ def test_the_multi_dataset_reports_name_their_datasets_relative(tmp_path):
     _assert_no_absolute_path(qa_text + qc_text, tmp_path)
 
 
+def test_the_multi_dataset_reports_go_straight_where_the_path_given_says(tmp_path):
+    """An explicit --output_report put each modality's multi-dataset report
+    in a folder of the modality's beside it (``<folder>/meg/...``), and a
+    folder given as the path into its parent's; now a dataset's rule: beside
+    the path, the modality in the name, or in the folder given (plan 14g)."""
+    first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
+    given = tmp_path / "custom" / "comparison.html"
+    qa = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], output_report_path=str(given))
+    assert qa["meg_report"] == given.with_name("comparison_meg.html") and qa["meg_report"].is_file()
+    folder = tmp_path / "into"
+    folder.mkdir()
+    qa = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], output_report_path=str(folder))
+    assert qa["meg_report"].parent == folder
+    assert re.fullmatch(r"desc-multiDatasetQaReportDate\d{8}Time\d{6}_meg\.html", qa["meg_report"].name)
+    qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], output_html=str(given.with_name("qc.html")))
+    assert qc == given.with_name("qc.html") and given.with_name("qc_meg.html").is_file()
+    assert sorted(p.name for p in (tmp_path / "custom").iterdir()) == ["comparison_meg.html", "qc.html", "qc_meg.html"]
+    assert not list(first.rglob("*multiDataset*")), "nothing in the first dataset's analysis"
+
+
 def test_an_output_folder_is_named_from_its_parent(tmp_path):
     """External and literal output folders: the derivatives folder is named
     from the parent of the output folder given, the dataset by its name."""

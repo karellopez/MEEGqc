@@ -6,7 +6,9 @@ write a table or a recording's Info. See the modules for the details:
 :mod:`.kinds` (the registry and the folder names), :mod:`.names`
 (recordings and file names), :mod:`.location` (where an analysis folder is),
 :mod:`.layout_meegqc` and :mod:`.layout_bids` (where each kind goes),
-:mod:`.files` (finding, reading, writing), :mod:`.columns` (what every
+:mod:`.files` (finding, reading, writing), :mod:`.formats` (the
+``output_format`` setting, and which layout a folder's files are in),
+:mod:`.columns` (what every
 column of every table holds), :mod:`.dataset_files` (the names a derivative
 dataset's README and ``.bidsignore`` are made of).
 """
@@ -21,6 +23,7 @@ from .files import (
     found_for,
     gqi_of,
     header,
+    held,
     listed_as,
     listed_name,
     newest_first,
@@ -34,12 +37,12 @@ from .files import (
 )
 from .kinds import KINDS, Kind, NotInLayout, kind, kind_for_desc, kind_for_old_desc
 from .layout_bids import NotDecided
-from .location import Analysis, analyses_in, analyses_near, analysis_for
+from .location import Analysis, MixedLayouts, analyses_in, analyses_near, analysis_for
 from .names import ENTITY_ORDER, NameParts, Recording, UnknownEntity, parse_name, recording_from_raw
 
 __all__ = [
-    "Analysis", "ENTITY_ORDER", "Found", "Inventory", "KINDS", "Kind", "LAYOUTS", "NameParts",
+    "Analysis", "ENTITY_ORDER", "Found", "Inventory", "KINDS", "Kind", "LAYOUTS", "MixedLayouts", "NameParts",
     "NotDecided", "NotInLayout", "Recording", "UnknownEntity", "analyses_in", "analyses_near", "analysis_for", "beside", "detect", "find",
-    "find_one", "found_for", "gqi_of", "header", "kind", "listed_as", "listed_name", "kind_for_desc", "kind_for_old_desc", "newest_first", "next_attempt", "parse_name",
+    "find_one", "found_for", "gqi_of", "header", "held", "kind", "listed_as", "listed_name", "kind_for_desc", "kind_for_old_desc", "newest_first", "next_attempt", "parse_name",
     "path_for", "read", "recording_from_raw", "scan", "select", "write", "write_beside",
 ]

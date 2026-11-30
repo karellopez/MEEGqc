@@ -10,7 +10,9 @@
   is not there gives ``[]`` or None, never an error. Nothing is cached: a
   scan is cheap and a cache would go stale during a run.
 * :func:`detect` says which layouts and released forms a folder holds, from
-  names alone.
+  names alone, each analysis folder judged by :func:`held` (by the files
+  only one layout writes, :mod:`meg_qc.outputs.formats`); :func:`scan`
+  reads a file both layouts write as the analysis's own layout's.
 * :func:`read` gives a file's content as today's readers hold it,
   :func:`write` writes one exactly as today's writers do (the same bytes),
   through a temporary sibling replaced at the end, so a killed run leaves no
@@ -26,10 +28,11 @@ from __future__ import annotations
 import json
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 
+from . import formats
 from . import kinds as K
 from . import layout_bids, layout_meegqc
 from .location import MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, DERIVATIVES_FOLDER, Analysis
@@ -55,6 +58,11 @@ _OLD_FOLDER_GENERATION = "0.9.0"
 #: MEEGqc folder is the analysis folder (see :func:`_base_of`).
 _MEEGQC_FOLDER_FILES = {"holder_description": "description", "holder_readme": "readme",
                         "holder_bidsignore": "bidsignore"}
+#: Their kinds, in that order.
+MEEGQC_FOLDER_FILES = tuple(_MEEGQC_FOLDER_FILES)
+#: The kinds of the files at the top of a MEEGqc folder that are its own
+#: (the MEEGqc layout without profiles names its description "description").
+_FOLDER_KINDS = frozenset(MEEGQC_FOLDER_FILES) | {"description"}
 #: The folder a kind's path is relative to, when it is not the analysis folder.
 _BASE = {**{name: "holder" for name in _MEEGQC_FOLDER_FILES}, "external_root_description": "external_root"}
 
@@ -277,6 +285,29 @@ def _match(rel: str) -> Optional[Matched]:
     return None
 
 
+def _as_layout(m: Optional[Matched], rel: str, layout: str) -> Optional[Matched]:
+    """``m`` (the first layout's reading of ``rel``) as ``layout``'s when that
+    layout writes the same file there too: a file both layouts write is the
+    analysis's own layout's."""
+    own = LAYOUTS.get(layout)
+    if m is None or own is None or m.layout == layout:
+        return m
+    return replace(m, layout=layout, variant=own.VARIANT) if formats.placed_at(own, m, rel) else m
+
+
+def held(folder) -> formats.Held:
+    """Which layouts the outputs of the analysis folder ``folder`` (its own,
+    not its profiles') are written in, judged by the files only one layout
+    writes at their place (:func:`meg_qc.outputs.formats.judge`). Names only;
+    no file is opened."""
+    base = Path(folder)
+    old = _under_old_folder(base)
+    top = base.parent.name != PROFILES_FOLDER
+    listed = (formats.claims(rel, LAYOUTS, MEEGQC_FOLDER_FILES, top)
+              for rel, _path, _entry in _walk(base, skip_profiles=True))
+    return formats.judge(listed, _FOLDER_KINDS, lambda variant: _capped(variant, old))
+
+
 def _under_old_folder(folder: Path) -> bool:
     return OLD_MEEGQC_FOLDER in folder.parts[-3:]
 
@@ -308,6 +339,10 @@ def scan(analysis: Analysis) -> Inventory:
     own) and the external output folder's description, each listed by its
     kind.
 
+    A file both layouts write at its place (most of them) is listed as the
+    analysis's layout's (``Found.layout``), so :func:`beside` and every
+    reader follow the layout the analysis is in.
+
     A file no kind matches is listed in ``unknown`` when it is under
     ``calculation/``; a folder's temporary files, other profiles' folders
     (non-profile mode) and the operating system's files are not looked at.
@@ -337,7 +372,7 @@ def scan(analysis: Analysis) -> Inventory:
         for rel, path, entry in _walk(base, skip_profiles=analysis.profile is None):
             if path in around:
                 continue
-            m = _match(rel)
+            m = _as_layout(_match(rel), rel, analysis.layout)
             if m is None:
                 if rel.startswith(K.CALCULATION + "/"):
                     unknown.append(rel)
@@ -470,17 +505,12 @@ def _analysis_folders(folder: Path) -> List[Path]:
 
 def detect(folder) -> FrozenSet[Tuple[str, str]]:
     """The (layout, variant) pairs the outputs in ``folder`` have: an analysis
-    folder, a MEEGqc folder with profiles, a dataset or an output folder.
-    From names only; no file is opened. The version that wrote a folder is
-    in its profile manifest (``meg_qc_version``, 0.7.0 on)."""
-    pairs = set()
-    for base in _analysis_folders(Path(folder)):
-        old = _under_old_folder(base)
-        for rel, _path, _entry in _walk(base, skip_profiles=True):
-            m = _match(rel)
-            if m is not None:
-                pairs.add((m.layout, _capped(m.variant, old)))
-    return frozenset(pairs)
+    folder, a MEEGqc folder with profiles, a dataset or an output folder,
+    each analysis folder in it judged by :func:`held`. From names only; no
+    file is opened. The version that wrote a folder is in its profile
+    manifest (``meg_qc_version``, 0.7.0 on), the layout its calculation
+    chose too (``output_format``)."""
+    return frozenset(pair for base in _analysis_folders(Path(folder)) for pair in held(base).pairs)
 
 
 # --------------------------------------------------------------------------- #
@@ -615,46 +645,6 @@ _REPLACE_TRIES = 10
 _REPLACE_WAIT = 0.2
 
 
-def settings_snapshot(given) -> bytes:
-    """The bytes of the settings snapshot a run on the settings file
-    ``given`` writes: the file, completed with the section (or keys) of
-    every installed plugin it lacks (the plugin then ran with those
-    defaults, and the copy should say so). Byte for byte when nothing is
-    missing; otherwise in the file's own encoding (configparser reads with
-    the locale's, so a Windows file saved as ANSI is not UTF-8)."""
-    import locale
-    from meg_qc.plugins.registry import with_plugin_sections
-
-    with open(given, "rb") as src:
-        data = src.read()
-    # latin-1 decodes any bytes and writes them back unchanged: the last resort.
-    for encoding in ("utf-8", locale.getpreferredencoding(False), "latin-1"):
-        try:
-            text = data.decode(encoding)
-            break
-        except (UnicodeDecodeError, LookupError):
-            continue
-    else:
-        return data
-    completed = with_plugin_sections(text)
-    return data if completed == text else completed.encode(encoding)
-
-
-def _settings_copy(given: str, path: str) -> None:
-    """The settings snapshot (:func:`settings_snapshot`): a copy of ``given``
-    when nothing is missing, else the completed text."""
-    import shutil
-
-    data = settings_snapshot(given)
-    with open(given, "rb") as src:
-        unchanged = src.read() == data
-    if unchanged:
-        shutil.copy(given, path)
-        return
-    with open(path, "wb") as dst:
-        dst.write(data)
-
-
 def bids_table_bytes(kind, content) -> bytes:
     """The bytes of the BIDS-defined table ``content`` (a DataFrame) of
     ``kind``: tab separated, UTF-8, ``\\n`` line ends, no index column,
@@ -672,7 +662,8 @@ def bids_table_bytes(kind, content) -> bytes:
 
 def _write_content(kind: K.Kind, content, path: Path) -> None:
     """Serialize ``content`` into ``path`` as today's writer of ``kind`` does.
-    Bytes are written as they are (a copy of another file)."""
+    Bytes are written as they are (a copy of another file; a run's settings
+    snapshot, :func:`meg_qc.calculation.initial_meg_qc.settings_snapshot`)."""
     form = kind.form
     if isinstance(content, (bytes, bytearray)):
         with open(path, "wb") as fh:
@@ -700,8 +691,6 @@ def _write_content(kind: K.Kind, content, path: Path) -> None:
     elif form == "info":
         import mne
         mne.io.write_info(path, content, overwrite=True)
-    elif form == "ini" and kind.name == "used_settings":
-        _settings_copy(os.fspath(content), os.fspath(path))
     elif form == "ini" and not isinstance(content, str):
         with open(path, "w") as fh:  # the locale's encoding, as configparser reads it
             content.write(fh)
@@ -743,6 +732,9 @@ def write(analysis: Analysis, kind, content, *, recording: Optional[Recording] =
     k = K.kind(kind)
     if k.until is not None:
         raise ValueError(f"{k.name} is not written since MEEGqc {k.until}")
+    if k.name == "used_settings" and not isinstance(content, (bytes, bytearray)):
+        raise TypeError("a settings snapshot is written from its bytes: "
+                        "meg_qc.calculation.initial_meg_qc.settings_snapshot(<the settings file>)")
     return _write_at(k, content, path_for(analysis, k, recording, **params))
 
 

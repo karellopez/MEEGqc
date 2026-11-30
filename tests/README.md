@@ -169,6 +169,24 @@ holds every column name of the golden outputs' tables (made by
 `make_golden_headers.py`): a column `meg_qc/outputs/columns.py` does not
 describe fails `test_every_column_of_the_golden_tables_is_described`.
 
+## Choosing the layout, and never mixing two
+
+`tests/test_output_format.py` checks the setting that chooses the layout
+(`output_format` in `[GENERAL]` of settings.ini, `run-meegqc
+--output_format` over it): its default, both values, a value refused with the
+accepted ones, the command line and the dispatchers handing it to every
+dataset's calculation, the settings copy and `profile_manifest.json` saying
+the layout the run wrote; how a folder is judged by the files only one layout
+writes (`meg_qc/outputs/formats.py`), every step after the calculation
+reading an analysis in its own layout, and the refusal to write one layout
+into a folder holding the other, in both directions, before anything is
+written (synthetic datasets, a calculation of a recording that fails takes a
+second). The GUI's "File layout" is in `tests/gui/test_gui.py`. The real-data
+proofs choose their layout the same way: `tests/fixtures/layout_runs.py`
+passes `--output_format` to the calculation, and the pairing of two runs
+(`tests/fixtures/third_layout.py`) maps the layout a run's settings copy and
+manifest name, and the hashes that follow from it, as it maps paths.
+
 ## The summaries: do they hold what the reports compute?
 
 `tests/fixtures/summary_equality.py` reads an analysis folder's summaries

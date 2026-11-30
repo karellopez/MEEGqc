@@ -3861,10 +3861,14 @@ def make_dataset_qc_plots_multi_meg_qc(
     requested = out_path
 
     def _write_multi(report_html: str, modality: str) -> Path:
+        """Into the first dataset's analysis folder; or beside the combined
+        report the caller named, with the modality in the name
+        (``report_meg.html``, as a dataset's), not in a folder of the
+        modality's."""
         values = dict(attempt=attempt, stamp=run_id, modality=modality)
         if requested is None:
             return write(bundles[0].analysis, "multi_qc_report", report_html, **values)
-        path = requested.parent / modality / path_for(bundles[0].analysis, "multi_qc_report", **values).name
+        path = requested.with_name(f"{requested.stem}_{modality}{requested.suffix}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(report_html, encoding="utf-8")
         return path

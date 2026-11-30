@@ -38,10 +38,11 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
 from meg_qc.timing import Laps, Run, end_log_with_timings, format_duration, use_duration_format
 from meg_qc.derivative_description import write_description
 from meg_qc.logs import utf8_console
-from meg_qc.outputs import Analysis, analysis_for, find, scan
+from meg_qc.outputs import LAYOUTS, Analysis, analysis_for, find, scan
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
 from meg_qc.outputs.location import (
     NON_PROFILE,
+    MixedLayouts,
     dataset_derivatives_output,
     normalize_output_layout,
     timestamp_analysis_id,
@@ -248,9 +249,13 @@ def run_calculation_dispatch(
     assume_expansion: float = DEFAULT_EXPANSION,
     logger: Callable[[str], None] = print,
     output_layout: str = "bids",
+    output_format: Optional[str] = None,
 ) -> List[Analysis]:
     """
     Shared MEGqc calculation dispatcher used by CLI and GUI.
+
+    ``output_format`` (``meegqc`` or ``bids``) chooses the file layout of every
+    dataset over its settings file's; None: each settings file's.
 
     Runs one or multiple datasets sequentially. Within a dataset, ``n_jobs``
     recordings run at once (or ``dataset_njobs`` overrides when provided),
@@ -328,6 +333,7 @@ def run_calculation_dispatch(
             keep_temp_on_error=keep_temp_on_error,
             output_layout=output_layout,
             run=run,
+            output_format=output_format,
         )
         analyses.extend(written or [])
         logger(
@@ -729,6 +735,17 @@ def run_plotting_dispatch(
     return modes
 
 
+def _refused_by_layout(parser: argparse.ArgumentParser, dispatch: Callable, **kwargs):
+    """``dispatch(**kwargs)``; a run that would mix two file layouts in one
+    folder stops with the sentence that says so (exit status 2, as for a
+    wrong argument, without the usage: no argument is wrong), not a
+    traceback."""
+    try:
+        return dispatch(**kwargs)
+    except MixedLayouts as exc:
+        parser.exit(2, f"{parser.prog}: error: {exc}\n")
+
+
 def run_megqc():
     """
     Main entry point for launching the MEEGqc calculation pipeline from CLI.
@@ -749,6 +766,7 @@ def run_megqc():
             "--subs (optional): list of subject IDs (defaults to all).\n"
             "--n_jobs (optional): recordings processed in parallel.\n"
             "--derivatives_output (optional): external derivatives parent folder.\n"
+            "--output_format (optional): the file layout, meegqc (default) or bids.\n"
             "Results go into the MEEGqc folder: <dataset>/derivatives/MEEGqc, or the one\n"
             "under --derivatives_output (see --output_layout); with a profile mode into\n"
             "MEEGqc/profiles/<analysis_id>. Each run writes its log there:\n"
@@ -847,6 +865,22 @@ def run_megqc():
             "External output layout. 'bids' (default) writes to "
             "<output>/<dataset>/derivatives/MEEGqc. 'literal' writes to "
             "<output>/MEEGqc; multi-dataset runs add one dataset folder."
+        ),
+    )
+    dataset_path_parser.add_argument(
+        "--output_format",
+        choices=tuple(LAYOUTS),
+        default=None,
+        help=(
+            "The file layout of the outputs, over output_format in the settings file\n"
+            "(by default the settings file's: meegqc in the package's settings):\n"
+            "  meegqc: the MEEGqc layout, what earlier versions wrote and tools such as\n"
+            "          CBRAIN read.\n"
+            "  bids:   the BIDS layout: calculation/ is a BIDS derivative dataset, with\n"
+            "          the files BIDS defines (channels, events, physio, head motion)\n"
+            "          beside MEEGqc's tables.\n"
+            "Not --output_layout, which says where the MEEGqc folder sits. A folder that\n"
+            "holds one layout is never written in the other."
         ),
     )
     dataset_path_parser.add_argument(
@@ -1012,7 +1046,9 @@ def run_megqc():
             args.all,
         ])
         print(f"Running MEEGqc calculation + plotting with n_jobs={args.n_jobs}")
-        run_all_dispatch(
+        _refused_by_layout(
+            dataset_path_parser,
+            run_all_dispatch,
             dataset_paths=args.inputdata,
             config_file_path=config_file_path,
             internal_config_file_path=cfg_paths["internal"],
@@ -1040,11 +1076,14 @@ def run_megqc():
             qc_all=args.qc_all,
             all_modes=(args.all or not requested_any_scope),
             logger=print,
+            output_format=args.output_format,
         )
         return
 
     print(f"Running MEEGqc calculation with n_jobs={args.n_jobs}")
-    analyses = run_calculation_dispatch(
+    analyses = _refused_by_layout(
+        dataset_path_parser,
+        run_calculation_dispatch,
         dataset_paths=args.inputdata,
         config_file_path=config_file_path,
         internal_config_file_path=cfg_paths["internal"],
@@ -1063,6 +1102,7 @@ def run_megqc():
         interactive_prompts=False,
         keep_temp_on_error=args.keep_temp_on_error,
         logger=print,
+        output_format=args.output_format,
     )
     # Where the calculation wrote: the MEEGqc folder, or its profile's folder.
     for analysis in analyses or []:
@@ -1431,8 +1471,11 @@ def run_all_dispatch(
     assume_expansion: float = DEFAULT_EXPANSION,
     logger: Callable[[str], None] = print,
     output_layout: str = "bids",
+    output_format: Optional[str] = None,
 ) -> None:
-    """Run MEGqc calculation (incl. GQI) and then all QA/QC plotting modes.
+    """Run MEGqc calculation (incl. GQI) and then all QA/QC plotting modes,
+    the calculation in the file layout ``output_format`` (None: the settings
+    file's); the reports follow it.
 
     This helper is shared by CLI and GUI so that "run all" behavior is
     consistent and auditable from one entry point.
@@ -1468,6 +1511,7 @@ def run_all_dispatch(
         mem_reserve_gb=mem_reserve_gb,
         assume_expansion=assume_expansion,
         logger=logger,
+        output_format=output_format,
     )
     run_plotting_dispatch(
         dataset_paths=dataset_paths,
@@ -1563,7 +1607,9 @@ def run_gqi():
         parser.error(str(exc))
         return
 
-    run_gqi_dispatch(
+    _refused_by_layout(
+        parser,
+        run_gqi_dispatch,
         dataset_paths=args.inputdata,
         default_config_file_path=default_config,
         derivatives_output=args.derivatives_output,

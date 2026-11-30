@@ -29,7 +29,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 import meg_qc
-from meg_qc.outputs import Analysis, analysis_for, scan, write
+from meg_qc.outputs import Analysis, analysis_for, path_for, scan, write
 from meg_qc.outputs.kinds import STAMP_FORMAT
 from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_path
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
@@ -46,6 +46,7 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     _hex_to_rgba,
     _lazy_payload_script_tags_html,
     _load_settings_snapshot,
+    _resolve_dataset_report_path,
     _make_ecdf_figure,
     _normalize_n_jobs,
     _plot_summary_distribution_recordings,
@@ -2767,10 +2768,14 @@ def make_multi_dataset_plots_meg_qc(
     run_id = dt.datetime.now().strftime(STAMP_FORMAT)
 
     def _write_report(report_html: str, modality: str) -> Path:
-        """Into the first dataset's analysis folder, or beside the path given."""
+        """Into the first dataset's analysis folder; or where the path given
+        says, as a dataset's report: beside it with the modality in the name
+        (``report_meg.html``), or in it when it is a folder (no folder of
+        the modality's)."""
         if output_report_path is None:
             return write(bundles[0].analysis, "multi_qa_report", report_html, stamp=run_id, modality=modality)
-        path = Path(output_report_path).parent / modality / (Path(output_report_path).stem + f"_{modality}.html")
+        default_name = path_for(bundles[0].analysis, "multi_qa_report", stamp=run_id, modality=modality).name
+        path = _resolve_dataset_report_path(output_report_path, modality, default_name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(report_html, encoding="utf-8")
         return path

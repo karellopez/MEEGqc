@@ -158,6 +158,11 @@ artifact of the CI run of the same commit.
   `tests/test_outputs_third_layout.py` on a caller that depends on where a
   file lives. ancpbids reads only the raw dataset, through
   `meg_qc/raw_dataset.py`.
+- Only the calculation chooses a file layout (`output_format`, given to
+  `analysis_for(output_format=...)`); every other step gets the layout an
+  analysis is in from `analysis_for` (judged by `meg_qc/outputs/formats.py`
+  from the files only one layout writes), and `analysis_for(create=True)`
+  refuses a folder holding the other layout before anything is written.
 - Every column of every MEEGqc table is described once, in
   `meg_qc/outputs/columns.py` (both layouts write the descriptions as the
   tables' JSON sidecars, one per kind of table at the top of

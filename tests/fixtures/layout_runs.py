@@ -3,10 +3,12 @@ of its own as the golden runs do: the calculation, the Global Quality Index,
 and the subject, dataset QA and dataset QC reports (tests/realdata:
 test_third_layout.py and test_bids_layout.py).
 
-``register`` is Python run in each process before MEEGqc's entry point:
-what makes every analysis of that process write the layout (the BIDS layout
-is one of the package's, ``location.WRITTEN_LAYOUT = "bids"``; the third
-layout of the tests registers itself, tests/fixtures/third_layout.py).
+The calculation is told the layout by the setting (``run-meegqc
+--output_format <layout>``; the MEEGqc layout is the settings' default); the
+GQI and the reports read it from the folder, as they read any analysis.
+``REGISTER`` is Python run in each process before MEEGqc's entry point: the
+third layout of the tests makes itself one ``output_format`` accepts
+(tests/fixtures/third_layout.py); the BIDS layout is one of the package's.
 """
 from __future__ import annotations
 
@@ -23,12 +25,14 @@ FIXTURES = REPO / "tests" / "fixtures"
 DATASETS = {"G1": "ds_meg_example_1", "G4": "ds_eeg_example_1", "G5": "ds_mous"}
 #: The steps of a whole run.
 STEPS = ("calc", "gqi", "plot")
-#: What makes a process write each layout.
+#: What a process runs first, so that it knows each layout.
 REGISTER = {
     "meegqc": "",
-    "bids": "from meg_qc.outputs import location; location.WRITTEN_LAYOUT = 'bids'; ",
+    "bids": "",
     "third": f"sys.path.insert(0, {str(FIXTURES)!r}); import third_layout; third_layout.use(); ",
 }
+#: The calculation's choice of each layout (none: the settings' default).
+CHOSEN = {"meegqc": [], "bids": ["--output_format", "bids"], "third": ["--output_format", "third"]}
 
 
 def run(golden, work: Path, bundle: Path, tag: str, variant: str, steps=STEPS) -> Path:
@@ -41,7 +45,7 @@ def run(golden, work: Path, bundle: Path, tag: str, variant: str, steps=STEPS) -
     dataset = runner.clone(DATASETS[variant], variant)
     common = ["--inputdata", dataset, "--analysis_mode", "non-profile"]
     for label, entry, args in (
-            ("calc", "run_megqc", ["--config", config, "--n_jobs", "1", "--mem-reserve-gb", "0"]),
+            ("calc", "run_megqc", ["--config", config, "--n_jobs", "1", "--mem-reserve-gb", "0", *CHOSEN[tag]]),
             ("gqi", "run_gqi", []),
             ("plot", "get_plots", ["--qa-subject", "--qa-dataset", "--qc-dataset"])):
         if label not in steps:

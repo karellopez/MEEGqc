@@ -4,7 +4,9 @@ real recordings.
 The calculation, the Global Quality Index, the subject reports and the
 dataset QA and QC reports of G1 (ds_meg_example_1: MEG, sessions) and G4
 (ds_eeg_example_1: EEG) run twice, each step in a process of its own as the
-golden runs do: once in the MEEGqc layout, once in the BIDS layout. Then:
+golden runs do: once in the MEEGqc layout, once in the BIDS layout, chosen by
+the setting (``run-meegqc --output_format bids``; the GQI and the reports
+read it from the folder, roadmap 2.5). Then:
 
 (a) every file of the MEEGqc layout has its BIDS-layout counterpart (paired
     by kind, recording and values; paths inside files translated, since
@@ -72,7 +74,10 @@ def test_a_whole_run_in_the_bids_layout_equals_the_meegqc_layout_s_and_follows_b
     with ThreadPoolExecutor(max_workers=2) as pool:
         meegqc_ds, bids_ds = pool.map(lambda tag: runs.run(golden, work, bundle, tag, variant), ("meegqc", "bids"))
 
-    from meg_qc.outputs import Analysis, layout_bids, scan
+    from meg_qc.outputs import Analysis, detect, layout_bids, scan
+    from meg_qc.outputs.kinds import CURRENT
+    # The setting chose each run's layout; the GQI and the reports followed it.
+    assert detect(meegqc_ds) == {("meegqc", CURRENT)} and detect(bids_ds) == {("bids", "unreleased")}
     meegqc, bids = (Analysis(root=ds / "derivatives" / "MEEGqc", source=ds / "derivatives" / "MEEGqc", dataset=ds,
                              layout=layout) for ds, layout in ((meegqc_ds, "meegqc"), (bids_ds, "bids")))
     paired = work / "out_paired" / variant / bids_ds.name / "derivatives"
@@ -122,8 +127,9 @@ def test_a_ctf_recording_s_head_motion_follows_bids_in_the_bids_layout(bundle, t
     round_trip = _load("bids_round_trip", FIXTURES / "bids_round_trip.py")
     ds = runs.run(golden, tmp_path / "work", bundle, "bids", "G5", steps=("calc",))
 
-    from meg_qc.outputs import Analysis, scan, select
+    from meg_qc.outputs import Analysis, detect, scan, select
     root = ds / "derivatives" / "MEEGqc"
+    assert detect(ds) == {("bids", "unreleased")}
     bids = Analysis(root=root, source=root, dataset=ds, layout="bids")
     counts = round_trip.counts(bids)
     assert {kind: counts.get(kind) for kind in ("bids_motion", "bids_motion_sidecar", "bids_motion_channels",

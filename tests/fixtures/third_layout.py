@@ -34,11 +34,15 @@ place here too, in ``run-info/``, as the column descriptions have in
 ``overview/``, so that what writes them is proven not to depend on where a
 file lives either; the retired kinds are written nowhere.
 
-:func:`register` makes every analysis made from then on write this layout
-(a test's ``monkeypatch``, so it ends with the test).
+:func:`register` makes every analysis made from then on that no setting
+chooses a layout for write this layout (a test's ``monkeypatch``, so it ends
+with the test); :func:`use` makes ``output_format`` accept it in a process of
+its own.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -191,21 +195,23 @@ _NAMESPACE = layout()
 
 
 def register(monkeypatch) -> None:
-    """Make every analysis made from now on write this layout, until the
-    test that called it ends."""
-    from meg_qc.outputs import files, location
+    """Make this layout one ``output_format`` accepts and the default (the
+    layout of every analysis no setting chooses one for, and of an analysis
+    folder holding no output yet), until the test that called it ends."""
+    from meg_qc.outputs import files, formats
 
     monkeypatch.setitem(files.LAYOUTS, LAYOUT, layout())
-    monkeypatch.setattr(location, "WRITTEN_LAYOUT", LAYOUT)
+    monkeypatch.setattr(formats, "DEFAULT_OUTPUT_FORMAT", LAYOUT)
 
 
 def use() -> None:
-    """:func:`register` for the rest of this process (a run of MEEGqc in a
-    process of its own)."""
-    from meg_qc.outputs import files, location
+    """Make this layout one ``output_format`` accepts, for the rest of this
+    process (a run of MEEGqc in a process of its own): the calculation is
+    then told to write it (``--output_format third``), every later step
+    reads it from the folder as it reads the package's layouts."""
+    from meg_qc.outputs import files
 
     files.LAYOUTS[LAYOUT] = layout()
-    location.WRITTEN_LAYOUT = LAYOUT
 
 
 # --------------------------------------------------------------------------- #
@@ -260,6 +266,37 @@ def _beyond(meegqc, found) -> bool:
     return False
 
 
+def _by_construction(pairs) -> Dict[str, str]:
+    """What another layout's run writes otherwise by construction, besides
+    paths, as renames: the layout its settings snapshot says
+    (``output_format = <layout>``, which its reports show) and its manifest
+    names, and therefore the hash of every paired file whose bytes differ (a
+    Summary records the snapshot's, the dataset index each Summary's)."""
+    renames: Dict[str, str] = {}
+    for fa, fb in pairs:
+        a, b = Path(fa.path).read_bytes(), Path(fb.path).read_bytes()
+        if a != b:
+            renames[hashlib.sha256(b).hexdigest()] = hashlib.sha256(a).hexdigest()
+        if fa.kind == "used_settings":
+            said = [re.search(r"(?m)^output_format\s*[=:]\s*(\S+)", data.decode("utf-8", "replace"))
+                    for data in (a, b)]
+            if said[0] and said[1] and said[0].group(1) != said[1].group(1):
+                renames.update(_said(said[1].group(1), said[0].group(1)))
+        if fa.kind == "profile_manifest":
+            va, vb = (json.loads(data).get("output_format") for data in (a, b))
+            if va != vb:
+                renames[f'"output_format": "{vb}"'] = f'"output_format": "{va}"'
+    return renames
+
+
+def _said(other: str, meegqc: str) -> Dict[str, str]:
+    """The layout ``other`` a run's settings name, as the MEEGqc layout's run
+    names ``meegqc``: in the settings copy, and in the reports, which show
+    the settings a run used as a table (meg_qc.plotting.universal_plots.render_settings_cards)."""
+    line, cell = "output_format = {}", "<td class='set-key'>output_format</td><td class='set-val'>{}</td>"
+    return {form.format(other): form.format(meegqc) for form in (line, cell)}
+
+
 def pair(meegqc, other, out: Path, layout=None) -> Tuple[Dict[str, List[str]], List]:
     """Copy every file of the analysis ``other`` (written through ``layout``,
     this third layout by default; the BIDS layout's module for a BIDS run) to
@@ -271,8 +308,11 @@ def pair(meegqc, other, out: Path, layout=None) -> Tuple[Dict[str, List[str]], L
     Paths differ by construction, also inside files: every relative path
     and file name of an ``other`` file written into a text file (a report
     naming its sources, a summary naming itself, the manifest naming the
-    settings snapshot) is replaced by the MEEGqc layout's. Nothing else is
-    changed.
+    settings snapshot) is replaced by the MEEGqc layout's. So does the layout
+    a run's settings snapshot and manifest name (``output_format``, when the
+    two runs were told their layouts), and with it the hash of every file
+    another file records (a Summary's ``settings_sha256``, the dataset
+    index's sources): :func:`_by_construction`. Nothing else is changed.
 
     Returns ``(problems, beyond)``. ``problems``: what does not pair,
     ``unmatched_meegqc`` / ``unmatched_other`` (a file no kind of the
@@ -325,6 +365,7 @@ def pair(meegqc, other, out: Path, layout=None) -> Tuple[Dict[str, List[str]], L
             pairs.append((fa, fb))
             renames[fb.relpath] = fa.relpath
             renames[fb.relpath.rpartition("/")[2]] = fa.relpath.rpartition("/")[2]
+    renames.update(_by_construction(pairs))
     # Longest first, in one pass, so a path is never rewritten twice.
     pattern = re.compile("|".join(re.escape(r) for r in sorted(renames, key=len, reverse=True))) \
         if renames else None

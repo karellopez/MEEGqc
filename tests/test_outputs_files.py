@@ -147,6 +147,7 @@ def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
 
 
 def test_the_settings_snapshot_is_the_given_file_with_the_plugins_sections(tmp_path):
+    from meg_qc.calculation.initial_meg_qc import settings_snapshot
     from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot
     from meg_qc.plugins.registry import with_plugin_sections
 
@@ -154,9 +155,13 @@ def test_the_settings_snapshot_is_the_given_file_with_the_plugins_sections(tmp_p
     settings = tmp_path / "given.ini"
     settings.write_bytes(text.encode("utf-8"))
     analysis = _analysis(tmp_path / "M")
-    stamp = _write_settings_snapshot(analysis, str(settings), ["sub-01_task-rest_meg.fif"])
+    stamp = _write_settings_snapshot(analysis, settings_snapshot(settings), ["sub-01_task-rest_meg.fif"])
     path = analysis.root / "config" / f"desc-UsedSettings{stamp}_settings.ini"
     assert path.read_bytes() == with_plugin_sections(text).encode("utf-8")
+    # The snapshot is written from its bytes, never from a path (which a
+    # text kind would write as its text).
+    with pytest.raises(TypeError, match="from its bytes"):
+        write(analysis, "used_settings", str(settings), stamp=stamp)
 
     # 1.2.0 wrote the list with json.dump(cont, open(path, "w"), indent=4).
     listing = {f"UsedSettings{stamp}": ["sub-01_task-rest_meg.fif"]}

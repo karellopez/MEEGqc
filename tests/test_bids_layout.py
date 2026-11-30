@@ -73,9 +73,10 @@ def _content(kind_name, tmp_path):
         timings = timing.timings_of(units, span=timing.Span(0.0, 2.0), name="ds", process=7)
         return list(timings.levels if kind_name == "timings" else timings.stages)
     if kind_name == "used_settings":
+        from meg_qc.calculation.initial_meg_qc import settings_snapshot
         given = tmp_path / "given.ini"
         given.write_text(SETTINGS.read_text(encoding="utf-8"), encoding="utf-8")
-        return str(given)
+        return settings_snapshot(given)
     if kind_name == "gqi_settings":
         cfg = configparser.ConfigParser()
         cfg["GlobalQualityIndex"] = {"std_lvl": "1"}
@@ -267,12 +268,11 @@ def test_a_report_apart_from_the_calculation_makes_no_results_folder(tmp_path, m
     """A report written into an output folder that holds no calculation
     (decision D4) wrote the derivative dataset's description there in the
     BIDS layout, and the folder then looked like one holding a calculation."""
-    from meg_qc.outputs import location
-    monkeypatch.setattr(location, "WRITTEN_LAYOUT", "bids")
     dataset = _dataset(tmp_path)
-    own = analysis_for(dataset, create=True, calculation=True)
+    own = analysis_for(dataset, output_format="bids", create=True, calculation=True)
     dd.write_description(own, "calculation", calculation=True)
     write(own, "simple_metrics", {"STD": {}}, recording=REC)
+    # The reports follow the calculation's layout.
     apart = analysis_for(dataset, tmp_path / "out", create=True)
     assert apart.layout == "bids" and apart.source == own.root
     dd.write_description(apart, "subject reports")
@@ -281,8 +281,7 @@ def test_a_report_apart_from_the_calculation_makes_no_results_folder(tmp_path, m
     assert analysis_for(dataset, tmp_path / "out").source == own.root
     # No external folder description in the BIDS layout (decision D5).
     assert not (tmp_path / "out" / "ds" / "dataset_description.json").exists()
-    monkeypatch.setattr(location, "WRITTEN_LAYOUT", "meegqc")
-    analysis_for(dataset, tmp_path / "out2", create=True)
+    analysis_for(dataset, tmp_path / "out2", output_format="meegqc", create=True, calculation=True)
     assert json.loads((tmp_path / "out2" / "ds" / "dataset_description.json").read_text())["Name"] == "Study"
 
 

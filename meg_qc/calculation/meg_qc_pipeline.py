@@ -20,7 +20,9 @@ from meg_qc.calculation.initial_meg_qc import (
     get_all_config_params,
     get_internal_config_params,
     initial_processing,
+    output_format_of_run,
     remove_fif_and_splits,
+    settings_snapshot,
 )
 from meg_qc.plotting.universal_plots import QC_derivative
 
@@ -73,7 +75,6 @@ from meg_qc.outputs.location import (
     stored_path,
     validate_literal_dataset_names,
 )
-from meg_qc.outputs.files import settings_snapshot
 from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc import bids_files, summaries
 import meg_qc
@@ -376,15 +377,17 @@ def get_files_list(sid: str, recordings: RawRecordings, m_or_g_chosen: list = No
     return [f for f in list_of_files if 'crosstalk' not in f]
 
 
-def _write_settings_snapshot(analysis: Analysis, config_file_path: str, raw_files: List[str]) -> str:
+def _write_settings_snapshot(analysis: Analysis, snapshot: bytes, raw_files: List[str]) -> str:
     """Save the settings this run used into the analysis, with one stamp: the
-    settings file (completed with the installed plugins' sections, see
-    :mod:`meg_qc.outputs.files`) as ``used_settings``, and the base names of
+    settings file, completed with the installed plugins' sections and saying
+    the run's file layout (``snapshot``,
+    :func:`meg_qc.calculation.initial_meg_qc.settings_snapshot`), as
+    ``used_settings``, and the base names of
     the recordings it computed as ``used_settings_recordings``, a JSON object
     with the snapshot's desc label (``UsedSettings<stamp>``) as its one key.
     Returns the stamp (``Date<date>Time<time>``)."""
     stamp = time.strftime(STAMP_FORMAT)
-    write(analysis, "used_settings", config_file_path, stamp=stamp)
+    write(analysis, "used_settings", snapshot, stamp=stamp)
     label = fill(kind("used_settings").desc, {"stamp": stamp})
     write(analysis, "used_settings_recordings", {label: raw_files}, stamp=stamp)
     return stamp
@@ -494,8 +497,10 @@ def _write_profile_manifest(
     can tell which of their files it was. Without a snapshot on disk the
     given file is stored by ``stored_path`` (relative when it lies in the
     output, as a reused snapshot does; else its base name). ``config_sha1``
-    stays the hash of the given file. Manifests written by 1.2.0 and earlier
-    hold the given file's native absolute path in ``config_file_path``.
+    stays the hash of the given file. ``output_format`` is the file layout the
+    analysis is in (manifests written before it have none). Manifests written
+    by 1.2.0 and earlier hold the given file's native absolute path in
+    ``config_file_path``.
     """
     cfg_hash = None
     try:
@@ -517,6 +522,7 @@ def _write_profile_manifest(
         "config_sha1": cfg_hash,
         "existing_config_policy": existing_config_policy,
         "processed_subjects_policy": processed_subjects_policy,
+        "output_format": analysis.layout,
     }
     # The version the GUI, the reports and the descriptions show.
     from meg_qc import __version__
@@ -1467,6 +1473,7 @@ def make_derivative_meg_qc(
         assume_expansion: float = DEFAULT_EXPANSION,
         output_layout: str = "bids",
         run: Optional[Run] = None,
+        output_format: Optional[str] = None,
 ):
     """Run MEGqc calculation for one or more datasets.
 
@@ -1499,6 +1506,12 @@ def make_derivative_meg_qc(
         How permissive the guard is: the share of available RAM a run may use,
         the RAM always left free (``None``: the default level's reserve on this
         machine) and the RAM per recording as a multiple of its file size.
+    output_format
+        The file layout to write (``meegqc`` or ``bids``) over the settings
+        file's ``output_format`` (``run-meegqc --output_format``, the GUI's
+        "File layout"); None: the settings'. A folder that holds the other
+        layout is refused before anything is written there
+        (:class:`meg_qc.outputs.MixedLayouts`).
     run
         The run this call is part of (:class:`meg_qc.timing.Run`), when a
         command calculates several datasets one call at a time (the
@@ -1545,10 +1558,12 @@ def make_derivative_meg_qc(
         )
         print('___MEGqc___: ', 'DS path:', dataset_path)
         dataset = load_raw_dataset(dataset_path)
-        # Where this run writes (and reads what it wrote before): one value,
-        # handed to every worker with its recording.
-        analysis = analysis_for(dataset_path, dataset_derivatives_base, output_layout,
-                                analysis_mode, analysis_id, create=True, calculation=True)
+        # Where this run writes (and reads what it wrote before), in the file
+        # layout the run or its settings choose: one value, handed to every
+        # worker with its recording. A folder of the other layout is refused.
+        where = (dataset_path, dataset_derivatives_base, output_layout, analysis_mode, analysis_id)
+        layout = output_format_of_run(output_format, given_qc_params, existing_config_policy, where)
+        analysis = analysis_for(*where, output_format=layout, create=True, calculation=True)
         analyses.append(analysis)
         write_description(analysis, 'calculation', calculation=True)
 
@@ -1559,6 +1574,7 @@ def make_derivative_meg_qc(
         run_file = log_stack.enter_context(meegqc_logs.run_log(analysis, 'calculation', {
             'Dataset': dataset_path,
             'Output': analysis.root,
+            'File layout': analysis.layout,
             'Settings': default_config_file_path,
             'Subjects': requested_sub_list,
             'Jobs': n_jobs,
@@ -1586,12 +1602,14 @@ def make_derivative_meg_qc(
                              else _read_settings(config_file_path))
             # What each recording's summary records as the settings it was
             # computed with: the snapshot this run writes at its end.
-            settings_digest = summaries.settings_sha256(settings_snapshot(config_file_path))
+            snapshot = settings_snapshot(config_file_path, analysis.layout)
+            settings_digest = summaries.settings_sha256(snapshot)
 
             # Determine which subjects to run
             dataset_sub_list = check_sub_list(requested_sub_list, dataset)
             if dataset_sub_list is None:
                 print('___MEGqc___: ', 'No valid subjects to process for this dataset.')
+                laps.lap('setup')
                 continue
             processed = _already_processed_subjects(analysis)
             overlap = [s for s in dataset_sub_list if s in processed]
@@ -1606,6 +1624,7 @@ def make_derivative_meg_qc(
                       'All requested subjects are already processed for this approach; '
                       'nothing to do. Use processed_subjects_policy="rerun" to recompute '
                       'them, or analysis_mode="new-profile" for a fresh profile.')
+                laps.lap('setup')
                 continue
 
             # ---------------------------------------------------------------
@@ -1781,7 +1800,7 @@ def make_derivative_meg_qc(
             # analyses and profile provenance explicit and auditable.
             # all_subs_raw_files was built above from the progress record, which
             # knows which recordings actually reached disk.
-            settings_stamp = _write_settings_snapshot(analysis, config_file_path, all_subs_raw_files)
+            settings_stamp = _write_settings_snapshot(analysis, snapshot, all_subs_raw_files)
 
             _write_profile_manifest(
                 analysis,

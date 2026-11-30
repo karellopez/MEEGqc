@@ -13,9 +13,9 @@ import warnings
 from dataclasses import dataclass
 from typing import List, Optional
 from meg_qc.calculation.objects import QC_derivative, QC_channel
-from meg_qc.outputs import Analysis, Recording, path_for
+from meg_qc.outputs import Analysis, Recording, analysis_for, find, newest_first, path_for
 from meg_qc.outputs.kinds import OLD_TEMPORARY, TEMPORARY
-from meg_qc.outputs.location import stored_path
+from meg_qc.outputs.location import OUTPUT_FORMAT, output_format_named, stored_path
 from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
 
 # Canonical set of channel types the package can process.
@@ -59,6 +59,77 @@ def _report_ignored_settings(config: configparser.ConfigParser) -> None:
         print('___MEGqc___: MEGnet is a plugin now: install it with '
               '`meegqc-plugins install megnet`; its options are its [MEGNET] section '
               '(ecg/eog = off, fallback or always).')
+
+
+def settings_snapshot(given, output_format: Optional[str] = None) -> bytes:
+    """The bytes of the settings snapshot a run on the settings file
+    ``given`` writes (``used_settings``): the file, completed with the
+    section (or keys) of every installed plugin it lacks (the plugin then ran
+    with those defaults, and the copy should say so), and saying the file
+    layout the run wrote (``output_format``, when given: the command line or
+    the GUI may have chosen another than the file's, or the file may be
+    older than the setting). Byte for byte when nothing is missing or other;
+    otherwise in the file's own encoding (configparser reads with the
+    locale's, so a Windows file saved as ANSI is not UTF-8)."""
+    import locale
+    from meg_qc.outputs.location import formats
+    from meg_qc.plugins.registry import with_plugin_sections
+
+    with open(given, "rb") as src:
+        data = src.read()
+    # latin-1 decodes any bytes and writes them back unchanged: the last resort.
+    for encoding in ("utf-8", locale.getpreferredencoding(False), "latin-1"):
+        try:
+            text = data.decode(encoding)
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    else:
+        return data
+    completed = with_plugin_sections(text)
+    if output_format is not None:
+        completed = formats.recorded(completed, output_format)
+    return data if completed == text else completed.encode(encoding)
+
+
+def output_format_in(config_file_path) -> str:
+    """The file layout a settings file chooses: its ``[GENERAL]
+    output_format`` (``[DEFAULT]`` in an older file without ``[GENERAL]``),
+    the default when it has none (files of 1.2.0 and earlier). A value that
+    names no layout is refused with a ValueError naming the accepted ones."""
+    config = configparser.ConfigParser()
+    config.read(config_file_path)
+    section = config["GENERAL"] if "GENERAL" in config else config["DEFAULT"]
+    return output_format_named(section.get(OUTPUT_FORMAT), f"{OUTPUT_FORMAT} in {config_file_path}")
+
+
+def output_format_of_run(chosen: Optional[str], given_settings: dict, config_policy: str, where: tuple) -> str:
+    """The file layout one dataset's calculation writes: ``chosen`` for the
+    whole run when given (``run-meegqc --output_format``, the GUI's "File
+    layout"); else the one the settings it runs with choose: with
+    ``existing_config_policy`` "latest_saved" the newest settings snapshot of
+    its analysis (``where``: the arguments that name the analysis for
+    :func:`meg_qc.outputs.analysis_for`), when there is one; else the given
+    settings' (``given_settings``, :func:`get_all_config_params`; the
+    default when they name none)."""
+    if chosen is not None:
+        return output_format_named(chosen, f"{OUTPUT_FORMAT} chosen for this run")
+    if str(config_policy or "").strip().lower() == "latest_saved":
+        newest = _newest_snapshot(where)
+        if newest is not None:
+            return output_format_in(newest)
+    return output_format_named(given_settings.get("default", {}).get("output_format"))
+
+
+def _newest_snapshot(where: tuple):
+    """The newest settings snapshot of the analysis ``where`` names (read
+    only); None when it holds none or is not there yet."""
+    try:
+        analysis = analysis_for(*where, calculation=True)
+    except FileNotFoundError:
+        return None
+    snapshots = newest_first(find(analysis, "used_settings"))
+    return snapshots[0].path if snapshots else None
 
 
 def _eeg_typed_mode(section, kind: str) -> str:
@@ -121,6 +192,10 @@ def get_all_config_params(config_file_path: str):
 
     tmin = default_section['data_crop_tmin']
     tmax = default_section['data_crop_tmax']
+    # The file layout of the outputs (absent from settings files of 1.2.0 and
+    # earlier: the default). A value that names no layout stops the run.
+    output_format = output_format_named(default_section.get(OUTPUT_FORMAT),
+                                        f"{OUTPUT_FORMAT} in {config_file_path}")
     try:
         if not tmin:
             tmin = 0
@@ -141,7 +216,8 @@ def get_all_config_params(config_file_path: str):
             'run_Head': run_Head,
             'run_Muscle': run_Muscle,
             'crop_tmin': tmin,
-            'crop_tmax': tmax})
+            'crop_tmax': tmax,
+            'output_format': output_format})
         all_qc_params['default'] = default_params
 
         filtering_section = config['Filtering']
