@@ -41,6 +41,7 @@ from meg_qc.plotting.reference_sources import (
 from meg_qc.plotting.style_controls import (
     attach_distribution_style_controls as _attach_distribution_style_controls,
 )
+from meg_qc.plotting.plotly_bundle import plotly_js_html
 from meg_qc.plotting.report_page import (
     subtabs_html,
     styles_end_and_loading_html,
@@ -50,7 +51,7 @@ from meg_qc.plotting.report_page import (
     PAGE_SCRIPT_VARIABLES_JS,
     SCRIPT_START_JS,
     tab_row_html,
-    CDN_AND_PAGE_CSS,
+    PAGE_CSS,
     EXTERNAL_CONTROLS_JS,
     FIGURE_VARIANT_JS,
     GRID_TOGGLE_JS,
@@ -4895,7 +4896,8 @@ def _build_report_html(
     return f"""
 {HTML_HEAD_START}
   <title>QA dataset report {dataset_name}</title>
-{CDN_AND_PAGE_CSS}
+  {plotly_js_html()}
+{PAGE_CSS}
 {TABLE_CSS}
     .summary-grid {{
       display: grid;
@@ -4938,7 +4940,7 @@ def _build_report_html(
           return null;
         }}
         try {{
-          const payload = JSON.parse(payloadEl.textContent);
+          const payload = withPlotTemplate(JSON.parse(payloadEl.textContent));
           lazyPayloadCache[payloadId] = payload;
           // Release parsed JSON text from DOM memory after first use.
           payloadEl.textContent = '';

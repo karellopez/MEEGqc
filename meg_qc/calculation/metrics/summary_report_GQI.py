@@ -12,7 +12,9 @@ from meg_qc.outputs import (
     select, write,
 )
 from meg_qc.outputs.kinds import MODALITIES
-from meg_qc.summaries import bad_channel_percent, high_correlations, mean_or_none, muscle_percent, noise_power_percent
+from meg_qc.summaries import (
+    bad_channel_percent, channel_types_of, high_correlations, mean_or_none, muscle_percent, noise_power_percent,
+)
 
 
 def _safe_dict(val):
@@ -337,16 +339,21 @@ def create_summary_report(
         return 1.0 - f
 
     def count_high_correlations_from_details(section, contamination_key):
-        """Return a table with channels having |corr| > 0.8 for ECG/EOG."""
+        """Return a table with channels having |corr| > 0.8 for ECG/EOG: no
+        count ("NA") for a channel type the recording lacks, of which it has
+        0 channels. The percentages the GQI averages are every type's, as
+        GQI 1 has always averaged them (0 for a type the recording lacks)."""
         results = []
         percentages = []
         sensor_map = {"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}
+        has = channel_types_of(data)
         for sensor_type, high_corr, total, percent in high_correlations(data, section, contamination_key):
             percentages.append(percent)
             results.append(
                 {
                     "Sensor Type": sensor_map.get(sensor_type, sensor_type.upper()),
-                    "# |High Correlations| > 0.8": f"{high_corr} ({percent:.1f}%)",
+                    "# |High Correlations| > 0.8": (f"{high_corr} ({percent:.1f}%)"
+                                                    if has is None or sensor_type in has else "NA"),
                     "Total Channels": total,
                 }
             )

@@ -10,6 +10,11 @@ Since step 3.1c every report gives the axis-label size control to a figure
 whose layout names no axis but draws cartesian traces; before, only the
 subject report did (``axes_from_traces``). The record keeps both ways: the
 dataset-level page matches today's with ``axes_from_traces=True``.
+
+Since step 3.1d a payload names its plot template, which the page holds
+once, and holds its numbers in plotly's binary form where they were lists:
+the tests compare a payload written today with this record's as the page
+draws them (tests/payload_as_drawn.py).
 """
 from __future__ import annotations
 

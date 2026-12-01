@@ -985,3 +985,97 @@ def test_the_manifest_the_hashes_and_the_reports_change_only_where_they_name_the
     page = f"<p>output_format meegqc é</p>{row}".encode("utf-8")
     assert C.report_bytes(page, "bids") == ("<p>output_format meegqc é</p>" + C.SETTINGS_ROW.format(
         key="output_format", value="bids")).encode("utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# The check compares two tables in pieces (M3.1d item 6)
+# --------------------------------------------------------------------------- #
+def _table_at(path: Path, text: str):
+    from meg_qc.outputs import Found
+    path.write_text(text, encoding="utf-8")
+    return Found("ecg_reference", path, path.name, None, (), "meegqc", "unreleased")
+
+
+def _rows(n: int, *, cell=lambda i: f"{i * 0.001:.6f}") -> str:
+    """A table of ``n`` rows: a signal, a text column empty but in its first row, a rate."""
+    lines = ["ECG063\tsignal_source\tfs"] + [f"{cell(i)}\t{'recorded' if i == 0 else ''}\t1000" for i in range(n)]
+    return "\n".join(lines) + "\n"
+
+
+def _whole_verdict(a, b) -> bool:
+    """Equal as the check read every table before 3.1d: whole, the same DataFrame."""
+    x, y = read(a), read(b)
+    return list(x.columns) == list(y.columns) and x.equals(y)
+
+
+def _changed_row(text: str, row: int, new: str) -> str:
+    lines = text.split("\n")
+    cells = lines[row + 1].split("\t")
+    lines[row + 1] = "\t".join([new] + cells[1:])
+    return "\n".join(lines)
+
+
+@pytest.fixture
+def pieces_of_ten(monkeypatch):
+    """Pieces of 10 rows: a table of 35 rows is read in four (0-9, 10-19, 20-29, 30-34); every whole read
+    the check makes is counted."""
+    monkeypatch.setattr(C, "PIECE_ROWS", 10)
+    whole = []
+    monkeypatch.setattr(C, "read", lambda found, *a, **k: whole.append(found.path.name) or read(found, *a, **k))
+    return whole
+
+
+def test_two_tables_with_the_same_text_are_equal_and_never_read_whole(tmp_path, pieces_of_ten, monkeypatch):
+    """The same bytes (a table a conversion moves): equal, not even read. The same text in other bytes (line
+    endings): equal, read in pieces only."""
+    pieces = []
+    read_pieces = C.read_pieces
+    monkeypatch.setattr(C, "read_pieces", lambda found, *a: pieces.append(found.path.name) or read_pieces(found, *a))
+    a, b = _table_at(tmp_path / "a.tsv", _rows(35)), _table_at(tmp_path / "b.tsv", _rows(35))
+    assert C.differences(a, b, "meegqc", {}) == []
+    assert pieces_of_ten == [] and pieces == []
+    crlf = tmp_path / "crlf.tsv"
+    crlf.write_bytes(_rows(35).replace("\n", "\r\n").encode())
+    other = type(b)(b.kind, crlf, crlf.name, None, (), "meegqc", "unreleased")
+    assert C.differences(a, other, "meegqc", {}) == []
+    assert pieces_of_ten == [] and sorted(pieces) == ["a.tsv", "crlf.tsv"]
+    empty_a, empty_b = _table_at(tmp_path / "c.tsv", _rows(0)), _table_at(tmp_path / "d.tsv", _rows(0))
+    assert C.differences(empty_a, empty_b, "meegqc", {}) == [] and pieces_of_ten == []
+
+
+@pytest.mark.parametrize("change", [
+    "a cell in the first piece", "a cell in the last piece", "the last cell of a piece", "the first cell of a piece",
+    "the header", "one row more", "a piece more", "a whole piece more", "one row fewer",
+    "a cell of the text column"])
+def test_a_table_that_differs_anywhere_differs_with_the_same_message(tmp_path, pieces_of_ten, change):
+    text = _rows(30) if change == "a whole piece more" else _rows(35)
+    other = {
+        "a cell in the first piece": lambda: _changed_row(text, 0, "9.9"),
+        "a cell in the last piece": lambda: _changed_row(text, 34, "9.9"),
+        "the last cell of a piece": lambda: _changed_row(text, 9, "9.9"),
+        "the first cell of a piece": lambda: _changed_row(text, 10, "9.9"),
+        "the header": lambda: text.replace("ECG063", "ECG064", 1),
+        "one row more": lambda: _rows(36),
+        "a piece more": lambda: _rows(45),
+        "a whole piece more": lambda: _rows(40),  # the shorter table ends where a piece ends: a piece on one side
+        "one row fewer": lambda: _rows(34),
+        "a cell of the text column": lambda: text.replace("recorded", "mne_reconstructed", 1),
+    }[change]()
+    a, b = _table_at(tmp_path / "a.tsv", text), _table_at(tmp_path / "b.tsv", other)
+    assert _whole_verdict(a, b) is False
+    assert C.differences(a, b, "meegqc", {}) == ["its table differs"]
+    assert C.differences(b, a, "meegqc", {}) == ["its table differs"]
+
+
+@pytest.mark.parametrize("cells, equal", [
+    ((lambda i: f"{i * 0.5:.1f}", lambda i: f"{i * 0.5:.2f}"), True),    # 0.5 and 0.50: one value, two texts
+    ((lambda i: str(i), lambda i: f"{i}.0"), False),                     # ints against floats: other dtypes
+])
+def test_tables_whose_text_differs_get_the_verdict_of_a_whole_read(tmp_path, pieces_of_ten, cells, equal):
+    """Text that differs can hold the same values: such tables are read whole and compared as before, so
+    the verdict is the one the check gave every table before 3.1d."""
+    a = _table_at(tmp_path / "a.tsv", _rows(35, cell=cells[0]))
+    b = _table_at(tmp_path / "b.tsv", _rows(35, cell=cells[1]))
+    assert _whole_verdict(a, b) is equal
+    assert (C.differences(a, b, "meegqc", {}) == []) is equal
+    assert sorted(pieces_of_ten) == ["a.tsv", "b.tsv"]  # read whole, once each

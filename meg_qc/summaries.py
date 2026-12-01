@@ -1363,6 +1363,26 @@ def high_correlations(data: dict, section: str, contamination_key: str) -> List[
     return out
 
 
+#: The parts of a SimpleMetrics file that hold values per channel type: a
+#: type the recording has holds its values there, a type it lacks null.
+_PER_TYPE_PARTS = (("STD", "STD_all_time_series"), ("STD", "STD_epoch"), ("PSD", "PSD_global"),
+                   ("PSD", "PSD_local"), ("PTP_MANUAL", "ptp_manual_all"), ("PTP_MANUAL", "ptp_manual_epoch"),
+                   ("ECG", "all_channels_ranked_by_ECG_contamination_level"),
+                   ("EOG", "all_channels_ranked_by_EOG_contamination_level"))
+
+
+def channel_types_of(data: dict) -> Optional[set]:
+    """The channel types (``mag``, ``grad``, ``eeg``) a recording has, from
+    its SimpleMetrics content ``data``: those with values in a part that
+    holds values per type. None when no such part was computed (nothing
+    says which types it has)."""
+    parts = [_safe_dict(_safe_dict(data.get(metric)).get(part)) for metric, part in _PER_TYPE_PARTS]
+    parts = [part for part in parts if part]
+    if not parts:
+        return None
+    return {ch_type for ch_type in ("mag", "grad", "eeg") if any(part.get(ch_type) for part in parts)}
+
+
 def mean_or_none(percents) -> Optional[float]:
     """The mean of the values that are not None; None when there are none."""
     vals = [p for p in percents if p is not None]

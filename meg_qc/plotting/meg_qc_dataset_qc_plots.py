@@ -36,6 +36,7 @@ from meg_qc.plotting.reference_sources import (
 from meg_qc.plotting.style_controls import (
     attach_distribution_style_controls as _attach_distribution_style_controls,
 )
+from meg_qc.plotting.plotly_bundle import plotly_js_html
 from meg_qc.plotting.report_page import (
     subtabs_html,
     HTML_HEAD_START,
@@ -2159,6 +2160,15 @@ def _view_of(top_tab: str) -> str:
     return "grad"
 
 
+def _tab_has_data(df: pd.DataFrame, top_tab: str) -> bool:
+    """True when the table holds values of the tab's channel type (the
+    combined tab: of magnetometers or gradiometers)."""
+    view = _view_of(top_tab)
+    if view == "combined":
+        return _has_channel_type_data(df, "mag") or _has_channel_type_data(df, "grad")
+    return _has_channel_type_data(df, view)
+
+
 def _tab_content(
     df: pd.DataFrame,
     top_tab: str,
@@ -2246,24 +2256,11 @@ def _build_report_html(
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
 
-    # Determine which tabs to include
+    # The tabs: those of the caller's selection (the modality's), else every
+    # tab, whose channel type has values in the table (no MAG tab for
+    # recordings without magnetometers); all of them when none has.
     tabs_to_use = list(allowed_tabs) if allowed_tabs is not None else list(TOP_TABS)
-    if allowed_tabs is not None:
-        # Caller explicitly selected these tabs — trust the selection
-        active_tabs = list(allowed_tabs)
-    else:
-        active_tabs = []
-        for top_tab in tabs_to_use:
-            view = _view_of(top_tab)
-            if view == "combined":
-                # Combined tab should appear only if mag or grad data exists
-                if _has_channel_type_data(df, "mag") or _has_channel_type_data(df, "grad"):
-                    active_tabs.append(top_tab)
-            else:
-                if _has_channel_type_data(df, view):
-                    active_tabs.append(top_tab)
-        if not active_tabs:
-            active_tabs = list(tabs_to_use)  # fallback: show all requested tabs
+    active_tabs = [top_tab for top_tab in tabs_to_use if _tab_has_data(df, top_tab)] or tabs_to_use
 
     tab_buttons = []
     tab_panels = []
@@ -2298,7 +2295,7 @@ def _build_report_html(
     return f"""
 {HTML_HEAD_START}
   <title>QC dataset report {report_name}</title>
-  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  {plotly_js_html()}
   <style>
     body {{
       font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -2451,7 +2448,7 @@ def _build_report_html(
         const payloadEl = document.getElementById(payloadId);
         if (!payloadEl || !payloadEl.textContent) return null;
         try {{
-          const payload = JSON.parse(payloadEl.textContent);
+          const payload = withPlotTemplate(JSON.parse(payloadEl.textContent));
           lazyPayloadCache[payloadId] = payload;
           payloadEl.textContent = '';
           if (payloadEl.parentNode) payloadEl.parentNode.removeChild(payloadEl);

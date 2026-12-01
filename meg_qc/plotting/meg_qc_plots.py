@@ -23,6 +23,7 @@ from meg_qc.plotting.reference_sources import (
     source_label,
 )
 from meg_qc.plotting.style_controls import menu_names, style_menus
+from meg_qc.plotting.plotly_bundle import plotly_js_html
 from meg_qc.plotting.report_page import (
     CONTROL_ROW_JS,
     CONTROLS_PANEL_JS,
@@ -41,7 +42,6 @@ from meg_qc.plotting.lazy_figures import (
     validated_menus,
 )
 from meg_qc.plotting.payload_json import page_copy
-from plotly.offline import get_plotlyjs
 from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc.outputs import (
     Analysis, Found, Inventory, Recording, analysis_for, gqi_of, listed_as, listed_name, newest_first, path_for,
@@ -371,29 +371,6 @@ def _collect_run_sensor_derivatives(derivs_for_this_raw: Sequence["Deriv_to_plot
                     figs_2d = []
                 return figs + figs_2d, [deriv.found]
     return [], []
-
-
-# The report's figures are kept as one serialized payload each
-# (meg_qc.plotting.lazy_figures), parsed on demand in the browser when their
-# placeholder becomes visible. This avoids one giant ``JSON.parse`` over
-# hundreds of MB.
-_PLOTLY_JS_BUNDLE: Optional[str] = None
-
-
-def _inline_plotly_bundle_script() -> str:
-    """Return an inline Plotly JS bundle script tag.
-
-    Subject reports must stay fully standalone/offline. Embedding Plotly avoids
-    reliance on a CDN, which otherwise results in empty placeholders when the
-    browser cannot fetch external scripts.
-    """
-
-    global _PLOTLY_JS_BUNDLE
-    if _PLOTLY_JS_BUNDLE is None:
-        # Escape closing tags defensively so the HTML parser keeps the bundle
-        # inside this script element.
-        _PLOTLY_JS_BUNDLE = get_plotlyjs().replace("</", "<\\/")
-    return f"<script>{_PLOTLY_JS_BUNDLE}</script>"
 
 
 def _has_xy_or_scene_axes(fig: go.Figure) -> bool:
@@ -1259,17 +1236,23 @@ def _build_ecg_eog_affected_summary(
     rows = [
         ["Attempt", html.escape(str(row.get("attempt", "-")))],
         ["Task", html.escape(str(row.get("task", "-")))],
-        ["MAG affected channels", html.escape(f"{row.get(f'{prefix}_mag_high_corr_num', '-')}"
-                                              f" ({row.get(f'{prefix}_mag_high_corr_percentage', '-')}%)")],
-        ["GRAD affected channels", html.escape(f"{row.get(f'{prefix}_grad_high_corr_num', '-')}"
-                                               f" ({row.get(f'{prefix}_grad_high_corr_percentage', '-')}%)")],
-        ["EEG affected channels", html.escape(f"{row.get(f'{prefix}_eeg_high_corr_num', '-')}"
-                                              f" ({row.get(f'{prefix}_eeg_high_corr_percentage', '-')}%)")],
+        *([f"{ch_type.upper()} affected channels", html.escape(_affected_channels(row, prefix, ch_type))]
+          for ch_type in ("mag", "grad", "eeg")),
     ]
     return (
         f"<h4>{metric.upper()} affected-channel summary (from GQI task row)</h4>"
         + _html_table(["Field", "Value"], rows)
     )
+
+
+def _affected_channels(row: Dict[str, Any], prefix: str, ch_type: str) -> str:
+    """"N (P%)", the channels of ``ch_type`` the ECG or EOG (``prefix``) of a
+    GQI row correlates with; "-" where the row holds no count (a channel
+    type the recording lacks)."""
+    count = row.get(f"{prefix}_{ch_type}_high_corr_num", "-")
+    if count == "":
+        return "-"
+    return f"{count} ({row.get(f'{prefix}_{ch_type}_high_corr_percentage', '-')}%)"
 
 
 def _extract_channel_names_for_table(channel_dict: Any) -> str:
@@ -1918,14 +1901,13 @@ def _build_subject_report_html(
         )
         tab_panels.append(f"<div id='{tab_id}' class='tab-content{active}'>{panel_html}</div>")
 
-    plotly_bundle_script = _inline_plotly_bundle_script()
     lazy_payload_scripts = payload_script_tags_html()
     from meg_qc.plotting.universal_plots import SETTINGS_TAB_CSS as settings_css
 
     return f"""
 {HTML_HEAD_START}
   <title>MEEGqc subject report sub-{html.escape(subject)}</title>
-  {plotly_bundle_script}
+  {plotly_js_html()}
   <style>
     body {{
       font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -2181,7 +2163,7 @@ def _build_subject_report_html(
         const payloadEl = document.getElementById(payloadId);
         if (!payloadEl || !payloadEl.textContent) return null;
         try {{
-          const payload = JSON.parse(payloadEl.textContent);
+          const payload = withPlotTemplate(JSON.parse(payloadEl.textContent));
           lazyPayloadCache[payloadId] = payload;
           // Free the original JSON blob from the DOM after first parse.
           payloadEl.textContent = '';

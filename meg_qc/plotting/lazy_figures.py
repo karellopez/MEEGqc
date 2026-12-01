@@ -21,6 +21,13 @@ figure again, and a channel x epoch heatmap's menus hold every variant of
 its data. The page is the same as when every menu went into the copy and
 was taken out.
 
+A figure's plot template (the same few in every figure of a page, a few
+kilobytes each) is held once in the page, in a ``<script
+class='plot-template' type='application/json'>`` element of its own: a
+payload names it by that element's id in its layout's ``template``, and the
+page's script puts it back into the figure before drawing it
+(:data:`meg_qc.plotting.report_page.PLOT_TEMPLATE_JS`).
+
 One page is built at a time: :func:`start_page` empties the store and sets
 what differs between the reports' pages: the prefix of the figures' ids, the
 text shown where a figure could not be made, and the height of a figure that
@@ -31,7 +38,7 @@ from __future__ import annotations
 
 import html
 import re
-from itertools import count
+from itertools import chain, count
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -42,6 +49,9 @@ from meg_qc.plotting.style_controls import matching_levels, menu_names, style_me
 
 #: The figures of the page being built: each payload's JSON, by payload id.
 LAZY_PLOT_PAYLOADS: Dict[str, str] = {}
+#: The plot templates of the page being built: each one's JSON, by the id of
+#: its element (which a payload names it by).
+LAZY_PLOT_TEMPLATES: Dict[str, str] = {}
 
 #: What the page being built sets (:func:`start_page`).
 _page: Dict[str, object] = {}
@@ -60,27 +70,51 @@ def start_page(
     shown where a figure could not be made, ``default_height`` (pixels) is
     the height of a figure that sets none (:func:`figure_to_div`)."""
     LAZY_PLOT_PAYLOADS.clear()
-    _page.update(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height, numbers=count(1))
+    LAZY_PLOT_TEMPLATES.clear()
+    _page.update(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height, numbers=count(1),
+                 template_ids={})
 
 
 start_page()
 
 
 def payload_script_tags_html() -> str:
-    """Return inline JSON script tags for lazily rendered Plotly payloads."""
-    return "".join(
-        f"<script id='{payload_id}' type='application/json'>{payload_json}</script>"
-        for payload_id, payload_json in LAZY_PLOT_PAYLOADS.items()
-    )
+    """The page's plot templates and figure payloads, each in its JSON
+    script element: the templates first, then the payloads, joined once
+    (most of a page: a second string of them would be held beside the
+    first)."""
+    templates = (f"<script id='{template_id}' class='plot-template' type='application/json'>{text}</script>"
+                 for template_id, text in LAZY_PLOT_TEMPLATES.items())
+    payloads = (f"<script id='{payload_id}' type='application/json'>{payload_json}</script>"
+                for payload_id, payload_json in LAZY_PLOT_PAYLOADS.items())
+    return "".join(chain(templates, payloads))
+
+
+def _named_template(figure: dict) -> None:
+    """The figure's template (its layout's, a non-empty dict) held once in
+    the page: the figure names it by its element's id. Templates are told
+    apart by their JSON, so two figures with equal templates name one."""
+    layout = figure.get("layout")
+    template = layout.get("template") if isinstance(layout, dict) else None
+    if not template or not isinstance(template, dict):
+        return
+    text = payload_text(template).replace("</", "<\\/")
+    ids = _page["template_ids"]
+    if text not in ids:
+        ids[text] = f"{_page['id_prefix']}-template-{len(ids) + 1}"
+        LAZY_PLOT_TEMPLATES[ids[text]] = text
+    layout["template"] = ids[text]
 
 
 def _register_payload(figure: dict, kind: str, height_px: str, controls: List[Dict[str, object]]) -> str:
     """Store a figure (its ``to_plotly_json()``) as a payload of the page and
     return its placeholder: a ``div`` of ``height_px`` the page's script
-    draws the figure into, and the panel its ``controls`` are drawn in."""
+    draws the figure into, and the panel its ``controls`` are drawn in. Its
+    template is held once in the page (:func:`_named_template`)."""
     number = next(_page["numbers"])
     fig_id = f"{_page['id_prefix']}-plot-{number}"
     payload_id = f"{_page['id_prefix']}-payload-{number}"
+    _named_template(figure)
     payload_json = payload_text(
         {
             "figure": figure,

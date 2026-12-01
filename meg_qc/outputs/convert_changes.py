@@ -28,7 +28,9 @@ calculation in that layout makes them.
 :func:`differences` reads a source file in its layout and the converted file
 in the target's (:func:`meg_qc.outputs.read`) and says where they differ
 beyond the change of their kind. "Equal" is, per form: a table, the same
-DataFrame (columns in order, dtypes, every cell, NaN equal to NaN); JSON and
+DataFrame (columns in order, dtypes, every cell, NaN equal to NaN; two tables
+holding the same text are, so their text is compared first, in pieces, and a
+table is read whole only when its text differs: :func:`_same_table`); JSON and
 JSON Lines, the same values (NaN equal to NaN); a recording's Info, no
 difference by ``mne.utils.object_diff``; a settings file, every section and
 key the same, ``output_format`` the target layout's; text, HTML and logs,
@@ -43,12 +45,13 @@ import hashlib
 import io
 import math
 import re
+from itertools import zip_longest
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional
 
 from . import formats
 from . import kinds as K
-from .files import Found, read
+from .files import Found, read, read_pieces
 
 #: The change each kind's content undergoes (see the module docstring).
 CHANGES: Mapping[str, str] = {
@@ -277,8 +280,32 @@ def _json_value(found: Found, change: Optional[str], layout: str, hashes: Mappin
     return content
 
 
-def _tables_equal(a, b) -> bool:
-    return list(a.columns) == list(b.columns) and a.equals(b)
+#: The rows of a table read at a time when two tables are compared (a
+#: recording's tables of one row per sample hold about 1.2 million rows for
+#: 20 minutes, which pandas held whole: the peak of a conversion).
+PIECE_ROWS = 100_000
+
+
+def _same_table(source: Found, target: Found, form: str, change: Optional[str], hashes: Mapping[str, str]) -> bool:
+    """The two tables are the same DataFrame. The same bytes (a table a
+    conversion moves) are; else their text is compared, in pieces of
+    :data:`PIECE_ROWS` rows (:func:`meg_qc.outputs.read_pieces`; a table of
+    one row per sample is never held whole): two tables with the same
+    columns, as many rows and every cell's text the same are the same
+    DataFrame. Tables whose text differs can still hold the same values
+    (``1.0`` and ``1.00``): those are read whole and compared as the check
+    has always compared them, so its verdict is the same on every table. A
+    table whose kind changes in the other layout (its hashes) is read whole."""
+    import pandas as pd
+    if (form, change) == ("table", None):
+        if file_sha256(source.path) == file_sha256(target.path):
+            return True
+        with read_pieces(source, None, PIECE_ROWS) as a, read_pieces(target, None, PIECE_ROWS) as b:
+            # A table that has ended gives an empty piece where the other still has one.
+            if all(x.equals(y) for x, y in zip_longest(a, b, fillvalue=pd.DataFrame())):
+                return True
+    whole, other = _table(source, change, hashes), read(target)
+    return list(whole.columns) == list(other.columns) and whole.equals(other)
 
 
 def _same_text(source: Found, target: Found, change: Optional[str], layout: str) -> bool:
@@ -300,7 +327,7 @@ def differences(source: Found, target: Found, layout: str, hashes: Mapping[str, 
     if form == "info":
         return _info_problems(source, target)
     if form in ("table", "headerless"):
-        same, what = _tables_equal(_table(source, change, hashes), read(target)), "its table differs"
+        same, what = _same_table(source, target, form, change, hashes), "its table differs"
     elif form in ("json", "jsonl"):
         same, what = equal(_json_value(source, change, layout, hashes), read(target)), "its values differ"
     else:

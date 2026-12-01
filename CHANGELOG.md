@@ -8,6 +8,23 @@ Updates page.
 
 ### Fixed
 
+- The dataset QA, QC and multi-dataset reports draw their figures without a network connection
+  (an archived report, an offline computer): each holds the plotly.js of the installed plotly, as
+  the subject report does (plotly.js 4.1.1 with plotly 7.2.0, the one plotly makes its figures
+  for), instead of loading plotly.js 2.35.2 from cdn.plot.ly, two major versions older than the
+  figures. A report is 4.8 MB larger for it.
+- A conversion to the other file layout (`meegqc-convert-layout`) checks each pair of tables without
+  reading them whole: tables of the same bytes are equal, others are compared in pieces of 100,000
+  rows, and only tables whose text differs are read whole, with the same verdict as before. Converting
+  the fixture's 20-minute recording with MEGnet's references peaked at 2.5 GB in that check, now
+  1.7 GB for the whole conversion, in 16 s instead of 21.
+- The Global Quality Index summaries and tables give no ECG or EOG high-correlation count for a
+  channel type a recording does not have (the magnetometers of CTF data, EEG on a MEG recording
+  without EEG, MEG types on EEG data): they gave 0 of 0 channels, so the dataset QC report showed
+  a MAG tab for data without magnetometers. It shows none now. The subject report's ECG and EOG
+  summary says "-" where the table holds no count (it wrote " (%)", also for a run without ECG or
+  EOG). The Global Quality Index itself is unchanged. GQI tables written before keep their zeros
+  until the GQI is computed again.
 - The dataset QC report's cards count every recording's channels, from the dataset summaries:
   a recording without an ECG or EOG reference and without a noisy or flat channel was left out
   of "N channels" (the card said n/a when no recording had a count). A card whose recordings'
@@ -248,6 +265,16 @@ Updates page.
 
 ### Changed
 
+- A report page stores its figures more compactly and draws every one of them as before: it holds
+  each plot style (plotly template) once instead of once per figure, and a figure's numbers kept in
+  lists are stored in plotly's binary form. This saves more than the plotly.js every page now holds
+  (see Fixed) in the large reports, measured on full datasets: a dataset QA report 174 MB instead of
+  178 (CamCAN; MOUS 904 instead of 906), the multi-dataset QA report across CamCAN,
+  ds_meg_example_1 and MOUS 1,487 MB instead of 1,496, a subject report about 0.2 % smaller. A
+  dataset QC report, small to begin with, grows by plotly.js less what it saves (CamCAN 9.7 MB
+  instead of 7.4). Building a subject report takes up to 1.3 GB less memory (CamCAN 2.4 GB instead
+  of 2.7, MOUS 5.7 to 9.9 instead of 6.9 to 11.1): its page holds plotly.js with its few characters
+  beyond ASCII escaped, so Python holds the page at one byte a character instead of two.
 - The reports are built two to six times faster, and nothing in them changes. Measured on full
   datasets: a subject report in 9 s instead of 21 (CamCAN) and in 58 s instead of 192 (a 64-minute
   MOUS recording), with up to 1.8 GB less memory; a dataset QA report in 19 s instead of 67 (CamCAN)

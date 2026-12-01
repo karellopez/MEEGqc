@@ -440,8 +440,9 @@ def STD_meg_qc(std_params: dict, channels: dict, chs_by_lobe: dict, dict_epochs_
         dictionary with channels grouped first by ch type and then by lobe: chs_by_lobe['mag']['Left Occipital'] or chs_by_lobe['grad']['Left Occipital']
     dict_epochs_mg : dict
         dictionary with epochs for each channel type: dict_epochs_mg['mag'] or dict_epochs_mg['grad']
-    data : mne.io.Raw
-        raw data
+    data_path : str
+        Path of the filtered (and resampled) copy of the recording, read with load_data: the STD over all
+        time series is computed on it
     m_or_g_chosen : List
         list of strings with channel types chosen by user: ['mag', 'grad'] or ['mag'] or ['grad']
 

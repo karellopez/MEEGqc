@@ -3,14 +3,16 @@
 A report stores each figure as JSON in its page
 (:mod:`meg_qc.plotting.lazy_figures`): the JSON of a copy of the figure
 (``go.Figure(fig)``, whose keys plotly orders), written by plotly's
-``PlotlyJSONEncoder`` (numpy values as lists, dates as text, a NaN or an
-infinity as null). Both are made here, faster, every byte as plotly makes
-them.
+``PlotlyJSONEncoder`` (a numpy array in binary form since plotly 6, as a
+list before; dates as text; a NaN or an infinity as null). Both are made
+here, faster: the text every byte as plotly writes it, the copy with every
+value of the figure.
 
 The copy (:func:`page_copy`, :func:`page_json`) is made without what plotly
 would check and copy again for nothing: the figure's update menus, which the
 page draws as controls under the figure, and its template, given back to the
-copy's JSON.
+copy's JSON, with its numbers held in lists written as plotly writes arrays
+(:mod:`meg_qc.plotting.trace_arrays`).
 
 The text (:func:`payload_text`): plotly's encoder writes the JSON and then,
 whenever the text holds the letters ``NaN`` or ``Infinity`` anywhere, parses
@@ -30,6 +32,8 @@ from typing import Dict, List, NamedTuple, Optional, Tuple
 import numpy as np
 import plotly.graph_objects as go
 from plotly.utils import PlotlyJSONEncoder
+
+from meg_qc.plotting.trace_arrays import binary_arrays
 
 SEPARATORS = (",", ":")
 
@@ -88,8 +92,11 @@ def _copied_template(template: Dict[str, object]) -> Optional[Dict[str, object]]
 
 
 def page_json(page: PageCopy) -> Dict[str, object]:
-    """The copy's ``to_plotly_json()`` with the figure's template."""
+    """The copy's ``to_plotly_json()`` with the figure's template, its
+    traces' lists of numbers written as plotly writes their arrays
+    (:func:`meg_qc.plotting.trace_arrays.binary_arrays`)."""
     figure = page.figure.to_plotly_json()
+    binary_arrays(figure)
     if page.template is not None:
         figure["layout"]["template"] = page.template
     return figure

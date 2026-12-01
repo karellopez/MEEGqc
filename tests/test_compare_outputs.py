@@ -178,3 +178,84 @@ def test_the_runner_refuses_a_run_without_the_bundle(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="no variant G9"):
         golden.main(["--tree", str(REPO), "--tag", "x", "--work", str(tmp_path), "--data", str(tmp_path),
                      "--only", "G9"])
+
+
+# --------------------------------------------------------------------------- #
+# A report page's payloads in the form before 3.1d and in today's
+# --------------------------------------------------------------------------- #
+def _page(scripts: str) -> str:
+    return f"<html><body><div data-payload-id='lazy-payload-1'></div>\n{scripts}\n<p>text</p></body></html>\n"
+
+
+def _figures():
+    import plotly.graph_objects as go
+    return [go.Figure(go.Scatter(x=[0.0, 1.5, 3.0], y=[1, 2, 3], name="a"), layout={"template": "plotly_white"}),
+            go.Figure(go.Heatmap(z=[[1.0, 2.0], [3.0, 4.0]]), layout={"template": "plotly_white"}),
+            go.Figure(go.Bar(x=["a", "b"], y=[1.5, None]))]
+
+
+def _old_form() -> str:
+    """The payloads as a page held them before 3.1d: each figure with its
+    own template and its numbers as lists (plotly's copy, plotly's encoder)."""
+    import plotly.graph_objects as go
+    from plotly.utils import PlotlyJSONEncoder
+    scripts = "".join(
+        f"<script id='lazy-payload-{n}' type='application/json'>"
+        + json.dumps({"figure": go.Figure(fig).to_plotly_json(), "config": {"responsive": True, "displaylogo": False},
+                      "controls": [], "kind": "Other"}, cls=PlotlyJSONEncoder, separators=(",", ":"))
+        + "</script>" for n, fig in enumerate(_figures(), 1))
+    return _page(scripts)
+
+
+def _new_form() -> str:
+    """The same figures as a page holds them today (lazy_figures)."""
+    from meg_qc.plotting import lazy_figures as lf
+    from meg_qc.plotting.payload_json import page_copy, page_json
+    lf.start_page()
+    for fig in _figures():
+        lf._register_payload(page_json(page_copy(fig, with_menus=True)), "Other", "420px", [])
+    return _page(lf.payload_script_tags_html())
+
+
+def test_a_page_of_either_form_compares_with_the_other_value_by_value(tmp_path):
+    """Since 3.1d a page holds each plot template once and a payload names it,
+    and a payload's numbers are plotly's binary arrays: read as the page draws
+    them, the payloads of a page of either form equal the other's, number by
+    number, and the template elements are not page text."""
+    new = _new_form()
+    assert "class='plot-template'" in new and new.count("plot-template") == 2  # plotly_white and the default
+    if '"bdata"' in new:  # plotly 6 and later
+        assert '"x":[0.0,1.5,3.0]' in _old_form()
+    rel = "reports/desc-datasetQaReport_meg.html"
+    a, b = _tree(tmp_path / "a", {rel: _old_form()}), _tree(tmp_path / "b", {rel: new})
+    assert _run(a, b, "--strict-order") == 0
+    assert _run(b, a, "--strict-order") == 0
+    assert _run(a, b) == 0
+    drawn = compare.payloads_as_drawn(new)
+    assert drawn[0]["figure"]["layout"]["template"]["layout"]["paper_bgcolor"] == "white"
+
+
+@pytest.mark.parametrize("change", ["a number", "a template's value", "a template not in the page",
+                                    "a payload naming another template"])
+def test_a_page_whose_payloads_differ_as_drawn_differs(tmp_path, change):
+    import base64
+
+    import numpy as np
+    new = _new_form()
+    if change == "a number":
+        if '"bdata"' in new:
+            old_bdata = base64.b64encode(np.array([0.0, 1.5, 3.0]).tobytes()).decode()
+            new = new.replace(old_bdata, base64.b64encode(np.array([0.0, 1.5, 3.5]).tobytes()).decode(), 1)
+        else:
+            new = new.replace('"x":[0.0,1.5,3.0]', '"x":[0.0,1.5,3.5]', 1)
+    elif change == "a template's value":
+        new = new.replace('"paper_bgcolor":"white"', '"paper_bgcolor":"black"', 1)
+    elif change == "a template not in the page":
+        import re
+        new = re.sub(r"<script id='lazy-template-1' class='plot-template'[^>]*>.*?</script>", "", new, flags=re.S)
+        assert "lazy-template-1'" not in new and '"template":"lazy-template-1"' in new
+    else:
+        new = new.replace('"template":"lazy-template-1"', '"template":"lazy-template-2"', 1)
+    rel = "reports/desc-datasetQaReport_meg.html"
+    a, b = _tree(tmp_path / "a", {rel: _old_form()}), _tree(tmp_path / "b", {rel: new})
+    assert _run(a, b, "--strict-order") == 1

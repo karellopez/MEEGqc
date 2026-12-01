@@ -174,3 +174,17 @@ def test_the_dataset_report_s_psd_profile_is_labelled_as_what_it_shows():
     quantiles = {"x": freqs, **{q: np.full(freqs.shape, 1e-13) for q in ("q05", "q25", "q50", "q75", "q95")}}
     figure = plot_psd_median_band(quantiles, "PSD profile")
     assert figure.layout.yaxis.title.text == "Amplitude spectral density"
+
+
+def test_the_std_metric_s_docstring_names_the_parameters_it_takes():
+    """M3.1d item 5 (3.1c's defect a): the docstring described a ``data :
+    mne.io.Raw`` parameter the function takes as ``data_path``."""
+    import inspect
+    import re
+
+    from meg_qc.calculation.metrics import STD_meg_qc as std
+
+    doc = inspect.getdoc(std.STD_meg_qc)
+    parameters = doc.split("Parameters\n----------", 1)[1].split("Returns\n-------", 1)[0]
+    named = re.findall(r"(?m)^(\w+) : ", parameters)
+    assert named == list(inspect.signature(std.STD_meg_qc).parameters)

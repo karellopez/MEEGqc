@@ -48,12 +48,18 @@ What is compared, per file (paths relative to A and B):
   channels, projector names, line frequency, measurement date and the
   device-to-head transform. Not byte for byte: MNE writes file ids.
 * HTML reports: by their embedded figure data. Every figure payload
-  (``<script id=... type='application/json'>``) is decoded (plotly's base64
-  ``bdata`` arrays included) and compared trace by trace, number by number;
-  a trace whose points are the same but in another order counts as
-  ``order-only``. The rest of the page (with payloads, the Plotly bundle and
-  embedded images removed, and dates, durations and versions masked) is
-  compared as text.
+  (``<script id=... type='application/json'>``) is read as the page draws
+  it: its plot template put back where it names one (since 3.1d a page holds
+  each template once, ``<script id=... class='plot-template'
+  type='application/json'>``, and a payload's layout names it by that id;
+  before, every payload held its own), plotly's base64 ``bdata`` arrays
+  decoded (since 3.1d a payload's numbers are in that form where they were
+  lists before); so a page of either form is compared with a page of the
+  other value by value. It is compared trace by trace, number by number; a
+  trace whose points are the same but in another order counts as
+  ``order-only``. The rest of the page (with payloads, templates, the Plotly
+  bundle and embedded images removed, and dates, durations and versions
+  masked) is compared as text.
   Left out, because the report draws it at random: the vertical jitter of
   the channel dots in a subject report's distribution figures
   (universal_plots.py:3262); the dots' values are compared.
@@ -533,6 +539,7 @@ def compare_fif(pa: Path, pb: Path, rel: str, tally: Tally):
 # HTML reports
 # --------------------------------------------------------------------------- #
 _PAYLOAD = re.compile(r"<script id='([^']+)' type='application/json'>(.*?)</script>", re.S)
+_TEMPLATE = re.compile(r"<script id='([^']+)' class='plot-template' type='application/json'>(.*?)</script>", re.S)
 _ANY_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script>", re.S)
 _IMG = re.compile(r"data:image/[a-z+]+;base64,[A-Za-z0-9+/=]+")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?")
@@ -559,6 +566,21 @@ def _decode(obj):
     return obj
 
 
+def payloads_as_drawn(page: str) -> list:
+    """The page's figure payloads as its script draws them: each one's plot
+    template put back where its layout names one of the page's templates (a
+    name the page does not hold stays as it is, and differs)."""
+    templates = {tid: text for tid, text in _TEMPLATE.findall(page)}
+    out = []
+    for _pid, text in _PAYLOAD.findall(page):
+        payload = json.loads(text)
+        layout = payload.get("figure", {}).get("layout") if isinstance(payload.get("figure"), dict) else None
+        if isinstance(layout, dict) and isinstance(layout.get("template"), str) and layout["template"] in templates:
+            layout["template"] = json.loads(templates[layout["template"]])
+        out.append(payload)
+    return out
+
+
 def _flat_numbers(v):
     try:
         arr = np.array(v, dtype=float)
@@ -568,7 +590,7 @@ def _flat_numbers(v):
 
 
 def _page_text(html: str) -> list:
-    html = _PAYLOAD.sub("", html)
+    html = _TEMPLATE.sub("", _PAYLOAD.sub("", html))
     html = _ANY_SCRIPT.sub(lambda m: "<script/>" if len(m.group(1)) > 200_000 else m.group(0), html)
     html = _IMG.sub("<img>", html)
     html = norm_text(html)
@@ -620,8 +642,8 @@ def compare_html(pa: Path, pb: Path, rel: str, tally: Tally):
     sa = pa.read_text(encoding="utf-8", errors="replace")
     sb = pb.read_text(encoding="utf-8", errors="replace")
     keep = (lambda d: d) if STRICT else _mask_random
-    da = [keep(_decode(json.loads(j))) for _, j in _PAYLOAD.findall(sa)]
-    db = [keep(_decode(json.loads(j))) for _, j in _PAYLOAD.findall(sb)]
+    da = [keep(_decode(p)) for p in payloads_as_drawn(sa)]
+    db = [keep(_decode(p)) for p in payloads_as_drawn(sb)]
     if len(da) != len(db):
         return "diff", f"figure payloads {len(da)} vs {len(db)}"
     if STRICT:

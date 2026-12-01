@@ -40,6 +40,7 @@ from meg_qc.plotting.distribution_figures import (
     pooled_strip_layout,
     summary_shared_controls_panel_html,
 )
+from meg_qc.plotting.plotly_bundle import plotly_js_html
 from meg_qc.plotting.report_page import (
     subtabs_html,
     styles_end_and_loading_html,
@@ -49,7 +50,7 @@ from meg_qc.plotting.report_page import (
     PAGE_SCRIPT_VARIABLES_JS,
     SCRIPT_START_JS,
     tab_row_html,
-    CDN_AND_PAGE_CSS,
+    PAGE_CSS,
     CONTROLS_AND_SUMMARY_BARS_JS,
     FIGURE_VARIANT_JS,
     GRID_TOGGLE_JS,
@@ -1613,7 +1614,8 @@ def _build_multi_dataset_report_html(
     return f"""
 {HTML_HEAD_START}
   <title>QA multi-dataset report{title_suffix}</title>
-{CDN_AND_PAGE_CSS}
+  {plotly_js_html()}
+{PAGE_CSS}
 {SUMMARY_GRID_CSS}
     ul {{ margin: 6px 0 0 16px; }}
 {TABLE_CSS}
@@ -1645,7 +1647,7 @@ def _build_multi_dataset_report_html(
           return null;
         }}
         try {{
-          const payload = JSON.parse(payloadEl.textContent);
+          const payload = withPlotTemplate(JSON.parse(payloadEl.textContent));
           lazyPayloadCache[payloadId] = payload;
           payloadEl.textContent = '';
           if (payloadEl.parentNode) {{

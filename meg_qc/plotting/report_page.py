@@ -1,7 +1,10 @@
 """The styles, scripts and markup the report pages share, each written once.
 
 Every MEEGqc report is one self-contained HTML page: its own styles and its
-own script, written into the page. The subject, dataset QA, dataset QC and
+own script, written into the page, and the installed plotly's plotly.js
+(:func:`meg_qc.plotting.plotly_bundle.plotly_js_html`), so that a page draws
+its figures without a network connection and with the plotly.js its figures
+were made for. The subject, dataset QA, dataset QC and
 multi-dataset reports were written one from another and then drifted apart in
 small ways (a comment, the order of two rules, one condition), so a page is
 made of the pieces below where the pages agree, and of its own lines where
@@ -794,9 +797,8 @@ SUMMARY_GRID_CSS = """\
     }"""
 
 
-#: Plotly from its CDN, and the first page styles (body, headings, sections). Pages: dataset QA, multi-dataset QA.
-CDN_AND_PAGE_CSS = """\
-  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+#: The first page styles (body, headings, sections). Pages: dataset QA, multi-dataset QA.
+PAGE_CSS = """\
   <style>
     body {
       font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
@@ -1067,11 +1069,34 @@ BODY_END_HTML = """\
   </main>"""
 
 
-#: The start of the page's script, after the figures' payloads. Pages: subject, dataset QA, dataset QC,
-#: multi-dataset QA.
-SCRIPT_START_JS = """\
+#: Script putting a figure's plot template back into it: a page holds each
+#: template once, in a script element of its own (class plot-template), and a
+#: payload names it in its layout's template (meg_qc.plotting.lazy_figures).
+#: A payload whose template is not named is drawn as it is.
+PLOT_TEMPLATE_JS = """\
+      function withPlotTemplate(payload) {
+        const layout = payload && payload.figure ? payload.figure.layout : null;
+        if (layout && typeof layout.template === 'string') {
+          const templateEl = document.getElementById(layout.template);
+          if (templateEl && templateEl.textContent) {
+            layout.template = JSON.parse(templateEl.textContent);
+          } else {
+            delete layout.template;
+          }
+        }
+        return payload;
+      }"""
+
+
+#: The start of the page's script, after the figures' payloads, with the
+#: script putting a figure's template back (every page reads its payloads
+#: through it). Pages: subject, dataset QA, dataset QC, multi-dataset QA.
+SCRIPT_START_JS = "\n".join((
+    """\
   <script>
-    (function() {"""
+    (function() {""",
+    PLOT_TEMPLATE_JS,
+))
 
 
 def styles_end_and_loading_html(settings_css: str, plot_settings_css: str, plot_settings_html: str) -> str:

@@ -3,7 +3,10 @@
 title a control is given and the kind a figure is of). The values are those
 the reports wrote before the four reports' copies became this module; the
 way a figure went into its page before 3.1b is kept in
-tests/figure_path_before_3_1b.py and compared with today's."""
+tests/figure_path_before_3_1b.py and compared with today's: since 3.1d a
+payload names its plot template, held once in the page, and holds its
+numbers in plotly's binary form, so payloads are compared as the page draws
+them (tests/payload_as_drawn.py)."""
 
 from __future__ import annotations
 
@@ -29,11 +32,19 @@ def _load(name: str, path: Path):
 
 
 before = _load("figure_path_before_3_1b", Path(__file__).resolve().parent / "figure_path_before_3_1b.py")
+drawn = _load("payload_as_drawn", Path(__file__).resolve().parent / "payload_as_drawn.py")
 
 
 def _payload(div: str) -> dict:
+    """The payload of the figure in ``div`` as the page draws it."""
     pid = re.search(r"data-payload-id='([^']+)'", div).group(1)
-    return json.loads(lf.LAZY_PLOT_PAYLOADS[pid].replace("<\\/", "</"))
+    return drawn.as_drawn(lf.LAZY_PLOT_PAYLOADS[pid], lf.LAZY_PLOT_TEMPLATES)
+
+
+def _drawn_payload(number: int = 1) -> str:
+    """The page's payload ``number`` as the page draws it, as JSON text (in
+    its keys' order), to compare with a payload written another way."""
+    return drawn.drawn_text(lf.LAZY_PLOT_PAYLOADS[f"lazy-payload-{number}"], lf.LAZY_PLOT_TEMPLATES)
 
 
 def _with_control(fig: go.Figure, title: str):
@@ -70,7 +81,10 @@ def test_a_payload_is_closed_tag_safe_and_listed_as_a_script():
     assert payload["config"] == {"responsive": True, "displaylogo": False}
     assert payload["controls"] == [] and payload["kind"] == "Line / spectrum"
     tags = lf.payload_script_tags_html()
-    assert tags == f"<script id='{pid}' type='application/json'>{lf.LAZY_PLOT_PAYLOADS[pid]}</script>"
+    assert list(lf.LAZY_PLOT_TEMPLATES) == ["lazy-template-1"]  # plotly's default template, held once
+    assert tags == ("<script id='lazy-template-1' class='plot-template' type='application/json'>"
+                    f"{lf.LAZY_PLOT_TEMPLATES['lazy-template-1']}</script>"
+                    f"<script id='{pid}' type='application/json'>{lf.LAZY_PLOT_PAYLOADS[pid]}</script>")
 
 
 @pytest.mark.parametrize("page, empty, default", [
@@ -312,10 +326,12 @@ WITHOUT_AXES_IN_THEIR_LAYOUT = {
 @pytest.mark.parametrize("name", FIGURES)
 def test_figure_to_div_writes_what_it_wrote_before(name, flags):
     """3.1b: a figure is no longer copied with its menus, given its controls
-    through plotly's setters and serialized to list its axes; its div and
-    payload are byte for byte what they were (with 3.1c's axis-label size
-    control on the figures that draw cartesian traces without axes in their
-    layout, :data:`WITHOUT_AXES_IN_THEIR_LAYOUT`)."""
+    through plotly's setters and serialized to list its axes; its div is
+    byte for byte what it was and its payload, read as the page draws it
+    (3.1d: its template held once in the page, its numbers in binary form),
+    is too (with 3.1c's axis-label size control on the figures that draw
+    cartesian traces without axes in their layout,
+    :data:`WITHOUT_AXES_IN_THEIR_LAYOUT`)."""
     fig = _figures()[name]
     lf.start_page()
     expected = before.figure_to_div(fig, include_plot_controls=flags[1], include_axis_size_control=flags[0],
@@ -327,7 +343,7 @@ def test_figure_to_div_writes_what_it_wrote_before(name, flags):
     given = json.dumps(fig.to_plotly_json(), cls=PlotlyJSONEncoder)
     lf.start_page()
     div = lf.figure_to_div(fig, include_plot_controls=flags[1], include_axis_size_control=flags[0])
-    assert (div, lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"]) == expected
+    assert (div, _drawn_payload()) == (expected[0], drawn.drawn_text(expected[1]))
     assert json.dumps(fig.to_plotly_json(), cls=PlotlyJSONEncoder) == given  # the figure given is left as it was
 
 
@@ -338,12 +354,13 @@ def test_the_subject_report_writes_what_it_wrote_before(name):
     fig = _figures()[name]
     lf.start_page()
     expected_div, expected_payload = before.subject_figure(go.Figure(fig))
+    expected_payload = drawn.drawn_text(expected_payload)
     lf.start_page()
     assert meg_qc_plots._register_lazy_plotly_figure(fig) == expected_div
-    assert lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"] == expected_payload
+    assert _drawn_payload() == expected_payload
     lf.start_page()
     block = meg_qc_plots._plot_block_from_derivative(QC_derivative(content=fig, name="n", content_type="plotly"))
-    assert expected_div in block and lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"] == expected_payload
+    assert expected_div in block and _drawn_payload() == expected_payload
 
 
 # ---------------------------------------------------------------------------
@@ -382,15 +399,15 @@ def test_building_a_page_never_changes_a_cached_template():
                                                            content_type="plotly"))
     assert text(pj._TEMPLATES[key]) == copied, "building those pages left the cached template as it was"
     # A second figure with the same template, after them: the right template,
-    # every byte as the way before 3.1b gives.
+    # every byte as the way before 3.1b gives (the payload as the page draws it).
     lf.start_page()
     div = lf.figure_to_div(_template_figure())
-    assert (div, lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"]) == before.figure_to_div(_template_figure(),
-                                                                                  axes_from_traces=True)
+    expected = before.figure_to_div(_template_figure(), axes_from_traces=True)
+    assert (div, _drawn_payload()) == (expected[0], drawn.drawn_text(expected[1]))
     lf.start_page()
     expected = before.subject_figure(_template_figure())
     assert (meg_qc_plots._register_lazy_plotly_figure(_template_figure()),
-            lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"]) == expected
+            _drawn_payload()) == (expected[0], drawn.drawn_text(expected[1]))
 
 
 @pytest.mark.parametrize("name", FIGURES)
@@ -408,7 +425,41 @@ def test_a_figure_block_built_twice_from_one_derivative_is_the_same_and_leaves_i
     blocks = []
     for _ in range(2):
         lf.start_page()
-        blocks.append((meg_qc_plots._plot_block_from_derivative(deriv), dict(lf.LAZY_PLOT_PAYLOADS)))
+        blocks.append((meg_qc_plots._plot_block_from_derivative(deriv), dict(lf.LAZY_PLOT_PAYLOADS),
+                       dict(lf.LAZY_PLOT_TEMPLATES)))
     assert blocks[0] == blocks[1]
     assert deriv.content is fig
     assert json.dumps(deriv.content.to_plotly_json(), cls=PlotlyJSONEncoder, sort_keys=True) == given
+
+
+# ---------------------------------------------------------------------------
+# 3.1d: each plot template held once in the page
+# ---------------------------------------------------------------------------
+
+def test_a_page_holds_each_plot_template_once_and_its_payloads_name_it():
+    lf.start_page(id_prefix="lazy-qc")
+    white = [go.Figure(go.Scatter(x=[0, 1], y=[1, 2]), layout={"template": "plotly_white"}) for _ in range(2)]
+    for fig in [white[0], go.Figure(go.Bar(x=[0], y=[1])), white[1]]:
+        lf.figure_to_div(fig)
+    assert list(lf.LAZY_PLOT_TEMPLATES) == ["lazy-qc-template-1", "lazy-qc-template-2"]
+    named = [json.loads(text)["figure"]["layout"]["template"] for text in lf.LAZY_PLOT_PAYLOADS.values()]
+    assert named == ["lazy-qc-template-1", "lazy-qc-template-2", "lazy-qc-template-1"]
+    assert json.loads(lf.LAZY_PLOT_TEMPLATES["lazy-qc-template-1"])["layout"]["paper_bgcolor"] == "white"
+    tags = lf.payload_script_tags_html()
+    assert tags.index("lazy-qc-template-2") < tags.index("lazy-qc-payload-1")  # the templates first
+    assert tags.count("class='plot-template'") == 2 and tags.count("type='application/json'") == 5
+    lf.start_page()
+    assert lf.LAZY_PLOT_TEMPLATES == {}
+
+
+def test_a_figure_without_a_template_names_none():
+    """A payload whose figure has no template, or an empty one, is written as
+    it is (and drawn as it was)."""
+    lf.start_page()
+    for layout in ({}, {"template": {}}, {"title": "t"}):
+        figure = {"data": [], "layout": dict(layout)}
+        lf._register_payload(figure, "Other", "420px", [])
+        assert figure["layout"] == layout
+    assert lf.LAZY_PLOT_TEMPLATES == {}
+    assert [json.loads(t)["figure"]["layout"] for t in lf.LAZY_PLOT_PAYLOADS.values()] == [{}, {"template": {}},
+                                                                                            {"title": "t"}]

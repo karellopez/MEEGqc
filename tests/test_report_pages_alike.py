@@ -1,17 +1,25 @@
 """What the report pages show the same way in every report (M3.1c items 9
 and 10; 3.1a's defects b and c, found when the pages' copies became one):
 sub-tab labels written as text, and a figure's control button without a
-label named by its number. Each page is built empty: its script is the same
-whatever it shows."""
+label named by its number; since M3.1d, the installed plotly's plotly.js in
+every page (nothing loaded from the network) and one script putting a
+figure's plot template back. Each page is built empty: its script is the
+same whatever it shows. (The multi-dataset QC report's page is the dataset
+QC page.)"""
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 
 import pandas as pd
+import pytest
 
 from meg_qc.plotting import (meg_qc_dataset_plots, meg_qc_dataset_qc_plots, meg_qc_multi_dataset_plots,
                              meg_qc_plots)
-from meg_qc.plotting.report_page import subtabs_html
+from meg_qc.plotting.plotly_bundle import plotly_js_html
+from meg_qc.plotting.report_page import PLOT_TEMPLATE_JS, subtabs_html
 
 
 def _pages() -> dict:
@@ -67,3 +75,95 @@ def test_sub_tab_labels_are_written_as_text_in_every_report():
     labels = re.findall(r"<button class='subtab-btn[^']*' data-tab-group='qc-summary-dist-eeg'[^>]*>(.*?)</button>",
                         section)
     assert labels == ["Pooled sample", "Dataset means", "ds &lt;1&gt; &amp; co", "ds2"]
+
+
+#: An element a page loads from where its attribute points (a link the reader
+#: clicks, ``<a href=...>``, loads nothing).
+_LOADS = re.compile(r"<(?:script|link|img|iframe|source|embed|video|audio|object)\b[^>]*?\b(?:src|href|data)\s*=\s*"
+                    r"[\"']?\s*(?:https?:)?//", re.I)
+
+
+def test_every_page_holds_the_installed_plotly_js_and_loads_nothing_from_the_network():
+    """M3.1d item 1: the dataset QA, QC and multi-dataset pages loaded
+    plotly.js 2.35.2 from cdn.plot.ly (nothing drawn offline, and a
+    plotly.js two major versions older than the one the installed plotly
+    makes its figures for); every page now holds the installed plotly's, as
+    the subject page did."""
+    from plotly.offline import get_plotlyjs
+    original = get_plotlyjs().replace("</", "<\\/")  # a closing tag would end the element
+    bundle = plotly_js_html()
+    assert bundle.isascii()
+    # Each character beyond ASCII as JavaScript's \\u escapes of its UTF-16 code units, the rest as it is.
+    expected = "".join(c if c.isascii() else "".join(
+        "\\u%04x" % int.from_bytes(c.encode("utf-16-be")[k:k + 2], "big") for k in range(0, len(c.encode("utf-16-be")), 2))
+        for c in original)
+    assert bundle == f"<script>{expected}</script>"
+    for name, page in _pages().items():
+        assert page.count(bundle) == 1, name
+        rest = page.replace(bundle, "")
+        assert not _LOADS.findall(rest), name
+        assert not re.findall(r"@import|url\(\s*[\"']?\s*(?:https?:)?//", rest, re.I), name
+        assert "cdn.plot.ly" not in rest, name
+
+
+def test_the_bundle_s_characters_beyond_ascii_are_escaped_and_every_page_is_ascii(monkeypatch):
+    """A character beyond ASCII in plotly.js (plotly.js 4.1.1 has 25, in its
+    regular expressions) would make Python hold a whole page, hundreds of
+    megabytes, at two or four bytes a character: written as JavaScript's
+    \\u escapes of its UTF-16 code units (a pair beyond the BMP), every page
+    is ASCII."""
+    from meg_qc.plotting import plotly_bundle
+    for name, page in _pages().items():
+        assert page.isascii(), name
+    monkeypatch.setattr(plotly_bundle, "get_plotlyjs", lambda: "a=/[\u00b5\u6708\U0001f600]/;'</script>'")
+    plotly_bundle.plotly_js_html.cache_clear()
+    try:
+        assert plotly_bundle.plotly_js_html() == "<script>a=/[\\u00b5\\u6708\\ud83d\\ude00]/;'<\\/script>'</script>"
+    finally:
+        plotly_bundle.plotly_js_html.cache_clear()
+
+
+def test_every_page_puts_a_figure_s_template_back_before_drawing_it():
+    """M3.1d item 3: one script, in every page, through which the page reads
+    every payload."""
+    for name, page in _pages().items():
+        assert page.count(PLOT_TEMPLATE_JS) == 1, name
+        assert page.count("JSON.parse(payloadEl.textContent)") == 1, name
+        assert "const payload = withPlotTemplate(JSON.parse(payloadEl.textContent));" in page, name
+
+
+_NODE = shutil.which("node")
+
+
+@pytest.mark.skipif(_NODE is None, reason="needs Node.js to run the page's script")
+def test_the_page_script_puts_back_the_template_a_payload_names():
+    """The script itself (run in Node with a page of two elements): a named
+    template is put back, each figure gets its own copy, a figure with no
+    template or with a template of its own is left as it is, and a name the
+    page does not hold leaves the figure without a template."""
+    elements = {"lazy-template-1": json.dumps({"layout": {"font": {"size": 17}}})}
+    payloads = [{"figure": {"data": [], "layout": {"title": "a", "template": "lazy-template-1", "height": 3}}},
+                {"figure": {"data": [], "layout": {"template": "lazy-template-1"}}},
+                {"figure": {"data": [], "layout": {"template": {"layout": {"font": {"size": 9}}}}}},
+                {"figure": {"data": [], "layout": {}}},
+                {"figure": {"data": []}},
+                {"figure": {"data": [], "layout": {"template": "lazy-template-9"}}},
+                None]
+    script = (f"const texts = {json.dumps(elements)};\n"
+              "const elements = Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, {textContent: v}]));\n"
+              "const document = {getElementById: (id) => elements[id] || null};\n"
+              f"{PLOT_TEMPLATE_JS}\n"
+              f"const out = {json.dumps(payloads)}.map(withPlotTemplate);\n"
+              "out.push(out[0].figure.layout.template !== out[1].figure.layout.template);\n"
+              "out.push(Object.keys(out[0].figure.layout));\n"
+              "console.log(JSON.stringify(out));\n")
+    done = subprocess.run([_NODE, "-e", script], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert out[0]["figure"]["layout"] == {"title": "a", "template": {"layout": {"font": {"size": 17}}}, "height": 3}
+    assert out[1]["figure"]["layout"]["template"] == {"layout": {"font": {"size": 17}}}
+    assert out[2:5] == payloads[2:5]
+    assert out[5] == {"figure": {"data": [], "layout": {}}}
+    assert out[6] is None
+    assert out[7] is True  # each figure its own template object
+    assert out[8] == ["title", "template", "height"]  # in the place it was named
