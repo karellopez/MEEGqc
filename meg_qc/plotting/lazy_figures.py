@@ -4,12 +4,12 @@ Every report (the subject report, the dataset QA and QC reports, the
 multi-dataset reports) puts its Plotly figures into its page here. Each figure
 is stored in the page as a JSON payload (a ``<script type='application/json'>``
 element, :func:`payload_script_tags_html`) beside a placeholder ``div``
-(:func:`register_lazy_figure`); the page's script draws a figure when its tab
-is shown, so a page of hundreds of figures opens at once. A figure's controls
-(Plotly update menus) are taken out of the figure and drawn as buttons under
-it (:func:`extract_figure_controls`), each named for what it changes
-(:func:`infer_updatemenu_title`), and the page's Plot settings panel groups
-the figures by kind (:func:`infer_figure_kind`).
+(:func:`figure_to_div`, :func:`register_with_controls`); the page's script
+draws a figure when its tab is shown, so a page of hundreds of figures opens
+at once. A figure's controls (Plotly update menus) are drawn as buttons under
+it, not in it, each named for what it changes (:func:`infer_updatemenu_title`),
+and the page's Plot settings panel groups the figures by kind
+(:func:`infer_figure_kind`).
 
 A figure goes into its page as a copy (``go.Figure(fig)``: its JSON is the
 copy's, whose keys plotly orders), but the copy is made without the
@@ -19,7 +19,7 @@ never put into it (:func:`register_with_controls`): each pass of a menu
 through plotly's validated setters copied and checked every menu of the
 figure again, and a channel x epoch heatmap's menus hold every variant of
 its data. The page is the same as when every menu went into the copy and
-was taken out (:func:`extract_figure_controls`).
+was taken out.
 
 One page is built at a time: :func:`start_page` empties the store and sets
 what differs between the reports' pages: the prefix of the figures' ids, the
@@ -74,16 +74,10 @@ def payload_script_tags_html() -> str:
     )
 
 
-def register_lazy_figure(fig: go.Figure, *, height_px: str, controls: Optional[List[Dict[str, object]]] = None) -> str:
-    """Store ``fig`` as a payload of the page and return its placeholder: a
-    ``div`` of ``height_px`` the page's script draws the figure into, and
-    the panel its ``controls`` are drawn in."""
-    return _register_payload(fig.to_plotly_json(), infer_figure_kind(fig), height_px, controls or [])
-
-
 def _register_payload(figure: dict, kind: str, height_px: str, controls: List[Dict[str, object]]) -> str:
-    """Store a figure (its ``to_plotly_json()``) as a payload of the page;
-    its placeholder (:func:`register_lazy_figure`)."""
+    """Store a figure (its ``to_plotly_json()``) as a payload of the page and
+    return its placeholder: a ``div`` of ``height_px`` the page's script
+    draws the figure into, and the panel its ``controls`` are drawn in."""
     number = next(_page["numbers"])
     fig_id = f"{_page['id_prefix']}-plot-{number}"
     payload_id = f"{_page['id_prefix']}-payload-{number}"
@@ -145,20 +139,16 @@ def validated_menus(menus: Optional[Sequence[Dict[str, object]]]) -> List[Menu]:
     return [(menu.to_plotly_json(), menu) for menu in map(go.layout.Updatemenu, menus or ())]
 
 
-def register_with_controls(page: PageCopy, *, height_px: str, axis_size_control: bool = True,
-                           axes_from_traces: bool = False) -> str:
-    """:func:`register_lazy_figure` for a page's copy with its menus
-    (:func:`page_copy`), its own and those added, drawn as controls under it
-    (:func:`extract_figure_controls`), with the axis-label size control
+def register_with_controls(page: PageCopy, *, height_px: str, axis_size_control: bool = True) -> str:
+    """Store a page's copy (:func:`page_copy`) as a payload of the page and
+    return its placeholder, with its menus, its own and those added, drawn
+    as controls under it (:func:`_controls`), and the axis-label size control
     (:func:`attach_axis_label_size_controller`) after them unless a menu is
     one, when ``axis_size_control``. Its payload is the figure's with those
-    menus added and taken out: no menu in it."""
+    menus added and taken out: no menu in it (a page copy holds none)."""
     figure, menus = page_json(page), page.menus
     if axis_size_control and AXIS_SIZE_MENU not in menu_names(menu for _, menu in menus):
-        menus = menus + validated_menus(_axis_size_menus(*_axes_in(figure.get("layout", {}), page.figure,
-                                                                   axes_from_traces)))
-    if menus:
-        figure["layout"].pop("updatemenus", None)
+        menus = menus + validated_menus(_axis_size_menus(*_axes_in(figure.get("layout", {}), page.figure)))
     return _register_payload(figure, infer_figure_kind(page.figure), height_px, _controls(menus))
 
 
@@ -182,18 +172,6 @@ def _height_px(fig: go.Figure) -> str:
     if height is None or (isinstance(height, (float, int)) and not np.isfinite(height)):
         height = _page["default_height"]
     return f"{int(max(420, float(height)))}px"
-
-
-def extract_figure_controls(fig: go.Figure) -> List[Dict[str, object]]:
-    """Extract Plotly updatemenus as external HTML controls and clear them from layout."""
-    menus = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    if not menus:
-        return []
-    controls = _controls([(menu.to_plotly_json(), menu) for menu in menus])
-    # Important: update_layout(updatemenus=[]) may keep existing menus in
-    # serialized layout; assign directly to clear them reliably.
-    fig.layout.updatemenus = None
-    return controls
 
 
 def _controls(menus: Sequence[Menu]) -> List[Dict[str, object]]:
@@ -220,21 +198,20 @@ TICK_SIZE_BY_LEVEL = {1: 9, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 22}
 _CARTESIAN_TYPES = {"scatter", "scattergl", "bar", "histogram", "box", "violin", "heatmap", "contour"}
 
 
-def attach_axis_label_size_controller(fig: go.Figure, *, axes_from_traces: bool = False) -> None:
+def attach_axis_label_size_controller(fig: go.Figure) -> None:
     """Add a numeric axis-label/ticks-size controller (levels 1 to 8) to a
     figure with axes, unless it has one.
 
     The figure's axes are those its layout names (``xaxis*``, ``yaxis*``,
-    ``scene*``). ``axes_from_traces``: a figure whose layout names no axis but
-    draws cartesian traces (scatter, bar, box, heatmap, ...) gets the control
-    for its default x and y axes (the subject report's figures; the
-    dataset-level reports' do not)."""
+    ``scene*``); a figure whose layout names no axis but draws cartesian
+    traces (scatter, bar, box, heatmap, ...) gets the control for its default
+    x and y axes."""
     if fig is None:
         return
     existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
     if AXIS_SIZE_MENU in menu_names(existing):
         return
-    menus = _axis_size_menus(*_axes_in(fig.to_plotly_json().get("layout", {}), fig, axes_from_traces))
+    menus = _axis_size_menus(*_axes_in(fig.to_plotly_json().get("layout", {}), fig))
     if menus:
         fig.update_layout(updatemenus=existing + menus)
 
@@ -257,13 +234,13 @@ def _axis_size_menus(axis_keys: Sequence[str], scene_keys: Sequence[str]) -> Lis
     ]
 
 
-def _axes_in(layout_dict: Dict[str, object], fig: go.Figure, axes_from_traces: bool) -> Tuple[List[str], List[str]]:
+def _axes_in(layout_dict: Dict[str, object], fig: go.Figure) -> Tuple[List[str], List[str]]:
     """The figure's 2-D axes and 3-D scenes, as its layout (``layout_dict``,
-    its ``to_plotly_json()``) names them (with ``axes_from_traces``, x and y
-    for cartesian traces when it names none)."""
+    its ``to_plotly_json()``) names them; x and y for cartesian traces when
+    it names none."""
     axis_keys = [k for k in layout_dict.keys() if str(k).startswith("xaxis") or str(k).startswith("yaxis")]
     scene_keys = [k for k in layout_dict.keys() if re.fullmatch(r"scene\d*", str(k) or "")]
-    if not axis_keys and axes_from_traces and _draws_cartesian_traces(fig):
+    if not axis_keys and _draws_cartesian_traces(fig):
         axis_keys = ["xaxis", "yaxis"]
     return axis_keys, scene_keys
 

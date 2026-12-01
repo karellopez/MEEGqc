@@ -22,12 +22,11 @@ is the dataset QC page.
 import html
 
 
-def subtabs_html(group_id: str, tabs, *, level: int = 1, escape_labels: bool = False) -> str:
+def subtabs_html(group_id: str, tabs, *, level: int = 1) -> str:
     """A group of sub-tabs: a row of buttons, then the panels they open
     (``tabs``: (label, panel HTML) pairs, the first open). ``level`` (1 and
-    more) styles the group by its depth in the page; ``escape_labels`` writes
-    the labels as text (the subject report's), else as HTML (the dataset-level
-    reports')."""
+    more) styles the group by its depth in the page. The labels are written
+    as text (escaped), so a label holding ``<`` or ``&`` is shown as it is."""
     if not tabs:
         return "<p>No content available.</p>"
     buttons = []
@@ -35,7 +34,7 @@ def subtabs_html(group_id: str, tabs, *, level: int = 1, escape_labels: bool = F
     for idx, (label, panel_html) in enumerate(tabs):
         panel_id = f"{group_id}-panel-{idx}"
         active = " active" if idx == 0 else ""
-        shown = html.escape(label) if escape_labels else label
+        shown = html.escape(label)
         buttons.append(
             f"<button class='subtab-btn{active}' data-tab-group='{group_id}' data-target='{panel_id}'>{shown}</button>"
         )
@@ -367,6 +366,29 @@ CONTROLS_PANEL_JS = """\
         panel.classList.add('active');"""
 
 
+#: Script drawing a control's row of buttons under a figure (an unnamed
+#: button named by its number), in ``renderExternalControls``. Pages: subject, dataset QA, dataset QC,
+#: multi-dataset QA.
+CONTROL_ROW_JS = """\
+          const row = document.createElement('div');
+          row.className = 'plot-control-row';
+          const activeIdx = Number.isFinite(Number(group.active)) ? Number(group.active) : 0;
+          buttons.forEach((btn, idx) => {
+            const bEl = document.createElement('button');
+            bEl.type = 'button';
+            bEl.className = 'plot-control-btn' + (idx === activeIdx ? ' active' : '');
+            bEl.textContent = String((btn && btn.label) || String(idx + 1));
+            bEl.addEventListener('click', () => {
+              Array.from(row.querySelectorAll('.plot-control-btn')).forEach((x) => x.classList.remove('active'));
+              bEl.classList.add('active');
+              runPlotlyControlAction(plotEl, btn || {});
+            });
+            row.appendChild(bEl);
+          });
+          gEl.appendChild(row);
+          panel.appendChild(gEl);"""
+
+
 #: Script drawing a figure's controls as buttons under it, and the summary grids' plots. Pages: dataset QA, dataset QC, multi-dataset QA.
 EXTERNAL_CONTROLS_JS = "\n".join((
     """\
@@ -387,24 +409,9 @@ EXTERNAL_CONTROLS_JS = "\n".join((
           tEl.className = 'plot-control-title';
           tEl.textContent = title;
           gEl.appendChild(tEl);
-
-          const row = document.createElement('div');
-          row.className = 'plot-control-row';
-          const activeIdx = Number.isFinite(Number(group.active)) ? Number(group.active) : 0;
-          buttons.forEach((btn, idx) => {
-            const bEl = document.createElement('button');
-            bEl.type = 'button';
-            bEl.className = 'plot-control-btn' + (idx === activeIdx ? ' active' : '');
-            bEl.textContent = String((btn && btn.label) || String(idx + 1));
-            bEl.addEventListener('click', () => {
-              Array.from(row.querySelectorAll('.plot-control-btn')).forEach((x) => x.classList.remove('active'));
-              bEl.classList.add('active');
-              runPlotlyControlAction(plotEl, btn || {});
-            });
-            row.appendChild(bEl);
-          });
-          gEl.appendChild(row);
-          panel.appendChild(gEl);
+""",
+    CONTROL_ROW_JS,
+    """\
         });
         if (typeof __psRegisterPlot === 'function') { __psRegisterPlot(plotEl, groups, kind); }
       }

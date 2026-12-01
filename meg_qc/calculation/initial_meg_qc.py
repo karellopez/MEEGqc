@@ -242,17 +242,18 @@ def _downsample_to_hz(section):
     """``[Filtering] downsample_to_hz``: the whole number of hertz to
     resample to, or False to skip resampling (False, 0, no, none or blank;
     0 was kept as 0 Hz). A negative number or any other value is a
-    SettingError."""
+    SettingError, and so is a missing key, as for the section's other keys
+    (it was read as None, and every recording failed at the resampling)."""
     why = "it must be a whole number of hertz (1000, for example), or False to skip resampling"
+    text = section['downsample_to_hz']
     try:
         rate = section.getint('downsample_to_hz')
     except (ValueError, TypeError):
-        text = section.get('downsample_to_hz', '')
         if text.strip().lower() in ('false', 'no', 'none', ''):
             return False
         raise _setting_error('Filtering', 'downsample_to_hz', text, why) from None
-    if rate is not None and rate < 0:
-        raise _setting_error('Filtering', 'downsample_to_hz', section.get('downsample_to_hz'), why)
+    if rate < 0:
+        raise _setting_error('Filtering', 'downsample_to_hz', text, why)
     return False if rate == 0 else rate
 
 

@@ -631,6 +631,20 @@ def read(found: Found, *, columns=None, rows=None, dtype=None, verbatim: bool = 
     raise ValueError(f"{found.kind} ({form}) has no content to read: {found.relpath}")
 
 
+def read_pieces(found: Found, columns, rows: int):
+    """The ``columns`` of the table ``found`` in pieces of ``rows`` rows,
+    each cell as the text the file holds (as :func:`read` gives it with
+    ``verbatim``): a reader to use in a ``with`` statement, which closes the
+    file. A recording's tables of one row per sample (its ECG and EOG
+    references, its muscle z-scores) hold about 1.2 million rows for 20
+    minutes, and pandas reads every cell of a table read whole before it
+    keeps the columns asked for: about 0.5 GB for one reference table."""
+    import pandas as pd
+    if K.kind(found.kind).form != "table":
+        raise ValueError(f"{found.kind} is not a table: {found.relpath}")
+    return pd.read_csv(Path(found.path), sep="\t", usecols=columns, dtype=str, na_filter=False, chunksize=rows)
+
+
 def header(found: Found) -> List[str]:
     """The column names of the table ``found``, as its first line spells them
     (an unnamed index column as ``""``, which pandas would call
@@ -672,14 +686,26 @@ def bids_table_bytes(kind, content) -> bytes:
     ``kind``: tab separated, UTF-8, ``\\n`` line ends, no index column,
     ``n/a`` for a missing value; one header row, none for a table without
     one (form ``headerless``), gzipped for a ``.tsv.gz`` (with no time or
-    file name in the gzip header, so equal content gives equal bytes)."""
+    file name in the gzip header, so equal content gives equal bytes).
+
+    ``content`` may also be the table's rows in pieces (an iterable of
+    DataFrames with the same columns, the first holding the header row's
+    names): their text is made one piece at a time into one buffer, the
+    same bytes, without the table's cells ever held as Python objects
+    whole (a physio file of a 20-minute recording holds 1.2 million rows)."""
     import gzip
 
     k = K.kind(kind)
-    text = content.to_csv(sep="\t", index=False, header=k.form != "headerless", na_rep="n/a",
-                          lineterminator="\n")
-    data = text.encode("utf-8")
-    return gzip.compress(data, compresslevel=6, mtime=0) if k.extension.endswith(".gz") else data
+    with_header = k.form != "headerless"
+    if hasattr(content, "to_csv"):
+        data = content.to_csv(sep="\t", index=False, header=with_header, na_rep="n/a",
+                              lineterminator="\n").encode("utf-8")
+    else:
+        data = bytearray()
+        for piece in content:
+            data += piece.to_csv(sep="\t", index=False, header=with_header and not data, na_rep="n/a",
+                                 lineterminator="\n").encode("utf-8")
+    return gzip.compress(data, compresslevel=6, mtime=0) if k.extension.endswith(".gz") else bytes(data)
 
 
 def _write_content(kind: K.Kind, content, path: Path) -> None:

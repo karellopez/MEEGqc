@@ -87,7 +87,7 @@ from meg_qc.outputs.location import (
     stored_path,
     validate_literal_dataset_names,
 )
-from meg_qc.summaries import calculation_inventory, prepare, provenance_note, recordings_table
+from meg_qc.summaries import CH_TYPES, TYPES_OF, calculation_inventory, prepare, provenance_note, recordings_table
 
 
 METRIC_ORDER = ("GQI", "STD", "PtP", "PSD", "ECG", "EOG", "Muscle")
@@ -337,6 +337,34 @@ def _resolve_inputs(
     return tsv_path, tsv_shown, cfg, resolved_attempt, to_load
 
 
+#: A run folded into the QC table's task: "facerecognition (run-01)".
+_RUN_IN_TASK = re.compile(r"\s*\(run-([^)]+)\)\s*$")
+
+
+def _label(value) -> str:
+    """An entity label as a row holds it, "" for none."""
+    text = str(value or "").strip()
+    return "" if text in ("n/a", "nan", "None", "unknown", "") else text
+
+
+def _recording_key(row) -> Tuple[str, str, str, str]:
+    """``(subject, session, task, run)`` of a row of the QC table or of
+    DatasetRecordings, the same for both. The QC table does not use the
+    shape of the BIDS file names: its subject is "sub-02", not "02", and it
+    has no run column (the run is folded into the task as "facerecognition
+    (run-01)")."""
+    subj = _label(row.get("subject")).removeprefix("sub-")
+    sess = _label(row.get("session")).removeprefix("ses-")
+    task = _label(row.get("task"))
+    run = _label(row.get("run"))
+    m = _RUN_IN_TASK.search(task)
+    if m:
+        task = _RUN_IN_TASK.sub("", task).strip()
+        if not run:
+            run = m.group(1)
+    return (subj or "n/a", sess, task, run.removeprefix("run-"))
+
+
 def _attach_signal_provenance(df: pd.DataFrame, inventory: Inventory) -> pd.DataFrame:
     """Add ecg_signal_source / eog_signal_source to a QC table.
 
@@ -386,29 +414,7 @@ def _attach_signal_provenance(df: pd.DataFrame, inventory: Inventory) -> pd.Data
     if not found:
         return df
 
-    # The QC table does not use the same shape as the BIDS filenames:
-    #   subject is "sub-02", not "02"
-    #   there is no run column - it is folded into task as "facerecognition (run-01)"
-    # so normalize both sides to (subject, session, task, run) before matching.
-    _run_in_task = re.compile(r"\s*\(run-([^)]+)\)\s*$")
-
-    def _blank(v) -> str:
-        s = str(v or "").strip()
-        return "" if s in ("n/a", "nan", "None", "unknown", "") else s
-
-    def _key_of(row) -> Tuple[str, str, str, str]:
-        subj = _blank(row.get("subject")).removeprefix("sub-")
-        sess = _blank(row.get("session")).removeprefix("ses-")
-        task = _blank(row.get("task"))
-        run = _blank(row.get("run"))
-        m = _run_in_task.search(task)
-        if m:
-            task = _run_in_task.sub("", task).strip()
-            if not run:
-                run = m.group(1)
-        return (subj or "n/a", sess, task, run.removeprefix("run-"))
-
-    keys = df.apply(_key_of, axis=1)
+    keys = df.apply(_recording_key, axis=1)
     for col in ("ecg_signal_source", "eog_signal_source", "plugin_references"):
         values = []
         for k in keys:
@@ -477,6 +483,7 @@ def _load_one_dataset_bundle(
     calculation = calculation_inventory(analysis)
     df = _attach_signal_provenance(df, calculation)
     recordings = {m: t for m in MODALITIES if (t := recordings_table(calculation, m)) is not None}
+    df = _with_channel_counts(df, recordings)
 
     cfg_path = cfg.path if cfg is not None else None
     return QCDatasetBundle(
@@ -1430,6 +1437,103 @@ def _plot_summary_distribution_recordings_qc(
     return fig
 
 
+#: The channel types a view of the QC report counts: the modality's own
+#: (a MEG view never counts a recording's EEG channels); the combined view
+#: counts mag and grad, each once.
+_VIEW_TYPES = {"mag": ("mag",), "grad": ("grad",), "eeg": ("eeg",)}
+_COMBINED_TYPES = ("mag", "grad")
+#: The columns of the QC table that estimate a recording's channels of a
+#: type when its summaries do not count them, tried in this order: the
+#: channels the ECG and the EOG metrics correlated (none without a
+#: reference), then the noisy and flat channels' number over their percent
+#: (none when no channel is noisy or flat).
+_ESTIMATES = (("total", "ECG_{t}_total_channels"), ("total", "EOG_{t}_total_channels"),
+              ("ratio", "STD_ts_noisy_channels_{t}"), ("ratio", "PTP_ts_noisy_channels_{t}"),
+              ("ratio", "STD_ts_flat_channels_{t}"), ("ratio", "PTP_ts_flat_channels_{t}"))
+
+
+def _channel_counts(recordings: Dict[str, pd.DataFrame]) -> Dict[Tuple[str, Tuple[str, str, str, str]],
+                                                                  Dict[str, float]]:
+    """Each recording's channels per type, as its dataset summaries count
+    them (DatasetRecordings' ``n_channels``), by its modality and the key a
+    row of the QC table is matched on (:func:`_recording_key`). Every type
+    of the modality is there, 0 for one the recording has no channel of. A
+    key that recordings with other counts share (an acq or proc label the
+    QC table does not hold) is left out: its count is not known."""
+    counts: Dict[Tuple[str, Tuple[str, str, str, str]], Dict[str, float]] = {}
+    clashes = set()
+    for modality, table in recordings.items():
+        if table is None or table.empty:
+            continue
+        for _run, rows in table.groupby("run_key", sort=False):
+            key = (modality, _recording_key(rows.iloc[0]))
+            per_type = dict.fromkeys(TYPES_OF.get(modality, ()), 0.0)
+            per_type.update(zip(rows["channel_type"], pd.to_numeric(rows["n_channels"], errors="coerce")))
+            if counts.setdefault(key, per_type) != per_type:
+                clashes.add(key)
+    return {key: value for key, value in counts.items() if key not in clashes}
+
+
+def _with_channel_counts(df: pd.DataFrame, recordings: Dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """The QC table with each recording's channels per type its summaries
+    count (``__n_channels_<type>``, :func:`_channel_counts`); NaN for a
+    recording they do not hold (the QC report then estimates them)."""
+    if df is None or df.empty:
+        return df
+    counts = _channel_counts(recordings)
+    found = [counts.get((str(modality), key), {})
+             for modality, key in zip(df.get("modality", pd.Series("", index=df.index)),
+                                      df.apply(_recording_key, axis=1))]
+    for ch_type in CH_TYPES:
+        df[f"__n_channels_{ch_type}"] = [values.get(ch_type, np.nan) for values in found]
+    return df
+
+
+def _cell(row: pd.Series, column: str) -> Optional[float]:
+    """A row's number in ``column``; None when it has none."""
+    value = pd.to_numeric(pd.Series([row.get(column)]), errors="coerce").iloc[0]
+    return float(value) if np.isfinite(value) else None
+
+
+def _estimated_channels(row: pd.Series, ch_type: str) -> Optional[float]:
+    """A recording's channels of a type estimated from its QC row
+    (:data:`_ESTIMATES`, the first that gives a number); None when none
+    does."""
+    for form, column in _ESTIMATES:
+        column = column.format(t=ch_type)
+        if form == "total":
+            value = _cell(row, column) or None  # 0: the metric had no reference, no count
+        else:
+            num, pct = _cell(row, f"{column}_num"), _cell(row, f"{column}_percentage")
+            ratio = num / (pct / 100.0) if num is not None and pct is not None and pct > 0 else np.nan
+            value = float(ratio) if np.isfinite(ratio) and ratio > 0 else None
+        if value is not None:
+            return value
+    return None
+
+
+def _recording_channels(row: pd.Series, view: str) -> Optional[int]:
+    """The channels a recording (its QC row) has of the types ``view``
+    counts: those its summaries count, else estimated (outputs whose
+    summaries do not hold the recording); None when neither is known."""
+    types = _VIEW_TYPES.get(view, _COMBINED_TYPES)
+    counted = [_cell(row, f"__n_channels_{ch_type}") for ch_type in types]
+    if None not in counted:
+        return int(round(sum(counted)))
+    estimated = [value for value in (_estimated_channels(row, ch_type) for ch_type in types) if value is not None]
+    return int(round(sum(estimated))) if estimated else None
+
+
+def _card_channels(df_view: pd.DataFrame, frame: pd.DataFrame, view: str) -> Optional[int]:
+    """The channels of the recordings a summary card shows (``frame``, rows
+    of ``df_view``); None when any of them has no count: the card says no
+    number it cannot know."""
+    totals = [_recording_channels(df_view.loc[idx], view) for idx in frame.index]
+    if not totals or None in totals:
+        return None
+    return int(sum(totals))
+
+
 def _summary_distribution_grid_html(
     df_view: pd.DataFrame,
     *,
@@ -1437,120 +1541,6 @@ def _summary_distribution_grid_html(
     view_label: str,
     summary_group_id: str,
 ) -> str:
-    def _median_positive(series: pd.Series) -> Optional[int]:
-        vals = _coerce_numeric(series).to_numpy(dtype=float)
-        vals = vals[np.isfinite(vals) & (vals > 0)]
-        if vals.size == 0:
-            return None
-        return int(round(float(np.nanmedian(vals))))
-
-    def _estimate_from_num_pct(num_col: str, pct_col: str) -> Optional[int]:
-        if num_col not in df_view.columns or pct_col not in df_view.columns:
-            return None
-        num = _coerce_numeric(df_view[num_col]).to_numpy(dtype=float)
-        pct = _coerce_numeric(df_view[pct_col]).to_numpy(dtype=float)
-        mask = np.isfinite(num) & np.isfinite(pct) & (pct > 0)
-        if not np.any(mask):
-            return None
-        est = num[mask] / (pct[mask] / 100.0)
-        est = est[np.isfinite(est) & (est > 0)]
-        if est.size == 0:
-            return None
-        return int(round(float(np.nanmedian(est))))
-
-    def _row_channel_total(idx: int) -> Optional[int]:
-        row = df_view.loc[idx]
-
-        def _row_val(col: str) -> Optional[float]:
-            if col not in df_view.columns:
-                return None
-            v = pd.to_numeric(pd.Series([row[col]]), errors="coerce").iloc[0]
-            return float(v) if np.isfinite(v) else None
-
-        def _total(col: str) -> Optional[float]:
-            # The channels the ECG or EOG metric correlated: 0 when it had no
-            # reference (an EEG recording without an ECG channel), which is no
-            # count of the recording's channels.
-            v = _row_val(col)
-            return v if v else None
-
-        def _num_pct(num_col: str, pct_col: str) -> Optional[float]:
-            num = _row_val(num_col)
-            pct = _row_val(pct_col)
-            if num is None or pct is None or pct <= 0:
-                return None
-            est = num / (pct / 100.0)
-            return float(est) if np.isfinite(est) and est > 0 else None
-
-        if view == "mag":
-            candidates = [
-                _total("ECG_mag_total_channels"),
-                _total("EOG_mag_total_channels"),
-                _num_pct("STD_ts_noisy_channels_mag_num", "STD_ts_noisy_channels_mag_percentage"),
-                _num_pct("PTP_ts_noisy_channels_mag_num", "PTP_ts_noisy_channels_mag_percentage"),
-                _num_pct("STD_ts_flat_channels_mag_num", "STD_ts_flat_channels_mag_percentage"),
-                _num_pct("PTP_ts_flat_channels_mag_num", "PTP_ts_flat_channels_mag_percentage"),
-            ]
-            c = next((x for x in candidates if x is not None), None)
-            return int(round(c)) if c is not None else None
-        if view == "grad":
-            candidates = [
-                _total("ECG_grad_total_channels"),
-                _total("EOG_grad_total_channels"),
-                _num_pct("STD_ts_noisy_channels_grad_num", "STD_ts_noisy_channels_grad_percentage"),
-                _num_pct("PTP_ts_noisy_channels_grad_num", "PTP_ts_noisy_channels_grad_percentage"),
-                _num_pct("STD_ts_flat_channels_grad_num", "STD_ts_flat_channels_grad_percentage"),
-                _num_pct("PTP_ts_flat_channels_grad_num", "PTP_ts_flat_channels_grad_percentage"),
-            ]
-            c = next((x for x in candidates if x is not None), None)
-            return int(round(c)) if c is not None else None
-        if view == "eeg":
-            candidates = [
-                _total("ECG_eeg_total_channels"),
-                _total("EOG_eeg_total_channels"),
-                _num_pct("STD_ts_noisy_channels_eeg_num", "STD_ts_noisy_channels_eeg_percentage"),
-                _num_pct("PTP_ts_noisy_channels_eeg_num", "PTP_ts_noisy_channels_eeg_percentage"),
-                _num_pct("STD_ts_flat_channels_eeg_num", "STD_ts_flat_channels_eeg_percentage"),
-                _num_pct("PTP_ts_flat_channels_eeg_num", "PTP_ts_flat_channels_eeg_percentage"),
-            ]
-            c = next((x for x in candidates if x is not None), None)
-            return int(round(c)) if c is not None else None
-
-        mag_candidates = [
-            _total("ECG_mag_total_channels"),
-            _total("EOG_mag_total_channels"),
-            _num_pct("STD_ts_noisy_channels_mag_num", "STD_ts_noisy_channels_mag_percentage"),
-            _num_pct("PTP_ts_noisy_channels_mag_num", "PTP_ts_noisy_channels_mag_percentage"),
-            _num_pct("STD_ts_flat_channels_mag_num", "STD_ts_flat_channels_mag_percentage"),
-            _num_pct("PTP_ts_flat_channels_mag_num", "PTP_ts_flat_channels_mag_percentage"),
-        ]
-        grad_candidates = [
-            _total("ECG_grad_total_channels"),
-            _total("EOG_grad_total_channels"),
-            _num_pct("STD_ts_noisy_channels_grad_num", "STD_ts_noisy_channels_grad_percentage"),
-            _num_pct("PTP_ts_noisy_channels_grad_num", "PTP_ts_noisy_channels_grad_percentage"),
-            _num_pct("STD_ts_flat_channels_grad_num", "STD_ts_flat_channels_grad_percentage"),
-            _num_pct("PTP_ts_flat_channels_grad_num", "PTP_ts_flat_channels_grad_percentage"),
-        ]
-        mag = next((x for x in mag_candidates if x is not None), None)
-        grad = next((x for x in grad_candidates if x is not None), None)
-        if mag is None and grad is None:
-            return None
-        return int(round((mag or 0.0) + (grad or 0.0)))
-
-    def _frame_channel_total(frame: pd.DataFrame) -> Optional[int]:
-        if frame.empty:
-            return None
-        total = 0
-        found = False
-        for idx in frame.index.tolist():
-            c = _row_channel_total(int(idx)) if isinstance(idx, (int, np.integer)) else _row_channel_total(idx)
-            if c is None:
-                continue
-            found = True
-            total += int(c)
-        return int(total) if found else None
-
     cards_gqi: List[str] = []
     cards_env: List[str] = []
     cards_phys: List[str] = []
@@ -1566,7 +1556,7 @@ def _summary_distribution_grid_html(
     for metric_name, y_label, frame in _summary_distribution_components(df_view, view=view):
         vals = _coerce_numeric(frame["value"]) if "value" in frame.columns else pd.Series(dtype=float)
         n_rec = int(np.isfinite(vals.to_numpy(dtype=float)).sum())
-        frame_ch_total = _frame_channel_total(frame)
+        frame_ch_total = _card_channels(df_view, frame, view)
         n_ch = "n/a" if frame_ch_total is None else str(int(frame_ch_total))
         fig = _plot_summary_distribution_recordings_qc(
             frame,
@@ -2705,20 +2695,12 @@ def make_dataset_qc_plots_meg_qc(
     if out_path:
         print(f"___MEGqc___: QC dataset report created: {out_path}")
 
-    if out_path:
-        print(f"___MEGqc___: Source TSV used: {bundle.tsv_path}")
-        if bundle.cfg_path is not None:
-            print(f"___MEGqc___: Config snapshot used: {bundle.cfg_path}")
-        else:
-            print("___MEGqc___: Config snapshot used: none found for selected attempt")
-        print(f"___MEGqc___: Derivatives root: {bundle.derivatives_root}")
+    print(f"___MEGqc___: Source TSV used: {bundle.tsv_path}")
+    if bundle.cfg_path is not None:
+        print(f"___MEGqc___: Config snapshot used: {bundle.cfg_path}")
     else:
-        print(f"___MEGqc___: Source TSV used: {bundle.tsv_path}")
-        if bundle.cfg_path is not None:
-            print(f"___MEGqc___: Config snapshot used: {bundle.cfg_path}")
-        else:
-            print("___MEGqc___: Config snapshot used: none found for selected attempt")
-        print(f"___MEGqc___: Derivatives root: {bundle.derivatives_root}")
+        print("___MEGqc___: Config snapshot used: none found for selected attempt")
+    print(f"___MEGqc___: Derivatives root: {bundle.derivatives_root}")
 
     # ── Per-modality separate HTML reports ──────────────────────────────
     _common_src = _source_rows(bundle)

@@ -111,19 +111,13 @@ def current_marker_size(fig: go.Figure, fallback: float = 8.0) -> float:
     return fallback
 
 
-def attach_matching_style_controls(fig: go.Figure) -> None:
-    """The line and dot controls, highlighting the levels the figure is drawn
-    at. Every report figure that has controls gets them, as in the subject
-    report: a line plot without a thickness control ignores the report's Plot
-    settings (the dataset and QC reports' ECDFs and profiles did)."""
-    if fig is None or not getattr(fig, "data", None):
-        return
-    attach_distribution_style_controls(fig, **matching_levels(fig))
-
-
 def matching_levels(fig: go.Figure) -> Dict[str, float]:
     """The line width and dot size the figure is drawn at, as the defaults
-    of its style controls (:func:`attach_matching_style_controls`)."""
+    of its style controls, which then highlight the levels it is drawn at.
+    Every figure of the dataset-level reports that has controls gets them so
+    (:func:`meg_qc.plotting.lazy_figures.figure_to_div`), as in the subject
+    report: a line plot without a thickness control ignores the report's Plot
+    settings (the dataset and QC reports' ECDFs and profiles did)."""
     return dict(default_line_width=current_line_width(fig), default_marker_size=current_marker_size(fig))
 
 

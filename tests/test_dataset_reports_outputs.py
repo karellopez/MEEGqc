@@ -503,3 +503,105 @@ def test_the_qc_report_counts_the_channels_of_the_recordings_modality():
                                               view="combined", view_label="Combined (mag+grad)",
                                               summary_group_id="g")
     assert set(re.findall(r"N recordings=2; N channels=(\w+)", meg)) == {"612"}
+
+
+# --------------------------------------------------------------------------- #
+# M3.1c item 1: the QC report counts each recording's channels from the
+# dataset summaries (3.0's defect d)
+# --------------------------------------------------------------------------- #
+def _cards(df: pd.DataFrame, view: str) -> set:
+    page = qcp._summary_distribution_grid_html(df, view=view, view_label=view, summary_group_id="g")
+    return set(re.findall(r"N recordings=([1-9]\d*); N channels=(\w+/?\w*)", page))
+
+
+def _recordings_table(modality: str, counts) -> pd.DataFrame:
+    """A modality's DatasetRecordings: one row per recording and channel
+    type of ``counts`` ({type: channels}), the recordings of :func:`_gqi_rows`."""
+    rows = []
+    for subject in ("01", "02"):
+        rows += [{"run_key": f"sub-{subject}_task-rest", "subject": subject, "session": "n/a", "task": "rest",
+                  "run": "n/a", "channel_type": ch_type, "n_channels": float(n)} for ch_type, n in counts.items()]
+    return pd.DataFrame(rows)
+
+
+@pytest.mark.filterwarnings("ignore:Mean of empty slice")  # no noisy or flat number: no STD or PtP value
+def test_a_recording_with_no_reference_and_no_noisy_or_flat_channel_is_counted(tmp_path):
+    """Its count was an estimate from its QC row that needs a reference
+    (the ECG or EOG metric's channels) or a noisy or flat channel: these two
+    have neither (their GQI rows: totals 0, no noisy or flat number), so the
+    cards said "N channels=n/a". The dataset summaries count them: 4 each."""
+    dataset = _calculated_dataset(tmp_path / "ds1")
+    bundle = qcp._load_one_dataset_bundle(str(dataset), derivatives_base=None, input_tsv=None, attempt=None,
+                                          analysis_mode="non-profile")
+    assert set(bundle.df["ECG_mag_total_channels"]) == {0} and bundle.df["STD_ts_noisy_channels_mag_num"].isna().all()
+    assert list(bundle.df["__n_channels_mag"]) == [4.0, 4.0]
+    assert _cards(bundle.df, "mag") == {("2", "8")}
+    assert _cards(bundle.df, "combined") == {("2", "8")}  # a recording without grad: 0 grad channels
+
+
+def test_the_meg_views_count_mag_and_grad_once_each_and_eeg_counts_eeg():
+    """From the summaries: a MEG recording of 102 mag and 204 grad channels
+    is 306 in the combined view (each type once), 102 in MAG and 204 in GRAD;
+    an EEG recording its EEG channels; whatever the QC row would estimate."""
+    meg = qcp._with_channel_counts(qcp._prepare_table(_gqi_rows("meg", [(False, False), (False, False)])),
+                                   {"meg": _recordings_table("meg", {"mag": 102, "grad": 204})})
+    assert _cards(meg, "combined") == {("2", "612")}
+    assert _cards(meg, "mag") == {("2", "204")} and _cards(meg, "grad") == {("2", "408")}
+    # The summaries' count, not the estimate: ECG totals of other sizes are not read.
+    wrong = _gqi_rows("meg", [(True, True), (True, True)]).assign(ECG_mag_total_channels=7, EOG_mag_total_channels=7)
+    meg = qcp._with_channel_counts(qcp._prepare_table(wrong),
+                                   {"meg": _recordings_table("meg", {"mag": 102, "grad": 204})})
+    assert _cards(meg, "combined") == {("2", "612")}
+    eeg = qcp._with_channel_counts(qcp._prepare_table(_gqi_rows("eeg", [(False, False), (False, False)])),
+                                   {"eeg": _recordings_table("eeg", {"eeg": 64})})
+    assert _cards(eeg, "eeg") == {("2", "128")}
+    # A MEG table's rows are never matched to an EEG recording, nor the reverse.
+    eeg = qcp._with_channel_counts(qcp._prepare_table(_gqi_rows("eeg", [(False, False), (False, False)])),
+                                   {"meg": _recordings_table("meg", {"mag": 102, "grad": 204})})
+    assert eeg["__n_channels_eeg"].isna().all() and eeg["__n_channels_mag"].isna().all()
+
+
+def test_without_the_recording_in_the_summaries_the_card_gives_what_it_gave_before():
+    """Outputs whose summaries do not hold a recording (a GQI table naming
+    recordings the analysis lacks): its QC row's estimate, as before (the
+    released versions' outputs gave (2, 124) and (2, 612) this way, test
+    above); a card with a recording neither gives says n/a, never a sum of
+    the others."""
+    eeg = qcp._with_channel_counts(qcp._prepare_table(_gqi_rows("eeg", [(False, True), (False, False)])), {})
+    assert eeg["__n_channels_eeg"].isna().all()
+    assert _cards(eeg, "eeg") == {("2", "124")}
+    one_known = _gqi_rows("eeg", [(False, True), (False, False)])
+    one_known.loc[1, "STD_ts_noisy_channels_eeg_num"] = 0.0  # sub-02: nothing to estimate from
+    assert _cards(qcp._prepare_table(one_known), "eeg") == {("2", "n/a")}
+    # Recordings the summaries hold twice under one key (an acq label the QC
+    # table does not hold) with other counts: not known, estimated.
+    clash = _recordings_table("eeg", {"eeg": 64})
+    clash = pd.concat([clash, clash.assign(run_key=clash["run_key"] + "_acq-b", n_channels=32.0)])
+    eeg = qcp._with_channel_counts(qcp._prepare_table(_gqi_rows("eeg", [(False, True), (False, False)])),
+                                   {"eeg": clash})
+    assert _cards(eeg, "eeg") == {("2", "124")}
+
+
+def test_the_qc_report_says_its_sources_once_with_or_without_a_report_path(tmp_path, capsys):
+    """M3.1c item 7: two branches printed the same lines; one print, the
+    same terminal output, with and without a report path and a settings
+    snapshot of the attempt."""
+    dataset = _calculated_dataset(tmp_path / "ds1")
+    bundle = qcp._load_one_dataset_bundle(str(dataset), derivatives_base=None, input_tsv=None, attempt=None,
+                                          analysis_mode="non-profile")
+    for config in ("found", "none"):
+        if config == "none":
+            bundle.cfg_path.unlink()
+        for given in (None, str(tmp_path / "qc.html")):
+            capsys.readouterr()
+            report = qcp.make_dataset_qc_plots_meg_qc(str(dataset), output_html=given, analysis_mode="non-profile")
+            lines = capsys.readouterr().out.splitlines()
+            start = next(i for i, line in enumerate(lines) if "Source TSV used" in line)
+            used = (f"___MEGqc___: Config snapshot used: {bundle.cfg_path}" if config == "found" else
+                    "___MEGqc___: Config snapshot used: none found for selected attempt")
+            assert lines[start:start + 3] == [f"___MEGqc___: Source TSV used: {bundle.tsv_path}", used,
+                                              f"___MEGqc___: Derivatives root: {bundle.derivatives_root}"]
+            created = [line for line in lines if "QC dataset report created" in line]
+            assert created == ([f"___MEGqc___: QC dataset report created: {report}"] if given else [])
+            assert not given or lines[start - 1] == created[0]
+            assert sum("Source TSV used" in line for line in lines) == 1

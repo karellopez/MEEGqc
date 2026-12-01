@@ -9,7 +9,7 @@
   "meg_qc/bids_files.py::_reference_events": 12,
   "meg_qc/bids_files.py::channels": 17,
   "meg_qc/bids_files.py::motion": 18,
-  "meg_qc/bids_files.py::physio": 12,
+  "meg_qc/bids_files.py::physio": 11,
   "meg_qc/bids_files.py::write_files": 15,
   "meg_qc/calculation/initial_meg_qc.py::Epoch_meg": 43,
   "meg_qc/calculation/initial_meg_qc.py::_apply_bids_channel_types": 19,
@@ -115,8 +115,7 @@
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_resolve_inputs": 12,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_series_for_component": 15,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_summary_distribution_grid_html": 12,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_summary_distribution_grid_html._row_channel_total": 21,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::make_dataset_qc_plots_meg_qc": 13,
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::make_dataset_qc_plots_meg_qc": 11,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py::make_dataset_qc_plots_multi_meg_qc": 23,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py::make_dataset_qc_plots_multi_meg_qc._modality_subset": 12,
   "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_build_metric_panel": 20,
@@ -816,9 +815,9 @@
   "meg_qc/timing.py": 50
  },
  "duplication": {
-  "lines": 33420,
-  "duplicated_lines": 653,
-  "ratio": 1.95
+  "lines": 33402,
+  "duplicated_lines": 635,
+  "ratio": 1.9
  },
  "coverage": {
   "line": 67.29,

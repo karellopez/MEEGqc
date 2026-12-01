@@ -452,8 +452,9 @@ def PP_manual_meg_qc(
         dictionary with channels grouped first by ch type and then by lobe: chs_by_lobe['mag']['Left Occipital'] or chs_by_lobe['grad']['Left Occipital']
     dict_epochs_mg : dict
         Dict (mag, grad) with epochs for each channel. Should be the same for both channels. Used only to check if epochs are present.
-    data : mne.io.Raw
-        Raw data
+    data_path : str
+        Path of the filtered (and resampled) copy of the recording, read with load_data: the PtP over all
+        time series is computed on it
     m_or_g_chosen : List
         'mag' or 'grad' or both, chosen by user in config file.
 

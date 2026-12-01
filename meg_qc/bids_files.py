@@ -54,21 +54,28 @@ row with the names its sidecar or ``_channels.tsv`` gives).
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
-from meg_qc.outputs import LAYOUTS, Analysis, Found, header, path_for, read, scan, write
+from meg_qc.outputs import LAYOUTS, Analysis, Found, header, path_for, read, read_pieces, scan, write
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs.columns import COLUMNS
 from meg_qc.outputs.kinds import NotInLayout
 
 #: A missing value, as BIDS writes it.
 NA = "n/a"
+
+#: Rows of a MEEGqc table read at a time. A recording's tables of one row
+#: per sample (its ECG and EOG references, its muscle z-scores) hold about
+#: 1.2 million rows for 20 minutes; read whole, pandas reads every cell of
+#: one first (about 0.5 GB for a reference table), whatever columns are kept.
+PIECE_ROWS = 100_000
 
 #: How BIDS names MEG and EEG channel types (``objects.columns.type__channels``),
 #: by MNE's coil types as MNE-BIDS 0.20.0 maps them (``mne_bids.pick.get_coil_types``):
@@ -189,10 +196,14 @@ def _numbers(values) -> np.ndarray:
 
 
 def _columns(found: Found, wanted: Iterable[str]) -> pd.DataFrame:
-    """The columns of ``wanted`` the table has, as their text (verbatim)."""
+    """The columns of ``wanted`` the table has, as their text (verbatim),
+    read in pieces of :data:`PIECE_ROWS` rows."""
     have = header(found)
     names = [c for c in wanted if c in have]
-    return read(found, columns=names, verbatim=True) if names else pd.DataFrame()
+    if not names:
+        return pd.DataFrame()
+    with read_pieces(found, names, PIECE_ROWS) as pieces:
+        return pd.concat(pieces, ignore_index=True)
 
 
 def _by_name(found: Optional[Found], key: str, columns: Iterable[str]) -> Dict[str, Dict[str, str]]:
@@ -458,38 +469,51 @@ def events(files: Mapping[str, Found], start: float,
 # --------------------------------------------------------------------------- #
 # A plugin's synthetic ECG and EOG
 # --------------------------------------------------------------------------- #
-def physio(files: Mapping[str, Found], start: float) -> Dict[str, Tuple[pd.DataFrame, dict]]:
+def _signal_pieces(signals: List[Tuple[str, Found, str]]) -> Iterator[pd.DataFrame]:
+    """A physio file's rows in pieces of :data:`PIECE_ROWS` (``signals``:
+    each column's name, reference table and signal column, the tables of
+    one length), each sample as the text its table holds."""
+    with ExitStack() as stack:
+        readers = [stack.enter_context(read_pieces(found, [signal], PIECE_ROWS)) for _name, found, signal in signals]
+        for parts in zip(*readers):
+            yield pd.DataFrame({name: [_text(v) for v in part[signal]] for (name, _found, signal), part in
+                                zip(signals, parts)})
+
+
+def physio(files: Mapping[str, Found], start: float) -> Dict[str, Tuple[Iterator[pd.DataFrame], dict]]:
     """Each plugin's physio file and sidecar, by the plugin's name: its
     synthetic ECG and EOG signals (its reference tables, ``desc-ECGchannel<plugin>``
     and ``desc-EOGchannel<plugin>``), sample by sample. The two share the
     recording's sampling, so they are one file; a ``ValueError`` when they
-    do not."""
+    do not. The file's rows come in pieces read from the tables as it is
+    written (:func:`meg_qc.outputs.files.bids_table_bytes`), never held
+    whole as text: a 20-minute recording's are 1.2 million."""
     by_source: Dict[str, Dict[str, Found]] = {}
     for desc, found in files.items():
         if found.kind in ("ecg_reference", "eog_reference") and found.param("source"):
             by_source.setdefault(found.param("source"), {})["ECG" if found.kind == "ecg_reference" else "EOG"] = found
     out = {}
     for source, tables in sorted(by_source.items()):
-        columns, rates, used = {}, set(), []
+        signals, lengths, rates, used = [], set(), set(), []
         for metric, name in PHYSIO_COLUMNS:
             found = tables.get(metric)
             if found is None:
                 continue
-            signal = header(found)[0]
-            df = _columns(found, (signal, "fs"))
-            columns[name] = [_text(v) for v in df[signal]]
-            rates.add(_number(_first(df, "fs")))
+            fs = _columns(found, ("fs",))  # its rate (in the first row) and its rows, not the signal's text
+            signals.append((name, found, header(found)[0]))
+            lengths.add(len(fs))
+            rates.add(_number(_first(fs, "fs")))
             used.append(found)
-        if len(rates) != 1 or len({len(v) for v in columns.values()}) != 1:
+        if len(rates) != 1 or len(lengths) != 1:
             raise ValueError(f"the {source} references of one recording differ in sampling or length, so they "
                              "make no single physio file")
         rate = rates.pop()
-        names = list(columns)
+        names = [name for name, _found, _signal in signals]
         sidecar = {"Description": f"The synthetic ECG and EOG signals the plugin {source} made, from MEEGqc's "
                                   f"tables {_made_from(used)}, sample by sample from the analyzed signal's start.",
                    "SamplingFrequency": rate, "StartTime": start, "Columns": names, "PhysioType": "generic",
                    **_described("bids_physio", names)}
-        out[source] = (pd.DataFrame(columns, columns=names), sidecar)
+        out[source] = (_signal_pieces(signals), sidecar)
     return out
 
 

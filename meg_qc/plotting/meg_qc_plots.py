@@ -24,6 +24,7 @@ from meg_qc.plotting.reference_sources import (
 )
 from meg_qc.plotting.style_controls import menu_names, style_menus
 from meg_qc.plotting.report_page import (
+    CONTROL_ROW_JS,
     CONTROLS_PANEL_JS,
     HTML_HEAD_START,
     LOADING_HIDDEN_CSS,
@@ -438,7 +439,7 @@ def _register_lazy_plotly_figure(fig: go.Figure, *, min_height_px: int = 520) ->
     if not isinstance(height, (int, float)):
         height = 640
     height = max(int(height), int(min_height_px))
-    return register_with_controls(page, height_px=f"{height}px", axes_from_traces=True)
+    return register_with_controls(page, height_px=f"{height}px")
 
 
 def _build_lazy_summary_iframe(summary_html: str, *, frame_id: str) -> str:
@@ -625,7 +626,7 @@ def _build_channel_tabs_from_derivatives(
     return subtabs_html(
         group_id=f"{group_prefix}-chtype-{_sanitize_token(metric_key)}-{_sanitize_token(run_label)}",
         tabs=ch_tabs,
-        level=3, escape_labels=True,
+        level=3,
     )
 
 
@@ -668,7 +669,7 @@ def _build_derivative_plot_tabs(
         used_labels[clean_base] += 1
         label = clean_base if used_labels[clean_base] == 1 else f"{clean_base} ({used_labels[clean_base]})"
         fig_tabs.append((label, _plot_block_from_derivative(deriv, display_title=label)))
-    return subtabs_html(group_id=group_id, tabs=fig_tabs, level=level, escape_labels=True)
+    return subtabs_html(group_id=group_id, tabs=fig_tabs, level=level)
 
 
 def _build_metric_run_panel(
@@ -749,7 +750,7 @@ def _build_metric_run_panel(
             return subtabs_html(
                 group_id=f"{group_prefix}-chtype",
                 tabs=ch_tabs,
-                level=3, escape_labels=True,
+                level=3,
             )
 
         if len(source_groups) > 1:
@@ -779,7 +780,7 @@ def _build_metric_run_panel(
                     subtabs_html(
                         group_id=f"source-{_sanitize_token(metric_key)}-{_sanitize_token(run_label)}",
                         tabs=source_tabs,
-                        level=3, escape_labels=True,
+                        level=3,
                     )
                 )
             for info_block in reference_info_blocks:
@@ -924,7 +925,7 @@ def _build_subject_overview_section(
                     group_id=f"overview-sensors-all-{_sanitize_token(run_label)}",
                     metric_key="SENSORS", derivatives=derivs, level=4)))
             sensor_content = src_html + subtabs_html(
-                f"overview-sensors-chtype-{_sanitize_token(run_label)}", ch_type_tabs, level=3, escape_labels=True
+                f"overview-sensors-chtype-{_sanitize_token(run_label)}", ch_type_tabs, level=3
             )
         else:
             # One plot subtab per layout (3D / 2D) so users can switch views.
@@ -939,7 +940,7 @@ def _build_subject_overview_section(
         overview_html += (
             "<h3>Sensor positions (3D &amp; 2D, one panel per run)</h3>"
             "<p>Sensor geometry is shown once here to avoid repeating the same view under every metric tab.</p>"
-            + subtabs_html("overview-sensors-runs", sensor_tabs, level=2, escape_labels=True)
+            + subtabs_html("overview-sensors-runs", sensor_tabs, level=2)
         )
 
     header_tabs: List[Tuple[str, str]] = []
@@ -962,7 +963,7 @@ def _build_subject_overview_section(
         overview_html += (
             "<h3>Recording header information</h3>"
             "<p>Per-run MNE header metadata from the original raw info file.</p>"
-            + subtabs_html("overview-header-runs", header_tabs, level=2, escape_labels=True)
+            + subtabs_html("overview-header-runs", header_tabs, level=2)
         )
 
     return overview_html
@@ -1044,7 +1045,7 @@ def _build_subject_summary_section(
                     subtabs_html(
                         group_id=f"subject-qc-metric-{_sanitize_token(metric)}",
                         tabs=run_tabs,
-                        level=3, escape_labels=True,
+                        level=3,
                     ),
                 )
             )
@@ -1052,7 +1053,7 @@ def _build_subject_summary_section(
     if not metric_tabs:
         return "<p>No QC summary material is available for this subject.</p>"
 
-    return subtabs_html("subject-qc-summary-metrics", metric_tabs, level=2, escape_labels=True)
+    return subtabs_html("subject-qc-summary-metrics", metric_tabs, level=2)
 
 
 def _collect_subject_gqi_task_rows(
@@ -1884,7 +1885,7 @@ def _build_subject_report_html(
                 subtabs_html(
                     group_id=f"metric-runs-{_sanitize_token(metric)}",
                     tabs=run_tabs,
-                    level=2, escape_labels=True,
+                    level=2,
                 ),
             )
         )
@@ -2219,23 +2220,7 @@ def _build_subject_report_html(
           tEl.className = 'plot-control-title';
           tEl.textContent = title;
           gEl.appendChild(tEl);
-          const row = document.createElement('div');
-          row.className = 'plot-control-row';
-          const activeIdx = Number.isFinite(group && group.active) ? Number(group.active) : 0;
-          buttons.forEach((btn, idx) => {{
-            const bEl = document.createElement('button');
-            bEl.type = 'button';
-            bEl.className = 'plot-control-btn' + (idx === activeIdx ? ' active' : '');
-            bEl.textContent = String((btn && btn.label) || '');
-            bEl.addEventListener('click', () => {{
-              Array.from(row.querySelectorAll('.plot-control-btn')).forEach((x) => x.classList.remove('active'));
-              bEl.classList.add('active');
-              runPlotlyControlAction(plotEl, btn || {{}});
-            }});
-            row.appendChild(bEl);
-          }});
-          gEl.appendChild(row);
-          panel.appendChild(gEl);
+{CONTROL_ROW_JS}
         }});
         if (typeof __psRegisterPlot === 'function') {{ __psRegisterPlot(plotEl, groups, kind); }}
       }}

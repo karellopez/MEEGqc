@@ -113,6 +113,8 @@ def test_an_invalid_setting_is_named_with_its_value_and_why(tmp_path, section, k
 
 @pytest.mark.parametrize("section, key, sentence", [
     ("Filtering", "method", "[Filtering] method is missing"),
+    # M3.1c item 3: read as None, and every recording failed with TypeError at the resampling.
+    ("Filtering", "downsample_to_hz", "[Filtering] downsample_to_hz is missing"),
     ("Muscle", "muscle_freqs", "[Muscle] muscle_freqs is missing"),
     ("STD", None, "the section [STD] is missing"),
     ("GlobalQualityIndex", None, "the section [GlobalQualityIndex] is missing"),

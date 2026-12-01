@@ -35,6 +35,7 @@ from .files import (
     next_attempt,
     path_for,
     read,
+    read_pieces,
     report_path,
     scan,
     select,
@@ -50,5 +51,5 @@ __all__ = [
     "Analysis", "ENTITY_ORDER", "Found", "Inventory", "KINDS", "Kind", "LAYOUTS", "MixedLayouts", "NameParts",
     "NotDecided", "NotInLayout", "Recording", "UnknownEntity", "analyses_in", "analyses_near", "analysis_for", "beside", "detect", "find",
     "find_one", "found_for", "gqi_of", "header", "held", "kind", "listed_as", "listed_name", "kind_for_desc", "kind_for_old_desc", "names_a_file", "newest_first", "next_attempt", "parse_name",
-    "path_for", "read", "recording_from_raw", "report_path", "scan", "select", "write", "write_beside",
+    "path_for", "read", "read_pieces", "recording_from_raw", "report_path", "scan", "select", "write", "write_beside",
 ]

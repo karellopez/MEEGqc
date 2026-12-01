@@ -1,12 +1,16 @@
 """meg_qc.plotting.lazy_figures: how every report puts a figure into its page
 (the payload store, the placeholder, the controls drawn under a figure, the
 title a control is given and the kind a figure is of). The values are those
-the reports wrote before the four reports' copies became this module."""
+the reports wrote before the four reports' copies became this module; the
+way a figure went into its page before 3.1b is kept in
+tests/figure_path_before_3_1b.py and compared with today's."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
+from pathlib import Path
 
 import numpy as np
 import plotly.graph_objects as go
@@ -14,7 +18,17 @@ import pytest
 from plotly.utils import PlotlyJSONEncoder
 
 from meg_qc.plotting import lazy_figures as lf
-from meg_qc.plotting.style_controls import attach_distribution_style_controls, attach_matching_style_controls
+from meg_qc.plotting.payload_json import page_copy
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+before = _load("figure_path_before_3_1b", Path(__file__).resolve().parent / "figure_path_before_3_1b.py")
 
 
 def _payload(div: str) -> dict:
@@ -22,25 +36,33 @@ def _payload(div: str) -> dict:
     return json.loads(lf.LAZY_PLOT_PAYLOADS[pid].replace("<\\/", "</"))
 
 
+def _with_control(fig: go.Figure, title: str):
+    """A page's copy of ``fig`` with one menu named ``title`` added."""
+    page = page_copy(fig)
+    page.menus.extend(lf.validated_menus([{"name": title, "buttons": [{"label": "a", "args": [{}]}]}]))
+    return page
+
+
 def test_a_page_numbers_its_figures_from_one_with_its_prefix():
     lf.start_page(id_prefix="lazy-qc")
-    first = lf.register_lazy_figure(go.Figure(), height_px="420px")
-    second = lf.register_lazy_figure(go.Figure(), height_px="500px", controls=[{"title": "t"}])
+    first = lf.register_with_controls(page_copy(go.Figure()), height_px="420px")
+    second = lf.register_with_controls(_with_control(go.Figure(), "t"), height_px="500px")
     assert first == ("<div class='lazy-plot-wrap'><div id='lazy-qc-plot-1' class='js-lazy-plot' "
                      "data-payload-id='lazy-qc-payload-1' style='height:420px; width:100%;'></div>"
                      "<div class='plot-controls'></div></div>")
     assert "id='lazy-qc-plot-2'" in second and "data-payload-id='lazy-qc-payload-2'" in second
     assert list(lf.LAZY_PLOT_PAYLOADS) == ["lazy-qc-payload-1", "lazy-qc-payload-2"]
-    assert _payload(second)["controls"] == [{"title": "t"}]
+    assert _payload(second)["controls"] == [
+        {"title": "t", "active": 0, "buttons": [{"label": "a", "method": "restyle", "args": [{}]}]}]
     lf.start_page()
     assert lf.LAZY_PLOT_PAYLOADS == {}
-    assert "id='lazy-plot-1'" in lf.register_lazy_figure(go.Figure(), height_px="420px")
+    assert "id='lazy-plot-1'" in lf.register_with_controls(page_copy(go.Figure()), height_px="420px")
 
 
 def test_a_payload_is_closed_tag_safe_and_listed_as_a_script():
     lf.start_page()
     fig = go.Figure(go.Scatter(x=[0, 1], y=[1, 2], name="</script>"))
-    div = lf.register_lazy_figure(fig, height_px="420px")
+    div = lf.register_with_controls(page_copy(fig), height_px="420px", axis_size_control=False)
     pid = re.search(r"data-payload-id='([^']+)'", div).group(1)
     assert "</script>" not in lf.LAZY_PLOT_PAYLOADS[pid]
     payload = _payload(div)
@@ -101,19 +123,26 @@ def test_the_axis_label_size_control():
     lf.attach_axis_label_size_controller(None)
 
 
-def test_axes_from_traces_only_for_the_reports_that_ask():
-    """A figure whose layout names no axis gets the control only with
-    ``axes_from_traces`` (the subject report's figures), for x and y."""
+def test_a_figure_without_axes_in_its_layout_that_draws_cartesian_traces_gets_the_control():
+    """M3.1c item 8: such a figure got the control in the subject report only
+    (``axes_from_traces``); every report gives it now, for x and y, through
+    either path into the page. A figure of no cartesian trace gets none."""
     plain = go.Figure(go.Bar(x=[1], y=[2]))
     lf.attach_axis_label_size_controller(plain)
-    assert not plain.layout.updatemenus
-    lf.attach_axis_label_size_controller(plain, axes_from_traces=True)
     (menu,) = plain.layout.updatemenus
     assert set(menu.buttons[3].args[0]) == {"xaxis.tickfont.size", "xaxis.title.font.size",
                                             "yaxis.tickfont.size", "yaxis.title.font.size"}
     pie = go.Figure(go.Pie(values=[1, 2]))
-    lf.attach_axis_label_size_controller(pie, axes_from_traces=True)
+    lf.attach_axis_label_size_controller(pie)
     assert not pie.layout.updatemenus
+    for page in ({}, {"id_prefix": "lazy-qc", "empty_text": "No data available for this panel.",
+                      "default_height": 620}):  # the dataset QA (and multi-dataset) page, the QC page
+        lf.start_page(**page)
+        controls = _payload(lf.figure_to_div(go.Figure(go.Bar(x=[1], y=[2]))))["controls"]
+        assert [c["title"] for c in controls] == ["Axis label/ticks size level"]
+        assert set(controls[0]["buttons"][0]["args"][0]) == {"xaxis.tickfont.size", "xaxis.title.font.size",
+                                                             "yaxis.tickfont.size", "yaxis.title.font.size"}
+        assert _payload(lf.figure_to_div(go.Figure(go.Pie(values=[1, 2]))))["controls"] == []
 
 
 def _menu(name="", labels=(), method="restyle", args0=None):
@@ -150,20 +179,22 @@ def test_a_control_is_named_for_what_it_changes(menu, title):
     assert lf.infer_updatemenu_title(menu, 3) == title
 
 
-def test_extracted_controls_are_buttons_under_the_figure():
+def test_a_figure_s_menus_are_buttons_under_it_and_not_in_it():
     fig = go.Figure(go.Scatter(x=[0], y=[0]))
     fig.update_layout(updatemenus=[_menu(labels=["Heat: a", "Heat: b"]), _menu(labels=[]),
                                    go.layout.Updatemenu(active=1, buttons=[{"label": "1", "args": [{"marker.size": 2}]}])])
-    controls = lf.extract_figure_controls(fig)
-    assert controls == [
+    lf.start_page()
+    payload = _payload(lf.register_with_controls(page_copy(fig), height_px="420px", axis_size_control=False))
+    assert payload["controls"] == [
         {"title": "Heat summary variant", "active": 0,
          "buttons": [{"label": "Heat: a", "method": "restyle", "args": [{}]},
                      {"label": "Heat: b", "method": "restyle", "args": [{}]}]},
         {"title": "Dot size level", "active": 1,
          "buttons": [{"label": "1", "method": "restyle", "args": [{"marker.size": 2}]}]},
     ]
-    assert fig.layout.updatemenus == ()
-    assert lf.extract_figure_controls(go.Figure()) == []
+    assert "updatemenus" not in payload["figure"]["layout"]
+    assert len(fig.layout.updatemenus) == 3  # the figure given keeps its menus
+    assert _payload(lf.register_with_controls(page_copy(go.Figure()), height_px="420px"))["controls"] == []
 
 
 @pytest.mark.parametrize("traces, kind", [
@@ -187,57 +218,8 @@ def test_a_figure_s_kind_comes_from_its_traces(traces, kind):
 
 # ---------------------------------------------------------------------------
 # 3.1b: the same payload as the way every figure went into its page before
+# (tests/figure_path_before_3_1b.py)
 # ---------------------------------------------------------------------------
-
-def _payload_before(fig_out: go.Figure, controls) -> str:
-    """register_lazy_figure's payload before 3.1b: plotly's encoder."""
-    return json.dumps({"figure": fig_out.to_plotly_json(), "config": {"responsive": True, "displaylogo": False},
-                       "controls": controls or [], "kind": lf.infer_figure_kind(fig_out)},
-                      cls=PlotlyJSONEncoder, separators=(",", ":")).replace("</", "<\\/")
-
-
-def _placeholder(number: int, height: str) -> str:
-    return ("<div class='lazy-plot-wrap'>"
-            f"<div id='lazy-plot-{number}' class='js-lazy-plot' data-payload-id='lazy-payload-{number}' "
-            f"style='height:{height}; width:100%;'></div><div class='plot-controls'></div></div>")
-
-
-def _figure_to_div_before(fig, include_axis_size_control=True, include_plot_controls=True):
-    """figure_to_div before 3.1b: the whole figure copied, each control put
-    into it through plotly's validated setters, then taken out. Its div (the
-    page's first figure) and payload."""
-    fig_out = go.Figure(fig)
-    title_html = lf._title_html(fig_out)
-    if include_plot_controls:
-        attach_matching_style_controls(fig_out)
-    if include_axis_size_control:
-        lf.attach_axis_label_size_controller(fig_out)
-    controls = lf.extract_figure_controls(fig_out) if include_plot_controls else []
-    return title_html + _placeholder(1, lf._height_px(fig_out)), _payload_before(fig_out, controls)
-
-
-def _subject_figure_before(fig, min_height_px=520):
-    """The subject report's _register_lazy_plotly_figure before 3.1b."""
-    fig_out = go.Figure(fig)
-    title = getattr(fig_out.layout, "title", None)
-    if title is not None and getattr(title, "text", None):
-        title_json = title.to_plotly_json()
-        title_json.setdefault("y", 0.99)
-        title_json.setdefault("yanchor", "top")
-        pad = dict(title_json.get("pad", {}))
-        pad["b"] = max(int(pad.get("b", 0)), 30)
-        pad["t"] = max(int(pad.get("t", 0)), 8)
-        title_json["pad"] = pad
-        fig_out.update_layout(title=title_json)
-        margin = fig_out.layout.margin.to_plotly_json() if fig_out.layout.margin else {}
-        margin["t"] = max(int(margin.get("t", 80)), 132)
-        fig_out.update_layout(margin=margin)
-    attach_distribution_style_controls(fig_out)
-    lf.attach_axis_label_size_controller(fig_out, axes_from_traces=True)
-    controls = lf.extract_figure_controls(fig_out)
-    height = fig_out.layout.height if isinstance(fig_out.layout.height, (int, float)) else 640
-    return _placeholder(1, f"{max(int(height), min_height_px)}px"), _payload_before(fig_out, controls)
-
 
 def _heatmap():
     from meg_qc.plotting.meg_qc_dataset_plots import plot_heatmap_sorted_channels_windows
@@ -315,23 +297,37 @@ FIGURES = list(_figures())
 _FLAGS = [(True, True), (True, False), (False, True), (False, False)]
 
 
+#: The figures above whose layout names no axis but that draw cartesian
+#: traces (and have no axis control of their own): since 3.1c (item 8) the
+#: dataset-level pages give them the axis-label size control, as the subject
+#: page did, so with that control the dataset-level page before 3.1b matches
+#: today's only with the subject page's way (``axes_from_traces``).
+WITHOUT_AXES_IN_THEIR_LAYOUT = {
+    "log buttons", "names on and off", "markers only", "bar without axes in its layout", "frames",
+    "its own thickness control", "a menu without buttons", "an empty template", "another template",
+    "a template changed", "a template made empty"}
+
+
 @pytest.mark.parametrize("flags", _FLAGS, ids=["all controls", "axis only", "plot only", "none"])
 @pytest.mark.parametrize("name", FIGURES)
 def test_figure_to_div_writes_what_it_wrote_before(name, flags):
     """3.1b: a figure is no longer copied with its menus, given its controls
     through plotly's setters and serialized to list its axes; its div and
-    payload are byte for byte what they were."""
+    payload are byte for byte what they were (with 3.1c's axis-label size
+    control on the figures that draw cartesian traces without axes in their
+    layout, :data:`WITHOUT_AXES_IN_THEIR_LAYOUT`)."""
     fig = _figures()[name]
     lf.start_page()
-    expected_div, expected_payload = _figure_to_div_before(fig, include_plot_controls=flags[1],
-                                                           include_axis_size_control=flags[0])
+    expected = before.figure_to_div(fig, include_plot_controls=flags[1], include_axis_size_control=flags[0],
+                                    axes_from_traces=True)
+    dataset_way = before.figure_to_div(fig, include_plot_controls=flags[1], include_axis_size_control=flags[0])
+    assert (dataset_way != expected) == (flags[0] and name in WITHOUT_AXES_IN_THEIR_LAYOUT)
     # (copying a figure moves each trace's "type" last in the figure copied:
     # plotly's way, before as now)
     given = json.dumps(fig.to_plotly_json(), cls=PlotlyJSONEncoder)
     lf.start_page()
     div = lf.figure_to_div(fig, include_plot_controls=flags[1], include_axis_size_control=flags[0])
-    assert div == expected_div
-    assert lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"] == expected_payload
+    assert (div, lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"]) == expected
     assert json.dumps(fig.to_plotly_json(), cls=PlotlyJSONEncoder) == given  # the figure given is left as it was
 
 
@@ -341,10 +337,78 @@ def test_the_subject_report_writes_what_it_wrote_before(name):
     from meg_qc.plotting import meg_qc_plots
     fig = _figures()[name]
     lf.start_page()
-    expected_div, expected_payload = _subject_figure_before(go.Figure(fig))
+    expected_div, expected_payload = before.subject_figure(go.Figure(fig))
     lf.start_page()
     assert meg_qc_plots._register_lazy_plotly_figure(fig) == expected_div
     assert lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"] == expected_payload
     lf.start_page()
     block = meg_qc_plots._plot_block_from_derivative(QC_derivative(content=fig, name="n", content_type="plotly"))
     assert expected_div in block and lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"] == expected_payload
+
+
+# ---------------------------------------------------------------------------
+# 3.1c item 13: two invariants the speed of 3.1b rests on
+# ---------------------------------------------------------------------------
+
+def _template_figure():
+    template = {"layout": {"font": {"size": 17}, "title": {"x": 0.2}, "xaxis": {"gridcolor": "#123456"}},
+                "data": {"scatter": [{"mode": "lines"}], "bar": [{"opacity": 0.5}]}}
+    return go.Figure([go.Scatter(x=[0, 1], y=[1, 2], name="a"), go.Bar(x=[0], y=[1])],
+                     layout={"template": template, "title": {"text": "A title"}, "margin": {"t": 30}})
+
+
+def test_building_a_page_never_changes_a_cached_template():
+    """A template is checked once and the same dict given to the payload of
+    every figure that has it (``payload_json._TEMPLATES``): a page that
+    changed it while it built a figure (the title taken out, a view's
+    transform, the subject page's title and margin, the controls) would give
+    every later figure with that template the changed one."""
+    from meg_qc.calculation.objects import QC_derivative
+    from meg_qc.plotting import meg_qc_plots
+    from meg_qc.plotting import payload_json as pj
+
+    def text(value):
+        return json.dumps(value, cls=PlotlyJSONEncoder)
+
+    key = json.dumps(_template_figure().layout.to_plotly_json()["template"])
+    copied = text(go.Figure(_template_figure()).to_plotly_json()["layout"]["template"])  # plotly's copy of it
+    lf.start_page()
+    lf.figure_to_div(_template_figure())
+    assert text(pj._TEMPLATES[key]) == copied
+    lf.figure_to_div(_template_figure(), include_plot_controls=False)
+    lf.figure_to_div(_template_figure(), transform=lambda page: page.update_layout(xaxis_title="x", height=300))
+    meg_qc_plots._register_lazy_plotly_figure(_template_figure())
+    meg_qc_plots._plot_block_from_derivative(QC_derivative(content=_template_figure(), name="n",
+                                                           content_type="plotly"))
+    assert text(pj._TEMPLATES[key]) == copied, "building those pages left the cached template as it was"
+    # A second figure with the same template, after them: the right template,
+    # every byte as the way before 3.1b gives.
+    lf.start_page()
+    div = lf.figure_to_div(_template_figure())
+    assert (div, lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"]) == before.figure_to_div(_template_figure(),
+                                                                                  axes_from_traces=True)
+    lf.start_page()
+    expected = before.subject_figure(_template_figure())
+    assert (meg_qc_plots._register_lazy_plotly_figure(_template_figure()),
+            lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"]) == expected
+
+
+@pytest.mark.parametrize("name", FIGURES)
+def test_a_figure_block_built_twice_from_one_derivative_is_the_same_and_leaves_it_as_it_was(name):
+    """The subject report takes the derivatives as they are since 3.1b (no
+    deep copy): a block built from one must leave it as it was, so a second
+    block from it is the same, byte for byte. (Plotly's copy of a figure
+    moves each trace's "type" key last in the figure copied, 3.1b's defect c:
+    the figure's values are compared, not its keys' order.)"""
+    from meg_qc.calculation.objects import QC_derivative
+    from meg_qc.plotting import meg_qc_plots
+    fig = _figures()[name]
+    deriv = QC_derivative(content=fig, name="n", content_type="plotly", description_for_user="d")
+    given = json.dumps(deriv.content.to_plotly_json(), cls=PlotlyJSONEncoder, sort_keys=True)
+    blocks = []
+    for _ in range(2):
+        lf.start_page()
+        blocks.append((meg_qc_plots._plot_block_from_derivative(deriv), dict(lf.LAZY_PLOT_PAYLOADS)))
+    assert blocks[0] == blocks[1]
+    assert deriv.content is fig
+    assert json.dumps(deriv.content.to_plotly_json(), cls=PlotlyJSONEncoder, sort_keys=True) == given

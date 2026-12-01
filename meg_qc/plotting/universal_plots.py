@@ -1035,7 +1035,8 @@ def plot_ch_df_as_lines_by_lobe_csv(found: Found, metric: str, x_values, m_or_g,
     Returns
     -------
     fig : plotly.graph_objects.Figure
-        Plotly figure.
+        Plotly figure; None when there is nothing to draw (no channel of ``m_or_g``, or a metric it does
+        not know).
 
     """
     if found is not None:
@@ -1066,7 +1067,9 @@ def plot_ch_df_as_lines_by_lobe_csv(found: Found, metric: str, x_values, m_or_g,
         ecg_eog_scores = ['eog_corr_coeff', 'eog_pval', 'eog_amplitude_ratio', 'eog_similarity_score']
         add_scores = all(column_name in df.columns and not df[column_name].empty and df[column_name].notnull().any() for column_name in ecg_eog_scores)
     else:
-        print('No proper column in df! Check the metric!')
+        print(f"___MEGqc___: No lines by lobe of the metric {metric!r}: it knows psd, ecg, eog, smoothed_ecg "
+              "and smoothed_eog.")
+        return None
 
    
     for index, row in df.iterrows():

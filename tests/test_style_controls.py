@@ -232,12 +232,20 @@ def test_a_line_plot_of_the_dataset_reports_gets_the_thickness_control(page):
 
 
 def test_the_highlighted_level_is_the_one_the_figure_is_drawn_at():
-    from meg_qc.plotting.style_controls import attach_matching_style_controls
+    from meg_qc.plotting.lazy_figures import figure_to_div, start_page
+    from meg_qc.plotting.style_controls import matching_levels, style_menus
     fig = go.Figure([go.Scatter(x=[0, 1], y=[0, 1], mode="lines+markers",
                                 line={"width": 3.0}, marker={"size": 5.5})])
-    attach_matching_style_controls(fig)
-    menus = {m.name: m.active for m in fig.layout.updatemenus}
+    assert matching_levels(fig) == {"default_line_width": 3.0, "default_marker_size": 5.5}
+    menus = {m["name"]: m["active"] for m in style_menus(fig, set(), **matching_levels(fig))}
     assert menus == {"Line thickness level": 2, "Dot size level": 2}   # levels 3 and 3
+    start_page()
+    import json
+    import re
+    from meg_qc.plotting.lazy_figures import LAZY_PLOT_PAYLOADS
+    div = figure_to_div(fig, include_axis_size_control=False)  # the dataset-level reports' way
+    payload = json.loads(LAZY_PLOT_PAYLOADS[re.search(r"data-payload-id='([^']+)'", div).group(1)])
+    assert {c["title"]: c["active"] for c in payload["controls"]} == menus
 
 
 def test_dataset_means_has_the_shared_bar_of_every_summary_grid():

@@ -219,6 +219,9 @@ def test_the_shipped_settings_say_what_a_blank_h_freq_and_downsample_to_hz_do():
     assert "A recording sampled at this rate or below it is not resampled" in comments["downsample_to_hz"]
     # M3.0e: 0 skips resampling, as False does.
     assert "set to False or 0 to avoid downsampling" in comments["downsample_to_hz"]
+    # M3.1c item 4: the reader refuses a decimal value ("int or float" said it took one).
+    assert comments["downsample_to_hz"].startswith("a whole number of hertz, or False to skip resampling) - ")
+    assert "float" not in comments["downsample_to_hz"]
     assert re.search(r"(?m)^h_freq = 140$", text) and re.search(r"(?m)^downsample_to_hz = 1000$", text)
 
 
@@ -387,3 +390,28 @@ def test_a_negative_downsample_to_hz_stops_with_a_sentence(tmp_path):
         _read(tmp_path, "-1000")
     assert str(caught.value) == ("[Filtering] downsample_to_hz = -1000: it must be a whole number of hertz (1000, "
                                  "for example), or False to skip resampling")
+
+
+def test_a_settings_file_without_downsample_to_hz_stops_before_any_recording(tmp_path):
+    """M3.1c item 3: without the key the reader read None, and every
+    recording then failed with a TypeError at the resampling. It is a
+    SettingError naming the key, as for the section's other keys, raised
+    where the settings are read: the calculation stops before any recording
+    and writes nothing."""
+    from meg_qc.calculation.meg_qc_pipeline import make_derivative_meg_qc
+    text = Path(str(SETTINGS)).read_text()
+    path = tmp_path / "settings.ini"
+    path.write_text(re.sub(r"(?m)^downsample_to_hz = .*\n", "", text))
+    assert "downsample_to_hz =" in text and "downsample_to_hz =" not in path.read_text()
+    with pytest.raises(imq.SettingError) as caught:
+        imq.get_all_config_params(str(path))
+    assert str(caught.value) == "[Filtering] downsample_to_hz is missing"
+    dataset = tmp_path / "ds"
+    (dataset / "sub-01" / "meg").mkdir(parents=True)
+    (dataset / "dataset_description.json").write_text('{"Name": "ds", "BIDSVersion": "1.9.0"}')
+    _raw(1000.0).save(dataset / "sub-01" / "meg" / "sub-01_task-rest_meg.fif", verbose=False)
+    with pytest.raises(ValueError) as stopped:
+        make_derivative_meg_qc(str(path), str(files("meg_qc") / "settings" / "settings_internal.ini"), str(dataset))
+    assert str(stopped.value) == (f"The settings file {path} could not be read: [Filtering] downsample_to_hz is "
+                                  "missing.")
+    assert not (dataset / "derivatives").exists(), "stopped before any recording, nothing written"

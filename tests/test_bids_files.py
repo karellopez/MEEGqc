@@ -343,3 +343,103 @@ def test_mne_bids_finds_the_channels_events_and_physio_files_and_reads_the_event
     bursts = table[table["trial_type"] == "BAD_muscle"].drop_duplicates("onset")
     assert len(bursts) and all(str(d).startswith("BAD_") for d in kwargs["description"] if "muscle" in str(d))
     assert kept == pytest.approx(raw.n_times - bursts["duration"].sum() * tables.SFREQ, abs=len(bursts) + 1)
+
+
+# --------------------------------------------------------------------------- #
+# M3.1c item 2: the tables of one row per sample are read in pieces
+# --------------------------------------------------------------------------- #
+def _columns_before(found, wanted):
+    """B._columns before 3.1c: the table read whole."""
+    import pandas as pd
+    have = B.header(found)
+    names = [c for c in wanted if c in have]
+    return read(found, columns=names, verbatim=True) if names else pd.DataFrame()
+
+
+def _physio_before(files):
+    """B.physio's table before 3.1c: both references read whole as text,
+    then one DataFrame."""
+    import pandas as pd
+    columns = {}
+    for desc, name in (("ECGchannelmegnet", "cardiac"), ("EOGchannelmegnet", "eog")):
+        signal = B.header(files[desc])[0]
+        columns[name] = [B._text(v) for v in _columns_before(files[desc], (signal, "fs"))[signal]]
+    return pd.DataFrame(columns, columns=list(columns))
+
+
+@pytest.mark.parametrize("rows", [97, 4096], ids=["97 rows a piece", "4096 rows a piece"])
+def test_the_files_made_from_tables_read_in_pieces_are_those_read_whole(tmp_path, monkeypatch, rows):
+    """The references (20,000 rows each) and the muscle z-scores (5,000) read
+    in pieces, a piece ending anywhere (97 rows: between two heartbeats, in
+    a muscle burst): every file byte for byte what the tables read whole
+    gave before 3.1c, and the physio file what its table read whole and
+    written at once gave."""
+    from meg_qc.outputs.files import bids_table_bytes
+    from meg_qc.summaries import record_of
+    whole_dir, pieces_dir = tmp_path / "whole", tmp_path / "pieces"
+    with monkeypatch.context() as before:
+        before.setattr(B, "_columns", _columns_before)
+        before.setattr(B, "PIECE_ROWS", 10 ** 9)  # the physio file's rows in one piece
+        _whole, founds, written_whole = _written(whole_dir)
+    monkeypatch.setattr(B, "PIECE_ROWS", rows)
+    pieces, _founds, written_pieces = _written(pieces_dir)
+    assert len(written_pieces) == len(written_whole) == 10
+    for one, other in zip(written_whole, written_pieces):
+        assert Path(one).relative_to(whole_dir).as_posix() == Path(other).relative_to(pieces_dir).as_posix()
+        assert Path(one).read_bytes() == Path(other).read_bytes(), Path(one).name
+    physio = Path(_found(pieces, "bids_physio", source="megnet").path).read_bytes()
+    assert physio == bids_table_bytes("bids_physio", _physio_before(record_of(founds).files))
+
+
+def test_a_physio_file_holds_its_table_once_at_most(tmp_path, monkeypatch):
+    """The physio file was made from both references read whole as text
+    (1.2 million rows each for a 20-minute recording), their cells as Python
+    strings, then a DataFrame, its text and its bytes: about 6.5 times its
+    text at the highest, for its Python objects alone (tracemalloc). Read in
+    pieces, its text is made into one buffer, then compressed once: about
+    1.5 times its text before it is compressed (the buffer, one piece) and
+    2.1 times while it is (the compressed file too). The text held twice
+    fails: copied before it is compressed (2.1 times before), or kept while
+    it is (3.1 times)."""
+    import gzip
+    import tracemalloc
+
+    from meg_qc.outputs import write
+    from meg_qc.outputs.files import bids_table_bytes
+    monkeypatch.setattr(B, "PIECE_ROWS", 1000)
+    analysis, n = _analysis(tmp_path), 60_000
+    files = {}
+    for kind, column, desc in (("ecg_reference", "MEGnet_ECG", "ECGchannelmegnet"),
+                               ("eog_reference", "MEGnet_EOG", "EOGchannelmegnet")):
+        table = tables._reference(column, np.arange(100, n - 100, 850), n, tables.SFREQ, "megnet")
+        write(analysis, kind, table, recording=REC, source="megnet")
+        files[desc] = _found(analysis, kind, source="megnet")
+    compress, before = gzip.compress, []
+    monkeypatch.setattr(gzip, "compress", lambda data, *a, **k: before.append(tracemalloc.get_traced_memory()[1])
+                        or compress(data, *a, **k))
+    tracemalloc.start()
+    try:
+        data = bids_table_bytes("bids_physio", B.physio(files, 0.0)["megnet"][0])
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(before) == 1, "compressed once"
+    text = gzip.decompress(data)
+    assert text.count(b"\n") == n and data == bids_table_bytes("bids_physio", _physio_before(files))
+    assert before[0] < 1.9 * len(text), f"{before[0] / len(text):.2f} times the text before it is compressed"
+    assert peak < 2.75 * len(text), f"{peak / len(text):.2f} times the text"
+
+
+def test_the_tables_of_one_row_per_sample_are_never_read_whole(tmp_path, monkeypatch):
+    """pandas reads every cell of a table read whole before it keeps the
+    columns asked for (about 0.5 GB for a 20-minute recording's reference
+    table, a cost tracemalloc does not see): the references and the muscle
+    z-scores are read in pieces only."""
+    whole, pieces = [], []
+    read_whole, read_in_pieces = B.read, B.read_pieces
+    monkeypatch.setattr(B, "read", lambda found, **kw: whole.append(found.kind) or read_whole(found, **kw))
+    monkeypatch.setattr(B, "read_pieces", lambda found, *a: pieces.append(found.kind) or read_in_pieces(found, *a))
+    _analysis_, _founds, written = _written(tmp_path)
+    assert len(written) == 10
+    assert not {"ecg_reference", "eog_reference", "muscle"} & set(whole), whole
+    assert {"ecg_reference", "eog_reference", "muscle"} <= set(pieces)

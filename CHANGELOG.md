@@ -8,6 +8,22 @@ Updates page.
 
 ### Fixed
 
+- The dataset QC report's cards count every recording's channels, from the dataset summaries:
+  a recording without an ECG or EOG reference and without a noisy or flat channel was left out
+  of "N channels" (the card said n/a when no recording had a count). A card whose recordings'
+  channels are not all known says n/a.
+- A settings file without `[Filtering] downsample_to_hz` stops the run before any recording with
+  "[Filtering] downsample_to_hz is missing"; every recording failed with a TypeError.
+- Lines by lobe of a metric the plotting code does not know name that metric and draw no figure;
+  they stopped with an UnboundLocalError.
+- The dataset QA, QC and multi-dataset reports give the axis-label size control to a figure that
+  draws on x and y axes its layout does not name, as the subject report does; such figures had
+  none.
+- A sub-tab label holding `<` or `&` (a task or dataset name) is shown as written in the dataset
+  QA, QC and multi-dataset reports; it was read as HTML.
+- Writing the files a BIDS rule defines (the BIDS layout, and a conversion to it) reads a
+  recording's tables of one row per sample in pieces: for a 20-minute recording with MEGnet's
+  references it took 1.3 GB above what the process held before, now 0.35 GB, the same files.
 - A recording sampled at or below `[Filtering] downsample_to_hz` (1000 Hz by default) is no
   longer resampled to it: MEEGqc never resamples to a higher rate. Most EEG recordings (500,
   256 or 250 Hz) were upsampled to 1000 Hz with the default settings, so their standard

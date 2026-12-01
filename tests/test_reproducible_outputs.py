@@ -368,6 +368,18 @@ def test_the_same_figure_is_drawn_the_same_way_twice(tmp_path, found_file):
     assert traces(1) != sorted(traces(1)), "the traces are still mixed"
 
 
+def test_lines_by_lobe_of_a_metric_it_does_not_know_name_it_and_draw_nothing(tmp_path, found_file, capsys):
+    """M3.1c item 6: an unknown metric printed "No proper column in df! Check
+    the metric!" and went on with no column prefix (an UnboundLocalError on
+    the first channel of the type). It says which metric, and gives what it
+    gives when it has nothing to draw: None, which its callers handle."""
+    path = found_file(_channel_table(tmp_path))
+    assert up.plot_ch_df_as_lines_by_lobe_csv(path, "std", [1.0, 2.0, 3.0], "mag") is None
+    assert capsys.readouterr().out == ("___MEGqc___: No lines by lobe of the metric 'std': it knows psd, ecg, eog, "
+                                       "smoothed_ecg and smoothed_eog.\n")
+    assert up.plot_ch_df_as_lines_by_lobe_csv(path, "psd", [1.0, 2.0, 3.0], "grad") is None  # nothing to draw
+
+
 def test_the_noise_pie_has_no_slice_for_a_rounding_remainder(tmp_path, found_file, monkeypatch):
     """The noise pie's parts add up to 100 % by construction (the main signal
     is the rest), but in their last digits the sum can land just above: from

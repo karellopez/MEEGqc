@@ -270,3 +270,13 @@ def test_epochs_pair_peaks_at_their_own_rate_not_the_resampled_one(tmp_path):
     assert not np.array_equal(own_rate.values, resampled_rate.values)  # the test can tell them apart
     whole, _ = quiet(ptp.get_ptp_all_data, whole_recording, names, 1000.0, lvl, 0.01)
     assert np.array_equal(table.loc[names, "PtP all"].to_numpy(dtype=float), [whole[name] for name in names])
+
+
+def test_the_metric_s_docstring_names_the_parameters_it_takes():
+    """M3.1c item 5: the docstring described a ``data : mne.io.Raw``
+    parameter the function takes as ``data_path``."""
+    import inspect
+    doc = inspect.getdoc(ptp.PP_manual_meg_qc)
+    parameters = doc.split("Parameters:", 1)[1].split("Returns:", 1)[0]
+    named = re.findall(r"(?m)^(\w+) : ", parameters)
+    assert named == list(inspect.signature(ptp.PP_manual_meg_qc).parameters)
