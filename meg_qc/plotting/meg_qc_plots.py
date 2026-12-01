@@ -22,9 +22,7 @@ from meg_qc.plotting.reference_sources import (
     plugin_source_of_name,
     source_label,
 )
-from meg_qc.plotting.style_controls import (
-    attach_distribution_style_controls as _attach_distribution_style_controls,
-)
+from meg_qc.plotting.style_controls import menu_names, style_menus
 from meg_qc.plotting.report_page import (
     CONTROLS_PANEL_JS,
     HTML_HEAD_START,
@@ -36,12 +34,12 @@ from meg_qc.plotting.report_page import (
     subtabs_html,
 )
 from meg_qc.plotting.lazy_figures import (
-    attach_axis_label_size_controller,
-    extract_figure_controls,
     payload_script_tags_html,
-    register_lazy_figure,
+    register_with_controls,
     start_page,
+    validated_menus,
 )
+from meg_qc.plotting.payload_json import page_copy
 from plotly.offline import get_plotlyjs
 from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc.outputs import (
@@ -413,7 +411,8 @@ def _register_lazy_plotly_figure(fig: go.Figure, *, min_height_px: int = 520) ->
     The browser renders placeholders only when their tab is visible. This keeps
     initial page load responsive even when a subject has many heavy figures.
     """
-    fig_out = go.Figure(fig)
+    page = page_copy(fig)
+    fig_out = page.figure
 
     # Reserve extra top margin and title padding to prevent overlaps with the
     # plotting area when many traces/annotations are present.
@@ -433,15 +432,13 @@ def _register_lazy_plotly_figure(fig: go.Figure, *, min_height_px: int = 520) ->
 
     # Attach figure-level style controllers where meaningful, then externalize
     # all updatemenus into a dedicated panel below the plot.
-    _attach_distribution_style_controls(fig_out)
-    attach_axis_label_size_controller(fig_out, axes_from_traces=True)
-    controls = extract_figure_controls(fig_out)
+    page.menus.extend(validated_menus(style_menus(fig_out, menu_names(menu for _, menu in page.menus))))
 
     height = fig_out.layout.height
     if not isinstance(height, (int, float)):
         height = 640
     height = max(int(height), int(min_height_px))
-    return register_lazy_figure(fig_out, height_px=f"{height}px", controls=controls)
+    return register_with_controls(page, height_px=f"{height}px", axes_from_traces=True)
 
 
 def _build_lazy_summary_iframe(summary_html: str, *, frame_id: str) -> str:
@@ -468,7 +465,9 @@ def _plot_block_from_derivative(deriv: QC_derivative, *, display_title: Optional
     description = html.escape(str(getattr(deriv, "description_for_user", "") or ""))
     if deriv.content_type == "plotly":
         try:
-            fig = go.Figure(deriv.content)
+            # _register_lazy_plotly_figure copies the figure (a copy of a copy
+            # is the copy).
+            fig = deriv.content if isinstance(deriv.content, go.Figure) else go.Figure(deriv.content)
             content_html = _register_lazy_plotly_figure(fig)
         except Exception as exc:
             content_html = f"<p>Failed to render Plotly figure: {html.escape(str(exc))}</p>"
@@ -2724,14 +2723,15 @@ def _has_channel_type_in_payload(payload, ch_type_keys) -> bool:
 
 
 def _filter_payload_by_runs(payload, run_labels_set):
-    """A copy of the tabs ``payload`` holding only the entries of the
-    recordings labeled ``run_labels_set``."""
-    from copy import deepcopy
+    """The tabs ``payload`` holding only the entries of the recordings
+    labeled ``run_labels_set`` (the entries themselves: a report reads its
+    entries and copies a figure before it changes it; a deep copy went
+    through every figure's JSON and plotly's checks again)."""
     filtered = defaultdict(list)
     for metric_key, entries in payload.items():
         for entry in entries:
             if entry["run_label"] in run_labels_set:
-                filtered[metric_key].append(deepcopy(entry))
+                filtered[metric_key].append(entry)
     return filtered
 
 

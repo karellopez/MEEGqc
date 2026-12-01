@@ -1232,65 +1232,68 @@ def _trace_numeric(values) -> Optional[np.ndarray]:
     return arr
 
 
-def _normalize_figure_for_mode(fig: Optional[go.Figure], mode: str) -> Optional[go.Figure]:
-    """Create a normalized copy of a Plotly figure for UI toggles.
+_NORMALIZED_ATTRIBUTES = (
+    # (modes, trace types, attribute): the values a mode scales.
+    (("y", "auto"), ("scatter", "scattergl", "violin", "box"), "y"),
+    (("x", "auto"), ("histogram",), "x"),
+    (("x",), ("scatter", "scattergl"), "x"),
+    (("color",), ("scatter", "scattergl"), "customdata"),
+)
+
+
+def _normalize_in_place(fig: go.Figure, mode: str) -> None:
+    """Normalize a copy of a Plotly figure for UI toggles: ``fig``, the copy
+    put into the page (:func:`meg_qc.plotting.lazy_figures.figure_to_div`'s
+    ``transform``), changed in place.
 
     The goal is visual comparability, not replacement of raw values. We only
     transform coordinates relevant to the requested mode and keep structure,
     labels, and trace grouping intact so users can switch views consistently.
     """
-    if fig is None:
-        return None
-    out = go.Figure(fig)
-    for tr in out.data:
-        t = getattr(tr, "type", "")
-        if mode in ("y", "auto"):
-            if t in ("scatter", "scattergl", "violin", "box"):
-                arr = _trace_numeric(getattr(tr, "y", None))
-                if arr is not None:
-                    tr.y = robust_normalize(arr)
-        if mode in ("x", "auto"):
-            if t == "histogram":
-                arr = _trace_numeric(getattr(tr, "x", None))
-                if arr is not None:
-                    tr.x = robust_normalize(arr)
-            elif mode == "x" and t in ("scatter", "scattergl"):
-                arr = _trace_numeric(getattr(tr, "x", None))
-                if arr is not None:
-                    tr.x = robust_normalize(arr)
-        if mode in ("z", "auto") and t == "heatmap":
-            z = np.asarray(getattr(tr, "z", np.array([])), dtype=float)
-            if z.size:
-                tr.z = robust_normalize(z.reshape(-1)).reshape(z.shape)
-        if mode == "color" and t in ("scatter", "scattergl"):
-            marker = getattr(tr, "marker", None)
-            if marker is not None and getattr(marker, "color", None) is not None:
-                arr = _trace_numeric(marker.color)
-                if arr is not None:
-                    marker.color = robust_normalize(arr)
-            arr = _trace_numeric(getattr(tr, "customdata", None))
-            if arr is not None:
-                tr.customdata = robust_normalize(arr)
-
+    for tr in fig.data:
+        _normalize_trace(tr, mode)
     if mode in ("y", "auto"):
-        for axis_name in ("yaxis", "yaxis2", "yaxis3", "yaxis4", "yaxis5", "yaxis6"):
-            axis = getattr(out.layout, axis_name, None)
-            if axis is not None and getattr(axis, "title", None) is not None and getattr(axis.title, "text", None):
-                axis.title.text = f"{axis.title.text} [normalized]"
+        _mark_normalized_axes(fig.layout, "yaxis")
     if mode == "x":
-        for axis_name in ("xaxis", "xaxis2", "xaxis3", "xaxis4", "xaxis5", "xaxis6"):
-            axis = getattr(out.layout, axis_name, None)
-            if axis is not None and getattr(axis, "title", None) is not None and getattr(axis.title, "text", None):
-                axis.title.text = f"{axis.title.text} [normalized]"
-    return out
+        _mark_normalized_axes(fig.layout, "xaxis")
+
+
+def _normalize_trace(tr, mode: str) -> None:
+    """One trace's values scaled for ``mode`` (:func:`robust_normalize`)."""
+    t = getattr(tr, "type", "")
+    if mode == "color" and t in ("scatter", "scattergl") and getattr(tr, "marker", None) is not None:
+        _scale(tr.marker, "color")
+    for modes, types, attribute in _NORMALIZED_ATTRIBUTES:
+        if mode in modes and t in types:
+            _scale(tr, attribute)
+    if mode in ("z", "auto") and t == "heatmap":
+        z = np.asarray(getattr(tr, "z", np.array([])), dtype=float)
+        if z.size:
+            tr.z = robust_normalize(z.reshape(-1)).reshape(z.shape)
+
+
+def _scale(obj, attribute: str) -> None:
+    """``obj``'s ``attribute`` scaled (:func:`robust_normalize`) where it
+    holds a finite number."""
+    arr = _trace_numeric(getattr(obj, attribute, None))
+    if arr is not None:
+        setattr(obj, attribute, robust_normalize(arr))
+
+
+def _mark_normalized_axes(layout, prefix: str) -> None:
+    """``[normalized]`` after the titles of the axes ``prefix`` to
+    ``prefix6`` (``yaxis`` ... ``yaxis6``)."""
+    for axis_name in [prefix] + [f"{prefix}{i}" for i in range(2, 7)]:
+        axis = getattr(layout, axis_name, None)
+        if axis is not None and getattr(axis, "title", None) is not None and getattr(axis.title, "text", None):
+            axis.title.text = f"{axis.title.text} [normalized]"
 
 
 def _auto_figure_details(fig: Optional[go.Figure]) -> str:
     if fig is None:
         return ""
 
-    json_fig = fig.to_plotly_json()
-    layout = json_fig.get("layout", {})
+    layout = fig.layout.to_plotly_json()
     title_text = ""
     title_obj = layout.get("title", {})
     if isinstance(title_obj, dict):
@@ -1429,10 +1432,9 @@ def _figure_block(
             f'<p class="fig-note"><strong>How to interpret:</strong> {detailed_note}</p>'
         )
 
-    norm_fig = _normalize_figure_for_mode(fig, norm_mode)
     toggle_id = f"fig-toggle-{next(_FIG_TOGGLE_COUNTER)}"
     raw_div = figure_to_div(fig)
-    norm_div = figure_to_div(norm_fig)
+    norm_div = figure_to_div(fig, transform=lambda copy: _normalize_in_place(copy, norm_mode))
     return (
         f"<div class='fig-switch' data-fig-toggle='{toggle_id}'>"
         f"<button class='fig-switch-btn active' data-target='{toggle_id}-raw'>Raw</button>"

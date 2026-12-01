@@ -232,6 +232,13 @@ Updates page.
 
 ### Changed
 
+- The reports are built two to six times faster, and nothing in them changes. Measured on full
+  datasets: a subject report in 9 s instead of 21 (CamCAN) and in 58 s instead of 192 (a 64-minute
+  MOUS recording), with up to 1.8 GB less memory; a dataset QA report in 19 s instead of 67 (CamCAN)
+  and in 54 s instead of 138 (MOUS); a dataset QC report in 7 or 8 s instead of 41 to 44 (the report
+  of both modalities is now built only when `--output_report` names a file, the only case in which
+  it is written); across CamCAN, ds_meg_example_1 and MOUS, the multi-dataset QA report in 94 s
+  instead of 240 and the multi-dataset QC report in 19 s instead of 77.
 - Messages, logs, report texts, labels and window titles have no em or en dashes (a colon, a
   period, a comma or parentheses instead; a range is written with a hyphen). The QC Viewer's
   window is titled "MEEGqc QC Viewer".

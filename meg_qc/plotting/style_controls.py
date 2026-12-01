@@ -10,6 +10,11 @@ plotly's default colors. A ``None`` in such a list does not help either:
 plotly reads it as "reset to the default" (a 2 px line). The buttons are also
 replayed by the report's Plot settings panel, which passes all their
 arguments on, so naming the traces covers that path too.
+
+The rows are made without changing the figure (:func:`style_menus`): a
+report puts a figure into its page with its controls beside it, and adding a
+row to a figure through plotly's setters checks and copies every menu the
+figure already holds.
 """
 from __future__ import annotations
 
@@ -113,8 +118,18 @@ def attach_matching_style_controls(fig: go.Figure) -> None:
     settings (the dataset and QC reports' ECDFs and profiles did)."""
     if fig is None or not getattr(fig, "data", None):
         return
-    attach_distribution_style_controls(fig, default_line_width=current_line_width(fig),
-                                       default_marker_size=current_marker_size(fig))
+    attach_distribution_style_controls(fig, **matching_levels(fig))
+
+
+def matching_levels(fig: go.Figure) -> Dict[str, float]:
+    """The line width and dot size the figure is drawn at, as the defaults
+    of its style controls (:func:`attach_matching_style_controls`)."""
+    return dict(default_line_width=current_line_width(fig), default_marker_size=current_marker_size(fig))
+
+
+def menu_names(menus) -> set:
+    """The names of a figure's update menus."""
+    return {str(getattr(m, "name", "") or "") for m in menus}
 
 
 def attach_distribution_style_controls(
@@ -125,27 +140,45 @@ def attach_distribution_style_controls(
 ) -> None:
     """Add "Line thickness level" and "Dot size level" button rows when the
     figure has traces they would change (and does not have them already)."""
-    if fig is None or not getattr(fig, "data", None):
+    if fig is None:
         return
+    existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
+    rows = style_menus(fig, menu_names(existing), default_line_width=default_line_width,
+                       default_marker_size=default_marker_size)
+    if rows is not None:
+        fig.update_layout(updatemenus=existing + rows)
+
+
+def style_menus(
+    fig: go.Figure,
+    names,
+    *,
+    default_line_width: float = 2.0,
+    default_marker_size: float = 8.0,
+) -> Optional[List[Dict[str, object]]]:
+    """The "Line thickness level" and "Dot size level" button rows of the
+    figure, but those ``names`` (its menus' names) already holds; None when
+    no trace has a line or dots they would change. The rows open at the
+    levels nearest ``default_line_width`` and ``default_marker_size``."""
+    if fig is None or not getattr(fig, "data", None):
+        return None
     has_lines = bool(line_restyle(fig, 1)[1])
     has_markers = bool(marker_restyle(fig, 1)[1])
     if not (has_lines or has_markers):
-        return
-
-    existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    names = {str(getattr(m, "name", "") or "") for m in existing}
-    line_active = max(0, min(7, int(round(default_line_width)) - 1))
-    marker_level = min(LEVELS, key=lambda lv: abs(MARKER_SIZE_BY_LEVEL[lv] - float(default_marker_size)))
-
-    def _row(name: str, active: int, args_for) -> Dict[str, object]:
-        return dict(name=name, type="buttons", direction="right", showactive=True,
-                    active=active, buttons=[dict(label=str(lv), method="restyle",
-                                                 args=args_for(lv)) for lv in LEVELS])
-
+        return None
+    rows: List[Dict[str, object]] = []
     if has_lines and "Line thickness level" not in names:
-        existing.append(_row("Line thickness level", line_active,
-                             lambda lv: line_restyle(fig, lv)))
+        rows.append(_level_row("Line thickness level", max(0, min(7, int(round(default_line_width)) - 1)),
+                               lambda lv: line_restyle(fig, lv)))
     if has_markers and "Dot size level" not in names:
-        existing.append(_row("Dot size level", marker_level - 1,
-                             lambda lv: marker_restyle(fig, lv, default_marker_size)))
-    fig.update_layout(updatemenus=existing)
+        marker_level = min(LEVELS, key=lambda lv: abs(MARKER_SIZE_BY_LEVEL[lv] - float(default_marker_size)))
+        rows.append(_level_row("Dot size level", marker_level - 1,
+                               lambda lv: marker_restyle(fig, lv, default_marker_size)))
+    return rows
+
+
+def _level_row(name: str, active: int, args_for) -> Dict[str, object]:
+    """A row of buttons, one per level, each restyling with ``args_for(level)``."""
+    return dict(name=name, type="buttons", direction="right", showactive=True,
+                active=active, buttons=[dict(label=str(lv), method="restyle",
+                                             args=args_for(lv)) for lv in LEVELS])

@@ -216,6 +216,64 @@ def test_every_dataset_level_report_goes_beside_a_file_given(tmp_path):
         "multi.html", "multi_meg.html", "qc.html", "qc_meg.html", "report_meg.html"]
 
 
+_GENERATED = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
+_MEG_TABS = ["Combined (mag+grad)", "MAG", "GRAD"]
+
+
+def _pages_built(monkeypatch) -> list:
+    """Each QC page built, by the tabs it was asked for (None: the page of
+    both modalities); every tab one figure, so a page's figure ids count."""
+    import plotly.graph_objects as go
+
+    from meg_qc.plotting.lazy_figures import figure_to_div
+    built = []
+    page = qcp._build_report_html
+
+    def counted(**kw):
+        built.append(kw.get("allowed_tabs"))
+        return page(**kw)
+
+    monkeypatch.setattr(qcp, "_build_report_html", counted)
+    monkeypatch.setattr(qcp, "_tab_content", lambda df, tab: figure_to_div(go.Figure(go.Bar(x=[tab], y=[len(df)]))))
+    return built
+
+
+def test_the_qc_report_builds_the_page_of_both_modalities_only_where_it_is_written(tmp_path, monkeypatch):
+    """3.1b item 1: the page of both modalities, written only at a file path
+    given, is built only then (it was built every time, more than half of a
+    QC report's time); each modality's page is the same either way, its
+    figures numbered from one."""
+    dataset = _calculated_dataset(tmp_path / "ds1")
+    built = _pages_built(monkeypatch)
+    alone = qcp.make_dataset_qc_plots_meg_qc(str(dataset), analysis_mode="non-profile")
+    assert built == [_MEG_TABS]
+    built.clear()
+    given = tmp_path / "out" / "qc.html"
+    assert qcp.make_dataset_qc_plots_meg_qc(str(dataset), output_html=str(given), analysis_mode="non-profile") == given
+    assert built == [None, _MEG_TABS]
+    meg = given.with_name("qc_meg.html").read_text(encoding="utf-8")
+    assert "lazy-qc-plot-1" in meg and "lazy-qc-plot-1" in given.read_text(encoding="utf-8")
+    assert _GENERATED.sub("<t>", alone.read_text(encoding="utf-8")) == _GENERATED.sub("<t>", meg)
+
+
+def test_the_multi_dataset_qc_report_builds_the_page_of_both_modalities_only_where_it_is_written(
+        tmp_path, monkeypatch):
+    first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
+    built = _pages_built(monkeypatch)
+    alone = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], analysis_mode="non-profile")
+    assert built == [_MEG_TABS]
+    built.clear()
+    folder = tmp_path / "into"
+    into = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], output_html=str(folder))
+    assert built == [_MEG_TABS] and into.parent == folder
+    built.clear()
+    given = tmp_path / "out" / "multi.html"
+    assert qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], output_html=str(given)) == given
+    assert built == [None, _MEG_TABS]
+    meg = given.with_name("multi_meg.html").read_text(encoding="utf-8")
+    assert _GENERATED.sub("<t>", alone.read_text(encoding="utf-8")) == _GENERATED.sub("<t>", meg)
+
+
 def test_the_rule_a_report_path_follows(tmp_path):
     from meg_qc.outputs import names_a_file, report_path
     (tmp_path / "dir.html").mkdir()

@@ -96,7 +96,6 @@
   "meg_qc/plotting/meg_qc_dataset_plots.py::_auto_figure_details": 59,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_build_metric_details_section._metric_panel": 11,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_build_tab_content": 15,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::_normalize_figure_for_mode": 31,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_payloads": 15,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_plot_summary_distribution_recordings": 21,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_pooled_topomap_payload": 32,
@@ -138,7 +137,6 @@
   "meg_qc/plotting/meg_qc_plots.py::_render_detailed_metric_rows": 12,
   "meg_qc/plotting/meg_qc_plots.py::_write_subject_metric_log": 16,
   "meg_qc/plotting/reference_sources.py::contribution_html": 24,
-  "meg_qc/plotting/style_controls.py::attach_distribution_style_controls": 12,
   "meg_qc/plotting/topomap_2d.py::_extrapolated_field": 15,
   "meg_qc/plotting/topomap_2d.py::_orient_2d_by_lobes": 12,
   "meg_qc/plotting/topomap_2d.py::make_flat_sensor_figure": 29,
@@ -261,6 +259,7 @@
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 0.0,
   "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 0.0,
   "meg_qc/plotting/meg_qc_plots.py": 0.0,
+  "meg_qc/plotting/payload_json.py": 67.8,
   "meg_qc/plotting/reference_sources.py": 45.07,
   "meg_qc/plotting/report_page.py": 69.26,
   "meg_qc/plotting/style_controls.py": 54.69,
@@ -580,6 +579,7 @@
    "meg_qc.plotting.style_controls"
   ],
   "meg_qc/plotting/lazy_figures.py": [
+   "meg_qc.plotting.payload_json",
    "meg_qc.plotting.style_controls"
   ],
   "meg_qc/plotting/meg_qc_dataset_plots.py": [
@@ -631,6 +631,7 @@
    "meg_qc.outputs.kinds",
    "meg_qc.outputs.location",
    "meg_qc.plotting.lazy_figures",
+   "meg_qc.plotting.payload_json",
    "meg_qc.plotting.reference_sources",
    "meg_qc.plotting.report_page",
    "meg_qc.plotting.style_controls",
@@ -638,6 +639,7 @@
    "meg_qc.raw_dataset",
    "meg_qc.timing"
   ],
+  "meg_qc/plotting/payload_json.py": [],
   "meg_qc/plotting/reference_sources.py": [
    "meg_qc.outputs",
    "meg_qc.plugins.registry"
@@ -791,6 +793,7 @@
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 4,
   "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 4,
   "meg_qc/plotting/meg_qc_plots.py": 11,
+  "meg_qc/plotting/payload_json.py": 13,
   "meg_qc/plotting/reference_sources.py": 31,
   "meg_qc/plotting/report_page.py": 12,
   "meg_qc/plotting/style_controls.py": 14,

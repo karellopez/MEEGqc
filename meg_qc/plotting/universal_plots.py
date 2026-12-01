@@ -952,7 +952,11 @@ def plot_stim_csv(found: Found) -> List[QC_derivative]:
                 id_counts = {stim_id: int(np.sum(y_data == stim_id)) for stim_id in ordered_ids}
                 total_events = sum(id_counts.values())
 
-                # Plot each stimulus ID on its own categorical y row.
+                # Plot each stimulus ID on its own categorical y row. Its
+                # labels and hover texts as numpy arrays of objects: plotly
+                # writes them as the lists they were, and checks a list one
+                # element at a time (a stimulus channel can mark half a
+                # million samples).
                 for idx, stim_id in enumerate(ordered_ids):
                     indices = y_data == stim_id
                     n_events = id_counts[stim_id]
@@ -961,15 +965,15 @@ def plot_stim_csv(found: Found) -> List[QC_derivative]:
                     fig.add_trace(
                         go.Scatter(
                             x=time[indices],
-                            y=[f'ID-{stim_id}'] * n_events,
+                            y=np.full(n_events, f'ID-{stim_id}', dtype=object),
                             mode='markers',
                             name=f'ID-{stim_id}  (n={n_events})',
                             marker=dict(color=colors[idx % len(colors)], size=6),
                             hoverinfo='text',
-                            text=[
+                            text=np.array([
                                 f'ID: {stim_id} | count: {n_events} | time: {t:.4f} s'
                                 for t in time[indices]
-                            ],
+                            ], dtype=object),
                         )
                     )
 

@@ -15,7 +15,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 import plotly.graph_objects as go
 
-from meg_qc.plotting.style_controls import attach_distribution_style_controls
+from meg_qc.plotting.style_controls import menu_names, style_menus
 
 
 def hex_to_rgba(color: str, alpha: float) -> str:
@@ -73,12 +73,16 @@ SIDE_DISPLACEMENT_BY_LEVEL = {1: 0.10, 2: 0.14, 3: 0.18, 4: 0.22, 5: 0.26, 6: 0.
 DEFAULT_SIDE_LEVEL = 4
 
 
-def _menus_lacking(fig: go.Figure, name: str) -> Optional[list]:
-    """The figure's update menus, or None when it already has one named
-    ``name``."""
-    existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    menu_names = {str(getattr(m, "name", "") or "") for m in existing}
-    return None if name in menu_names else existing
+def _has_menu(fig: go.Figure, name: str) -> bool:
+    """True when the figure has an update menu named ``name``."""
+    return name in menu_names(fig.layout.updatemenus or ())
+
+
+def _add_menus(fig: go.Figure, menus: Sequence[Optional[dict]]) -> None:
+    """Add the menus given (None: no menu) to the figure's, in one update."""
+    added = [menu for menu in menus if menu is not None]
+    if added:
+        fig.update_layout(updatemenus=list(fig.layout.updatemenus or ()) + added)
 
 
 def attach_dot_alignment_controller(
@@ -89,42 +93,48 @@ def attach_dot_alignment_controller(
     default_side: bool = False,
 ) -> None:
     """Attach a controller to toggle subject dots between centered and side placement."""
+    _add_menus(fig, [dot_alignment_menu(fig, centered_trace_indices=centered_trace_indices,
+                                        side_trace_indices=side_trace_indices, default_side=default_side)])
+
+
+def dot_alignment_menu(
+    fig: go.Figure,
+    *,
+    centered_trace_indices: Sequence[int],
+    side_trace_indices: Sequence[int],
+    default_side: bool = False,
+) -> Optional[dict]:
+    """The "Dot placement" control (:func:`attach_dot_alignment_controller`),
+    None when the figure has one or no dots to place."""
     if fig is None or not fig.data:
-        return
+        return None
     centered = [int(i) for i in centered_trace_indices]
     side = [int(i) for i in side_trace_indices]
-    if not centered or not side:
-        return
-    existing = _menus_lacking(fig, "Dot placement")
-    if existing is None:
-        return
+    if not centered or not side or _has_menu(fig, "Dot placement"):
+        return None
 
     target_indices = centered + side
     centered_visible = [True] * len(centered) + [False] * len(side)
     side_visible = [False] * len(centered) + [True] * len(side)
-
-    existing.append(
-        dict(
-            name="Dot placement",
-            type="buttons",
-            direction="right",
-            showactive=True,
-            active=1 if default_side else 0,
-            buttons=[
-                dict(
-                    label="Centered dots",
-                    method="restyle",
-                    args=[{"visible": centered_visible}, target_indices],
-                ),
-                dict(
-                    label="Side dots",
-                    method="restyle",
-                    args=[{"visible": side_visible}, target_indices],
-                ),
-            ],
-        )
+    return dict(
+        name="Dot placement",
+        type="buttons",
+        direction="right",
+        showactive=True,
+        active=1 if default_side else 0,
+        buttons=[
+            dict(
+                label="Centered dots",
+                method="restyle",
+                args=[{"visible": centered_visible}, target_indices],
+            ),
+            dict(
+                label="Side dots",
+                method="restyle",
+                args=[{"visible": side_visible}, target_indices],
+            ),
+        ],
     )
-    fig.update_layout(updatemenus=existing)
 
 
 def attach_side_displacement_controller(
@@ -135,39 +145,45 @@ def attach_side_displacement_controller(
     default_level: int = 4,
 ) -> None:
     """Attach a controller to vary side-dot horizontal displacement (levels 1..8)."""
-    if fig is None or not fig.data:
-        return
-    side_indices = [int(i) for i in side_trace_indices]
-    if not side_indices:
-        return
-    existing = _menus_lacking(fig, "Side displacement level")
-    if existing is None:
-        return
+    _add_menus(fig, [side_displacement_menu(fig, side_trace_indices=side_trace_indices,
+                                            side_x_by_level=side_x_by_level, default_level=default_level)])
 
+
+def side_displacement_menu(
+    fig: go.Figure,
+    *,
+    side_trace_indices: Sequence[int],
+    side_x_by_level: Dict[int, List[np.ndarray]],
+    default_level: int = 4,
+) -> Optional[dict]:
+    """The "Side displacement level" control
+    (:func:`attach_side_displacement_controller`), None when the figure has
+    one, no side dots or no level that gives every side trace its positions."""
+    if fig is None or not fig.data:
+        return None
+    side_indices = [int(i) for i in side_trace_indices]
+    if not side_indices or _has_menu(fig, "Side displacement level"):
+        return None
     levels = _levels_with_positions(side_x_by_level, len(side_indices))
     if not levels:
-        return
+        return None
     active = int(np.clip(int(default_level), min(levels), max(levels))) - 1
     active = max(0, min(active, len(levels) - 1))
-
-    existing.append(
-        dict(
-            name="Side displacement level",
-            type="buttons",
-            direction="right",
-            showactive=True,
-            active=active,
-            buttons=[
-                dict(
-                    label=str(level),
-                    method="restyle",
-                    args=[{"x": side_x_by_level[level]}, side_indices],
-                )
-                for level in levels
-            ],
-        )
+    return dict(
+        name="Side displacement level",
+        type="buttons",
+        direction="right",
+        showactive=True,
+        active=active,
+        buttons=[
+            dict(
+                label=str(level),
+                method="restyle",
+                args=[{"x": side_x_by_level[level]}, side_indices],
+            )
+            for level in levels
+        ],
     )
-    fig.update_layout(updatemenus=existing)
 
 
 def _levels_with_positions(side_x_by_level: Dict[int, List[np.ndarray]], n_traces: int) -> List[int]:
@@ -185,26 +201,24 @@ def attach_subject_dot_controls(
 ) -> go.Figure:
     """The controls of a distribution figure with subject dots: line and dot
     style levels, the dots centered on their group (shown) or beside it
-    (hidden until chosen), and how far beside. Returns the figure."""
-    attach_distribution_style_controls(fig, default_line_width=2.2, default_marker_size=8.0)
+    (hidden until chosen), and how far beside. Returns the figure.
+
+    The three are added in one update of the figure's menus (each update
+    validates every menu the figure holds again)."""
+    style = style_menus(fig, menu_names(fig.layout.updatemenus or ()), default_line_width=2.2,
+                        default_marker_size=8.0)
     for idx in centered_trace_indices:
         if 0 <= idx < len(fig.data):
             fig.data[idx].visible = True
     for idx in side_trace_indices:
         if 0 <= idx < len(fig.data):
             fig.data[idx].visible = False
-    attach_dot_alignment_controller(
-        fig,
-        centered_trace_indices=centered_trace_indices,
-        side_trace_indices=side_trace_indices,
-        default_side=False,
-    )
-    attach_side_displacement_controller(
-        fig,
-        side_trace_indices=side_trace_indices,
-        side_x_by_level=side_x_by_level,
-        default_level=default_level,
-    )
+    _add_menus(fig, list(style or []) + [
+        dot_alignment_menu(fig, centered_trace_indices=centered_trace_indices,
+                           side_trace_indices=side_trace_indices, default_side=False),
+        side_displacement_menu(fig, side_trace_indices=side_trace_indices, side_x_by_level=side_x_by_level,
+                               default_level=default_level),
+    ])
     return fig
 
 

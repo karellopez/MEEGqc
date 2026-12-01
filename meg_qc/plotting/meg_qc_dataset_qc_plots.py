@@ -2606,11 +2606,20 @@ def _build_report_html(
 # ---------------------------------------------------------------------------
 
 
-def _write_combined_report(report_html: str, output_html: Optional[str]) -> Optional[Path]:
-    """Write the report of both modalities where the path given names a
-    file; None, and nothing written, without a path or for a folder."""
+def _combined_report(output_html: Optional[str], **page) -> Optional[Path]:
+    """The report of both modalities, built (:func:`_build_report_html` with
+    ``page``) and written only where the path given names a file (into a
+    folder, as into the analysis folder, only the per-modality reports go):
+    its path; None, and nothing built or written, without a path or for a
+    folder. Each page starts its own figures (``start_page``), so the
+    per-modality pages are the same whether this one was built or not."""
     if not output_html or not names_a_file(output_html):
         return None
+    return _write_combined_report(_build_report_html(**page), output_html)
+
+
+def _write_combined_report(report_html: str, output_html: str) -> Path:
+    """Write the report of both modalities at the file path given."""
     path = Path(output_html)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(report_html, encoding="utf-8")
@@ -2684,7 +2693,8 @@ def make_dataset_qc_plots_meg_qc(
         print(f"___MEGqc___: QC dataset report: unable to resolve inputs: {exc}")
         return None
 
-    report_html = _build_report_html(
+    out_path = _combined_report(
+        output_html,
         report_name=bundle.dataset_name,
         df=bundle.df,
         source_rows=_source_rows(bundle),
@@ -2692,10 +2702,6 @@ def make_dataset_qc_plots_meg_qc(
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
     )
-
-    # The report of both modalities only at a file path given (into a folder,
-    # as into the analysis folder, only the per-modality reports go).
-    out_path = _write_combined_report(report_html, output_html)
     if out_path:
         print(f"___MEGqc___: QC dataset report created: {out_path}")
 
@@ -2825,7 +2831,8 @@ def make_dataset_qc_plots_multi_meg_qc(
     general_snapshots = {b.dataset_name: b.general_settings_snapshot for b in bundles}
     gqi_snapshots = {b.dataset_name: b.gqi_settings_snapshot for b in bundles}
 
-    report_html = _build_report_html(
+    out_path = _combined_report(
+        output_html,
         report_name=report_name,
         df=df_all,
         source_rows=source_rows,
@@ -2833,8 +2840,6 @@ def make_dataset_qc_plots_multi_meg_qc(
         general_settings_snapshots=general_snapshots,
         gqi_settings_snapshots=gqi_snapshots,
     )
-
-    out_path = _write_combined_report(report_html, output_html)
     if out_path:
         print(f"___MEGqc___: QC multi-dataset report created: {out_path}")
     for b in bundles:
