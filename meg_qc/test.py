@@ -36,6 +36,7 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
     }
 
 from meg_qc.timing import Laps, Run, end_log_with_timings, format_duration, use_duration_format
+from meg_qc.plotting.report_options import ReportOptions, add_report_options, report_options_from
 from meg_qc.derivative_description import write_description
 from meg_qc.logs import utf8_console
 from meg_qc.outputs import LAYOUTS, Analysis, analysis_for, find, scan
@@ -487,13 +488,16 @@ def run_plotting_dispatch(
     analysis_id: Optional[str] = None,
     logger: Callable[[str], None] = print,
     output_layout: str = "bids",
+    report_options: ReportOptions = ReportOptions(),
 ) -> Dict[str, bool]:
     """
     Shared plotting dispatcher used by CLI and GUI.
 
     Each report writes its log and timings; together they are one run, whose
     last log records the whole run's elapsed time beside its reports'
-    (:class:`meg_qc.timing.Run`).
+    (:class:`meg_qc.timing.Run`). ``report_options`` (the defaults: today's
+    reports) is handed to every report builder, which reads the options it
+    uses (:mod:`meg_qc.plotting.report_options`).
 
     Returns the normalized mode dictionary used for execution.
     """
@@ -657,6 +661,7 @@ def run_plotting_dispatch(
                     analysis_mode=effective_mode,
                     analysis_id=effective_id,
                     output_layout=output_layout,
+                    report_options=report_options,
                 ) or []
                 timed["workers"] = njobs if njobs > 0 else os.cpu_count()
 
@@ -672,6 +677,7 @@ def run_plotting_dispatch(
                     analysis_id=effective_id,
                     output_report_path=output_report,
                     output_layout=output_layout,
+                    report_options=report_options,
                 )
 
     # The multi-dataset reports log into the first dataset's logs.
@@ -687,6 +693,7 @@ def run_plotting_dispatch(
                 analysis_mode=effective_mode,
                 analysis_id=effective_id,
                 output_layout=output_layout,
+                report_options=report_options,
             )
 
     if modes["qc_dataset"]:
@@ -702,6 +709,7 @@ def run_plotting_dispatch(
                     analysis_mode=effective_mode,
                     analysis_id=effective_id,
                     output_layout=output_layout,
+                    report_options=report_options,
                 )
         else:
             if input_tsv:
@@ -720,6 +728,7 @@ def run_plotting_dispatch(
                         analysis_mode=effective_mode,
                         analysis_id=effective_id,
                         output_layout=output_layout,
+                        report_options=report_options,
                     )
 
     if modes["qc_multi_dataset"]:
@@ -733,6 +742,7 @@ def run_plotting_dispatch(
                 analysis_mode=effective_mode,
                 analysis_id=effective_id,
                 output_layout=output_layout,
+                report_options=report_options,
             )
 
     if run.parts:
@@ -997,6 +1007,7 @@ def run_megqc():
     dataset_path_parser.add_argument("--qc-multi-dataset", action="store_true", help="Run QC multi-dataset plotting after --run-all.")
     dataset_path_parser.add_argument("--qc-all", action="store_true", help="Enable all QC plotting scopes after --run-all.")
     dataset_path_parser.add_argument("--all", action="store_true", help="Enable all QA+QC plotting scopes after --run-all.")
+    add_report_options(dataset_path_parser, "How the reports of --run-all are built.")
 
     args = dataset_path_parser.parse_args()
     if args.analysis_mode in ("reuse", "reuse-profile") and not args.analysis_id:
@@ -1082,6 +1093,7 @@ def run_megqc():
             all_modes=(args.all or not requested_any_scope),
             logger=print,
             output_format=args.output_format,
+            report_options=report_options_from(args),
         )
         return
 
@@ -1315,6 +1327,7 @@ def get_plots():
         action="store_true",
         help="Run all QA and QC modes valid for the provided datasets in one shot.",
     )
+    add_report_options(dataset_path_parser)
     args = dataset_path_parser.parse_args()
 
     try:
@@ -1337,6 +1350,7 @@ def get_plots():
             analysis_mode=args.analysis_mode,
             analysis_id=args.analysis_id,
             logger=print,
+            report_options=report_options_from(args),
         )
     except LegacyOutputs as exc:
         return exc.exit_status  # the lines that say why and how to convert were printed
@@ -1464,10 +1478,12 @@ def run_all_dispatch(
     logger: Callable[[str], None] = print,
     output_layout: str = "bids",
     output_format: Optional[str] = None,
+    report_options: ReportOptions = ReportOptions(),
 ) -> None:
     """Run MEGqc calculation (incl. GQI) and then all QA/QC plotting modes,
     the calculation in the file layout ``output_format`` (None: the settings
-    file's); the reports follow it.
+    file's); the reports follow it, built with ``report_options`` (the
+    defaults: today's reports).
 
     This helper is shared by CLI and GUI so that "run all" behavior is
     consistent and auditable from one entry point.
@@ -1521,6 +1537,7 @@ def run_all_dispatch(
         analysis_mode=plotting_mode,
         analysis_id=effective_analysis_id,
         logger=logger,
+        report_options=report_options,
     )
 
 

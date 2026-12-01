@@ -1069,11 +1069,8 @@ BODY_END_HTML = """\
   </main>"""
 
 
-#: Script putting a figure's plot template back into it: a page holds each
-#: template once, in a script element of its own (class plot-template), and a
-#: payload names it in its layout's template (meg_qc.plotting.lazy_figures).
-#: A payload whose template is not named is drawn as it is.
-PLOT_TEMPLATE_JS = """\
+#: withPlotTemplate up to its last line (:data:`PLOT_TEMPLATE_JS`).
+_TEMPLATE_PUT_BACK_JS = """\
       function withPlotTemplate(payload) {
         const layout = payload && payload.figure ? payload.figure.layout : null;
         if (layout && typeof layout.template === 'string') {
@@ -1083,20 +1080,68 @@ PLOT_TEMPLATE_JS = """\
           } else {
             delete layout.template;
           }
+        }"""
+
+#: Script putting a figure's plot template back into it: a page holds each
+#: template once, in a script element of its own (class plot-template), and a
+#: payload names it in its layout's template (meg_qc.plotting.lazy_figures).
+#: A payload whose template is not named is drawn as it is.
+PLOT_TEMPLATE_JS = "\n".join((_TEMPLATE_PUT_BACK_JS, """\
+        return payload;
+      }"""))
+
+#: Script putting back into a figure's traces the arrays its payload holds
+#: once (the report option values_once, meg_qc.plotting.shared_values): a
+#: property that names one ({"sharedArray": <its index>}) gets a copy of it
+#: of its own, so every trace is drawn from the values it had.
+SHARED_ARRAYS_JS = """\
+      function withSharedArrays(payload) {
+        const shared = payload ? payload.sharedArrays : null;
+        if (!Array.isArray(shared)) {
+          return payload;
         }
+        const putBack = (holder) => {
+          Object.keys(holder).forEach((key) => {
+            const value = holder[key];
+            if (!value || typeof value !== 'object' || Array.isArray(value)) {
+              return;
+            }
+            const names = Object.keys(value);
+            if (names.length === 1 && names[0] === 'sharedArray') {
+              holder[key] = JSON.parse(JSON.stringify(shared[value.sharedArray]));
+            } else {
+              putBack(value);
+            }
+          });
+        };
+        ((payload.figure && payload.figure.data) || []).forEach(putBack);
+        delete payload.sharedArrays;
         return payload;
       }"""
 
+#: The first line of the page's script.
+_SCRIPT_OPEN_JS = """\
+  <script>
+    (function() {"""
 
 #: The start of the page's script, after the figures' payloads, with the
 #: script putting a figure's template back (every page reads its payloads
 #: through it). Pages: subject, dataset QA, dataset QC, multi-dataset QA.
-SCRIPT_START_JS = "\n".join((
-    """\
-  <script>
-    (function() {""",
-    PLOT_TEMPLATE_JS,
-))
+SCRIPT_START_JS = "\n".join((_SCRIPT_OPEN_JS, PLOT_TEMPLATE_JS))
+
+#: The start of the script of a page whose payloads store shared arrays once:
+#: withPlotTemplate also puts them back (:data:`SHARED_ARRAYS_JS`).
+SCRIPT_START_VALUES_ONCE_JS = "\n".join((_SCRIPT_OPEN_JS, SHARED_ARRAYS_JS, _TEMPLATE_PUT_BACK_JS, """\
+        return withSharedArrays(payload);
+      }"""))
+
+
+def script_start_js(values_once: bool = False) -> str:
+    """The start of a page's script: :data:`SCRIPT_START_VALUES_ONCE_JS` for
+    a page whose payloads store shared arrays once (the report option
+    ``values_once``), else :data:`SCRIPT_START_JS`. Pages: subject, dataset
+    QA, dataset QC, multi-dataset QA."""
+    return SCRIPT_START_VALUES_ONCE_JS if values_once else SCRIPT_START_JS
 
 
 def styles_end_and_loading_html(settings_css: str, plot_settings_css: str, plot_settings_html: str) -> str:

@@ -259,3 +259,57 @@ def test_a_page_whose_payloads_differ_as_drawn_differs(tmp_path, change):
     rel = "reports/desc-datasetQaReport_meg.html"
     a, b = _tree(tmp_path / "a", {rel: _old_form()}), _tree(tmp_path / "b", {rel: new})
     assert _run(a, b, "--strict-order") == 1
+
+
+# --------------------------------------------------------------------------- #
+# A page whose payloads store shared arrays once (the report option, M3.1e)
+# --------------------------------------------------------------------------- #
+def _shared_figure():
+    import numpy as np
+    import plotly.graph_objects as go
+    values = np.linspace(0.0, 1.0, 50) ** 2
+    return go.Figure([go.Violin(y=values, name="all"), go.Box(y=values, name="box"),
+                      go.Scatter(x=np.zeros(50), y=values, mode="markers")])
+
+
+def _values_once_form(values_once: bool = True) -> str:
+    from meg_qc.plotting import lazy_figures as lf
+    lf.start_page(values_once=values_once)
+    lf.figure_to_div(_shared_figure())
+    return _page(lf.payload_script_tags_html())
+
+
+def test_a_page_with_arrays_stored_once_compares_with_the_page_without_value_by_value(tmp_path):
+    once, plain = _values_once_form(), _values_once_form(False)
+    assert '"sharedArrays"' in once and '"sharedArray":0' in once and '"sharedArrays"' not in plain
+    rel = "reports/desc-datasetQaReport_meg.html"
+    a, b = _tree(tmp_path / "a", {rel: plain}), _tree(tmp_path / "b", {rel: once})
+    assert _run(a, b, "--strict-order") == 0 and _run(b, a, "--strict-order") == 0
+    drawn = compare.payloads_as_drawn(once)
+    assert "sharedArrays" not in drawn[0] and drawn == compare.payloads_as_drawn(plain)
+
+
+@pytest.mark.parametrize("change", ["a stored value", "a name of another array", "a name the page lacks"])
+def test_a_page_whose_stored_arrays_differ_differs(tmp_path, change):
+    once = _values_once_form()
+    if change == "a stored value":
+        start = once.index('"sharedArrays":[') + len('"sharedArrays":[')
+        if '"bdata"' in once[start:]:  # plotly 6 and later: the stored array's last number, another
+            import base64
+
+            import numpy as np
+            at = once.index('"bdata":"', start) + len('"bdata":"')
+            end = once.index('"', at)
+            numbers = np.frombuffer(base64.b64decode(once[at:end]), dtype="f8").copy()
+            numbers[-1] = 0.5
+            once = once[:at] + base64.b64encode(numbers.tobytes()).decode() + once[end:]
+        else:
+            once = once[:start] + once[start:].replace("1.0]", "0.5]", 1)  # its last number
+    elif change == "a name of another array":
+        once = once.replace('{"sharedArray":0}', '{"sharedArray":1}', 1)
+        assert '"sharedArray":1' in once
+    else:
+        once = once.replace('{"sharedArray":0}', '{"sharedArray":9}', 1)
+    rel = "reports/desc-datasetQaReport_meg.html"
+    a, b = _tree(tmp_path / "a", {rel: _values_once_form(False)}), _tree(tmp_path / "b", {rel: once})
+    assert _run(a, b, "--strict-order") == 1

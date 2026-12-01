@@ -18,8 +18,9 @@ or name another file by the SHA-256 of its bytes, and change with it:
   summaries are up to date in the converted folder (no rebuild, no stale
   warning); the index's sorted list of settings hashes stays sorted;
 * ``report``: a subject's and a dataset's reports show the settings the run
-  used, ``output_format`` among them. The reports across datasets are not
-  changed: they show other analyses' settings too.
+  used, ``output_format`` among them (:mod:`meg_qc.outputs.report_row`). The
+  reports across datasets are not changed: they show other analyses'
+  settings too.
 
 The files the BIDS layout defines (channels, events, physio, motion) are
 made from the MEEGqc tables (:func:`bids_defined`), the same way a
@@ -52,6 +53,7 @@ from typing import Callable, Dict, List, Mapping, Optional
 from . import formats
 from . import kinds as K
 from .files import Found, read, read_pieces
+from .report_row import report_bytes, report_sha256
 
 #: The change each kind's content undergoes (see the module docstring).
 CHANGES: Mapping[str, str] = {
@@ -69,9 +71,6 @@ CHANGES: Mapping[str, str] = {
 #: them).
 WRITE_ORDER: Mapping[str, int] = {"used_settings": 0, "recording_summary": 2, "dataset_recordings": 3,
                                   "dataset_summary_index": 4}
-#: The settings row of a report's settings table, as
-#: meg_qc.plotting.universal_plots.render_settings_cards writes it.
-SETTINGS_ROW = "<td class='set-key'>{key}</td><td class='set-val'>{value}</td>"
 #: A SHA-256 written as hexadecimal text.
 _HASH = re.compile(rb"[0-9a-f]{64}")
 
@@ -146,18 +145,6 @@ def summary_hashes(kind: str, content, hashes: Mapping[str, str]):
     if kind == "dataset_summary_index" and isinstance(out.get("settings_sha256"), list):
         out["settings_sha256"] = sorted(out["settings_sha256"])
     return out
-
-
-def report_bytes(data: bytes, layout: str) -> bytes:
-    """A report's bytes whose settings row says ``output_format`` ``layout``.
-    The row is ASCII, so it is replaced in the bytes, in any encoding that
-    keeps ASCII as it is (UTF-8, as the reports are written), without
-    decoding a page that can be hundreds of MB."""
-    new = SETTINGS_ROW.format(key=formats.OUTPUT_FORMAT, value=layout).encode("ascii")
-    for other in formats.LAYOUT_NAMES:
-        if other != layout:
-            data = data.replace(SETTINGS_ROW.format(key=formats.OUTPUT_FORMAT, value=other).encode("ascii"), new)
-    return data
 
 
 def conversion_entry(sources, target: str, when: str) -> dict:
@@ -310,10 +297,11 @@ def _same_table(source: Found, target: Found, form: str, change: Optional[str], 
 
 def _same_text(source: Found, target: Found, change: Optional[str], layout: str) -> bool:
     """The same text: the same bytes, the source's with a report's settings
-    row changed, compared by SHA-256 (a report can be hundreds of MB)."""
+    row changed, compared by SHA-256 (a report can be hundreds of MB: it is
+    read in blocks, :func:`meg_qc.outputs.report_row.report_sha256`)."""
     if change != "report":
         return file_sha256(source.path) == file_sha256(target.path)
-    return sha256(report_bytes(Path(source.path).read_bytes(), layout)) == file_sha256(target.path)
+    return report_sha256(source.path, layout) == file_sha256(target.path)
 
 
 def differences(source: Found, target: Found, layout: str, hashes: Mapping[str, str]) -> List[str]:

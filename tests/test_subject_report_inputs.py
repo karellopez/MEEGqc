@@ -18,6 +18,7 @@ import pytest
 
 from meg_qc.outputs import Analysis, analysis_for, scan
 from meg_qc.plotting import meg_qc_plots as plots
+from meg_qc.plotting.report_options import ReportOptions
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -345,3 +346,27 @@ def test_the_subject_report_runs_with_its_defaults(tmp_path, monkeypatch):
     runpy.run_path(str(script), run_name="__main__")
     assert [task["sub"] for task in tasks] == ["01", "02", "03"]
     assert all(task["analysis"].root == analysis.root for task in tasks)
+
+
+@pytest.mark.parametrize("options", [None, ReportOptions(stimulus_events=True),
+                                     ReportOptions(stimulus_events=True, values_once=True)],
+                         ids=["defaults", "one option", "both"])
+def test_every_subject_s_task_gets_the_report_options(tmp_path, monkeypatch, options):
+    """M3.1e: make_plots_meg_qc hands the report options to every subject's
+    report (process_subject, which gives them to its figures and pages)."""
+    dataset = tmp_path / "ds"
+    _analysis_folder(dataset)
+    tasks = []
+
+    class Collect:
+        def __init__(self, n_jobs=None, **kwargs):
+            pass
+
+        def __call__(self, items):
+            tasks.extend(kwargs for _func, _args, kwargs in items)
+            return []
+
+    monkeypatch.setattr(plots, "Parallel", Collect)
+    plots.make_plots_meg_qc(str(dataset), n_jobs=2, analysis_mode="non-profile",
+                            **({} if options is None else {"report_options": options}))
+    assert [task["report_options"] for task in tasks] == [options or ReportOptions()] * 3

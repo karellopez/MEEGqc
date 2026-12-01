@@ -49,7 +49,7 @@ from meg_qc.plotting.report_page import (
     REPORT_TOOLS_HTML,
     BODY_END_HTML,
     PAGE_SCRIPT_VARIABLES_JS,
-    SCRIPT_START_JS,
+    script_start_js,
     tab_row_html,
     PAGE_CSS,
     EXTERNAL_CONTROLS_JS,
@@ -103,6 +103,7 @@ from meg_qc.plotting.meg_qc_plots import (
     latest_settings_snapshot,
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.distribution_figures import (
     DEFAULT_SIDE_LEVEL,
     SIDE_DISPLACEMENT_BY_LEVEL,
@@ -4857,12 +4858,14 @@ def _build_report_html(
     tab_accumulators: Dict[str, ChTypeAccumulator],
     settings_snapshot: dict,
     provenance: str = "",
+    values_once: bool = False,
 ) -> str:
     """Compose the self-contained HTML report (tabs + plots + client JS).
     ``provenance``: the sentence saying the recordings were computed by
-    different MEEGqc versions or settings (:func:`meg_qc.summaries.provenance_note`)."""
+    different MEEGqc versions or settings (:func:`meg_qc.summaries.provenance_note`);
+    ``values_once``: the report option (:mod:`meg_qc.plotting.shared_values`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
-    start_page()
+    start_page(values_once=values_once)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
     tab_order = ["Combined (mag+grad)", "MAG", "GRAD", "EEG"]
@@ -4924,7 +4927,7 @@ def _build_report_html(
       {"".join(tab_divs)}
 {BODY_END_HTML}
   {lazy_payload_scripts}
-{SCRIPT_START_JS}
+{script_start_js(values_once)}
       // Top-level tab activation and responsive plot resizing.
 {PAGE_SCRIPT_VARIABLES_JS}
 
@@ -5346,6 +5349,7 @@ def make_dataset_plots_meg_qc(
     analysis_id: Optional[str] = None,
     output_report_path: Optional[str] = None,
     output_layout: str = "bids",
+    report_options: ReportOptions = ReportOptions(),
 ) -> Dict[str, Path]:
     """Build dataset-level QA reports from saved per-run derivatives.
 
@@ -5368,6 +5372,8 @@ def make_dataset_plots_meg_qc(
     output_layout : str
         ``"bids"`` preserves the existing external tree. ``"literal"`` uses
         ``derivatives_base`` as the folder containing ``MEEGqc``.
+    report_options : ReportOptions
+        How the report is built (:mod:`meg_qc.plotting.report_options`).
 
     Returns
     -------
@@ -5410,6 +5416,7 @@ def make_dataset_plots_meg_qc(
             tab_accumulators=meg_accs,
             settings_snapshot=settings_snapshot,
             provenance=provenance.get("meg", ""),
+            values_once=report_options.values_once,
         )
         written["meg"] = _write_dataset_report(analysis, meg_html, "meg", output_report_path)
         print(f"___MEGqc___:   MEG report: {written['meg']}")
@@ -5422,6 +5429,7 @@ def make_dataset_plots_meg_qc(
             tab_accumulators={"EEG": eeg_acc},
             settings_snapshot=settings_snapshot,
             provenance=provenance.get("eeg", ""),
+            values_once=report_options.values_once,
         )
         written["eeg"] = _write_dataset_report(analysis, eeg_html, "eeg", output_report_path)
         print(f"___MEGqc___:   EEG report: {written['eeg']}")

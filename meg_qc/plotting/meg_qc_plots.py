@@ -31,7 +31,7 @@ from meg_qc.plotting.report_page import (
     LOADING_HIDDEN_CSS,
     PLOTLY_CONTROL_ACTION_JS,
     BODY_END_HTML,
-    SCRIPT_START_JS,
+    script_start_js,
     tab_row_html,
     subtabs_html,
 )
@@ -42,6 +42,7 @@ from meg_qc.plotting.lazy_figures import (
     validated_menus,
 )
 from meg_qc.plotting.payload_json import page_copy
+from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc.outputs import (
     Analysis, Found, Inventory, Recording, analysis_for, gqi_of, listed_as, listed_name, newest_first, path_for,
@@ -1813,6 +1814,7 @@ def _build_subject_report_html(
     gqi_tables: Sequence[Found] = (),
     settings_snapshot: Optional[Found] = None,
     embedded_eeg_note: bool = False,
+    values_once: bool = False,
 ) -> str:
     """Compose one self-contained subject report.
 
@@ -1825,8 +1827,11 @@ def _build_subject_report_html(
         When True, a note is added to the overview informing the user that
         EEG channels were detected within the MEG recording and are included
         as an EEG tab inside this MEG report.
+    values_once : bool
+        The report option: each figure stores once the arrays several of its
+        traces hold (:mod:`meg_qc.plotting.shared_values`).
     """
-    start_page()
+    start_page(values_once=values_once)
 
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     megqc_version = _megqc_version()
@@ -2151,7 +2156,7 @@ def _build_subject_report_html(
       {''.join(tab_panels)}
 {BODY_END_HTML}
   {lazy_payload_scripts}
-{SCRIPT_START_JS}
+{script_start_js(values_once)}
       const loadingOverlay = document.getElementById('report-loading-overlay');
       const topButtons = Array.from(document.querySelectorAll('.tab-btn'));
       const topPanels = Array.from(document.querySelectorAll('.tab-content'));
@@ -2353,10 +2358,13 @@ def _build_metric_derivatives(
     report_texts: Optional[Found],
     plot_settings,
     include_sensor_plots: bool = True,
+    stimulus_events: bool = False,
 ) -> Tuple[Dict[str, List[QC_derivative]], Dict[str, str]]:
     """Build derivative objects and report strings for one metric/run, from
     the metric's files (``sources``) and the run's ReportStrings
-    (``report_texts``), each read through :func:`meg_qc.outputs.read`."""
+    (``report_texts``), each read through :func:`meg_qc.outputs.read`.
+    ``stimulus_events``: the report option (stimulus channels drawn as their
+    events)."""
     m_or_g_chosen = plot_settings['m_or_g']
     # Delegate figure creation to universal_plots backend. This keeps plotting
     # internals out of the orchestration layer and mirrors the original design
@@ -2366,6 +2374,7 @@ def _build_metric_derivatives(
         files=sources,
         m_or_g_chosen=m_or_g_chosen,
         include_sensor_plots=include_sensor_plots,
+        stimulus_events=stimulus_events,
     )
 
     if report_texts is None:  # if no report strings were saved.
@@ -2543,6 +2552,8 @@ class _ReportContext:
     dataset_name: str
     gqi_tables: Sequence[Found]
     settings_snapshot: Optional[Found]
+    #: The report option: each figure stores shared arrays once.
+    values_once: bool = False
 
 
 def _subject_runs(sub: str, derivs_to_plot: Sequence[Deriv_to_plot]) -> Dict[str, List[Deriv_to_plot]]:
@@ -2582,11 +2593,13 @@ def _log_message(metric_note: str) -> str:
 
 
 def _metric_panel(sub: str, run_label: str, metric: str, metric_sources: List[Found],
-                  report_texts: Optional[Found], plot_settings) -> Tuple[Optional[Dict], Optional[Dict]]:
+                  report_texts: Optional[Found], plot_settings,
+                  stimulus_events: bool = False) -> Tuple[Optional[Dict], Optional[Dict]]:
     """One metric of one recording: its line of the metric log (None when
     the metric has no section of the report) and its entry in the metric's
     tab (None when its derivatives could not be built, which the line says,
-    or when there is nothing to show)."""
+    or when there is nothing to show). ``stimulus_events``: the report
+    option."""
     try:
         qc_derivs, report_strings = _build_metric_derivatives(
             metric=metric,
@@ -2594,6 +2607,7 @@ def _metric_panel(sub: str, run_label: str, metric: str, metric_sources: List[Fo
             report_texts=report_texts,
             plot_settings=plot_settings,
             include_sensor_plots=False,
+            stimulus_events=stimulus_events,
         )
     except Exception as exc:
         print(
@@ -2641,10 +2655,11 @@ def _add_to_tab(tabs: Dict[str, List[Dict[str, Any]]], metric: str, entry: Dict[
 
 
 def _add_recording(report: _SubjectReport, sub: str, run_label: str, derivs: List[Deriv_to_plot],
-                   metrics: Sequence[str], plot_settings) -> None:
+                   metrics: Sequence[str], plot_settings, stimulus_events: bool = False) -> None:
     """Add one recording of the subject to its ``report``: its overview and
     summary entries, then for each of the ``metrics`` it has files of its
-    tab entry and its line of the metric log."""
+    tab entry and its line of the metric log. ``stimulus_events``: the
+    report option."""
     raw_info, report_texts, simple_metrics = _run_files(derivs)
     run_sources = [d.found for d in derivs if d.metric not in _RUN_FILES]
     raw_info_html = _safe_load_raw_info_html(raw_info)
@@ -2657,7 +2672,8 @@ def _add_recording(report: _SubjectReport, sub: str, run_label: str, derivs: Lis
         metric_sources = [d.found for d in derivs if d.metric == metric]
         if not _has_panel(metric, metric_sources, report_texts):
             continue
-        line, entry = _metric_panel(sub, run_label, metric, metric_sources, report_texts, plot_settings)
+        line, entry = _metric_panel(sub, run_label, metric, metric_sources, report_texts, plot_settings,
+                                    stimulus_events)
         if line is not None:
             report.log.append(line)
         if entry is not None:
@@ -2714,6 +2730,7 @@ def _write_report(context: _ReportContext, modality: str, tabs, overview, summar
         summary_payload=summary,
         gqi_tables=context.gqi_tables,
         settings_snapshot=context.settings_snapshot,
+        values_once=context.values_once,
         **extra,
     )
     write(context.analysis, "subject_report", report_html, subject=context.subject, modality=modality)
@@ -2757,13 +2774,15 @@ def process_subject(
         dataset_name: str,
         gqi_tables: Sequence[Found] = (),
         settings_snapshot: Optional[Found] = None,
+        report_options: ReportOptions = ReportOptions(),
 ):
     """Build one consolidated HTML report for a single subject.
 
     ``derivs_to_plot`` are the subject's own files (:func:`report_inputs`),
     ``metrics`` the report's metrics in its order (:func:`report_metrics`),
     ``gqi_tables`` and ``settings_snapshot`` what the analysis holds of the
-    Global Quality Index and of the settings used. The report and the metric
+    Global Quality Index and of the settings used, ``report_options`` how the
+    report is built. The report and the metric
     logs are written into ``analysis`` through :func:`meg_qc.outputs.write`.
 
     The legacy implementation wrote one HTML per metric and run. This function
@@ -2775,14 +2794,14 @@ def process_subject(
     metrics_to_plot = [m for m in metrics if m not in _RUN_FILES]
     report = _SubjectReport()
     for name, derivs in by_run.items():
-        _add_recording(report, sub, run_labels[name], derivs, metrics_to_plot, plot_settings)
+        _add_recording(report, sub, run_labels[name], derivs, metrics_to_plot, plot_settings, report_options.stimulus_events)
 
     # Each recording's BIDS modality, by its tab label. It tells apart a
     # MEG-only dataset (a meg folder), MEG recordings with EEG channels (a
     # meg folder, derivatives of EEG channels such as _eeg_meg.tsv) and a
     # truly multimodal dataset (meg and eeg folders).
     modality_of = {run_labels[name]: _run_modality(derivs) for name, derivs in by_run.items()}
-    context = _ReportContext(analysis, sub, dataset_name, gqi_tables, settings_snapshot)
+    context = _ReportContext(analysis, sub, dataset_name, gqi_tables, settings_snapshot, report_options.values_once)
     modalities = _write_subject_reports(context, report, modality_of)
     _write_subject_metric_log(
         analysis=analysis,
@@ -2869,6 +2888,7 @@ def make_plots_meg_qc(
     analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
+    report_options: ReportOptions = ReportOptions(),
 ):
     """
     Create plots for the MEG QC pipeline, but WITHOUT the interactive selector.
@@ -2876,6 +2896,8 @@ def make_plots_meg_qc(
 
     ``output_layout='literal'`` reads and writes ``MEEGqc`` directly below
     ``derivatives_base``. The default keeps the existing BIDS-style tree.
+    ``report_options``: how the reports are built
+    (:mod:`meg_qc.plotting.report_options`).
 
     What the analysis holds is found with ONE walk of its folder
     (:func:`meg_qc.outputs.scan`); each subject's report gets its own files.
@@ -2948,6 +2970,7 @@ def make_plots_meg_qc(
                 dataset_name=os.path.basename(os.path.normpath(dataset_path)),
                 gqi_tables=gqi_tables,
                 settings_snapshot=settings_snapshot,
+                report_options=report_options,
             )
             for sub in subjects
         )

@@ -26,12 +26,16 @@ kilobytes each) is held once in the page, in a ``<script
 class='plot-template' type='application/json'>`` element of its own: a
 payload names it by that element's id in its layout's ``template``, and the
 page's script puts it back into the figure before drawing it
-(:data:`meg_qc.plotting.report_page.PLOT_TEMPLATE_JS`).
+(:data:`meg_qc.plotting.report_page.PLOT_TEMPLATE_JS`). The arrays a figure's
+controls give its traces are written as plotly writes a trace's arrays
+(:mod:`meg_qc.plotting.control_arrays`); with the report option
+``values_once`` the arrays several traces of a figure hold are stored once in
+its payload (:mod:`meg_qc.plotting.shared_values`).
 
 One page is built at a time: :func:`start_page` empties the store and sets
 what differs between the reports' pages: the prefix of the figures' ids, the
-text shown where a figure could not be made, and the height of a figure that
-sets none.
+text shown where a figure could not be made, the height of a figure that
+sets none, and whether its payloads store shared arrays once.
 """
 
 from __future__ import annotations
@@ -44,7 +48,9 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import plotly.graph_objects as go
 
+from meg_qc.plotting.control_arrays import binary_controls
 from meg_qc.plotting.payload_json import Menu, PageCopy, page_copy, page_json, payload_text
+from meg_qc.plotting.shared_values import PAYLOAD_KEY, store_once
 from meg_qc.plotting.style_controls import matching_levels, menu_names, style_menus
 
 #: The figures of the page being built: each payload's JSON, by payload id.
@@ -62,17 +68,21 @@ def start_page(
     id_prefix: str = "lazy",
     empty_text: str = "No distribution is available for this section.",
     default_height: int = 640,
+    values_once: bool = False,
 ) -> None:
     """Start a report page: no figure stored, the figures numbered from 1.
 
     ``id_prefix`` begins every figure's ids (``<prefix>-plot-<n>`` for its
     placeholder, ``<prefix>-payload-<n>`` for its payload), ``empty_text`` is
     shown where a figure could not be made, ``default_height`` (pixels) is
-    the height of a figure that sets none (:func:`figure_to_div`)."""
+    the height of a figure that sets none (:func:`figure_to_div`). With
+    ``values_once`` (the report option) each payload stores once the arrays
+    several of its traces hold (:mod:`meg_qc.plotting.shared_values`), and
+    the page's script is ``report_page.script_start_js(True)``."""
     LAZY_PLOT_PAYLOADS.clear()
     LAZY_PLOT_TEMPLATES.clear()
     _page.update(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height, numbers=count(1),
-                 template_ids={})
+                 template_ids={}, values_once=values_once)
 
 
 start_page()
@@ -110,19 +120,23 @@ def _register_payload(figure: dict, kind: str, height_px: str, controls: List[Di
     """Store a figure (its ``to_plotly_json()``) as a payload of the page and
     return its placeholder: a ``div`` of ``height_px`` the page's script
     draws the figure into, and the panel its ``controls`` are drawn in. Its
-    template is held once in the page (:func:`_named_template`)."""
+    template is held once in the page (:func:`_named_template`); on a page
+    started with ``values_once`` the arrays several of its traces hold are
+    stored once (its payload's ``sharedArrays``)."""
     number = next(_page["numbers"])
     fig_id = f"{_page['id_prefix']}-plot-{number}"
     payload_id = f"{_page['id_prefix']}-payload-{number}"
     _named_template(figure)
-    payload_json = payload_text(
-        {
-            "figure": figure,
-            "config": {"responsive": True, "displaylogo": False},
-            "controls": controls,
-            "kind": kind,
-        }
-    ).replace("</", "<\\/")
+    payload = {
+        "figure": figure,
+        "config": {"responsive": True, "displaylogo": False},
+        "controls": controls,
+        "kind": kind,
+    }
+    shared = store_once(figure) if _page["values_once"] else []
+    if shared:
+        payload[PAYLOAD_KEY] = shared
+    payload_json = payload_text(payload).replace("</", "<\\/")
     LAZY_PLOT_PAYLOADS[payload_id] = payload_json
     return (
         "<div class='lazy-plot-wrap'>"
@@ -176,14 +190,19 @@ def validated_menus(menus: Optional[Sequence[Dict[str, object]]]) -> List[Menu]:
 def register_with_controls(page: PageCopy, *, height_px: str, axis_size_control: bool = True) -> str:
     """Store a page's copy (:func:`page_copy`) as a payload of the page and
     return its placeholder, with its menus, its own and those added, drawn
-    as controls under it (:func:`_controls`), and the axis-label size control
-    (:func:`attach_axis_label_size_controller`) after them unless a menu is
-    one, when ``axis_size_control``. Its payload is the figure's with those
-    menus added and taken out: no menu in it (a page copy holds none)."""
+    as controls under it (:func:`_controls`; the arrays they give its traces
+    as plotly writes a trace's arrays,
+    :func:`meg_qc.plotting.control_arrays.binary_controls`), and the
+    axis-label size control (:func:`attach_axis_label_size_controller`) after
+    them unless a menu is one, when ``axis_size_control``. Its payload is the
+    figure's with those menus added and taken out: no menu in it (a page copy
+    holds none)."""
     figure, menus = page_json(page), page.menus
     if axis_size_control and AXIS_SIZE_MENU not in menu_names(menu for _, menu in menus):
         menus = menus + validated_menus(_axis_size_menus(*_axes_in(figure.get("layout", {}), page.figure)))
-    return _register_payload(figure, infer_figure_kind(page.figure), height_px, _controls(menus))
+    controls = _controls(menus)
+    binary_controls(controls, figure.get("data") or [])
+    return _register_payload(figure, infer_figure_kind(page.figure), height_px, controls)
 
 
 def _title_html(fig: go.Figure) -> str:

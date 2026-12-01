@@ -896,14 +896,42 @@ def plot_event_count_bar(found: Found) -> List[QC_derivative]:
     )]
 
 
-def plot_stim_csv(found: Found) -> List[QC_derivative]:
+#: The colors of a stimulus channel's IDs, in their order.
+_STIM_COLORS = [
+    'rgba(255, 99, 71, 1)', 'rgba(135, 206, 250, 1)', 'rgba(255, 215, 0, 1)',
+    'rgba(0, 128, 0, 1)', 'rgba(148, 0, 211, 1)', 'rgba(255, 140, 0, 1)',
+    'rgba(255, 20, 147, 1)', 'rgba(0, 191, 255, 1)', 'rgba(255, 69, 0, 1)',
+    'rgba(50, 205, 50, 1)', 'rgba(138, 43, 226, 1)', 'rgba(255, 105, 180, 1)',
+    'rgba(0, 255, 255, 1)', 'rgba(255, 0, 0, 1)', 'rgba(0, 255, 0, 1)',
+    'rgba(75, 0, 130, 1)', 'rgba(255, 165, 0, 1)', 'rgba(255, 0, 255, 1)',
+    'rgba(0, 0, 255, 1)', 'rgba(0, 128, 128, 1)', 'rgba(255, 99, 71, 1)',
+    'rgba(135, 206, 250, 1)', 'rgba(255, 215, 0, 1)', 'rgba(0, 128, 0, 1)',
+    'rgba(148, 0, 211, 1)', 'rgba(255, 140, 0, 1)', 'rgba(255, 20, 147, 1)',
+    'rgba(0, 191, 255, 1)', 'rgba(255, 69, 0, 1)', 'rgba(50, 205, 50, 1)'
+]
+
+
+def plot_stim_csv(found: Found, as_events: bool = False) -> List[QC_derivative]:
     """
     Plot stimulus channels.
+
+    A channel holding 2 to 30 IDs (values above 0) gets a row per ID; any
+    other channel is drawn as a line. The counts a channel's figure states
+    (its title's total and per ID, each ID's legend entry and hover text) are
+    of its events: runs of consecutive samples holding one ID
+    (:func:`id_events`), as ``mne.find_events`` with
+    ``consecutive=True`` finds them on the channel.
 
     Parameters
     ----------
     found : Found
         The stimulus channels' table (``desc-stimulus``).
+    as_events : bool
+        The report option ``stimulus_events``: each event drawn as one line
+        from its first sample to its last, with one hover text (ID, onset,
+        duration, samples), instead of one marker per sample. Nothing is
+        lost: each ID's samples are its events' runs, from the first
+        sample's time to the last's.
 
     Returns
     -------
@@ -921,99 +949,113 @@ def plot_stim_csv(found: Found) -> List[QC_derivative]:
     time = df['time']
 
     qc_derivatives = []
-
-    # Define a set of bright and appealing colors
-    colors = [
-        'rgba(255, 99, 71, 1)', 'rgba(135, 206, 250, 1)', 'rgba(255, 215, 0, 1)',
-        'rgba(0, 128, 0, 1)', 'rgba(148, 0, 211, 1)', 'rgba(255, 140, 0, 1)',
-        'rgba(255, 20, 147, 1)', 'rgba(0, 191, 255, 1)', 'rgba(255, 69, 0, 1)',
-        'rgba(50, 205, 50, 1)', 'rgba(138, 43, 226, 1)', 'rgba(255, 105, 180, 1)',
-        'rgba(0, 255, 255, 1)', 'rgba(255, 0, 0, 1)', 'rgba(0, 255, 0, 1)',
-        'rgba(75, 0, 130, 1)', 'rgba(255, 165, 0, 1)', 'rgba(255, 0, 255, 1)',
-        'rgba(0, 0, 255, 1)', 'rgba(0, 128, 128, 1)', 'rgba(255, 99, 71, 1)',
-        'rgba(135, 206, 250, 1)', 'rgba(255, 215, 0, 1)', 'rgba(0, 128, 0, 1)',
-        'rgba(148, 0, 211, 1)', 'rgba(255, 140, 0, 1)', 'rgba(255, 20, 147, 1)',
-        'rgba(0, 191, 255, 1)', 'rgba(255, 69, 0, 1)', 'rgba(50, 205, 50, 1)'
-    ]
-
-    # Loop over each column (excluding 'time') and create a separate figure for each
-    for i, col in enumerate(df.columns):
+    # A separate figure for each column (excluding 'time').
+    for col in df.columns:
         if col != 'time':
-            y_data = df[col]
-
-            # Check if there are repeating values and exclude 0 values
-            unique_values = y_data[y_data > 0].unique()
-            if 1 < len(unique_values) <= 30:
-                fig = go.Figure()
-                ordered_ids = sorted([int(v) for v in unique_values])
-                category_labels = [f'ID-{v}' for v in ordered_ids]
-
-                # Pre-compute per-ID event counts for annotations
-                id_counts = {stim_id: int(np.sum(y_data == stim_id)) for stim_id in ordered_ids}
-                total_events = sum(id_counts.values())
-
-                # Plot each stimulus ID on its own categorical y row. Its
-                # labels and hover texts as numpy arrays of objects: plotly
-                # writes them as the lists they were, and checks a list one
-                # element at a time (a stimulus channel can mark half a
-                # million samples).
-                for idx, stim_id in enumerate(ordered_ids):
-                    indices = y_data == stim_id
-                    n_events = id_counts[stim_id]
-                    if not np.any(indices):
-                        continue
-                    fig.add_trace(
-                        go.Scatter(
-                            x=time[indices],
-                            y=np.full(n_events, f'ID-{stim_id}', dtype=object),
-                            mode='markers',
-                            name=f'ID-{stim_id}  (n={n_events})',
-                            marker=dict(color=colors[idx % len(colors)], size=6),
-                            hoverinfo='text',
-                            text=np.array([
-                                f'ID: {stim_id} | count: {n_events} | time: {t:.4f} s'
-                                for t in time[indices]
-                            ], dtype=object),
-                        )
-                    )
-
-                # Build a subtitle line with total and per-ID breakdown
-                id_summary = ',  '.join(
-                    f'ID-{sid}: {id_counts[sid]}' for sid in ordered_ids
-                )
-                subtitle = f'Total events: {total_events}  |  {id_summary}'
-
-                fig.update_layout(
-                    title=dict(
-                        text=f'{col}<br><sup style="color:#555;">{subtitle}</sup>',
-                        x=0.5,
-                    ),
-                    xaxis_title='Time (s)',
-                    yaxis_title='Stimulus ID',
-                    yaxis=dict(
-                        type='category',
-                        categoryorder='array',
-                        categoryarray=category_labels[::-1],  # keep first ID on top
-                    ),
-                    showlegend=True,
-                    legend=dict(title='Stim IDs (n = event count)', x=1, y=1)
-                )
-            else:
-                # Create the figure as originally
-                fig = go.Figure()
-                fig.add_trace(go.Scatter(x=time, y=y_data, mode='lines', name=col))
-                fig.update_layout(
-                    title=col,
-                    title_x=0.5,  # Center the title
-                    xaxis_title='Time (s)',
-                    showlegend=False
-                )
-
-            # Apply description only to the last figure
-            qc_derivative = QC_derivative(content=fig, name=f'Stimulus - {col}', content_type='plotly')
-            qc_derivatives.append(qc_derivative)
+            fig = _stim_channel_figure(col, time, df[col], as_events)
+            qc_derivatives.append(QC_derivative(content=fig, name=f'Stimulus - {col}', content_type='plotly'))
 
     return qc_derivatives
+
+
+def id_events(samples) -> Tuple[np.ndarray, np.ndarray]:
+    """The events of an ID on a stimulus channel: the first and the last
+    sample (row positions) of each run of consecutive samples holding it
+    (``samples``: True where the channel holds the ID)."""
+    held = np.asarray(samples, dtype=bool)
+    before = np.concatenate(([False], held[:-1]))
+    after = np.concatenate((held[1:], [False]))
+    return np.flatnonzero(held & ~before), np.flatnonzero(held & ~after)
+
+
+def _stim_channel_figure(col: str, time: pd.Series, y_data: pd.Series, as_events: bool) -> go.Figure:
+    """One stimulus channel's figure (:func:`plot_stim_csv`)."""
+    unique_values = y_data[y_data > 0].unique()
+    fig = go.Figure()
+    if not 1 < len(unique_values) <= 30:
+        # Create the figure as originally
+        fig.add_trace(go.Scatter(x=time, y=y_data, mode='lines', name=col))
+        fig.update_layout(
+            title=col,
+            title_x=0.5,  # Center the title
+            xaxis_title='Time (s)',
+            showlegend=False
+        )
+        return fig
+    ordered_ids = sorted([int(v) for v in unique_values])
+    category_labels = [f'ID-{v}' for v in ordered_ids]
+    events = {stim_id: id_events(y_data == stim_id) for stim_id in ordered_ids}
+    id_counts = {stim_id: len(events[stim_id][0]) for stim_id in ordered_ids}
+
+    # Plot each stimulus ID on its own categorical y row.
+    trace_of = _stim_events_trace if as_events else _stim_samples_trace
+    for idx, stim_id in enumerate(ordered_ids):
+        if id_counts[stim_id]:
+            fig.add_trace(trace_of(stim_id, time, events[stim_id], _STIM_COLORS[idx % len(_STIM_COLORS)]))
+
+    # Build a subtitle line with total and per-ID breakdown
+    id_summary = ',  '.join(f'ID-{sid}: {id_counts[sid]}' for sid in ordered_ids)
+    subtitle = f'Total events: {sum(id_counts.values())}  |  {id_summary}'
+    fig.update_layout(
+        title=dict(
+            text=f'{col}<br><sup style="color:#555;">{subtitle}</sup>',
+            x=0.5,
+        ),
+        xaxis_title='Time (s)',
+        yaxis_title='Stimulus ID',
+        yaxis=dict(
+            type='category',
+            categoryorder='array',
+            categoryarray=category_labels[::-1],  # keep first ID on top
+        ),
+        showlegend=True,
+        legend=dict(title='Stim IDs (n = event count)', x=1, y=1)
+    )
+    return fig
+
+
+def _stim_samples_trace(stim_id: int, time: pd.Series, events: Tuple[np.ndarray, np.ndarray], color: str):
+    """An ID's row as one marker per sample holding it. Its labels and hover
+    texts as numpy arrays of objects: plotly writes them as the lists they
+    were, and checks a list one element at a time (a stimulus channel can
+    mark half a million samples)."""
+    n_events = len(events[0])
+    samples = np.concatenate([np.arange(first, last + 1) for first, last in zip(*events)])
+    times = time.iloc[samples]
+    return go.Scatter(
+        x=times,
+        y=np.full(len(samples), f'ID-{stim_id}', dtype=object),
+        mode='markers',
+        name=f'ID-{stim_id}  (n={n_events})',
+        marker=dict(color=color, size=6),
+        hoverinfo='text',
+        text=np.array([f'ID: {stim_id} | count: {n_events} | time: {t:.4f} s' for t in times], dtype=object),
+    )
+
+
+def _stim_events_trace(stim_id: int, time: pd.Series, events: Tuple[np.ndarray, np.ndarray], color: str):
+    """An ID's row as one line per event, from its first sample to its last
+    (a marker at each end, so an event of one sample shows), with one hover
+    text: the ID, the onset, the time to the last sample and the number of
+    samples; a gap between events."""
+    xs, texts = [], []
+    for first, last in zip(*events):
+        onset, end = float(time.iloc[first]), float(time.iloc[last])
+        text = (f'ID: {stim_id} | onset: {onset:.4f} s | duration: {end - onset:.4f} s | '
+                f'samples: {last - first + 1}')
+        xs += [onset, end, None]
+        texts += [text, text, None]
+    return go.Scatter(
+        x=xs,
+        y=[f'ID-{stim_id}', f'ID-{stim_id}', None] * len(events[0]),
+        mode='lines+markers',
+        name=f'ID-{stim_id}  (n={len(events[0])})',
+        line=dict(color=color, width=3),
+        marker=dict(color=color, size=6),
+        hoverinfo='text',
+        text=texts,
+    )
+
 
 def plot_ch_df_as_lines_by_lobe_csv(found: Found, metric: str, x_values, m_or_g, df=None):
 
@@ -3780,14 +3822,16 @@ def channel_types_in(found: Found, wanted: List[str]) -> List[str]:
     return [t for t in wanted if t in present]
 
 
-def build_metric_derivatives_from_tsv(metric: str, files: Sequence[Found], m_or_g_chosen: List[str], include_sensor_plots: bool = True):
+def build_metric_derivatives_from_tsv(metric: str, files: Sequence[Found], m_or_g_chosen: List[str], include_sensor_plots: bool = True,
+                                       stimulus_events: bool = False):
     """Backend dispatcher to build QC derivatives for one metric from its
     files (``files``: what :mod:`meg_qc.outputs` found; each is read through
     :func:`meg_qc.outputs.read`).
 
     This function centralizes the figure-generation logic inside
     ``universal_plots.py`` so orchestration modules can stay lean and focused on
-    I/O and report assembly.
+    I/O and report assembly. ``stimulus_events``: the report option, stimulus
+    channels drawn as their events (:func:`plot_stim_csv`).
     """
     time_series_derivs, sensors_derivs, ptp_manual_derivs, ecg_derivs, eog_derivs, std_derivs, psd_derivs, muscle_derivs, head_derivs = [], [], [], [], [], [], [], [], []
     stim_derivs = []
@@ -3816,7 +3860,7 @@ def build_metric_derivatives_from_tsv(metric: str, files: Sequence[Found], m_or_
                 target += out
 
         if found.kind == 'stimulus':
-            _extend_safe(stim_derivs, plot_stim_csv, found)
+            _extend_safe(stim_derivs, plot_stim_csv, found, as_events=stimulus_events)
 
         if found.kind == 'event_summary':
             _extend_safe(stim_derivs, plot_stim_events_comparison_table, found)

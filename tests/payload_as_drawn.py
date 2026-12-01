@@ -5,10 +5,13 @@ Since step 3.1d a page holds each plot template once and a payload names it
 in its layout's ``template`` (:data:`meg_qc.plotting.lazy_figures.
 LAZY_PLOT_TEMPLATES`), and a payload's numbers held as lists before are
 plotly's base64 typed arrays (plotly 6 and later; plotly 5 writes the
-lists). :func:`as_drawn` puts the template back where it was and decodes
-every typed array (ints as ints, floats as floats), so a payload written
-today reads as the one written before, value by value and key by key:
-:func:`drawn_text` of the two is the same text.
+lists). With the report option ``values_once`` (3.1e) a payload holds once
+each array several of its traces hold (its ``sharedArrays``, each named in a
+trace by ``{"sharedArray": <index>}``). :func:`as_drawn` puts the template
+back where it was and the arrays stored once into every trace that names
+one, and decodes every typed array (ints as ints, floats as floats), so a
+payload written today reads as the one written before, value by value and
+key by key: :func:`drawn_text` of the two is the same text.
 """
 from __future__ import annotations
 
@@ -37,12 +40,26 @@ def decoded(value):
 def as_drawn(text: str, templates: Optional[Dict[str, str]] = None) -> dict:
     """A payload's text as its page draws it: parsed, its template put back
     from ``templates`` (element id to its JSON) where its layout names one,
-    its typed arrays decoded."""
+    its arrays stored once put back, its typed arrays decoded."""
     payload = json.loads(text.replace("<\\/", "</"))
     layout = (payload.get("figure") or {}).get("layout")
     if isinstance(layout, dict) and isinstance(layout.get("template"), str):
         layout["template"] = json.loads(templates[layout["template"]].replace("<\\/", "</"))
+    shared = payload.pop("sharedArrays", None)
+    if shared is not None:
+        for trace in (payload.get("figure") or {}).get("data") or []:
+            _put_back(trace, shared)
     return decoded(payload)
+
+
+def _put_back(holder: dict, shared: list) -> None:
+    """Each property of ``holder`` (and of the dicts in it) that names an
+    array stored once gets a copy of it."""
+    for key, value in holder.items():
+        if isinstance(value, dict) and list(value) == ["sharedArray"]:
+            holder[key] = json.loads(json.dumps(shared[value["sharedArray"]]))
+        elif isinstance(value, dict):
+            _put_back(value, shared)
 
 
 def drawn_text(text: str, templates: Optional[Dict[str, str]] = None) -> str:

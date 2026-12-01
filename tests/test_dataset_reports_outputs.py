@@ -605,3 +605,27 @@ def test_the_qc_report_says_its_sources_once_with_or_without_a_report_path(tmp_p
             assert created == ([f"___MEGqc___: QC dataset report created: {report}"] if given else [])
             assert not given or lines[start - 1] == created[0]
             assert sum("Source TSV used" in line for line in lines) == 1
+
+
+def test_the_dataset_level_reports_build_their_pages_with_the_report_options(tmp_path):
+    """M3.1e: each dataset-level report hands the report option values_once to
+    every page it writes (the per-modality pages, the page of both
+    modalities where a file is named, the multi-dataset pages): its script
+    then puts the arrays stored once back. Without options, the page as
+    before."""
+    from meg_qc.plotting.report_options import ReportOptions
+    from meg_qc.plotting.report_page import SCRIPT_START_JS, SCRIPT_START_VALUES_ONCE_JS
+    first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
+    for options in (ReportOptions(), ReportOptions(values_once=True), ReportOptions(stimulus_events=True)):
+        both = tmp_path / f"both_{options.values_once}_{options.stimulus_events}.html"
+        pages = [dsp.make_dataset_plots_meg_qc(str(first), report_options=options)["report"],
+                 qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=options),
+                 qcp.make_dataset_qc_plots_meg_qc(str(first), output_html=str(both), report_options=options),
+                 qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], report_options=options),
+                 multi.make_multi_dataset_plots_meg_qc([str(first), str(second)],
+                                                       report_options=options)["meg_report"]]
+        assert pages[2] == both and both.with_name(f"{both.stem}_meg.html").is_file()
+        for path in pages + [both.with_name(f"{both.stem}_meg.html")]:
+            page = Path(path).read_text(encoding="utf-8")
+            start = SCRIPT_START_VALUES_ONCE_JS if options.values_once else SCRIPT_START_JS
+            assert page.count(start) == 1 and ("withSharedArrays" in page) == options.values_once, (path, options)

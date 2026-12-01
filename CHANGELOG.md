@@ -8,6 +8,18 @@ Updates page.
 
 ### Fixed
 
+- The subject report's stimulus figures count events, as their legend says: a run of consecutive
+  samples holding one ID is one event, as `mne.find_events` counts them. "Total events", each ID's
+  "(n=...)" and the hover text's "count" gave the number of samples holding the ID: CamCAN
+  sub-CC320904 task-smt said 26,913 events on STI101 for its 257 and 519,389 on STI201 for its 5.
+  The figure still draws one marker per sample.
+- The dataset QC report of EEG data lists its EEG columns in the "Cohort QC overview" (the summary
+  table and the column availability): it listed the magnetometers' and gradiometers' columns, all
+  missing, and none of its own. The MEG views list what they listed before.
+- A conversion to the other file layout checks each report it changes by reading it a block at a
+  time: it read the whole page and held a second copy with its settings row changed. For the
+  fixture's 402 MB subject report the check takes 15 MB instead of 0.81 GB, in the same time and
+  with the same verdict.
 - The dataset QA, QC and multi-dataset reports draw their figures without a network connection
   (an archived report, an offline computer): each holds the plotly.js of the installed plotly, as
   the subject report does (plotly.js 4.1.1 with plotly 7.2.0, the one plotly makes its figures
@@ -265,6 +277,15 @@ Updates page.
 
 ### Changed
 
+- The arrays a figure's controls give its traces (the buttons under a figure that switch its view,
+  its heat summary variant or its channel order) are stored in plotly's binary form where that is
+  shorter, as the figures' own numbers are since this release; every control does what it did.
+  They were most of the numbers still stored as text. Measured on full datasets: a dataset QA
+  report 146 MB instead of 174 (CamCAN; ds_meg_example_1 349 instead of 428, MOUS 736 instead of
+  904), the multi-dataset QA report across the three 1,213 MB instead of 1,487, a subject report
+  1.6 to 4.7 % smaller; the QC reports as they were. Building the dataset QA reports takes less
+  memory (CamCAN 0.95 GB instead of 1.09, MOUS 4.5 instead of 5.3, the multi-dataset QA report 6.9
+  instead of 8.2).
 - A report page stores its figures more compactly and draws every one of them as before: it holds
   each plot style (plotly template) once instead of once per figure, and a figure's numbers kept in
   lists are stored in plotly's binary form. This saves more than the plotly.js every page now holds
@@ -440,6 +461,19 @@ Updates page.
 
 ### Added
 
+- `--stimulus-as-events` (`run-meegqc-plotting`, and `run-meegqc --run-all`) draws each event of
+  a stimulus channel in the subject reports as one line from its first sample to its last, with
+  one hover text (ID, onset, duration, samples), instead of one marker and one hover text per
+  sample. Nothing is lost: every sample of every event can be read from the page. CamCAN's subject
+  reports are 10 % smaller with it (280 MB instead of 314; its STI201 figure 6 kB instead of 32 MB)
+  and built 9 to 13 % faster; a stimulus channel drawn as a line, not by ID, is drawn as before.
+  Off by default.
+- `--store-values-once` (the same two commands) stores once in each page the values that several
+  traces of a figure draw (a violin, its box and its dots; the frequencies of every channel's
+  spectrum), and the page puts them back before drawing: every figure is drawn as without the
+  option and nothing is lost. Measured on full datasets: subject reports 1 to 8 % smaller, dataset
+  QA reports 1 to 6 %, dataset QC reports 7 to 11 %, the multi-dataset QA report 1.5 % and the
+  multi-dataset QC report 16 %. Off by default.
 - The outputs can be written in one of two file layouts. `meegqc`, the default, is the layout
   of every earlier version, which tools such as CBRAIN read. `bids` makes `calculation/` a BIDS
   derivative dataset: beside MEEGqc's tables it holds a README, a `.bidsignore` and the files

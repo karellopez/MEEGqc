@@ -54,8 +54,11 @@ What is compared, per file (paths relative to A and B):
   type='application/json'>``, and a payload's layout names it by that id;
   before, every payload held its own), plotly's base64 ``bdata`` arrays
   decoded (since 3.1d a payload's numbers are in that form where they were
-  lists before); so a page of either form is compared with a page of the
-  other value by value. It is compared trace by trace, number by number; a
+  lists before), and its arrays stored once put back into every trace that
+  names one (since 3.1e, with the report option ``--store-values-once``, a
+  payload's ``sharedArrays`` holds each array several of its traces hold, and
+  a trace names it as ``{"sharedArray": <index>}``); so a page of either form
+  is compared with a page of the other value by value. It is compared trace by trace, number by number; a
   trace whose points are the same but in another order counts as
   ``order-only``. The rest of the page (with payloads, templates, the Plotly
   bundle and embedded images removed, and dates, durations and versions
@@ -97,6 +100,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import copy
 import json
 import re
 import sys
@@ -569,7 +573,8 @@ def _decode(obj):
 def payloads_as_drawn(page: str) -> list:
     """The page's figure payloads as its script draws them: each one's plot
     template put back where its layout names one of the page's templates (a
-    name the page does not hold stays as it is, and differs)."""
+    name the page does not hold stays as it is, and differs), and its arrays
+    stored once put back (:func:`with_shared_arrays`)."""
     templates = {tid: text for tid, text in _TEMPLATE.findall(page)}
     out = []
     for _pid, text in _PAYLOAD.findall(page):
@@ -577,8 +582,35 @@ def payloads_as_drawn(page: str) -> list:
         layout = payload.get("figure", {}).get("layout") if isinstance(payload.get("figure"), dict) else None
         if isinstance(layout, dict) and isinstance(layout.get("template"), str) and layout["template"] in templates:
             layout["template"] = json.loads(templates[layout["template"]])
-        out.append(payload)
+        out.append(with_shared_arrays(payload))
     return out
+
+
+#: A payload's arrays stored once, and how a trace names one (meg_qc.plotting.shared_values).
+_SHARED, _NAMED = "sharedArrays", "sharedArray"
+
+
+def with_shared_arrays(payload: dict) -> dict:
+    """A payload whose ``sharedArrays`` (the arrays several of its traces
+    hold, stored once) are put back, a copy into each trace property that
+    names one (``{"sharedArray": <index>}``), as the page's script does; the
+    key itself removed. A payload without one is given back as it is."""
+    shared = payload.pop(_SHARED, None) if isinstance(payload, dict) else None
+    if isinstance(shared, list) and isinstance(payload.get("figure"), dict):
+        for trace in payload["figure"].get("data") or []:
+            _put_back(trace, shared)
+    return payload
+
+
+def _put_back(holder: dict, shared: list) -> None:
+    """Each property of ``holder`` (and of the dicts in it) that names an
+    array of ``shared`` gets a copy of it; a name the payload does not hold
+    stays as it is (and differs)."""
+    for key, value in holder.items():
+        if isinstance(value, dict) and list(value) == [_NAMED] and value[_NAMED] in range(len(shared)):
+            holder[key] = copy.deepcopy(shared[value[_NAMED]])
+        elif isinstance(value, dict):
+            _put_back(value, shared)
 
 
 def _flat_numbers(v):

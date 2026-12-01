@@ -34,6 +34,7 @@ from meg_qc.outputs.kinds import STAMP_FORMAT
 from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_path
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.distribution_figures import (
     adaptive_legend_layout,
     add_pooled_violin_and_box,
@@ -48,7 +49,7 @@ from meg_qc.plotting.report_page import (
     REPORT_TOOLS_HTML,
     BODY_END_HTML,
     PAGE_SCRIPT_VARIABLES_JS,
-    SCRIPT_START_JS,
+    script_start_js,
     tab_row_html,
     PAGE_CSS,
     CONTROLS_AND_SUMMARY_BARS_JS,
@@ -1572,9 +1573,11 @@ def _build_multi_dataset_report_html(
     bundles: Sequence[SampleBundle],
     tab_order: Sequence[str],
     modality_label: str = "",
+    values_once: bool = False,
 ) -> str:
+    """``values_once``: the report option (:mod:`meg_qc.plotting.shared_values`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
-    start_page()
+    start_page(values_once=values_once)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
     # Title/"Datasets" line list only the datasets actually compared in THIS
@@ -1632,7 +1635,7 @@ def _build_multi_dataset_report_html(
       {"".join(tab_divs)}
 {BODY_END_HTML}
   {lazy_payload_scripts}
-{SCRIPT_START_JS}
+{script_start_js(values_once)}
 {PAGE_SCRIPT_VARIABLES_JS}
 
       function getPayloadFromScript(payloadId) {{
@@ -1720,6 +1723,7 @@ def make_multi_dataset_plots_meg_qc(
     analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
+    report_options: ReportOptions = ReportOptions(),
 ) -> Dict[str, Path]:
     """Build one HTML report comparing multiple MEGqc datasets.
 
@@ -1743,6 +1747,8 @@ def make_multi_dataset_plots_meg_qc(
     output_layout
         External output layout used to resolve every entry in
         ``derivatives_bases``.
+    report_options
+        How the report is built (:mod:`meg_qc.plotting.report_options`).
 
     Returns
     -------
@@ -1818,7 +1824,8 @@ def make_multi_dataset_plots_meg_qc(
         meg_shared = [t for t in meg_tabs_all
                       if any(_bundle_has_modality(b, t) for b in meg_bundles)]
         if meg_shared:
-            meg_html = _build_multi_dataset_report_html(meg_bundles, meg_shared, modality_label="MEG")
+            meg_html = _build_multi_dataset_report_html(meg_bundles, meg_shared, modality_label="MEG",
+                                                         values_once=report_options.values_once)
             meg_path = _write_report(meg_html, "meg")
             result["meg_report"] = meg_path
             print(f"___MEGqc___: Multi-sample MEG QA report created: {meg_path}")
@@ -1833,7 +1840,8 @@ def make_multi_dataset_plots_meg_qc(
 
     # ── EEG multi-dataset report ───────────────────────────────────────
     if len(eeg_bundles) >= 2:
-        eeg_html = _build_multi_dataset_report_html(eeg_bundles, eeg_tabs_all, modality_label="EEG")
+        eeg_html = _build_multi_dataset_report_html(eeg_bundles, eeg_tabs_all, modality_label="EEG",
+                                                    values_once=report_options.values_once)
         eeg_path = _write_report(eeg_html, "eeg")
         result["eeg_report"] = eeg_path
         print(f"___MEGqc___: Multi-sample EEG QA report created: {eeg_path}")

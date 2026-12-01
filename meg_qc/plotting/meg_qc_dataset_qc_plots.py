@@ -43,7 +43,7 @@ from meg_qc.plotting.report_page import (
     REPORT_TOOLS_HTML,
     BODY_END_HTML,
     PAGE_SCRIPT_VARIABLES_JS,
-    SCRIPT_START_JS,
+    script_start_js,
     tab_row_html,
     CONTROLS_AND_SUMMARY_BARS_JS,
     CONTROL_BUTTON_CSS,
@@ -65,6 +65,7 @@ from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_JS,
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.distribution_figures import (
     DEFAULT_SIDE_LEVEL,
     SIDE_DISPLACEMENT_BY_LEVEL,
@@ -783,18 +784,30 @@ def _palette(labels: Sequence[str]) -> Dict[str, str]:
     return {label: base[i % len(base)] for i, label in enumerate(labels)}
 
 
+def _row_means(*series: pd.Series) -> pd.Series:
+    """Each row's mean of the series' values that are not NaN, NaN where
+    all are: ``np.nanmean`` of their columns (the same arithmetic: the sum
+    of the values not NaN over their count), without its "Mean of empty
+    slice" warning for a row without values (a recording with neither noisy
+    nor flat percentages in a view). The index is the first series'."""
+    values = np.column_stack([s.to_numpy(dtype=float) for s in series])
+    held = ~np.isnan(values)
+    totals = np.where(held, values, 0.0).sum(axis=1)
+    counts = held.sum(axis=1)
+    means = np.divide(totals, counts, out=np.full(len(totals), np.nan), where=counts > 0)
+    return pd.Series(means, index=series[0].index)
+
+
 def _summary_distribution_components(df: pd.DataFrame, view: str) -> List[Tuple[str, str, pd.DataFrame]]:
     """Return summary component dataframes (one recording = one row)."""
     gqi = _summary_component_frame(df, _series_for_component(df, COMPONENTS["GQI"][0], view))
     std_noisy = _series_for_component(df, COMPONENTS["STD"][0], view)
     std_flat = _series_for_component(df, COMPONENTS["STD"][1], view)
-    std_vals = pd.Series(np.nanmean(np.column_stack([std_noisy.to_numpy(dtype=float), std_flat.to_numpy(dtype=float)]), axis=1), index=df.index)
-    std = _summary_component_frame(df, std_vals)
+    std = _summary_component_frame(df, _row_means(std_noisy, std_flat))
 
     ptp_noisy = _series_for_component(df, COMPONENTS["PtP"][0], view)
     ptp_flat = _series_for_component(df, COMPONENTS["PtP"][1], view)
-    ptp_vals = pd.Series(np.nanmean(np.column_stack([ptp_noisy.to_numpy(dtype=float), ptp_flat.to_numpy(dtype=float)]), axis=1), index=df.index)
-    ptp = _summary_component_frame(df, ptp_vals)
+    ptp = _summary_component_frame(df, _row_means(ptp_noisy, ptp_flat))
 
     psd = _summary_component_frame(df, _series_for_component(df, COMPONENTS["PSD"][0], view))
     ecg = _summary_component_frame(df, _series_for_component(df, COMPONENTS["ECG"][0], view))
@@ -2169,6 +2182,17 @@ def _tab_has_data(df: pd.DataFrame, top_tab: str) -> bool:
     return _has_channel_type_data(df, view)
 
 
+def _overview_columns(view: str) -> List[str]:
+    """The columns a view's Cohort QC overview lists (its summary table and
+    column availability), sorted: those of its own channel types (the EEG
+    view its EEG columns; the MEG views, combined, MAG and GRAD, those of
+    magnetometers and gradiometers) and the columns of every type."""
+    def own(spec: ComponentSpec) -> Tuple[Optional[str], ...]:
+        return (spec.eeg_col,) if view == "eeg" else (spec.mag_col, spec.grad_col)
+
+    return sorted({c for specs in COMPONENTS.values() for spec in specs for c in (*own(spec), spec.global_col) if c})
+
+
 def _tab_content(
     df: pd.DataFrame,
     top_tab: str,
@@ -2192,13 +2216,7 @@ def _tab_content(
             )
         )
 
-    selected_cols = sorted({
-        c
-        for specs in COMPONENTS.values()
-        for spec in specs
-        for c in (spec.mag_col, spec.grad_col, spec.global_col)
-        if c
-    })
+    selected_cols = _overview_columns(view)
 
     overview_html = (
         "<section>"
@@ -2247,12 +2265,15 @@ def _build_report_html(
     gqi_settings_snapshots: Dict[str, dict],
     allowed_tabs: Optional[Sequence[str]] = None,
     provenance: Sequence[str] = (),
+    values_once: bool = False,
 ) -> str:
     """``provenance``: the sentences saying a dataset's recordings were
     computed by different MEEGqc versions or settings
-    (:func:`meg_qc.summaries.provenance_note`), shown near the top."""
+    (:func:`meg_qc.summaries.provenance_note`), shown near the top;
+    ``values_once``: the report option (:mod:`meg_qc.plotting.shared_values`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
-    start_page(id_prefix="lazy-qc", empty_text="No data available for this panel.", default_height=620)
+    start_page(id_prefix="lazy-qc", empty_text="No data available for this panel.", default_height=620,
+               values_once=values_once)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
 
@@ -2439,7 +2460,7 @@ def _build_report_html(
       {''.join(tab_panels)}
 {BODY_END_HTML}
   {lazy_payload_scripts}
-{SCRIPT_START_JS}
+{script_start_js(values_once)}
 {PAGE_SCRIPT_VARIABLES_JS}
 
       function getPayloadFromScript(payloadId) {{
@@ -2638,6 +2659,7 @@ def make_dataset_qc_plots_meg_qc(
     analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
+    report_options: ReportOptions = ReportOptions(),
 ) -> Optional[Path]:
     """Build one dataset-level QC HTML report from GQI summary TSV.
 
@@ -2660,6 +2682,8 @@ def make_dataset_qc_plots_meg_qc(
     output_layout
         ``"bids"`` preserves the existing external tree. ``"literal"`` uses
         ``derivatives_base`` as the folder containing ``MEEGqc``.
+    report_options
+        How the report is built (:mod:`meg_qc.plotting.report_options`).
 
     Returns
     -------
@@ -2688,6 +2712,7 @@ def make_dataset_qc_plots_meg_qc(
         attempt_text=str(bundle.attempt) if bundle.attempt is not None else "n/a",
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
+        values_once=report_options.values_once,
     )
     if out_path:
         print(f"___MEGqc___: QC dataset report created: {out_path}")
@@ -2705,6 +2730,7 @@ def make_dataset_qc_plots_meg_qc(
         attempt_text=str(bundle.attempt) if bundle.attempt is not None else "n/a",
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
+        values_once=report_options.values_once,
     )
 
     # MEG-only report (Combined+MAG+GRAD) — only if this dataset has MEG recordings.
@@ -2751,8 +2777,10 @@ def make_dataset_qc_plots_multi_meg_qc(
     analysis_mode: str = NON_PROFILE,
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
+    report_options: ReportOptions = ReportOptions(),
 ) -> Optional[Path]:
-    """Build one multi-dataset QC HTML report from multiple GQI summary TSVs."""
+    """Build one multi-dataset QC HTML report from multiple GQI summary TSVs,
+    built with ``report_options`` (:mod:`meg_qc.plotting.report_options`)."""
     if not dataset_paths:
         print("___MEGqc___: QC multi report: no datasets provided.")
         return None
@@ -2818,6 +2846,7 @@ def make_dataset_qc_plots_multi_meg_qc(
         attempt_text=attempt_text,
         general_settings_snapshots=general_snapshots,
         gqi_settings_snapshots=gqi_snapshots,
+        values_once=report_options.values_once,
     )
     if out_path:
         print(f"___MEGqc___: QC multi-dataset report created: {out_path}")
@@ -2872,6 +2901,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=meg_gen, gqi_settings_snapshots=meg_gqi,
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"],
             provenance=[provenance_note(b.recordings.get("meg"), b.dataset_name) for b in bundles],
+            values_once=report_options.values_once,
         )
         meg_path = _write_multi(meg_html, "meg")
         print(f"___MEGqc___:   MEG QC multi report: {meg_path}")
@@ -2888,6 +2918,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=eeg_gen, gqi_settings_snapshots=eeg_gqi,
             allowed_tabs=["EEG"],
             provenance=[provenance_note(b.recordings.get("eeg"), b.dataset_name) for b in bundles],
+            values_once=report_options.values_once,
         )
         eeg_path = _write_multi(eeg_html, "eeg")
         print(f"___MEGqc___:   EEG QC multi report: {eeg_path}")

@@ -19,6 +19,7 @@ import pytest
 from meg_qc.outputs import Analysis
 from meg_qc.outputs.names import Recording
 from meg_qc.plotting import meg_qc_plots as plots
+from meg_qc.plotting.report_options import ReportOptions
 
 
 def _recording(stem, modality):
@@ -52,6 +53,8 @@ class Recorder:
         self.head_notes = set(head_notes)
         self.fail_report = fail_report
         self.calls = []
+        #: The report options each step was given (3.1e): (step, the option's value).
+        self.options = []
 
     def install(self, monkeypatch):
         monkeypatch.setattr(plots, "_build_metric_derivatives", self.build)
@@ -65,7 +68,8 @@ class Recorder:
     def name(found):
         return None if found is None else found.path.name
 
-    def build(self, metric, sources, report_texts, plot_settings, include_sensor_plots=True):
+    def build(self, metric, sources, report_texts, plot_settings, include_sensor_plots=True, stimulus_events=False):
+        self.options.append(("build", stimulus_events))
         stem = sources[0].recording.stem if sources else self.name(report_texts).split("_desc-")[0]
         self.calls.append(["build", metric, [self.name(s) for s in sources], self.name(report_texts),
                            plot_settings, include_sensor_plots])
@@ -90,6 +94,7 @@ class Recorder:
         return "No head positions." if stem in self.head_notes else ""
 
     def page(self, **kwargs):
+        self.options.append(("page", kwargs.pop("values_once")))
         self.calls.append(["page", _canonical(kwargs)])
         if self.fail_report:
             raise OSError("the page could not be built")
@@ -1034,3 +1039,24 @@ def test_the_report_is_put_together_exactly_as_it_was(case, tmp_path, monkeypatc
 
 def test_every_case_is_pinned():
     assert set(CASES) == set(EXPECTED)
+
+
+@pytest.mark.parametrize("options", [None, ReportOptions(stimulus_events=True), ReportOptions(values_once=True),
+                                     ReportOptions(stimulus_events=True, values_once=True)],
+                         ids=["defaults", "stimulus as events", "values once", "both"])
+def test_the_report_options_reach_the_figures_and_the_pages(options, tmp_path, monkeypatch, capsys):
+    """M3.1e: process_subject hands ``stimulus_events`` to every metric's
+    figures and ``values_once`` to every page it writes; nothing else of the
+    report changes."""
+    derivs, recorder = CASES["meg_and_eeg"](tmp_path)
+    recorder.install(monkeypatch)
+    analysis = Analysis(root=tmp_path / "MEEGqc", source=tmp_path / "MEEGqc", dataset=tmp_path)
+    plots.process_subject(
+        sub="01", derivs_to_plot=derivs, metrics=METRICS, plot_settings={"m_or_g": ["mag", "grad", "eeg"]},
+        analysis=analysis, dataset_name="ds", gqi_tables=(_found("sub-01_task-rest", "meg", "GQI"),),
+        settings_snapshot=_found("sub-01_task-rest", "meg", "UsedSettings"),
+        **({} if options is None else {"report_options": options}))
+    expected = options or ReportOptions()
+    assert {value for step, value in recorder.options if step == "build"} == {expected.stimulus_events}
+    assert [value for step, value in recorder.options if step == "page"] == [expected.values_once] * 2
+    assert json.loads(json.dumps(recorder.calls, default=str)) == EXPECTED["meg_and_eeg"]["calls"]

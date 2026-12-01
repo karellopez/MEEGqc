@@ -5,6 +5,7 @@ its sections cost the time and the bytes (roadmap M3.1).
     python scripts/report_timing.py measure --inputdata DS [DS ...]
         --outputs DIR --work DIR --label NAME [--tree DIR]
         [--scopes qa_subject,qa_dataset,qc_dataset,qa_multi_dataset,qc_multi_dataset]
+        [--options stimulus_events,values_once]
     python scripts/report_timing.py table RESULT.json [--out table.md]
     python scripts/report_timing.py compare BEFORE.json AFTER.json [--out diff.md]
 
@@ -45,6 +46,10 @@ replaced by a timer around it) and records, per report:
 ``table`` writes a result as a markdown table (report, section, seconds, MB,
 peak GB); ``compare`` writes two results side by side with the differences.
 ``measure`` writes ``<work>/<label>.json`` and ``<work>/<label>.md``.
+
+``--options`` builds the reports with report options on (the fields of
+:class:`meg_qc.plotting.report_options.ReportOptions`, comma-separated; none:
+the defaults, today's reports), recorded in the result.
 
 ``--tree`` measures another source tree (a frozen copy, ``git archive`` of a
 commit): MEEGqc is imported from it through PYTHONPATH, with its own version
@@ -558,9 +563,13 @@ def child(spec: dict) -> int:
     sampler.start()
     started, wall_started = time.perf_counter(), time.time()
     error = None
+    options = {}
+    if spec.get("options"):
+        from meg_qc.plotting.report_options import ReportOptions
+        options["report_options"] = ReportOptions(**{name: True for name in spec["options"]})
     try:
         run_plotting_dispatch(spec["datasets"], derivatives_output=spec["outputs"], njobs=1,
-                              **{spec["scope"]: True})
+                              **{spec["scope"]: True}, **options)
     except BaseException as exc:  # recorded, then the child fails
         error = f"{type(exc).__name__}: {exc}"
     stop.set()
@@ -689,8 +698,9 @@ def measure(args) -> int:
     logs = work / "logs" / args.label
     logs.mkdir(parents=True, exist_ok=True)
     scopes = [s for s in args.scopes.split(",") if s]
+    options = [name for name in (args.options or "").split(",") if name]
     result = {"tool": "scripts/report_timing.py", "label": args.label, "tree": str(tree or REPO),
-              "commit": _commit(tree), "python": sys.version.split()[0], "datasets": names,
+              "commit": _commit(tree), "python": sys.version.split()[0], "datasets": names, "options": options,
               "outputs": str(out), "started": time.strftime("%Y-%m-%d %H:%M:%S"), "scopes": []}
     runs = []
     for scope in scopes:
@@ -702,7 +712,7 @@ def measure(args) -> int:
     for scope, which in runs:
         tag = f"{scope}_{'_'.join(d.name for d in which) if len(which) == 1 else 'all'}"
         spec = {"scope": scope, "datasets": [str(d) for d in which], "outputs": str(out),
-                "result": str(logs / f"{tag}.json")}
+                "result": str(logs / f"{tag}.json"), "options": options}
         started = time.time()
         with open(logs / f"{tag}.log", "w") as log:
             done = subprocess.run([sys.executable, str(Path(__file__).absolute()), "_child", json.dumps(spec)],
@@ -744,6 +754,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     m.add_argument("--label", required=True, help="names this measurement (out_<label>, <label>.json)")
     m.add_argument("--tree", help="a source tree to measure (default: the MEEGqc this Python imports)")
     m.add_argument("--scopes", default=",".join(SCOPES))
+    m.add_argument("--options", default="", help="report options on: ReportOptions fields, comma-separated")
     t = sub.add_parser("table", help="a result as a markdown table")
     t.add_argument("result")
     t.add_argument("--out")
