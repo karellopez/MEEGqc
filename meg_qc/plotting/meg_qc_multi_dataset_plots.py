@@ -33,26 +33,54 @@ from meg_qc.outputs import Analysis, analysis_for, path_for, report_path, scan, 
 from meg_qc.outputs.kinds import STAMP_FORMAT
 from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_path
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
+from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.distribution_figures import (
+    adaptive_legend_layout,
+    add_pooled_violin_and_box,
+    pooled_strip_layout,
+    summary_shared_controls_panel_html,
+)
+from meg_qc.plotting.report_page import (
+    subtabs_html,
+    styles_end_and_loading_html,
+    HTML_HEAD_START,
+    REPORT_TOOLS_HTML,
+    BODY_END_HTML,
+    PAGE_SCRIPT_VARIABLES_JS,
+    SCRIPT_START_JS,
+    tab_row_html,
+    CDN_AND_PAGE_CSS,
+    CONTROLS_AND_SUMMARY_BARS_JS,
+    FIGURE_VARIANT_JS,
+    GRID_TOGGLE_JS,
+    HIDE_LOADING_JS,
+    LAZY_RENDER_JS,
+    PLOTLY_CONTROL_RUN_JS,
+    RESIZE_AND_OPEN_JS,
+    SUBTAB_JS,
+    SUBTAB_START_JS,
+    SUMMARY_GRID_CSS,
+    TABLE_CSS,
+    TAB_ACTIVATE_JS,
+)
 from meg_qc.plotting.meg_qc_dataset_plots import (
     ChTypeAccumulator,
     _build_cohort_overview_section,
     _build_condition_effect_section,
-    _build_subtabs_html,
-    _combine_accumulators,
+    tab_accumulators_of,
+    _run_values_by_condition,
+    metric_details_section_html,
+    noise_category_blocks_html,
+    summary_card_html,
+    _condition_figure_blocks,
     _epoch_consistency_notes,
     _epoch_values_from_profiles,
-    _figure_to_div,
     _figure_block,
-    _hex_to_rgba,
-    _lazy_payload_script_tags_html,
     _load_settings_snapshot,
     _make_ecdf_figure,
     _normalize_n_jobs,
-    _plot_summary_distribution_recordings,
     _pooled_topomap_payload,
-    _reset_lazy_figure_store,
     _run_rows_dataframe,
-    _summary_shared_controls_panel_html,
     accumulators_of,
     muscle_second_profiles,
     plot_density_distribution,
@@ -72,35 +100,6 @@ from meg_qc.plotting.meg_qc_plots import (
 )
 
 MAX_POINTS_SCATTER = 4000
-
-
-def _adaptive_legend_layout(n_entries: int) -> dict:
-    """Return legend + margin + height kwargs for non-overlapping zones.
-
-    Title is rendered as independent HTML above the figure (see
-    ``_figure_to_div``).  The legend is **always horizontal**, placed above
-    the plot area with ``y > 1`` so it lives in the top-margin band.  The
-    top margin grows dynamically to accommodate multi-row wrapping, so
-    legend and plot content never overlap.
-    """
-    entries_per_row = 3  # conservative for typical label widths
-    n_rows = max(1, -(-n_entries // entries_per_row))
-    legend_height_px = n_rows * 26 + 20
-    margin_t = max(50, legend_height_px)
-    return {
-        "legend": {
-            "orientation": "h",
-            "yanchor": "bottom",
-            "y": 1.02,
-            "xanchor": "left",
-            "x": 0.0,
-            "font": {"size": 11},
-            "itemsizing": "constant",
-            "tracegroupgap": 4,
-        },
-        "margin": {"l": 55, "r": 30, "t": margin_t, "b": 60},
-        "height": max(620, margin_t + 60 + 400),
-    }
 
 
 @dataclass
@@ -181,17 +180,7 @@ def _collect_sample_bundle(
     prepare(analysis, n_jobs=n_jobs, log=print, who=f"Multi-sample QA: {sample_id}")
     acc_by_type, provenance = accumulators_of(analysis, sample_id)
 
-    combined_acc = _combine_accumulators(acc_by_type)
-    # Build tab accumulators, filtering out types with no data.
-    tab_accumulators: Dict[str, ChTypeAccumulator] = {}
-    if acc_by_type["mag"].run_count > 0 or acc_by_type["grad"].run_count > 0:
-        tab_accumulators["Combined (mag+grad)"] = combined_acc
-    if acc_by_type["mag"].run_count > 0:
-        tab_accumulators["MAG"] = acc_by_type["mag"]
-    if acc_by_type["grad"].run_count > 0:
-        tab_accumulators["GRAD"] = acc_by_type["grad"]
-    if acc_by_type["eeg"].run_count > 0:
-        tab_accumulators["EEG"] = acc_by_type["eeg"]
+    tab_accumulators = tab_accumulators_of(acc_by_type)
     if all(acc.run_count == 0 for acc in tab_accumulators.values()):
         print(f"___MEGqc___: Multi-sample QA: skipping {sample_id}, no usable run summaries.")
         return None
@@ -325,7 +314,7 @@ def plot_run_fingerprint_scatter_by_sample(
 
     if not fig.data:
         return None
-    legend_kw = _adaptive_legend_layout(len(fig.data))
+    legend_kw = adaptive_legend_layout(len(fig.data))
     fig.update_layout(
         title={"text": title, "x": 0.5},
         xaxis_title=x_label,
@@ -334,18 +323,6 @@ def plot_run_fingerprint_scatter_by_sample(
         **legend_kw,
     )
     return fig
-
-
-def _run_values_by_condition(df: pd.DataFrame, value_col: str) -> Dict[str, List[float]]:
-    out: Dict[str, List[float]] = defaultdict(list)
-    if df.empty or value_col not in df.columns:
-        return {}
-    vals = pd.to_numeric(df[value_col], errors="coerce").to_numpy(dtype=float)
-    labels = df["condition_label"].astype(str).tolist() if "condition_label" in df.columns else ["all recordings"] * len(df)
-    for label, val in zip(labels, vals):
-        if np.isfinite(val):
-            out[str(label)].append(float(val))
-    return dict(out)
 
 
 def _run_values_labeled(df: pd.DataFrame, value_col: str) -> Dict[str, List[float]]:
@@ -500,7 +477,7 @@ def _distribution_views(
         x_title=value_label,
     )
 
-    return _build_subtabs_html(
+    return subtabs_html(
         tab_id,
         [
             (
@@ -549,34 +526,6 @@ def _distribution_views(
         ],
         level=4,
     )
-
-
-def _condition_figure_blocks_local(
-    figures_by_condition: Dict[str, Optional[go.Figure]],
-    interpretation: str,
-    *,
-    interpretation_by_condition: Optional[Dict[str, str]] = None,
-    normalized_variant: bool = False,
-    norm_mode: str = "y",
-) -> str:
-    chunks: List[str] = []
-    for condition in sorted(figures_by_condition):
-        fig = figures_by_condition[condition]
-        if fig is None:
-            continue
-        chunks.append(f"<h4>{condition}</h4>")
-        note = interpretation
-        if interpretation_by_condition is not None and condition in interpretation_by_condition:
-            note = f"{interpretation} {interpretation_by_condition[condition]}"
-        chunks.append(
-            _figure_block(
-                fig,
-                note,
-                normalized_variant=normalized_variant,
-                norm_mode=norm_mode,
-            )
-        )
-    return "".join(chunks) if chunks else "<p>No figures are available for this panel.</p>"
 
 
 def _run_values_by_condition_from_acc(acc: ChTypeAccumulator, value_col: str) -> Dict[str, List[float]]:
@@ -638,7 +587,7 @@ def _build_metric_panel(
                     ),
                 )
             )
-        return _build_subtabs_html(
+        return subtabs_html(
             f"{tab_token}-{_sanitize_token(metric_name)}-{panel_key}-variants",
             tabs,
             level=4,
@@ -683,7 +632,7 @@ def _build_metric_panel(
         )
     )
 
-    dist_tabs = _build_subtabs_html(
+    dist_tabs = subtabs_html(
         f"{tab_token}-{_sanitize_token(metric_name)}-dist-panels",
         [
             ("A: Recording distributions", panel_a),
@@ -739,7 +688,7 @@ def _build_metric_panel(
             sample_tabs.append(
                 (
                     bundle.sample_id,
-                    _condition_figure_blocks_local(
+                    _condition_figure_blocks(
                         figures,
                         (
                             "Heatmap cell = one channel-by-epoch value. "
@@ -749,11 +698,12 @@ def _build_metric_panel(
                         interpretation_by_condition=notes,
                         normalized_variant=True,
                         norm_mode="z",
+                        empty_text="No figures are available for this panel.",
                     ),
                 )
             )
         if sample_tabs:
-            chunks.append("<h4>Heatmaps by dataset</h4>" + _build_subtabs_html(
+            chunks.append("<h4>Heatmaps by dataset</h4>" + subtabs_html(
                 f"{tab_token}-{_sanitize_token(metric_name)}-heatmaps-by-dataset",
                 sample_tabs,
                 level=3,
@@ -814,21 +764,21 @@ def _build_metric_panel(
                 cond_tabs.append(
                     (
                         cond,
-                        _build_subtabs_html(
+                        subtabs_html(
                             f"{tab_token}-{_sanitize_token(metric_name)}-topo-{bundle.sample_id}-{idx}",
                             view_tabs,
                             level=4,
                         ),
                     )
                 )
-            html = _build_subtabs_html(
+            html = subtabs_html(
                 f"{tab_token}-{_sanitize_token(metric_name)}-topo-conds-{bundle.sample_id}",
                 cond_tabs,
                 level=3,
             ) if cond_tabs else "<p>Topographic maps not shown: channel positions not available in stored outputs.</p>"
             sample_tabs.append((bundle.sample_id, html))
         if sample_tabs:
-            chunks.append("<h4>Topographic maps by dataset</h4>" + _build_subtabs_html(
+            chunks.append("<h4>Topographic maps by dataset</h4>" + subtabs_html(
                 f"{tab_token}-{_sanitize_token(metric_name)}-topo-by-dataset",
                 sample_tabs,
                 level=3,
@@ -1038,26 +988,11 @@ def _build_multi_metric_details_section(
         tab_token=tab_token,
     )
 
-    metric_tabs = _build_subtabs_html(
+    return metric_details_section_html(
         f"multi-metric-details-{tab_token}",
-        [
-            ("STD", std_panel),
-            ("PtP", ptp_panel),
-            ("PSD", psd_panel),
-            ("ECG", ecg_panel),
-            ("EOG", eog_panel),
-            ("Muscle", muscle_panel),
-        ],
-        level=2,
-    )
-
-    return (
-        "<section>"
-        "<h2>QA metrics details</h2>"
-        "<p>Distribution and fingerprint plots merge all datasets in shared metric views. "
-        "Heatmaps and topographic maps are organized in dataset-specific subtabs.</p>"
-        + metric_tabs
-        + "</section>"
+        (std_panel, ptp_panel, psd_panel, ecg_panel, eog_panel, muscle_panel),
+        "Distribution and fingerprint plots merge all datasets in shared metric views. "
+        "Heatmaps and topographic maps are organized in dataset-specific subtabs.",
     )
 
 
@@ -1094,14 +1029,10 @@ def _build_multi_cumulative_section(
     )
 
 
-def _summary_distribution_cards_html(
-    df: pd.DataFrame,
-    *,
-    amplitude_unit: str,
-    summary_group_id: str,
-    channels_by_metric: Dict[str, str],
-) -> str:
-    metric_defs = [
+def _summary_metrics(amplitude_unit: str) -> List[Tuple[str, str, str, str]]:
+    """The summary strip's metrics: (name, run-table column, axis label,
+    color)."""
+    return [
         ("STD", "std_mean", f"STD ({amplitude_unit})", "#2A6FBB"),
         ("PtP", "ptp_mean", f"PtP ({amplitude_unit})", "#2B9348"),
         ("PSD", "mains_ratio", "Mains relative amplitude", "#E07A00"),
@@ -1110,43 +1041,24 @@ def _summary_distribution_cards_html(
         ("Muscle", "muscle_mean", "Muscle mean score", "#0B8F8C"),
     ]
 
+
+def _summary_distribution_cards_html(
+    df: pd.DataFrame,
+    *,
+    amplitude_unit: str,
+    summary_group_id: str,
+    channels_by_metric: Dict[str, str],
+) -> str:
+    metric_defs = _summary_metrics(amplitude_unit)
+
     def _cards_for(defs: Sequence[Tuple[str, str, str, str]]) -> str:
-        cards: List[str] = []
-        for metric_name, col, y_label, color in defs:
-            vals = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=float) if col in df.columns else np.array([])
-            n_rec = int(np.isfinite(vals).sum())
-            n_ch = channels_by_metric.get(metric_name, "n/a")
-            fig = _plot_summary_distribution_recordings(
-                df,
-                col,
-                title=metric_name,
-                y_label=y_label,
-                color=color,
-                enable_style_controls=False,
-                show_counts_annotation=False,
-            )
-            cards.append(
-                "<div class='summary-dist-card'>"
-                + f"<div class='summary-card-meta'>N recordings={n_rec}; N channels={n_ch}</div>"
-                + "<div class='fig summary-strip-fig'>"
-                + _figure_to_div(fig, include_axis_size_control=False, include_plot_controls=False)
-                + "</div>"
-                + "</div>"
-            )
+        cards = [summary_card_html(df, col, metric_name, y_label, color, channels_by_metric.get(metric_name, "n/a"))
+                 for metric_name, col, y_label, color in defs]
         return f"<div class='summary-dist-grid' data-summary-group='{summary_group_id}'>" + "".join(cards) + "</div>"
 
-    env_defs = metric_defs[:3]
-    phys_defs = metric_defs[3:]
     return (
-        "<div class='summary-category-block'>"
-        "<h3>Environmental/Hardware noise</h3>"
-        + _cards_for(env_defs)
-        + "</div>"
-        "<div class='summary-category-block'>"
-        "<h3>Physiological noise</h3>"
-        + _cards_for(phys_defs)
-        + "</div>"
-        + _summary_shared_controls_panel_html(summary_group_id)
+        noise_category_blocks_html(metric_defs, _cards_for)
+        + summary_shared_controls_panel_html(summary_group_id)
         + (
             "<div class='summary-shared-note'><strong>How to interpret:</strong> "
             "Each panel is one metric. One dot is one recording summary (subject x task x run); hover shows recording entities. "
@@ -1205,37 +1117,7 @@ def _plot_summary_distribution_datasets(
 
     fig = go.Figure()
     if vals.size > 1:
-        fig.add_trace(
-            go.Violin(
-                x=x_center,
-                y=vals,
-                name=f"all datasets (n={vals.size})",
-                box_visible=False,
-                meanline_visible=False,
-                points=False,
-                line={"width": 2.2, "color": color},
-                fillcolor=_hex_to_rgba(color, 0.22),
-                opacity=0.70,
-                width=0.78,
-                spanmode="hard",
-                showlegend=False,
-            )
-        )
-        fig.add_trace(
-            go.Box(
-                x=x_center,
-                y=vals,
-                name="box",
-                boxpoints=False,
-                line={"width": 2.2, "color": color},
-                marker={"color": color},
-                fillcolor="rgba(0,0,0,0)",
-                opacity=1.0,
-                whiskerwidth=0.95,
-                width=0.22,
-                showlegend=False,
-            )
-        )
+        add_pooled_violin_and_box(fig, x_center, vals, color, f"all datasets (n={vals.size})")
     fig.add_trace(
         go.Scattergl(
             x=x_jitter,
@@ -1257,26 +1139,7 @@ def _plot_summary_distribution_datasets(
             showlegend=False,
         )
     )
-    fig.update_layout(
-        title={"text": title, "x": 0.5},
-        xaxis_title="Datasets",
-        yaxis_title=y_label,
-        template="plotly_white",
-        margin={"l": 50, "r": 12, "t": 72, "b": 48},
-        height=410,
-    )
-    fig.update_xaxes(tickmode="array", tickvals=[0.0], ticktext=["all datasets"], range=[-0.55, 0.55])
-    fig.add_annotation(
-        xref="paper",
-        yref="paper",
-        x=0.98,
-        y=0.98,
-        xanchor="right",
-        yanchor="top",
-        showarrow=False,
-        text=f"N={vals.size} datasets",
-        font={"size": 11, "color": "#2f4a68"},
-    )
+    pooled_strip_layout(fig, title=title, y_label=y_label, unit="datasets", n=vals.size)
     return fig
 
 
@@ -1287,14 +1150,7 @@ def _summary_distribution_dataset_cards_html(
     summary_group_id: str,
 ) -> str:
     """Cards for the 'Dataset means' tab: one dot per dataset."""
-    metric_defs = [
-        ("STD", "std_mean", f"STD ({amplitude_unit})", "#2A6FBB"),
-        ("PtP", "ptp_mean", f"PtP ({amplitude_unit})", "#2B9348"),
-        ("PSD", "mains_ratio", "Mains relative amplitude", "#E07A00"),
-        ("ECG", "ecg_mean_abs_corr", "ECG |r| mean", "#C23B22"),
-        ("EOG", "eog_mean_abs_corr", "EOG |r| mean", "#7B5CC4"),
-        ("Muscle", "muscle_mean", "Muscle mean score", "#0B8F8C"),
-    ]
+    metric_defs = _summary_metrics(amplitude_unit)
 
     def _cards_for(defs: Sequence[Tuple[str, str, str, str]]) -> str:
         cards: List[str] = []
@@ -1315,7 +1171,7 @@ def _summary_distribution_dataset_cards_html(
                     n_ds = int(sub["sample_id"].astype(str).nunique())
                 body = (
                     "<div class='fig summary-strip-fig'>"
-                    + _figure_to_div(fig, include_axis_size_control=False, include_plot_controls=False)
+                    + figure_to_div(fig, include_axis_size_control=False, include_plot_controls=False)
                     + "</div>"
                 )
             cards.append(
@@ -1337,7 +1193,7 @@ def _summary_distribution_dataset_cards_html(
         + "</div>"
         # The same shared bar as every other summary grid, so these plots have
         # controls and follow the report's Plot settings.
-        + _summary_shared_controls_panel_html(summary_group_id)
+        + summary_shared_controls_panel_html(summary_group_id)
         + (
             "<div class='summary-shared-note'><strong>How to interpret:</strong> "
             "Each panel is one metric and <strong>one dot is one dataset</strong>: the mean over all of that "
@@ -1555,7 +1411,7 @@ def _build_multi_summary_distributions_section(
             metric_tabs.append(
                 (
                     metric_name,
-                    _build_subtabs_html(
+                    subtabs_html(
                         f"multi-summary-topo-{tab_token}-{bundle.sample_id}-{re.sub(r'[^a-z0-9]+', '-', metric_name.lower())}-{idx}",
                         views,
                         level=4,
@@ -1565,7 +1421,7 @@ def _build_multi_summary_distributions_section(
         sample_topo_tabs.append(
             (
                 bundle.sample_id,
-                _build_subtabs_html(
+                subtabs_html(
                     f"multi-summary-topo-metric-{tab_token}-{bundle.sample_id}",
                     metric_tabs,
                     level=3,
@@ -1573,13 +1429,13 @@ def _build_multi_summary_distributions_section(
             )
         )
 
-    topo_html = _build_subtabs_html(f"multi-summary-topo-samples-{tab_token}", sample_topo_tabs, level=2) if sample_topo_tabs else "<p>Topographic maps are not available.</p>"
+    topo_html = subtabs_html(f"multi-summary-topo-samples-{tab_token}", sample_topo_tabs, level=2) if sample_topo_tabs else "<p>Topographic maps are not available.</p>"
 
     return (
         "<section>"
         "<h2>Summary distributions</h2>"
         "<p>Task-agnostic compact view. One dot equals one recording summary; hover contains recording entities.</p>"
-        + _build_subtabs_html(f"multi-summary-dist-{tab_token}", dist_tabs, level=2)
+        + subtabs_html(f"multi-summary-dist-{tab_token}", dist_tabs, level=2)
         + "<h3>Pooled channel topomaps by dataset</h3>"
         + topo_html
         + "</section>"
@@ -1612,7 +1468,7 @@ def _build_dataset_subtab_section(
         "<section>"
         f"<h2>{section_title}</h2>"
         f"<p>{section_intro}</p>"
-        + _build_subtabs_html(
+        + subtabs_html(
             f"multi-{tab_token}-{_sanitize_token(section_title)}-datasets",
             sample_tabs,
             level=2,
@@ -1700,7 +1556,7 @@ def _build_tab_content(
     if prov_html:
         sections.append(("ECG/EOG signal provenance", prov_html))
 
-    return _build_subtabs_html(f"multi-main-{tab_token}", sections, level=1)
+    return subtabs_html(f"multi-main-{tab_token}", sections, level=1)
 
 
 def _provenance_html(bundles: Sequence[SampleBundle], modality_label: str) -> str:
@@ -1717,7 +1573,7 @@ def _build_multi_dataset_report_html(
     modality_label: str = "",
 ) -> str:
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
-    _reset_lazy_figure_store()
+    start_page()
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
     # Title/"Datasets" line list only the datasets actually compared in THIS
@@ -1752,394 +1608,16 @@ def _build_multi_dataset_report_html(
     tab_buttons.append(f"<button class='tab-btn' data-target='{settings_tab_id}'>Settings</button>")
     tab_divs.append(f"<div id='{settings_tab_id}' class='tab-content'>{settings_content}</div>")
 
-    lazy_payload_scripts = _lazy_payload_script_tags_html()
+    lazy_payload_scripts = payload_script_tags_html()
 
     return f"""
-<!DOCTYPE html>
-<html lang=\"en\">
-<head>
-  <meta charset=\"utf-8\" />
-  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\" />
+{HTML_HEAD_START}
   <title>QA multi-dataset report{title_suffix}</title>
-  <script src=\"https://cdn.plot.ly/plotly-2.35.2.min.js\"></script>
-  <style>
-    body {{
-      font-family: \"Helvetica Neue\", Helvetica, Arial, sans-serif;
-      margin: 0;
-      color: #1a1a1a;
-      background: linear-gradient(135deg, #f6fbff, #edf6ff 45%, #f9fcff);
-      transition: background 0.25s ease, color 0.25s ease;
-    }}
-    main {{
-      max-width: 1360px;
-      margin: 0 auto;
-      padding: 28px 24px 56px;
-    }}
-    h1, h2, h3, h4 {{ margin: 0 0 10px; }}
-    h1 {{ font-size: 30px; letter-spacing: 0.2px; }}
-    h2 {{ margin-top: 24px; font-size: 22px; }}
-    h3 {{ margin-top: 12px; font-size: 18px; }}
-    h4 {{ margin-top: 14px; font-size: 15px; color: #284b63; }}
-    .report-header {{
-      display: flex;
-      gap: 14px;
-      align-items: flex-start;
-      justify-content: space-between;
-      flex-wrap: wrap;
-    }}
-    section {{
-      background: rgba(255, 255, 255, 0.90);
-      border: 1px solid #dce9f7;
-      border-radius: 14px;
-      padding: 16px 16px 10px;
-      margin-top: 16px;
-      box-shadow: 0 6px 24px rgba(5, 45, 79, 0.06);
-    }}
-    .metric-block {{
-      border-top: 1px solid #e7eef8;
-      margin-top: 14px;
-      padding-top: 12px;
-    }}
-    .summary-category-block {{
-      margin-top: 10px;
-    }}
-    .summary-category-block h3 {{
-      margin: 0 0 8px;
-      font-size: 18px;
-      color: #1f3f63;
-    }}
-    .summary-dist-grid {{
-      display: grid;
-      grid-template-columns: repeat(3, minmax(300px, 1fr));
-      gap: 12px;
-      margin-top: 6px;
-    }}
-    .summary-dist-card {{
-      border: 1px solid #d9e7f8;
-      border-radius: 10px;
-      padding: 8px;
-      background: #fbfdff;
-      min-width: 0;
-    }}
-    .summary-card-meta {{
-      font-size: 12px;
-      font-weight: 700;
-      color: #244466;
-      background: #eef6ff;
-      border: 1px solid #d3e6fb;
-      border-radius: 7px;
-      padding: 5px 8px;
-      margin-bottom: 6px;
-    }}
-    .summary-shared-controls {{
-      margin-top: 10px;
-      padding: 10px 12px 12px;
-      border: 1px solid #c7dbf2;
-      border-radius: 10px;
-      background: #f4f9ff;
-    }}
-    .summary-shared-note {{
-      margin: 8px 2px 12px;
-      font-size: 13px;
-      line-height: 1.45;
-      color: #2a425f;
-    }}
+{CDN_AND_PAGE_CSS}
+{SUMMARY_GRID_CSS}
     ul {{ margin: 6px 0 0 16px; }}
-    pre {{
-      white-space: pre-wrap;
-      background: #f4f8fd;
-      border: 1px solid #d8e4f3;
-      border-radius: 8px;
-      padding: 10px;
-      font-size: 12px;
-    }}
-    table {{
-      width: 100%;
-      border-collapse: collapse;
-      margin-top: 8px;
-      font-size: 13px;
-    }}
-    th, td {{
-      border: 1px solid #d5e3f3;
-      padding: 7px 8px;
-      text-align: left;
-      vertical-align: top;
-    }}
-    th {{ background: #eef5fd; }}
-    .fig {{
-      border-top: 1px solid #e7eef8;
-      margin-top: 10px;
-      padding-top: 10px;
-      overflow: visible;
-    }}
-    .fig-title {{
-      font-size: 16px;
-      font-weight: 700;
-      color: #1a3a5c;
-      text-align: center;
-      padding: 10px 8px 2px;
-      line-height: 1.3;
-    }}
-    .fig .js-plotly-plot {{
-      width: 100% !important;
-    }}
-    .lazy-plot-wrap {{
-      width: 100%;
-    }}
-    .plot-controls {{
-      margin-top: 10px;
-      padding: 10px 12px 12px;
-      border: 1px solid #c7dbf2;
-      border-radius: 10px;
-      background: #f4f9ff;
-      display: none;
-    }}
-    .plot-controls.active {{
-      display: block;
-    }}
-    .plot-control-group {{
-      margin-bottom: 10px;
-    }}
-    .plot-control-group:last-child {{
-      margin-bottom: 0;
-    }}
-    .plot-control-title {{
-      font-size: 12px;
-      font-weight: 700;
-      color: #21486f;
-      margin-bottom: 6px;
-      letter-spacing: 0.1px;
-    }}
-    .plot-control-row {{
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      align-items: center;
-    }}
-    .plot-control-btn {{
-      border: 1px solid #78a9df;
-      border-radius: 7px;
-      background: #eaf3ff;
-      color: #1f3f61;
-      font-size: 12px;
-      font-weight: 600;
-      padding: 4px 10px;
-      cursor: pointer;
-    }}
-    .plot-control-btn.active {{
-      background: #d3e8ff;
-      border-color: #4f90d8;
-      color: #0f3256;
-      box-shadow: inset 0 0 0 1px rgba(79,144,216,0.2);
-    }}
-    .fig-note {{
-      margin: 6px 2px 14px;
-      font-size: 13px;
-      line-height: 1.45;
-      color: #2a425f;
-    }}
-    .tab-row {{
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 12px;
-    }}
-    .tab-btn {{
-      border: 1px solid #99bbe5;
-      border-radius: 10px;
-      background: #e7f1ff;
-      padding: 8px 14px;
-      cursor: pointer;
-      font-size: 14px;
-      color: #1f3b63;
-      font-weight: 600;
-    }}
-    .tab-btn.active {{
-      background: #1d4ed8;
-      border-color: #1d4ed8;
-      color: #ffffff;
-      font-weight: 700;
-    }}
-    .tab-content {{
-      display: none;
-      margin-top: 8px;
-    }}
-    .tab-content.active {{
-      display: block;
-    }}
-    .subtab-row {{
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin: 8px 0 10px;
-    }}
-    .subtab-group {{
-      border: 1px solid #d8e6f7;
-      border-radius: 12px;
-      padding: 10px 10px 8px;
-      margin-top: 10px;
-    }}
-    .subtab-group.level-1 {{
-      background: #dbeafe;
-      border-color: #7fb0ea;
-    }}
-    .subtab-group.level-2 {{
-      background: #ecf5ff;
-      border-color: #a8c8ee;
-    }}
-    .subtab-group.level-3 {{
-      background: #f5f9ff;
-      border-color: #c1d8f2;
-    }}
-    .subtab-group.level-4 {{
-      background: #ffffff;
-      border-color: #d9e6f7;
-    }}
-    .subtab-group.level-1 > .subtab-row .subtab-btn {{
-      background: #cfe3ff;
-      border-color: #79a9e4;
-      font-weight: 600;
-    }}
-    .subtab-group.level-2 > .subtab-row .subtab-btn {{
-      background: #e2efff;
-      border-color: #9fc2e8;
-    }}
-    .subtab-group.level-3 > .subtab-row .subtab-btn {{
-      background: #edf5ff;
-      border-color: #b2cfea;
-    }}
-    .subtab-btn {{
-      border: 1px solid #9fc2e8;
-      border-radius: 9px;
-      background: #eaf3ff;
-      padding: 6px 10px;
-      cursor: pointer;
-      font-size: 13px;
-      color: #1f3f61;
-      font-weight: 600;
-    }}
-    .subtab-btn.active {{
-      background: #cfe3ff;
-      border-color: #79a9e4;
-      color: #16a34a;
-      font-weight: 700;
-    }}
-    .subtab-content {{
-      display: none;
-    }}
-    .subtab-content.active {{
-      display: block;
-    }}
-    .fig-switch {{
-      display: inline-flex;
-      gap: 6px;
-      margin: 6px 0 10px;
-    }}
-    .fig-switch-btn {{
-      border: 1px solid #9fc2e8;
-      border-radius: 8px;
-      background: #eaf3ff;
-      padding: 5px 10px;
-      font-size: 12px;
-      color: #1f3f61;
-      cursor: pointer;
-    }}
-    .fig-switch-btn.active {{
-      background: #d9ebff;
-      border-color: #8db5dd;
-      color: #16a34a;
-      font-weight: 600;
-    }}
-    .report-tools {{
-      display: flex;
-      gap: 8px;
-      margin-top: 8px;
-      flex-wrap: wrap;
-    }}
-    .tool-btn {{
-      border: 1px solid #7da9dd;
-      border-radius: 9px;
-      background: #dbeafe;
-      padding: 7px 12px;
-      font-size: 13px;
-      color: #143a63;
-      font-weight: 700;
-      cursor: pointer;
-    }}
-    .tool-btn.active {{
-      background: #1d4ed8;
-      border-color: #1d4ed8;
-      color: #ffffff;
-    }}
-    .fig-view {{
-      display: none;
-    }}
-    .fig-view.active {{
-      display: block;
-    }}
-    .loading-overlay {{
-      position: fixed;
-      inset: 0;
-      background: rgba(241, 245, 249, 0.95);
-      backdrop-filter: blur(2px);
-      z-index: 9999;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: opacity 220ms ease;
-    }}
-    .loading-overlay.hidden {{
-      opacity: 0;
-      pointer-events: none;
-    }}
-    .loading-card {{
-      min-width: 280px;
-      max-width: 420px;
-      padding: 18px 20px;
-      border-radius: 14px;
-      border: 1px solid #93c5fd;
-      background: #ffffff;
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
-      text-align: center;
-    }}
-    .loading-spinner {{
-      width: 34px;
-      height: 34px;
-      margin: 0 auto 10px;
-      border: 4px solid #bfdbfe;
-      border-top-color: #1d4ed8;
-      border-radius: 50%;
-      animation: spin 0.9s linear infinite;
-    }}
-    .loading-title {{
-      font-weight: 700;
-      color: #1e3a5f;
-      margin-bottom: 4px;
-    }}
-    .loading-subtitle {{
-      color: #334e68;
-      font-size: 13px;
-    }}
-    @keyframes spin {{
-      to {{ transform: rotate(360deg); }}
-    }}
-{settings_css}
-{_PLOT_SETTINGS_CSS}
-  </style>
-</head>
-<body>
-  {_PLOT_SETTINGS_HTML}
-  <div id=\"report-loading-overlay\" class=\"loading-overlay\">
-    <div class=\"loading-card\">
-      <div class=\"loading-spinner\"></div>
-      <div class=\"loading-title\">Loading QA report</div>
-      <div class=\"loading-subtitle\">Rendering visible figures...</div>
-    </div>
-  </div>
-  <main>
-    <section>
-      <div class=\"report-header\">
-        <div>
+{TABLE_CSS}
+{styles_end_and_loading_html(settings_css, _PLOT_SETTINGS_CSS, _PLOT_SETTINGS_HTML)}
           <h1>MEEGqc QA multi-dataset report{title_suffix}</h1>
           <p><strong>Generated:</strong> {generated}</p>
           <p><strong>MEEGqc version:</strong> {version}</p>
@@ -2147,24 +1625,13 @@ def _build_multi_dataset_report_html(
           {_provenance_html(bundles, modality_label)}<p><strong>Important:</strong> This report mirrors the group QA structure while comparing multiple datasets within each channel-type tab. Dataset paths and settings snapshots are in the dedicated <em>Settings</em> tab.</p>
         </div>
       </div>
-      <div class=\"report-tools\">
-        <button id=\"grid-toggle-btn\" class=\"tool-btn active\" type=\"button\">Hide grids</button>
-      </div>
-      <div class=\"tab-row\">
-        {"".join(tab_buttons)}
-      </div>
+{REPORT_TOOLS_HTML}
+{tab_row_html("".join(tab_buttons))}
       {"".join(tab_divs)}
-    </section>
-  </main>
+{BODY_END_HTML}
   {lazy_payload_scripts}
-  <script>
-    (function() {{
-      const buttons = Array.from(document.querySelectorAll('.tab-btn'));
-      const tabs = Array.from(document.querySelectorAll('.tab-content'));
-      const gridToggleBtn = document.getElementById('grid-toggle-btn');
-      const loadingOverlay = document.getElementById('report-loading-overlay');
-      const lazyPayloadCache = {{}};
-      let gridsVisible = true;
+{SCRIPT_START_JS}
+{PAGE_SCRIPT_VARIABLES_JS}
 
       function getPayloadFromScript(payloadId) {{
         if (!payloadId) {{
@@ -2189,395 +1656,20 @@ def _build_multi_dataset_report_html(
           return null;
         }}
       }}
-
-      function hideLoadingOverlay() {{
-        if (!loadingOverlay || loadingOverlay.dataset.hidden === '1') {{
-          return;
-        }}
-        loadingOverlay.dataset.hidden = '1';
-        loadingOverlay.classList.add('hidden');
-        window.setTimeout(() => {{
-          if (loadingOverlay && loadingOverlay.parentNode) {{
-            loadingOverlay.parentNode.removeChild(loadingOverlay);
-          }}
-        }}, 260);
-      }}
+{HIDE_LOADING_JS}
 
       function runPlotlyControlAction(plotEl, control) {{
         if (typeof Plotly === 'undefined' || !plotEl || !control) {{
           return;
         }}
-        const method = String(control.method || 'restyle').toLowerCase();
-        const args = Array.isArray(control.args) ? control.args : [];
-        try {{
-          if (method === 'relayout') {{
-            Plotly.relayout(plotEl, ...(args || []));
-          }} else if (method === 'update') {{
-            Plotly.update(plotEl, ...(args || []));
-          }} else {{
-            Plotly.restyle(plotEl, ...(args || []));
-          }}
-        }} catch (err) {{
-          // no-op
-        }}
+{PLOTLY_CONTROL_RUN_JS}
       }}
-
-      function renderExternalControls(plotEl, controls, kind) {{
-        const wrap = plotEl ? plotEl.closest('.lazy-plot-wrap') : null;
-        const panel = wrap ? wrap.querySelector('.plot-controls') : null;
-        if (!panel) {{
-          return;
-        }}
-        panel.innerHTML = '';
-        const groups = Array.isArray(controls) ? controls : [];
-        if (groups.length === 0) {{
-          panel.classList.remove('active');
-          return;
-        }}
-        panel.classList.add('active');
-        groups.forEach((group) => {{
-          const title = String((group && group.title) || 'Control');
-          const buttons = Array.isArray(group && group.buttons) ? group.buttons : [];
-          if (buttons.length === 0) {{
-            return;
-          }}
-          const gEl = document.createElement('div');
-          gEl.className = 'plot-control-group';
-
-          const tEl = document.createElement('div');
-          tEl.className = 'plot-control-title';
-          tEl.textContent = title;
-          gEl.appendChild(tEl);
-
-          const row = document.createElement('div');
-          row.className = 'plot-control-row';
-          const activeIdx = Number.isFinite(Number(group.active)) ? Number(group.active) : 0;
-          buttons.forEach((btn, idx) => {{
-            const bEl = document.createElement('button');
-            bEl.type = 'button';
-            bEl.className = 'plot-control-btn' + (idx === activeIdx ? ' active' : '');
-            bEl.textContent = String((btn && btn.label) || String(idx + 1));
-            bEl.addEventListener('click', () => {{
-              Array.from(row.querySelectorAll('.plot-control-btn')).forEach((x) => x.classList.remove('active'));
-              bEl.classList.add('active');
-              runPlotlyControlAction(plotEl, btn || {{}});
-            }});
-            row.appendChild(bEl);
-          }});
-          gEl.appendChild(row);
-          panel.appendChild(gEl);
-        }});
-        if (typeof __psRegisterPlot === 'function') {{ __psRegisterPlot(plotEl, groups, kind); }}
-      }}
-
-      const summaryStyleState = {{}};
-      const summaryDotMap = {{1: 3.0, 2: 4.0, 3: 5.5, 4: 7.0, 5: 8.5, 6: 10.0, 7: 12.0, 8: 14.0}};
-      const summaryDispMap = {{1: 0.00, 2: 0.02, 3: 0.04, 4: 0.06, 5: 0.08, 6: 0.10, 7: 0.12, 8: 0.14, 9: 0.16, 10: 0.18, 11: 0.20, 12: 0.22}};
-
-      function getSummaryGrids(groupId) {{
-        if (!groupId) return [];
-        return Array.from(document.querySelectorAll(`.summary-dist-grid[data-summary-group="${{groupId}}"]`));
-      }}
-
-      function getSummaryPlots(groupId) {{
-        const grids = getSummaryGrids(groupId);
-        if (grids.length === 0) return [];
-        const plots = [];
-        grids.forEach((grid) => {{
-          plots.push(...Array.from(grid.querySelectorAll('.js-plotly-plot')));
-        }});
-        return plots;
-      }}
-
-      function applySummaryLineLevel(plotEl, level) {{
-        const lw = Number(level);
-        const lineWidth = (plotEl.data || []).map((tr) => {{
-          const t = String((tr && tr.type) || '');
-          return (t === 'scatter' || t === 'scattergl' || t === 'violin' || t === 'box') ? lw : null;
-        }});
-        const markerLineWidth = (plotEl.data || []).map((tr) => {{
-          const t = String((tr && tr.type) || '');
-          const mode = String((tr && tr.mode) || '');
-          if (t === 'histogram') return Math.max(0.5, lw * 0.6);
-          if ((t === 'scatter' || t === 'scattergl') && mode.includes('markers')) return Math.max(0.25, lw * 0.2);
-          return null;
-        }});
-        try {{
-          Plotly.restyle(plotEl, {{'line.width': lineWidth, 'marker.line.width': markerLineWidth}});
-        }} catch (err) {{}}
-      }}
-
-      function applySummaryDotLevel(plotEl, level) {{
-        const size = Number(summaryDotMap[level] || 8.0);
-        const markerSize = (plotEl.data || []).map((tr) => {{
-          const t = String((tr && tr.type) || '');
-          const mode = String((tr && tr.mode) || '');
-          return ((t === 'scatter' || t === 'scattergl') && mode.includes('markers')) ? size : null;
-        }});
-        try {{
-          Plotly.restyle(plotEl, {{'marker.size': markerSize}});
-        }} catch (err) {{}}
-      }}
-
-      function _summaryScatterIdx(plotEl) {{
-        const out = [];
-        (plotEl.data || []).forEach((tr, idx) => {{
-          const t = String((tr && tr.type) || '');
-          const mode = String((tr && tr.mode) || '');
-          if ((t === 'scatter' || t === 'scattergl') && mode.includes('markers')) out.push(idx);
-        }});
-        return out;
-      }}
-
-      function applySummaryDotVisibility(plotEl, visibleLevel) {{
-        const visible = Number(visibleLevel) > 0;
-        const traceVisible = (plotEl.data || []).map((tr) => {{
-          const t = String((tr && tr.type) || '');
-          const mode = String((tr && tr.mode) || '');
-          return ((t === 'scatter' || t === 'scattergl') && mode.includes('markers')) ? visible : null;
-        }});
-        try {{
-          Plotly.restyle(plotEl, {{'visible': traceVisible}});
-        }} catch (err) {{}}
-      }}
-
-      function applySummaryDisplacement(plotEl, level) {{
-        const shift = Number(summaryDispMap[level] ?? 0.0);
-        if (!plotEl.__summaryBaseX) plotEl.__summaryBaseX = {{}};
-        if (!plotEl.__summaryEverDisplaced) plotEl.__summaryEverDisplaced = false;
-        const idxs = _summaryScatterIdx(plotEl);
-        const xUpdate = [];
-        const traceIdx = [];
-        idxs.forEach((i) => {{
-          if (!plotEl.__summaryBaseX.hasOwnProperty(i)) {{
-            // Read the DECODED x. Plotly leaves gd.data[i].x as the raw
-            // {{dtype,bdata}} base64 typed-array spec (Array.from() of which is
-            // empty -> the dots would vanish); the decoded array is in _fullData.
-            const fdX = (plotEl._fullData && plotEl._fullData[i]) ? plotEl._fullData[i].x : null;
-            const rawX = (fdX != null) ? fdX : (plotEl.data[i] && plotEl.data[i].x);
-            const base = (rawX != null) ? Array.from(rawX) : [];
-            plotEl.__summaryBaseX[i] = base;
-          }}
-          const base = plotEl.__summaryBaseX[i] || [];
-          xUpdate.push(base.map((v) => Number(v) + shift));
-          traceIdx.push(i);
-        }});
-        if (traceIdx.length === 0) return;
-        if (shift === 0.0 && !plotEl.__summaryEverDisplaced) return;
-        plotEl.__summaryEverDisplaced = true;
-        try {{
-          Plotly.restyle(plotEl, {{'x': xUpdate}}, traceIdx);
-        }} catch (err) {{}}
-      }}
-
-      function applySummaryAxisLevel(plotEl, level) {{
-        const tickMap = {{1: 9, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 22}};
-        const tick = Number(tickMap[level] || 14);
-        const title = tick + 2;
-        const layout = plotEl.layout || {{}};
-        const axisKeys = Object.keys(layout).filter((k) => k.startsWith('xaxis') || k.startsWith('yaxis'));
-        const upd = {{}};
-        if (axisKeys.length === 0) {{
-          upd['xaxis.tickfont.size'] = tick;
-          upd['xaxis.title.font.size'] = title;
-          upd['yaxis.tickfont.size'] = tick;
-          upd['yaxis.title.font.size'] = title;
-        }} else {{
-          axisKeys.forEach((k) => {{
-            upd[`${{k}}.tickfont.size`] = tick;
-            upd[`${{k}}.title.font.size`] = title;
-          }});
-        }}
-        try {{
-          Plotly.relayout(plotEl, upd);
-        }} catch (err) {{}}
-      }}
-
-      function applySummaryState(groupId) {{
-        const state = summaryStyleState[groupId] || {{line: 4, dot: 4, axis: 4, dotvis: 1, disp: 1}};
-        const grids = getSummaryGrids(groupId);
-        const run = () => {{
-          const plots = getSummaryPlots(groupId);
-          plots.forEach((plotEl) => {{
-            applySummaryLineLevel(plotEl, state.line);
-            applySummaryDotLevel(plotEl, state.dot);
-            applySummaryDotVisibility(plotEl, state.dotvis);
-            applySummaryDisplacement(plotEl, state.disp);
-            applySummaryAxisLevel(plotEl, state.axis);
-          }});
-        }};
-        if (grids.length > 0) {{
-          Promise.all(grids.map((grid) => renderLazyInScope(grid))).then(run);
-        }} else {{
-          run();
-        }}
-      }}
-
-      function bindSummarySharedControls(scopeRoot) {{
-        const scope = scopeRoot || document;
-        const panels = Array.from(scope.querySelectorAll('.summary-shared-controls'));
-        panels.forEach((panel) => {{
-          if (panel.dataset.bound === '1') return;
-          panel.dataset.bound = '1';
-          const groupId = panel.dataset.summaryGroup;
-          if (!groupId) return;
-          if (!summaryStyleState[groupId]) {{
-            summaryStyleState[groupId] = {{line: 4, dot: 4, axis: 4, dotvis: 1, disp: 1}};
-          }}
-          Array.from(panel.querySelectorAll('.plot-control-btn[data-summary-kind]')).forEach((btn) => {{
-            btn.addEventListener('click', () => {{
-              const kind = String(btn.dataset.summaryKind || '');
-              const level = Number(btn.dataset.level || 4);
-              if (!(kind in summaryStyleState[groupId])) return;
-              summaryStyleState[groupId][kind] = level;
-              const row = btn.parentElement;
-              if (row) {{
-                Array.from(row.querySelectorAll('.plot-control-btn')).forEach((b) => b.classList.remove('active'));
-              }}
-              btn.classList.add('active');
-              applySummaryState(groupId);
-            }});
-          }});
-          applySummaryState(groupId);
-          if (typeof __psRegisterSharedBar === 'function') {{ __psRegisterSharedBar(panel); }}
-        }});
-      }}
-
-      function renderLazyInScope(scopeRoot) {{
-        if (typeof Plotly === 'undefined') {{
-          return Promise.resolve();
-        }}
-        const scope = scopeRoot || document;
-        const placeholders = Array.from(scope.querySelectorAll('.js-lazy-plot'));
-        const renderPromises = [];
-        placeholders.forEach((el) => {{
-          if (el.dataset.rendered === '1') {{
-            return;
-          }}
-          if (el.offsetParent === null) {{
-            return;
-          }}
-          const payloadId = el.dataset.payloadId;
-          const payload = getPayloadFromScript(payloadId);
-          if (!payload || !payload.figure) {{
-            return;
-          }}
-          try {{
-            const renderResult = Plotly.newPlot(el, payload.figure.data || [], payload.figure.layout || {{}}, payload.config || {{responsive: true, displaylogo: false}});
-            const postRender = (renderResult && typeof renderResult.then === 'function')
-              ? renderResult
-              : Promise.resolve(renderResult);
-            const withFrames = postRender.then(() => {{
-              const frames = (payload.figure && payload.figure.frames) ? payload.figure.frames : [];
-              if (frames && frames.length > 0 && typeof Plotly.addFrames === 'function') {{
-                return Plotly.addFrames(el, frames).catch(() => undefined);
-              }}
-              return undefined;
-            }}).then(() => {{
-              renderExternalControls(el, payload.controls || [], payload.kind || 'Other');
-            }});
-            el.dataset.rendered = '1';
-            renderPromises.push(withFrames.catch(() => undefined));
-          }} catch (err) {{
-            // no-op
-          }}
-        }});
-        return renderPromises.length > 0 ? Promise.all(renderPromises).then(() => undefined) : Promise.resolve();
-      }}
-
-      function teardownLazyInScope(scopeRoot) {{
-        if (typeof Plotly === 'undefined') return;
-        const scope = scopeRoot || document;
-        const placeholders = Array.from(scope.querySelectorAll('.js-lazy-plot[data-rendered="1"]'));
-        placeholders.forEach((el) => {{
-          try {{
-            Plotly.purge(el);
-          }} catch (err) {{
-            // no-op
-          }}
-          el.innerHTML = '';
-          delete el.dataset.rendered;
-          const wrap = el.closest('.lazy-plot-wrap');
-          const panel = wrap ? wrap.querySelector('.plot-controls') : null;
-          if (panel) {{
-            panel.innerHTML = '';
-            panel.classList.remove('active');
-          }}
-        }});
-      }}
-
+{CONTROLS_AND_SUMMARY_BARS_JS}
+{LAZY_RENDER_JS}
 {_PLOT_SETTINGS_JS}
-      function applyGridToPlot(plotEl, show) {{
-        if (typeof Plotly === 'undefined' || !plotEl) {{
-          return;
-        }}
-        const layout = plotEl.layout || {{}};
-        const axisKeys = Object.keys(layout).filter((k) => k.startsWith('xaxis') || k.startsWith('yaxis'));
-        const relayoutUpdate = {{}};
-        if (axisKeys.length === 0) {{
-          relayoutUpdate['xaxis.showgrid'] = show;
-          relayoutUpdate['yaxis.showgrid'] = show;
-        }} else {{
-          axisKeys.forEach((k) => {{
-            relayoutUpdate[`${{k}}.showgrid`] = show;
-          }});
-        }}
-        try {{
-          Plotly.relayout(plotEl, relayoutUpdate);
-        }} catch (err) {{
-          // no-op
-        }}
-      }}
+{GRID_TOGGLE_JS}
 
-      function applyGridState(show, scopeRoot) {{
-        const scope = scopeRoot || document;
-        const plots = Array.from(scope.querySelectorAll('.js-plotly-plot'));
-        plots.forEach((plotEl) => applyGridToPlot(plotEl, show));
-      }}
-
-      function updateGridButtonState() {{
-        if (!gridToggleBtn) return;
-        gridToggleBtn.textContent = gridsVisible ? 'Hide grids' : 'Show grids';
-        gridToggleBtn.classList.toggle('active', gridsVisible);
-      }}
-
-      function resizePlots(targetId) {{
-        if (typeof Plotly === 'undefined') {{
-          return Promise.resolve();
-        }}
-        const root = document.getElementById(targetId);
-        if (!root) {{
-          return Promise.resolve();
-        }}
-        return renderLazyInScope(root).then(() => {{
-          const plots = Array.from(root.querySelectorAll('.js-plotly-plot'));
-          plots.forEach((plotEl) => {{
-            try {{
-              Plotly.Plots.resize(plotEl);
-            }} catch (err) {{
-              // no-op
-            }}
-          }});
-          if (!gridsVisible) {{
-            applyGridState(false, root);
-          }}
-          bindSummarySharedControls(root);
-        }});
-      }}
-
-      function activate(targetId) {{
-        const activePrev = tabs.find(t => t.classList.contains('active'));
-        if (activePrev && activePrev.id !== targetId) {{
-          teardownLazyInScope(activePrev);
-        }}
-        tabs.forEach(t => t.classList.toggle('active', t.id === targetId));
-        buttons.forEach(b => b.classList.toggle('active', b.dataset.target === targetId));
-        window.requestAnimationFrame(() => {{
-          resizePlots(targetId).then(() => {{
-            window.setTimeout(() => resizePlots(targetId), 120);
-          }});
-        }});
-      }}
+{TAB_ACTIVATE_JS}
 
       buttons.forEach(btn => {{
         btn.addEventListener('click', () => activate(btn.dataset.target));
@@ -2595,61 +1687,11 @@ def _build_multi_dataset_report_html(
         }});
       }}
 
-      function activateSubtab(groupId, targetId) {{
-        const subButtons = Array.from(document.querySelectorAll(`.subtab-btn[data-tab-group="${{groupId}}"]`));
-        const subPanels = Array.from(document.querySelectorAll(`.subtab-content[data-tab-group="${{groupId}}"]`));
-        const prevPanel = subPanels.find((p) => p.classList.contains('active'));
-        if (prevPanel && prevPanel.id !== targetId) {{
-          teardownLazyInScope(prevPanel);
-        }}
-        subPanels.forEach(p => p.classList.toggle('active', p.id === targetId));
-        subButtons.forEach(b => b.classList.toggle('active', b.dataset.target === targetId));
-        const activePanel = document.getElementById(targetId);
-        if (activePanel) {{
-          renderLazyInScope(activePanel);
-        }}
-        const activeTop = tabs.find(t => t.classList.contains('active'));
-        if (activeTop) {{
-          window.requestAnimationFrame(() => resizePlots(activeTop.id));
-        }}
-      }}
+{SUBTAB_JS}
 
-      const subButtonsAll = Array.from(document.querySelectorAll('.subtab-btn'));
-      const seenGroups = new Set();
-      subButtonsAll.forEach(btn => {{
-        const groupId = btn.dataset.tabGroup;
-        if (!groupId) {{
-          return;
-        }}
-        btn.addEventListener('click', () => activateSubtab(groupId, btn.dataset.target));
-        seenGroups.add(groupId);
-      }});
-      seenGroups.forEach(groupId => {{
-        const firstBtn = document.querySelector(`.subtab-btn[data-tab-group="${{groupId}}"]`);
-        if (firstBtn) {{
-          activateSubtab(groupId, firstBtn.dataset.target);
-        }}
-      }});
-      bindSummarySharedControls(document);
+{SUBTAB_START_JS}
 
-      function activateFigVariant(toggleId, targetId) {{
-        const root = document.querySelector(`.fig-switch[data-fig-toggle="${{toggleId}}"]`);
-        if (!root) return;
-        const btns = Array.from(root.querySelectorAll('.fig-switch-btn'));
-        btns.forEach(b => b.classList.toggle('active', b.dataset.target === targetId));
-        const raw = document.getElementById(`${{toggleId}}-raw`);
-        const norm = document.getElementById(`${{toggleId}}-norm`);
-        if (raw) raw.classList.toggle('active', `${{toggleId}}-raw` === targetId);
-        if (norm) norm.classList.toggle('active', `${{toggleId}}-norm` === targetId);
-        const activeView = document.getElementById(targetId);
-        if (activeView) {{
-          renderLazyInScope(activeView);
-        }}
-        const activeTop = tabs.find(t => t.classList.contains('active'));
-        if (activeTop) {{
-          window.requestAnimationFrame(() => resizePlots(activeTop.id));
-        }}
-      }}
+{FIGURE_VARIANT_JS}
 
       Array.from(document.querySelectorAll('.fig-switch')).forEach((sw) => {{
         const toggleId = sw.dataset.figToggle;
@@ -2660,21 +1702,7 @@ def _build_multi_dataset_report_html(
         if (first) activateFigVariant(toggleId, first.dataset.target);
       }});
 
-      window.addEventListener('resize', () => {{
-        const active = tabs.find(t => t.classList.contains('active'));
-        if (active) {{
-          resizePlots(active.id);
-        }}
-      }});
-      window.requestAnimationFrame(() => {{
-        const active = tabs.find(t => t.classList.contains('active'));
-        const renderPromise = active ? resizePlots(active.id) : Promise.resolve();
-        renderPromise.then(() => {{
-          window.setTimeout(hideLoadingOverlay, 120);
-        }}).catch(() => {{
-          hideLoadingOverlay();
-        }});
-      }});
+{RESIZE_AND_OPEN_JS}
     }})();
   </script>
 </body>

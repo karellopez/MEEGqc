@@ -14,11 +14,9 @@ from __future__ import annotations
 
 import datetime as dt
 import html
-import json
 import os
 import re
 from dataclasses import dataclass
-from itertools import count
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -37,17 +35,44 @@ from meg_qc.plotting.reference_sources import (
 )
 from meg_qc.plotting.style_controls import (
     attach_distribution_style_controls as _attach_distribution_style_controls,
-    attach_matching_style_controls as _attach_matching_style_controls,
 )
-from plotly.utils import PlotlyJSONEncoder
+from meg_qc.plotting.report_page import (
+    subtabs_html,
+    HTML_HEAD_START,
+    REPORT_TOOLS_HTML,
+    BODY_END_HTML,
+    PAGE_SCRIPT_VARIABLES_JS,
+    SCRIPT_START_JS,
+    tab_row_html,
+    CONTROLS_AND_SUMMARY_BARS_JS,
+    CONTROL_BUTTON_CSS,
+    LAZY_TEARDOWN_JS,
+    LOADING_CARD_CSS,
+    LOADING_SCREEN_CSS,
+    PLOTLY_CONTROL_ACTION_JS,
+    SUBTAB_BUTTON_CSS,
+    SUBTAB_SWITCH_JS,
+    SUMMARY_GRID_CSS,
+    TAB_BUTTON_CSS,
+    TOOL_BUTTON_CSS,
+)
 
 # Shared "Plot settings" panel (issue #136) - one source of truth across reports.
 from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_CSS,
     _PLOT_SETTINGS_HTML,
     _PLOT_SETTINGS_JS,
-    _infer_figure_kind,
-    _infer_updatemenu_title,
+)
+from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.distribution_figures import (
+    DEFAULT_SIDE_LEVEL,
+    SIDE_DISPLACEMENT_BY_LEVEL,
+    adaptive_legend_layout,
+    add_pooled_violin_and_box,
+    attach_subject_dot_controls,
+    hex_to_rgba,
+    pooled_strip_layout,
+    summary_shared_controls_panel_html,
 )
 
 import meg_qc
@@ -67,43 +92,6 @@ from meg_qc.summaries import calculation_inventory, prepare, provenance_note, re
 
 METRIC_ORDER = ("GQI", "STD", "PtP", "PSD", "ECG", "EOG", "Muscle")
 TOP_TABS = ("Combined (mag+grad)", "MAG", "GRAD", "EEG")
-
-def _adaptive_legend_layout(n_entries: int, groupclick: str = "") -> dict:
-    """Return legend + margin + height kwargs for non-overlapping zones.
-
-    Title is rendered as independent HTML above the figure (see
-    ``_figure_to_div``).  The legend is **always horizontal**, placed above
-    the plot area with ``y > 1`` so it lives in the top-margin band.  The
-    top margin grows dynamically to accommodate multi-row wrapping, so
-    legend and plot content never overlap.
-    """
-    entries_per_row = 3  # conservative for typical label widths
-    n_rows = max(1, -(-n_entries // entries_per_row))
-    legend_height_px = n_rows * 26 + 20
-    margin_t = max(50, legend_height_px)
-    d: dict = {
-        "orientation": "h",
-        "yanchor": "bottom",
-        "y": 1.02,
-        "xanchor": "left",
-        "x": 0.0,
-        "font": {"size": 11},
-        "itemsizing": "constant",
-        "tracegroupgap": 4,
-    }
-    if groupclick:
-        d["groupclick"] = groupclick
-    return {
-        "legend": d,
-        "margin": {"l": 55, "r": 30, "t": margin_t, "b": 60},
-        "height": max(620, margin_t + 60 + 400),
-    }
-
-
-_LAZY_PLOT_COUNTER = count(1)
-_LAZY_PAYLOAD_COUNTER = count(1)
-_LAZY_PLOT_PAYLOADS: Dict[str, str] = {}
-
 
 @dataclass(frozen=True)
 class ComponentSpec:
@@ -843,431 +831,55 @@ def _gaussian_kde_line(values: np.ndarray, n_points: int = 240) -> Optional[Tupl
     return x, y
 
 
-def _hex_to_rgba(color: str, alpha: float) -> str:
-    c = str(color).strip()
-    if c.startswith("#") and len(c) == 7:
-        r = int(c[1:3], 16)
-        g = int(c[3:5], 16)
-        b = int(c[5:7], 16)
-        return f"rgba({r},{g},{b},{float(alpha):.3f})"
-    return c
-
-
-def _attach_dot_alignment_controller(
-    fig: go.Figure,
-    *,
-    centered_trace_indices: Sequence[int],
-    side_trace_indices: Sequence[int],
-    default_side: bool = False,
-) -> None:
-    """Attach a controller to toggle subject dots between centered and side placement."""
-    if fig is None or not fig.data:
-        return
-    centered = [int(i) for i in centered_trace_indices]
-    side = [int(i) for i in side_trace_indices]
-    if not centered or not side:
-        return
-
-    existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    menu_names = {str(getattr(m, "name", "") or "") for m in existing}
-    if "Dot placement" in menu_names:
-        return
-
-    target_indices = centered + side
-    centered_visible = [True] * len(centered) + [False] * len(side)
-    side_visible = [False] * len(centered) + [True] * len(side)
-
-    existing.append(
-        dict(
-            name="Dot placement",
-            type="buttons",
-            direction="right",
-            showactive=True,
-            active=1 if default_side else 0,
-            buttons=[
-                dict(label="Centered dots", method="restyle", args=[{"visible": centered_visible}, target_indices]),
-                dict(label="Side dots", method="restyle", args=[{"visible": side_visible}, target_indices]),
-            ],
-        )
-    )
-    fig.update_layout(updatemenus=existing)
-
-
-def _attach_side_displacement_controller(
-    fig: go.Figure,
-    *,
-    side_trace_indices: Sequence[int],
-    side_x_by_level: Dict[int, List[np.ndarray]],
-    default_level: int = 4,
-) -> None:
-    """Attach a controller to vary side-dot horizontal displacement (levels 1..8)."""
-    if fig is None or not fig.data:
-        return
-    side_indices = [int(i) for i in side_trace_indices]
-    if not side_indices:
-        return
-
-    existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    menu_names = {str(getattr(m, "name", "") or "") for m in existing}
-    if "Side displacement level" in menu_names:
-        return
-
-    levels = [lv for lv in range(1, 9) if lv in side_x_by_level and len(side_x_by_level[lv]) == len(side_indices)]
-    if not levels:
-        return
-    active = int(np.clip(int(default_level), min(levels), max(levels))) - 1
-    active = max(0, min(active, len(levels) - 1))
-
-    existing.append(
-        dict(
-            name="Side displacement level",
-            type="buttons",
-            direction="right",
-            showactive=True,
-            active=active,
-            buttons=[
-                dict(
-                    label=str(level),
-                    method="restyle",
-                    args=[{"x": side_x_by_level[level]}, side_indices],
-                )
-                for level in levels
-            ],
-        )
-    )
-    fig.update_layout(updatemenus=existing)
-
-
-def _attach_axis_label_size_controller(fig: go.Figure) -> None:
-    """Add a numeric axis-label/ticks-size controller for any figure with axes."""
-    if fig is None:
-        return
-    layout_dict = fig.to_plotly_json().get("layout", {})
-    axis_keys = [k for k in layout_dict.keys() if str(k).startswith("xaxis") or str(k).startswith("yaxis")]
-    scene_keys = [k for k in layout_dict.keys() if re.fullmatch(r"scene\d*", str(k) or "")]
-    if (not axis_keys) and (not scene_keys):
-        return
-
-    existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    if any(str(getattr(m, "name", "") or "") == "Axis label/ticks size level" for m in existing):
-        return
-
-    axis_level_to_tick = {1: 9, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 22}
-
-    def _axis_relayout(level: int) -> Dict[str, int]:
-        tick_sz = int(axis_level_to_tick.get(level, 14))
-        title_sz = tick_sz + 2
-        payload: Dict[str, int] = {}
-        for key in axis_keys:
-            payload[f"{key}.tickfont.size"] = tick_sz
-            payload[f"{key}.title.font.size"] = title_sz
-        for sk in scene_keys:
-            payload[f"{sk}.xaxis.tickfont.size"] = tick_sz
-            payload[f"{sk}.yaxis.tickfont.size"] = tick_sz
-            payload[f"{sk}.zaxis.tickfont.size"] = tick_sz
-            payload[f"{sk}.xaxis.title.font.size"] = title_sz
-            payload[f"{sk}.yaxis.title.font.size"] = title_sz
-            payload[f"{sk}.zaxis.title.font.size"] = title_sz
-        return payload
-
-    existing.append(
-        dict(
-            name="Axis label/ticks size level",
-            type="buttons",
-            direction="right",
-            showactive=True,
-            active=3,
-            buttons=[dict(label=str(level), method="relayout", args=[_axis_relayout(level)]) for level in range(1, 9)],
-        )
-    )
-    fig.update_layout(updatemenus=existing)
-
-
-# _infer_updatemenu_title is imported from meg_qc_plots (shared, improved so every
-# control gets a real title instead of "Figure control N").
-
-
-def _encapsulate_updatemenus_panel(fig: go.Figure) -> None:
-    """Place all Plotly controllers in a dedicated bottom panel to avoid overlaps."""
-    if fig is None:
-        return
-    menus = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    if not menus:
-        return
-    menu_ys: List[float] = []
-    all_have_y = True
-    for m in menus:
-        yv = getattr(m, "y", None)
-        if yv is None:
-            all_have_y = False
-            break
-        try:
-            menu_ys.append(float(yv))
-        except Exception:
-            all_have_y = False
-            break
-    if all_have_y and menu_ys and max(menu_ys) < 0:
-        return
-
-    start_y = -0.17
-    step_y = 0.16
-    new_menus = []
-    title_annotations = []
-    for idx, menu in enumerate(menus):
-        mj = menu.to_plotly_json() if hasattr(menu, "to_plotly_json") else dict(menu)
-        y = start_y - idx * step_y
-        mj["x"] = 0.03
-        mj["y"] = y
-        mj["xanchor"] = "left"
-        mj["yanchor"] = "top"
-        mj["direction"] = "right"
-        mj["showactive"] = True if mj.get("showactive") is None else mj["showactive"]
-        mj.setdefault("bgcolor", "rgba(231,241,252,0.96)")
-        mj.setdefault("bordercolor", "#6EA2D5")
-        mj.setdefault("borderwidth", 1)
-        mj.setdefault("pad", {"r": 8, "t": 2, "l": 2, "b": 2})
-        new_menus.append(mj)
-
-        title = _infer_updatemenu_title(menu, idx)
-        title_annotations.append(
-            dict(
-                x=0.03,
-                y=y + 0.038,
-                xref="paper",
-                yref="paper",
-                text=f"<b>{title}</b>",
-                showarrow=False,
-                xanchor="left",
-                yanchor="top",
-                font={"size": 12, "color": "#17395C"},
-                align="left",
-            )
-        )
-
-    anns = list(fig.layout.annotations) if fig.layout.annotations else []
-    anns.extend(title_annotations)
-
-    y_top = -0.06
-    y_bottom = start_y - (len(new_menus) - 1) * step_y - 0.10
-    shapes = list(fig.layout.shapes) if fig.layout.shapes else []
-    shapes.append(
-        dict(
-            type="rect",
-            xref="paper",
-            yref="paper",
-            x0=0.0,
-            x1=1.0,
-            y0=y_bottom,
-            y1=y_top,
-            line={"color": "#9FC2E8", "width": 1},
-            fillcolor="rgba(238,246,255,0.92)",
-            layer="below",
-        )
-    )
-
-    margin = fig.layout.margin or {}
-    current_bottom = int(getattr(margin, "b", 60) or 60)
-    needed_bottom = 140 + int(len(new_menus) * 92)
-    fig.update_layout(
-        updatemenus=new_menus,
-        annotations=anns,
-        shapes=shapes,
-        margin={
-            "l": margin.l if hasattr(margin, "l") and margin.l is not None else 55,
-            "r": margin.r if hasattr(margin, "r") and margin.r is not None else 30,
-            "t": margin.t if hasattr(margin, "t") and margin.t is not None else 120,
-            "b": max(current_bottom, needed_bottom),
-        },
-    )
-
-
 def plot_violin_with_subject_points(
     df: pd.DataFrame,
     title: str,
     y_label: str,
     multi_dataset_mode: bool = False,
 ) -> Optional[go.Figure]:
-    if df.empty:
-        return None
-    expanded = _with_all_tasks_by_dataset(df) if multi_dataset_mode else _with_all_tasks(df)
-    groups = _group_order(expanded)
-    colors = _palette(groups)
-    labels = [label for label in groups if np.isfinite(expanded.loc[expanded["task_label"] == label, "value"]).any()]
-    if not labels:
-        return None
-    xpos = {label: float(i) for i, label in enumerate(labels)}
+    return _task_figure_with_subject_points(df, title, y_label, multi_dataset_mode, _add_violin_and_box,
+                                            {"violinmode": "group"})
 
-    fig = go.Figure()
-    for group in labels:
-        g = expanded.loc[expanded["task_label"] == group].copy()
-        vals = pd.to_numeric(g["value"], errors="coerce").to_numpy(dtype=float)
-        vals = vals[np.isfinite(vals)]
-        if vals.size == 0:
-            continue
-        group_id = f"group::{group}"
-        fig.add_trace(
-            go.Violin(
-                x=np.full(vals.size, xpos[group], dtype=float),
-                y=vals,
-                name=f"{group} (n={vals.size})",
-                legendgroup=group_id,
-                box_visible=True,
-                meanline_visible=False,
-                points=False,
-                line={"color": colors[group], "width": 2.0},
-                fillcolor=colors[group],
-                opacity=0.38,
-                width=0.82,
-                spanmode="soft",
-                hovertemplate="group=" + group + "<br>value=%{y:.3g}<extra></extra>",
-            )
-        )
-        # Add explicit box/whisker overlay so min/max/median are clearly visible
-        # in the violin view, matching the interpretability of the boxplot panel.
-        fig.add_trace(
-            go.Box(
-                x=np.full(vals.size, xpos[group], dtype=float),
-                y=vals,
-                name=f"{group} box",
-                legendgroup=group_id,
-                showlegend=False,
-                boxpoints=False,
-                line={"color": colors[group], "width": 2.0},
-                marker={"color": colors[group]},
-                fillcolor="rgba(0,0,0,0)",
-                opacity=1.0,
-                whiskerwidth=0.9,
-                width=0.20,
-                hovertemplate="group=" + group + "<br>value=%{y:.3g}<extra></extra>",
-            )
-        )
 
-    # Subject dots: one robust value per subject per task group, with independent subject colors.
-    subject_rows: List[Tuple[str, float, str, str]] = []
-    tmp = expanded.loc[np.isfinite(pd.to_numeric(expanded["value"], errors="coerce"))].copy()
-    tmp["subject"] = tmp["subject"].fillna("n/a").astype(str)
-    if "dataset" in tmp.columns:
-        tmp["dataset"] = tmp["dataset"].fillna("dataset").astype(str)
-    else:
-        tmp["dataset"] = "dataset"
-    tmp["task"] = tmp["task"].fillna("unknown").astype(str)
-    tmp["recording_label"] = tmp["recording_label"].fillna("n/a").astype(str)
-    for (group, dataset, subject), grp in tmp.groupby(["task_label", "dataset", "subject"], dropna=False):
-        vals = pd.to_numeric(grp["value"], errors="coerce").to_numpy(dtype=float)
-        vals = vals[np.isfinite(vals)]
-        if vals.size == 0 or group not in xpos:
-            continue
-        value = float(np.nanmedian(vals))
-        runs = sorted(set(grp["recording_label"].astype(str).tolist()))
-        subject_rows.append(
-            (
-                str(group),
-                value,
-                f"{dataset}|{subject}",
-                f"dataset={dataset}<br>subject={subject}<br>task_group={group}<br>n_rows={len(grp)}"
-                + (f"<br>records={', '.join(runs[:4])}" + ("..." if len(runs) > 4 else "") if runs else "")
-                + f"<br>value={value:.3g}",
-            )
+def _add_violin_and_box(fig: go.Figure, group: str, vals: np.ndarray, x: float, color: str) -> None:
+    """A task group's violin, with its box over it."""
+    group_id = f"group::{group}"
+    fig.add_trace(
+        go.Violin(
+            x=np.full(vals.size, x, dtype=float),
+            y=vals,
+            name=f"{group} (n={vals.size})",
+            legendgroup=group_id,
+            box_visible=True,
+            meanline_visible=False,
+            points=False,
+            line={"color": color, "width": 2.0},
+            fillcolor=color,
+            opacity=0.38,
+            width=0.82,
+            spanmode="soft",
+            hovertemplate="group=" + group + "<br>value=%{y:.3g}<extra></extra>",
         )
-    points_df = pd.DataFrame(subject_rows, columns=["label", "value", "subject", "hover"])
-    centered_trace_indices: List[int] = []
-    side_trace_indices: List[int] = []
-    side_x_by_level: Dict[int, List[np.ndarray]] = {level: [] for level in range(1, 9)}
-    displacement_map = {1: 0.10, 2: 0.14, 3: 0.18, 4: 0.22, 5: 0.26, 6: 0.30, 7: 0.34, 8: 0.38}
-    default_side_level = 4
-    if not points_df.empty:
-        points_df["subj_code"] = pd.Categorical(points_df["subject"]).codes.astype(float)
-        rng = np.random.default_rng(7)
-        for label in labels:
-            gp = points_df.loc[points_df["label"] == label].copy()
-            if gp.empty:
-                continue
-            x_center = np.full(gp.shape[0], xpos[label], dtype=float)
-            x_center = x_center + rng.uniform(-0.08, 0.08, size=x_center.size)
-            side_jitter = rng.uniform(-0.06, 0.06, size=x_center.size)
-            x_side_levels = {
-                level: (np.full(gp.shape[0], xpos[label] + offset, dtype=float) + side_jitter)
-                for level, offset in displacement_map.items()
-            }
-            fig.add_trace(
-                go.Scattergl(
-                    x=x_center,
-                    y=gp["value"].to_numpy(dtype=float),
-                    mode="markers",
-                    marker={
-                        "size": 8.0,
-                        "color": gp["subj_code"].to_numpy(dtype=float),
-                        "colorscale": "Turbo",
-                        "opacity": 0.78,
-                        "line": {"width": 0.4, "color": "rgba(20,20,20,0.55)"},
-                        "showscale": False,
-                    },
-                    customdata=np.stack([gp["hover"].to_numpy()], axis=-1),
-                    hovertemplate="%{customdata[0]}<extra></extra>",
-                    legendgroup=f"group::{label}",
-                    showlegend=False,
-                    visible=True,
-                )
-            )
-            centered_trace_indices.append(len(fig.data) - 1)
-            fig.add_trace(
-                go.Scattergl(
-                    x=x_side_levels[default_side_level],
-                    y=gp["value"].to_numpy(dtype=float),
-                    mode="markers",
-                    marker={
-                        "size": 8.0,
-                        "color": gp["subj_code"].to_numpy(dtype=float),
-                        "colorscale": "Turbo",
-                        "opacity": 0.78,
-                        "line": {"width": 0.4, "color": "rgba(20,20,20,0.55)"},
-                        "showscale": False,
-                    },
-                    customdata=np.stack([gp["hover"].to_numpy()], axis=-1),
-                    hovertemplate="%{customdata[0]}<extra></extra>",
-                    legendgroup=f"group::{label}",
-                    showlegend=False,
-                    visible=False,
-                )
-            )
-            side_trace_indices.append(len(fig.data) - 1)
-            for level in range(1, 9):
-                side_x_by_level[level].append(x_side_levels[level])
-
-    fig.update_layout(
-        title={"text": title, "x": 0.5, "y": 0.98, "xanchor": "center"},
-        template="plotly_white",
-        xaxis_title="Task",
-        yaxis_title=y_label,
-        **_adaptive_legend_layout(len(labels), groupclick="togglegroup"),
-        violinmode="group",
     )
-    fig.update_xaxes(
-        tickmode="array",
-        tickvals=[xpos[l] for l in labels],
-        ticktext=labels,
-        range=[-0.5, len(labels) - 0.2 + (0.50 if side_trace_indices else 0.0)],
+    # Add explicit box/whisker overlay so min/max/median are clearly visible
+    # in the violin view, matching the interpretability of the boxplot panel.
+    fig.add_trace(
+        go.Box(
+            x=np.full(vals.size, x, dtype=float),
+            y=vals,
+            name=f"{group} box",
+            legendgroup=group_id,
+            showlegend=False,
+            boxpoints=False,
+            line={"color": color, "width": 2.0},
+            marker={"color": color},
+            fillcolor="rgba(0,0,0,0)",
+            opacity=1.0,
+            whiskerwidth=0.9,
+            width=0.20,
+            hovertemplate="group=" + group + "<br>value=%{y:.3g}<extra></extra>",
+        )
     )
-    _attach_distribution_style_controls(fig, default_line_width=2.2, default_marker_size=8.0)
-    for idx in centered_trace_indices:
-        if 0 <= idx < len(fig.data):
-            fig.data[idx].visible = True
-    for idx in side_trace_indices:
-        if 0 <= idx < len(fig.data):
-            fig.data[idx].visible = False
-    _attach_dot_alignment_controller(
-        fig,
-        centered_trace_indices=centered_trace_indices,
-        side_trace_indices=side_trace_indices,
-        default_side=False,
-    )
-    _attach_side_displacement_controller(
-        fig,
-        side_trace_indices=side_trace_indices,
-        side_x_by_level=side_x_by_level,
-        default_level=default_side_level,
-    )
-    return fig
 
 
 def plot_box_with_subject_points(
@@ -1276,40 +888,83 @@ def plot_box_with_subject_points(
     y_label: str,
     multi_dataset_mode: bool = False,
 ) -> Optional[go.Figure]:
+    return _task_figure_with_subject_points(df, title, y_label, multi_dataset_mode, _add_box,
+                                            {"boxmode": "overlay"})
+
+
+def _add_box(fig: go.Figure, group: str, vals: np.ndarray, x: float, color: str) -> None:
+    """A task group's box."""
+    fig.add_trace(
+        go.Box(
+            x=np.full(vals.size, x, dtype=float),
+            y=vals,
+            name=f"{group} (n={vals.size})",
+            legendgroup=f"group::{group}",
+            boxpoints=False,
+            line={"color": color, "width": 2.0},
+            marker={"color": color},
+            fillcolor=hex_to_rgba(color, 0.26),
+            opacity=0.9,
+            hovertemplate="group=" + group + "<br>value=%{y:.3g}<extra></extra>",
+        )
+    )
+
+
+def _task_figure_with_subject_points(df: pd.DataFrame, title: str, y_label: str, multi_dataset_mode: bool,
+                                     add_group, mode: Dict[str, str]) -> Optional[go.Figure]:
+    """One distribution per task group (drawn by ``add_group``: violin or
+    box) with one dot per subject and group, its layout (``mode``: how
+    Plotly sets the groups' traces side by side) and its controls."""
     if df.empty:
         return None
     expanded = _with_all_tasks_by_dataset(df) if multi_dataset_mode else _with_all_tasks(df)
     groups = _group_order(expanded)
     colors = _palette(groups)
-    labels = [label for label in groups if np.isfinite(expanded.loc[expanded["task_label"] == label, "value"]).any()]
+    labels = _groups_with_values(expanded, groups)
     if not labels:
         return None
     xpos = {label: float(i) for i, label in enumerate(labels)}
 
     fig = go.Figure()
     for group in labels:
-        g = expanded.loc[expanded["task_label"] == group].copy()
-        vals = pd.to_numeric(g["value"], errors="coerce").to_numpy(dtype=float)
-        vals = vals[np.isfinite(vals)]
-        if vals.size == 0:
-            continue
-        group_id = f"group::{group}"
-        color = colors[group]
-        fig.add_trace(
-            go.Box(
-                x=np.full(vals.size, xpos[group], dtype=float),
-                y=vals,
-                name=f"{group} (n={vals.size})",
-                legendgroup=group_id,
-                boxpoints=False,
-                line={"color": color, "width": 2.0},
-                marker={"color": color},
-                fillcolor=_hex_to_rgba(color, 0.26),
-                opacity=0.9,
-                hovertemplate="group=" + group + "<br>value=%{y:.3g}<extra></extra>",
-            )
-        )
+        vals = _finite_group_values(expanded, group)
+        if vals.size:
+            add_group(fig, group, vals, xpos[group], colors[group])
+    points_df = _subject_points(expanded, xpos)
+    centered, side, side_x_by_level = _add_subject_dots(fig, points_df, labels, xpos)
+    fig.update_layout(
+        title={"text": title, "x": 0.5, "y": 0.98, "xanchor": "center"},
+        template="plotly_white",
+        xaxis_title="Task",
+        yaxis_title=y_label,
+        **adaptive_legend_layout(len(labels), groupclick="togglegroup"),
+        **mode,
+    )
+    fig.update_xaxes(
+        tickmode="array",
+        tickvals=[xpos[l] for l in labels],
+        ticktext=labels,
+        range=[-0.5, len(labels) - 0.2 + (0.50 if side else 0.0)],
+    )
+    return attach_subject_dot_controls(fig, centered_trace_indices=centered, side_trace_indices=side,
+                                       side_x_by_level=side_x_by_level)
 
+
+def _groups_with_values(expanded: pd.DataFrame, groups: List[str]) -> List[str]:
+    """The task groups with a finite value, in their order."""
+    return [label for label in groups if np.isfinite(expanded.loc[expanded["task_label"] == label, "value"]).any()]
+
+
+def _finite_group_values(expanded: pd.DataFrame, group: str) -> np.ndarray:
+    """A task group's finite values."""
+    g = expanded.loc[expanded["task_label"] == group].copy()
+    vals = pd.to_numeric(g["value"], errors="coerce").to_numpy(dtype=float)
+    return vals[np.isfinite(vals)]
+
+
+def _subject_points(expanded: pd.DataFrame, xpos: Dict[str, float]) -> pd.DataFrame:
+    """Subject dots: one robust value (the median) per subject per task
+    group (subjects told apart by dataset), with independent subject colors."""
     subject_rows: List[Tuple[str, float, str, str]] = []
     tmp = expanded.loc[np.isfinite(pd.to_numeric(expanded["value"], errors="coerce"))].copy()
     tmp["subject"] = tmp["subject"].fillna("n/a").astype(str)
@@ -1336,114 +991,80 @@ def plot_box_with_subject_points(
                 + f"<br>value={value:.3g}",
             )
         )
-    points_df = pd.DataFrame(subject_rows, columns=["label", "value", "subject", "hover"])
+    return pd.DataFrame(subject_rows, columns=["label", "value", "subject", "hover"])
+
+
+def _add_subject_dots(fig: go.Figure, points_df: pd.DataFrame, labels: List[str],
+                      xpos: Dict[str, float]) -> Tuple[List[int], List[int], Dict[int, List[np.ndarray]]]:
+    """Each group's subject dots twice: centered on the group (shown) and
+    beside it (hidden), with the side dots' positions at every displacement
+    level. Returns the centered traces, the side traces and those positions."""
     centered_trace_indices: List[int] = []
     side_trace_indices: List[int] = []
     side_x_by_level: Dict[int, List[np.ndarray]] = {level: [] for level in range(1, 9)}
-    displacement_map = {1: 0.10, 2: 0.14, 3: 0.18, 4: 0.22, 5: 0.26, 6: 0.30, 7: 0.34, 8: 0.38}
-    default_side_level = 4
-    if not points_df.empty:
-        points_df["subj_code"] = pd.Categorical(points_df["subject"]).codes.astype(float)
-        rng = np.random.default_rng(7)
-        for label in labels:
-            gp = points_df.loc[points_df["label"] == label].copy()
-            if gp.empty:
-                continue
-            x_center = np.full(gp.shape[0], xpos[label], dtype=float)
-            x_center = x_center + rng.uniform(-0.08, 0.08, size=x_center.size)
-            side_jitter = rng.uniform(-0.06, 0.06, size=x_center.size)
-            x_side_levels = {
-                level: (np.full(gp.shape[0], xpos[label] + offset, dtype=float) + side_jitter)
-                for level, offset in displacement_map.items()
-            }
-            fig.add_trace(
-                go.Scattergl(
-                    x=x_center,
-                    y=gp["value"].to_numpy(dtype=float),
-                    mode="markers",
-                    marker={
-                        "size": 8.0,
-                        "color": gp["subj_code"].to_numpy(dtype=float),
-                        "colorscale": "Turbo",
-                        "opacity": 0.78,
-                        "line": {"width": 0.4, "color": "rgba(20,20,20,0.55)"},
-                        "showscale": False,
-                    },
-                    customdata=np.stack([gp["hover"].to_numpy()], axis=-1),
-                    hovertemplate="%{customdata[0]}<extra></extra>",
-                    legendgroup=f"group::{label}",
-                    showlegend=False,
-                    visible=True,
-                )
-            )
-            centered_trace_indices.append(len(fig.data) - 1)
-            fig.add_trace(
-                go.Scattergl(
-                    x=x_side_levels[default_side_level],
-                    y=gp["value"].to_numpy(dtype=float),
-                    mode="markers",
-                    marker={
-                        "size": 8.0,
-                        "color": gp["subj_code"].to_numpy(dtype=float),
-                        "colorscale": "Turbo",
-                        "opacity": 0.78,
-                        "line": {"width": 0.4, "color": "rgba(20,20,20,0.55)"},
-                        "showscale": False,
-                    },
-                    customdata=np.stack([gp["hover"].to_numpy()], axis=-1),
-                    hovertemplate="%{customdata[0]}<extra></extra>",
-                    legendgroup=f"group::{label}",
-                    showlegend=False,
-                    visible=False,
-                )
-            )
-            side_trace_indices.append(len(fig.data) - 1)
-            for level in range(1, 9):
-                side_x_by_level[level].append(x_side_levels[level])
-
-    fig.update_layout(
-        title={"text": title, "x": 0.5, "y": 0.98, "xanchor": "center"},
-        template="plotly_white",
-        xaxis_title="Task",
-        yaxis_title=y_label,
-        **_adaptive_legend_layout(len(labels), groupclick="togglegroup"),
-        boxmode="overlay",
-    )
-    fig.update_xaxes(
-        tickmode="array",
-        tickvals=[xpos[l] for l in labels],
-        ticktext=labels,
-        range=[-0.5, len(labels) - 0.2 + (0.50 if side_trace_indices else 0.0)],
-    )
-    _attach_distribution_style_controls(fig, default_line_width=2.2, default_marker_size=8.0)
-    for idx in centered_trace_indices:
-        if 0 <= idx < len(fig.data):
-            fig.data[idx].visible = True
-    for idx in side_trace_indices:
-        if 0 <= idx < len(fig.data):
-            fig.data[idx].visible = False
-    _attach_dot_alignment_controller(
-        fig,
-        centered_trace_indices=centered_trace_indices,
-        side_trace_indices=side_trace_indices,
-        default_side=False,
-    )
-    _attach_side_displacement_controller(
-        fig,
-        side_trace_indices=side_trace_indices,
-        side_x_by_level=side_x_by_level,
-        default_level=default_side_level,
-    )
-    return fig
+    if points_df.empty:
+        return centered_trace_indices, side_trace_indices, side_x_by_level
+    points_df["subj_code"] = pd.Categorical(points_df["subject"]).codes.astype(float)
+    rng = np.random.default_rng(7)
+    for label in labels:
+        gp = points_df.loc[points_df["label"] == label].copy()
+        if gp.empty:
+            continue
+        x_center = np.full(gp.shape[0], xpos[label], dtype=float)
+        x_center = x_center + rng.uniform(-0.08, 0.08, size=x_center.size)
+        side_jitter = rng.uniform(-0.06, 0.06, size=x_center.size)
+        x_side_levels = {
+            level: (np.full(gp.shape[0], xpos[label] + offset, dtype=float) + side_jitter)
+            for level, offset in SIDE_DISPLACEMENT_BY_LEVEL.items()
+        }
+        fig.add_trace(_subject_dot_trace(x_center, gp, label, visible=True))
+        centered_trace_indices.append(len(fig.data) - 1)
+        fig.add_trace(_subject_dot_trace(x_side_levels[DEFAULT_SIDE_LEVEL], gp, label, visible=False))
+        side_trace_indices.append(len(fig.data) - 1)
+        for level in range(1, 9):
+            side_x_by_level[level].append(x_side_levels[level])
+    return centered_trace_indices, side_trace_indices, side_x_by_level
 
 
-def plot_histogram_by_task(df: pd.DataFrame, title: str, x_label: str) -> Optional[go.Figure]:
+def _subject_dot_trace(x: np.ndarray, gp: pd.DataFrame, label: str, *, visible: bool) -> go.Scattergl:
+    """One group's subject dots at ``x``, colored by subject."""
+    return go.Scattergl(
+        x=x,
+        y=gp["value"].to_numpy(dtype=float),
+        mode="markers",
+        marker={
+            "size": 8.0,
+            "color": gp["subj_code"].to_numpy(dtype=float),
+            "colorscale": "Turbo",
+            "opacity": 0.78,
+            "line": {"width": 0.4, "color": "rgba(20,20,20,0.55)"},
+            "showscale": False,
+        },
+        customdata=np.stack([gp["hover"].to_numpy()], axis=-1),
+        hovertemplate="%{customdata[0]}<extra></extra>",
+        legendgroup=f"group::{label}",
+        showlegend=False,
+        visible=visible,
+    )
+
+
+def _task_groups(df: pd.DataFrame) -> Optional[Tuple[pd.DataFrame, List[str], Dict[str, str]]]:
+    """The values by task group (each dataset's groups apart when the table
+    holds several datasets), the groups in their order and their colors;
+    None for an empty table."""
     if df.empty:
         return None
     multi_dataset_mode = "dataset" in df.columns and (df["dataset"].astype(str).nunique() > 1)
     expanded = _with_all_tasks_by_dataset(df) if multi_dataset_mode else _with_all_tasks(df)
     groups = _group_order(expanded)
-    colors = _palette(groups)
+    return expanded, groups, _palette(groups)
+
+
+def plot_histogram_by_task(df: pd.DataFrame, title: str, x_label: str) -> Optional[go.Figure]:
+    grouped = _task_groups(df)
+    if grouped is None:
+        return None
+    expanded, groups, colors = grouped
 
     fig = go.Figure()
     for group in groups:
@@ -1459,7 +1080,7 @@ def plot_histogram_by_task(df: pd.DataFrame, title: str, x_label: str) -> Option
                 name=f"{group} (n={vals.size})",
                 legendgroup=group_id,
                 marker={
-                    "color": _hex_to_rgba(colors[group], 0.34),
+                    "color": hex_to_rgba(colors[group], 0.34),
                     "line": {"width": 1.2, "color": colors[group]},
                 },
                 opacity=1.0,
@@ -1489,19 +1110,17 @@ def plot_histogram_by_task(df: pd.DataFrame, title: str, x_label: str) -> Option
         xaxis_title=x_label,
         yaxis_title="Density",
         barmode="overlay",
-        **_adaptive_legend_layout(len(groups), groupclick="togglegroup"),
+        **adaptive_legend_layout(len(groups), groupclick="togglegroup"),
     )
     _attach_distribution_style_controls(fig, default_line_width=2.8, default_marker_size=8.0)
     return fig
 
 
 def plot_density_by_task(df: pd.DataFrame, title: str, x_label: str) -> Optional[go.Figure]:
-    if df.empty:
+    grouped = _task_groups(df)
+    if grouped is None:
         return None
-    multi_dataset_mode = "dataset" in df.columns and (df["dataset"].astype(str).nunique() > 1)
-    expanded = _with_all_tasks_by_dataset(df) if multi_dataset_mode else _with_all_tasks(df)
-    groups = _group_order(expanded)
-    colors = _palette(groups)
+    expanded, groups, colors = grouped
 
     fig = go.Figure()
     for group in groups:
@@ -1528,7 +1147,7 @@ def plot_density_by_task(df: pd.DataFrame, title: str, x_label: str) -> Optional
         template="plotly_white",
         xaxis_title=x_label,
         yaxis_title="Kernel density",
-        **_adaptive_legend_layout(len(fig.data), groupclick="togglegroup"),
+        **adaptive_legend_layout(len(fig.data), groupclick="togglegroup"),
     )
     _attach_distribution_style_controls(fig, default_line_width=2.8, default_marker_size=8.0)
     return fig
@@ -1669,7 +1288,7 @@ def _plot_summary_distribution_datasets_qc(
         fig.add_trace(go.Violin(
             x=x0, y=vals, name=f"all datasets (n={vals.size})", box_visible=False,
             meanline_visible=False, points=False, line={"width": 2.2, "color": color},
-            fillcolor=_hex_to_rgba(color, 0.22), opacity=0.70, width=0.78,
+            fillcolor=hex_to_rgba(color, 0.22), opacity=0.70, width=0.78,
             spanmode="hard", showlegend=False))
         fig.add_trace(go.Box(
             x=x0, y=vals, name="box", boxpoints=False,
@@ -1717,7 +1336,7 @@ def _summary_distribution_dataset_grid_html(
         else:
             n_ds = int(frame["dataset"].astype(str).nunique()) if "dataset" in frame.columns else 0
             body = ("<div class='fig summary-strip-fig'>"
-                    + _figure_to_div(fig, include_axis_size_control=False, include_plot_controls=False)
+                    + figure_to_div(fig, include_axis_size_control=False, include_plot_controls=False)
                     + "</div>")
         cards.append("<div class='summary-dist-card'>"
                      + f"<div class='summary-card-meta'>N datasets={n_ds}</div>"
@@ -1727,7 +1346,7 @@ def _summary_distribution_dataset_grid_html(
         + "".join(cards) + "</div>"
         # The same shared bar as every other summary grid, so these plots have
         # controls and follow the report's Plot settings.
-        + _summary_shared_controls_panel_html(summary_group_id)
+        + summary_shared_controls_panel_html(summary_group_id)
         + "<div class='summary-shared-note'><strong>How to interpret:</strong> "
         "Each panel is one QC metric and <strong>one dot is one dataset</strong>: the mean over "
         "all of that dataset's recording-level values. Hover shows the dataset id, its recording "
@@ -1778,37 +1397,7 @@ def _plot_summary_distribution_recordings_qc(
     ).to_numpy()
 
     fig = go.Figure()
-    fig.add_trace(
-        go.Violin(
-            x=x0,
-            y=vals,
-            name=f"all recordings (n={vals.size})",
-            box_visible=False,
-            meanline_visible=False,
-            points=False,
-            line={"width": 2.2, "color": color},
-            fillcolor=_hex_to_rgba(color, 0.22),
-            opacity=0.70,
-            width=0.78,
-            spanmode="hard",
-            showlegend=False,
-        )
-    )
-    fig.add_trace(
-        go.Box(
-            x=x0,
-            y=vals,
-            name="box",
-            boxpoints=False,
-            line={"width": 2.2, "color": color},
-            marker={"color": color},
-            fillcolor="rgba(0,0,0,0)",
-            opacity=1.0,
-            whiskerwidth=0.95,
-            width=0.22,
-            showlegend=False,
-        )
-    )
+    add_pooled_violin_and_box(fig, x0, vals, color, f"all recordings (n={vals.size})")
     fig.add_trace(
         go.Scattergl(
             x=xj,
@@ -1834,69 +1423,11 @@ def _plot_summary_distribution_recordings_qc(
         )
     )
     _qc_add_provenance_legend(fig, data, title)
-    fig.update_layout(
-        title={"text": title, "x": 0.5},
-        xaxis_title="Recordings",
-        yaxis_title=y_label,
-        template="plotly_white",
-        margin={"l": 50, "r": 12, "t": 72, "b": 48},
-        height=410,
-    )
-    fig.update_xaxes(tickmode="array", tickvals=[0.0], ticktext=["all recordings"], range=[-0.55, 0.55])
-    if show_counts_annotation:
-        fig.add_annotation(
-            xref="paper",
-            yref="paper",
-            x=0.98,
-            y=0.98,
-            xanchor="right",
-            yanchor="top",
-            showarrow=False,
-            text=f"N={vals.size} recordings",
-            font={"size": 11, "color": "#2f4a68"},
-        )
+    pooled_strip_layout(fig, title=title, y_label=y_label, unit="recordings", n=vals.size,
+                        counts_annotation=show_counts_annotation)
     if enable_style_controls:
         _attach_distribution_style_controls(fig, default_line_width=2.2, default_marker_size=8.0)
     return fig
-
-
-def _summary_shared_controls_panel_html(summary_group_id: str) -> str:
-    """Single shared controller panel for the summary-strip QC plots."""
-
-    def _buttons(kind: str, *, n: int = 8, active_level: int = 4) -> str:
-        return "".join(
-            f"<button class='plot-control-btn{' active' if i == active_level else ''}' "
-            f"data-summary-kind='{kind}' data-level='{i}'>{i}</button>"
-            for i in range(1, n + 1)
-        )
-
-    return (
-        f"<div class='summary-shared-controls' data-summary-group='{summary_group_id}'>"
-        "<div class='plot-control-group'>"
-        "<div class='plot-control-title'>Line thickness level</div>"
-        f"<div class='plot-control-row'>{_buttons('line')}</div>"
-        "</div>"
-        "<div class='plot-control-group'>"
-        "<div class='plot-control-title'>Dot size level</div>"
-        f"<div class='plot-control-row'>{_buttons('dot')}</div>"
-        "</div>"
-        "<div class='plot-control-group'>"
-        "<div class='plot-control-title'>Axis label/ticks size level</div>"
-        f"<div class='plot-control-row'>{_buttons('axis')}</div>"
-        "</div>"
-        "<div class='plot-control-group'>"
-        "<div class='plot-control-title'>Dot visibility</div>"
-        "<div class='plot-control-row'>"
-        "<button class='plot-control-btn active' data-summary-kind='dotvis' data-level='1'>Show dots</button>"
-        "<button class='plot-control-btn' data-summary-kind='dotvis' data-level='0'>Hide dots</button>"
-        "</div>"
-        "</div>"
-        "<div class='plot-control-group'>"
-        "<div class='plot-control-title'>Dot displacement level</div>"
-        f"<div class='plot-control-row'>{_buttons('disp', n=12, active_level=1)}</div>"
-        "</div>"
-        "</div>"
-    )
 
 
 def _summary_distribution_grid_html(
@@ -2049,7 +1580,7 @@ def _summary_distribution_grid_html(
             "<div class='summary-dist-card'>"
             + f"<div class='summary-card-meta'>N recordings={n_rec}; N channels={n_ch}</div>"
             + "<div class='fig summary-strip-fig'>"
-            + _figure_to_div(fig, include_axis_size_control=False, include_plot_controls=False)
+            + figure_to_div(fig, include_axis_size_control=False, include_plot_controls=False)
             + "</div>"
             + "</div>"
         )
@@ -2086,7 +1617,7 @@ def _summary_distribution_grid_html(
             if cards_phys
             else ""
         )
-        + _summary_shared_controls_panel_html(summary_group_id)
+        + summary_shared_controls_panel_html(summary_group_id)
         + (
             "<div class='summary-shared-note'><strong>How to interpret:</strong> "
             "Each panel is one QC metric. One dot is one recording row (subject x task); hover shows entities. "
@@ -2154,7 +1685,7 @@ def plot_task_profiles(df: pd.DataFrame, title: str, y_label: str) -> Optional[g
         template="plotly_white",
         xaxis_title="Task",
         yaxis_title=y_label,
-        **_adaptive_legend_layout(1),
+        **adaptive_legend_layout(1),
     )
     return fig
 
@@ -2252,140 +1783,11 @@ def _subject_ranking_table_html(df: pd.DataFrame, title: str, value_label: str) 
 # ---------------------------------------------------------------------------
 
 
-def _reset_lazy_figure_store() -> None:
-    global _LAZY_PLOT_COUNTER, _LAZY_PAYLOAD_COUNTER
-    _LAZY_PLOT_PAYLOADS.clear()
-    _LAZY_PLOT_COUNTER = count(1)
-    _LAZY_PAYLOAD_COUNTER = count(1)
-
-
-def _extract_figure_controls(fig: go.Figure) -> List[Dict[str, object]]:
-    """Extract Plotly updatemenus as external HTML controls and clear them from layout."""
-    menus = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    controls: List[Dict[str, object]] = []
-    if not menus:
-        return controls
-
-    for idx, menu in enumerate(menus):
-        mj = menu.to_plotly_json() if hasattr(menu, "to_plotly_json") else dict(menu)
-        raw_buttons = list(mj.get("buttons", []) or [])
-        buttons: List[Dict[str, object]] = []
-        for b in raw_buttons:
-            if not isinstance(b, dict):
-                continue
-            buttons.append(
-                {
-                    "label": str(b.get("label", "")),
-                    "method": str(b.get("method", "restyle")),
-                    "args": b.get("args", []),
-                }
-            )
-        if not buttons:
-            continue
-        controls.append(
-            {
-                "title": _infer_updatemenu_title(menu, idx),
-                "active": int(mj.get("active", 0) or 0),
-                "buttons": buttons,
-            }
-        )
-    # Important: update_layout(updatemenus=[]) may keep existing menus in
-    # serialized layout; assign directly to clear them reliably.
-    fig.layout.updatemenus = None
-    return controls
-
-
-def _register_lazy_figure(fig: go.Figure, *, height_px: str, controls: Optional[List[Dict[str, object]]] = None) -> str:
-    fig_id = f"lazy-qc-plot-{next(_LAZY_PLOT_COUNTER)}"
-    payload_id = f"lazy-qc-payload-{next(_LAZY_PAYLOAD_COUNTER)}"
-    payload_json = json.dumps(
-        {
-            "figure": fig.to_plotly_json(),
-            "config": {"responsive": True, "displaylogo": False},
-            "controls": controls or [],
-            "kind": _infer_figure_kind(fig),
-        },
-        cls=PlotlyJSONEncoder,
-        separators=(",", ":"),
-    ).replace("</", "<\\/")
-    _LAZY_PLOT_PAYLOADS[payload_id] = payload_json
-    return (
-        "<div class='lazy-plot-wrap'>"
-        f"<div id='{fig_id}' class='js-lazy-plot' data-payload-id='{payload_id}' "
-        f"style='height:{height_px}; width:100%;'></div>"
-        "<div class='plot-controls'></div>"
-        "</div>"
-    )
-
-
-def _lazy_payload_script_tags_html() -> str:
-    return "".join(
-        f"<script id='{pid}' type='application/json'>{pjson}</script>"
-        for pid, pjson in _LAZY_PLOT_PAYLOADS.items()
-    )
-
-
-def _figure_to_div(
-    fig: Optional[go.Figure],
-    *,
-    include_axis_size_control: bool = True,
-    include_plot_controls: bool = True,
-) -> str:
-    if fig is None:
-        return "<p>No data available for this panel.</p>"
-    fig_out = go.Figure(fig)
-
-    # ── Zone 1: extract title into an independent HTML block ─────────
-    title_html = ""
-    fig_title = fig_out.layout.title
-    if fig_title:
-        title_text = ""
-        if isinstance(fig_title, str):
-            title_text = fig_title
-        else:
-            title_text = str(getattr(fig_title, "text", "") or "")
-        if title_text:
-            title_html = f"<div class='fig-title'>{html.escape(title_text)}</div>"
-            fig_out.update_layout(title=None)
-
-    # ── Zone 2 (legend) stays inside the Plotly figure at y>1 ────────
-    # ── Zone 3 (plot) occupies the remaining Plotly area ─────────────
-    # Line and dot controls on every figure that has controls, as the subject
-    # report does; a figure that already has them keeps its own.
-    if include_plot_controls:
-        _attach_matching_style_controls(fig_out)
-    if include_axis_size_control:
-        _attach_axis_label_size_controller(fig_out)
-    controls = _extract_figure_controls(fig_out) if include_plot_controls else []
-    height = fig_out.layout.height
-    if height is None or (isinstance(height, (float, int)) and not np.isfinite(height)):
-        height = 620
-    return title_html + _register_lazy_figure(fig_out, height_px=f"{int(max(420, float(height)))}px", controls=controls)
-
-
 def _figure_block(fig: Optional[go.Figure], interpretation: str) -> str:
     return (
-        f"<div class='fig'>{_figure_to_div(fig)}</div>"
+        f"<div class='fig'>{figure_to_div(fig)}</div>"
         f"<p class='fig-note'><strong>How to interpret:</strong> {interpretation}</p>"
     )
-
-
-def _build_subtabs_html(group_id: str, tabs: Sequence[Tuple[str, str]], *, level: int = 1) -> str:
-    if not tabs:
-        return "<p>No content available.</p>"
-    btns = []
-    panels = []
-    for idx, (label, panel_html) in enumerate(tabs):
-        panel_id = f"{group_id}-panel-{idx}"
-        active = " active" if idx == 0 else ""
-        btns.append(
-            f"<button class='subtab-btn{active}' data-tab-group='{group_id}' data-target='{panel_id}'>{label}</button>"
-        )
-        panels.append(
-            f"<div id='{panel_id}' class='subtab-content{active}' data-tab-group='{group_id}'>{panel_html}</div>"
-        )
-    lvl = max(1, int(level))
-    return f"<div class='subtab-group level-{lvl}'><div class='subtab-row'>{''.join(btns)}</div>{''.join(panels)}</div>"
 
 
 def _config_snapshot(cfg: Optional[Found]) -> dict:
@@ -2514,7 +1916,7 @@ def _metric_component_panel(
         value_label=spec.unit,
     )
 
-    dist_tabs = _build_subtabs_html(
+    dist_tabs = subtabs_html(
         f"dist-{spec.key}-{view_label.lower().replace(' ', '-')}",
         [
             (
@@ -2609,12 +2011,12 @@ def _metric_component_panel(
                     ),
                 )
             )
-        detail_panels = _build_subtabs_html(
+        detail_panels = subtabs_html(
             f"detail-datasets-view-{spec.key}-{view_label.lower().replace(' ', '-')}",
             [
                 (
                     "Within-subject profiles across tasks",
-                    _build_subtabs_html(
+                    subtabs_html(
                         f"detail-datasets-profile-{spec.key}-{view_label.lower().replace(' ', '-')}",
                         profile_ds_tabs,
                         level=5,
@@ -2622,7 +2024,7 @@ def _metric_component_panel(
                 ),
                 (
                     "Subject ranking table",
-                    _build_subtabs_html(
+                    subtabs_html(
                         f"detail-datasets-ranking-{spec.key}-{view_label.lower().replace(' ', '-')}",
                         ranking_ds_tabs,
                         level=5,
@@ -2684,7 +2086,7 @@ def _metric_tab_content(df: pd.DataFrame, metric_name: str, view: str, view_labe
     if not comp_tabs:
         return "<p>No available columns for this metric in the selected attempt.</p>"
 
-    return _build_subtabs_html(
+    return subtabs_html(
         f"metric-{metric_name.lower()}-{view}",
         comp_tabs,
         level=3,
@@ -2734,7 +2136,7 @@ def _build_summary_distributions_section_qc(df: pd.DataFrame, *, view: str, view
                     ),
                 )
             )
-        body = _build_subtabs_html(
+        body = subtabs_html(
             f"qc-summary-dist-{re.sub(r'[^a-z0-9]+','-',view_label.lower())}",
             tabs,
             level=2,
@@ -2756,18 +2158,22 @@ def _build_summary_distributions_section_qc(df: pd.DataFrame, *, view: str, view
     )
 
 
+def _view_of(top_tab: str) -> str:
+    """The channel-type view a top tab shows: combined, mag, eeg, else grad."""
+    if top_tab == "Combined (mag+grad)":
+        return "combined"
+    if top_tab == "MAG":
+        return "mag"
+    if top_tab == "EEG":
+        return "eeg"
+    return "grad"
+
+
 def _tab_content(
     df: pd.DataFrame,
     top_tab: str,
 ) -> str:
-    if top_tab == "Combined (mag+grad)":
-        view = "combined"
-    elif top_tab == "MAG":
-        view = "mag"
-    elif top_tab == "EEG":
-        view = "eeg"
-    else:
-        view = "grad"
+    view = _view_of(top_tab)
 
     has_view_data = _has_channel_type_data(df, view) if view in {"mag", "grad", "eeg"} else True
     metric_tabs: List[Tuple[str, str]] = []
@@ -2807,11 +2213,11 @@ def _tab_content(
         "<section>"
         "<h2>QC metrics details</h2>"
         "<p><strong>Important:</strong> each metric panel provides distribution views, subject trajectories, and ranking to complement QA with explicit QC burden summaries.</p>"
-        + _build_subtabs_html(f"top-{re.sub(r'[^a-z0-9]+','-',top_tab.lower())}", metric_tabs, level=2)
+        + subtabs_html(f"top-{re.sub(r'[^a-z0-9]+','-',top_tab.lower())}", metric_tabs, level=2)
         + "</section>"
     )
 
-    return _build_subtabs_html(
+    return subtabs_html(
         f"qc-sections-{re.sub(r'[^a-z0-9]+','-',top_tab.lower())}",
         [
             ("Summary distributions", _build_summary_distributions_section_qc(df, view=view, view_label=top_tab)),
@@ -2846,7 +2252,7 @@ def _build_report_html(
     computed by different MEEGqc versions or settings
     (:func:`meg_qc.summaries.provenance_note`), shown near the top."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
-    _reset_lazy_figure_store()
+    start_page(id_prefix="lazy-qc", empty_text="No data available for this panel.", default_height=620)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
 
@@ -2858,14 +2264,7 @@ def _build_report_html(
     else:
         active_tabs = []
         for top_tab in tabs_to_use:
-            if top_tab == "Combined (mag+grad)":
-                view = "combined"
-            elif top_tab == "MAG":
-                view = "mag"
-            elif top_tab == "EEG":
-                view = "eeg"
-            else:
-                view = "grad"
+            view = _view_of(top_tab)
             if view == "combined":
                 # Combined tab should appear only if mag or grad data exists
                 if _has_channel_type_data(df, "mag") or _has_channel_type_data(df, "grad"):
@@ -2904,14 +2303,10 @@ def _build_report_html(
     tab_buttons.append(f"<button class='tab-btn' data-target='{settings_tab_id}'>Settings</button>")
     tab_panels.append(f"<div id='{settings_tab_id}' class='tab-content'>{settings_content}</div>")
 
-    lazy_payload_scripts = _lazy_payload_script_tags_html()
+    lazy_payload_scripts = payload_script_tags_html()
 
     return f"""
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+{HTML_HEAD_START}
   <title>QC dataset report {report_name}</title>
   <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
   <style>
@@ -2951,50 +2346,7 @@ def _build_report_html(
     th, td {{ border: 1px solid #d5e3f3; padding: 7px 8px; text-align: left; vertical-align: top; }}
     th {{ background: #e7f1ff; color: #224c78; }}
     .summary-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }}
-    .summary-category-block {{
-      margin-top: 10px;
-    }}
-    .summary-category-block h3 {{
-      margin: 0 0 8px;
-      font-size: 18px;
-      color: #1f3f63;
-    }}
-    .summary-dist-grid {{
-      display: grid;
-      grid-template-columns: repeat(3, minmax(300px, 1fr));
-      gap: 12px;
-      margin-top: 6px;
-    }}
-    .summary-dist-card {{
-      border: 1px solid #d9e7f8;
-      border-radius: 10px;
-      padding: 8px;
-      background: #fbfdff;
-      min-width: 0;
-    }}
-    .summary-card-meta {{
-      font-size: 12px;
-      font-weight: 700;
-      color: #244466;
-      background: #eef6ff;
-      border: 1px solid #d3e6fb;
-      border-radius: 7px;
-      padding: 5px 8px;
-      margin-bottom: 6px;
-    }}
-    .summary-shared-controls {{
-      margin-top: 10px;
-      padding: 10px 12px 12px;
-      border: 1px solid #c7dbf2;
-      border-radius: 10px;
-      background: #f4f9ff;
-    }}
-    .summary-shared-note {{
-      margin: 8px 2px 12px;
-      font-size: 13px;
-      line-height: 1.45;
-      color: #2a425f;
-    }}
+{SUMMARY_GRID_CSS}
     .tile {{ border: 1px solid #d9e7f8; border-radius: 10px; padding: 10px; background: #fbfdff; }}
     .fig {{ border-top: 1px solid #e7eef8; margin-top: 10px; padding-top: 10px; overflow: visible; }}
     .fig-title {{
@@ -3026,34 +2378,10 @@ def _build_report_html(
       letter-spacing: 0.1px;
     }}
     .plot-control-row {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
-    .plot-control-btn {{
-      border: 1px solid #78a9df;
-      border-radius: 7px;
-      background: #eaf3ff;
-      color: #1f3f61;
-      font-size: 12px;
-      font-weight: 600;
-      padding: 4px 10px;
-      cursor: pointer;
-    }}
-    .plot-control-btn.active {{
-      background: #d3e8ff;
-      border-color: #4f90d8;
-      color: #0f3256;
-      box-shadow: inset 0 0 0 1px rgba(79,144,216,0.2);
-    }}
+{CONTROL_BUTTON_CSS}
     .fig-note {{ margin: 6px 2px 14px; font-size: 13px; line-height: 1.45; color: #2a425f; }}
     .tab-row {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
-    .tab-btn {{
-      border: 1px solid #99bbe5;
-      border-radius: 10px;
-      background: #e7f1ff;
-      padding: 8px 14px;
-      cursor: pointer;
-      font-size: 14px;
-      color: #1f3b63;
-      font-weight: 600;
-    }}
+{TAB_BUTTON_CSS}
     .tab-btn.active {{ background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; font-weight: 700; }}
     .tab-content {{ display: none; margin-top: 8px; }}
     .tab-content.active {{ display: block; }}
@@ -3066,16 +2394,7 @@ def _build_report_html(
     .subtab-group.level-1 > .subtab-row .subtab-btn {{ background: #cfe3ff; border-color: #79a9e4; font-weight: 600; }}
     .subtab-group.level-2 > .subtab-row .subtab-btn {{ background: #e2efff; border-color: #9fc2e8; }}
     .subtab-group.level-3 > .subtab-row .subtab-btn {{ background: #edf5ff; border-color: #b2cfea; }}
-    .subtab-btn {{
-      border: 1px solid #9fc2e8;
-      border-radius: 9px;
-      background: #eaf3ff;
-      padding: 6px 10px;
-      cursor: pointer;
-      font-size: 13px;
-      color: #1f3f61;
-      font-weight: 600;
-    }}
+{SUBTAB_BUTTON_CSS}
     .subtab-btn.active {{ background: #cfe3ff; border-color: #79a9e4; color: #16a34a; font-weight: 700; }}
     .ranking-scroll {{
       max-height: 520px;
@@ -3096,48 +2415,11 @@ def _build_report_html(
     .subtab-content {{ display: none; }}
     .subtab-content.active {{ display: block; }}
     .report-tools {{ display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }}
-    .tool-btn {{
-      border: 1px solid #7da9dd;
-      border-radius: 9px;
-      background: #dbeafe;
-      padding: 7px 12px;
-      font-size: 13px;
-      color: #143a63;
-      font-weight: 700;
-      cursor: pointer;
-    }}
+{TOOL_BUTTON_CSS}
     .tool-btn.active {{ background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }}
-    .loading-overlay {{
-      position: fixed;
-      inset: 0;
-      background: rgba(241, 245, 249, 0.95);
-      backdrop-filter: blur(2px);
-      z-index: 9999;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: opacity 220ms ease;
-    }}
+{LOADING_SCREEN_CSS}
     .loading-overlay.hidden {{ opacity: 0; pointer-events: none; }}
-    .loading-card {{
-      min-width: 280px;
-      max-width: 420px;
-      padding: 18px 20px;
-      border-radius: 14px;
-      border: 1px solid #93c5fd;
-      background: #ffffff;
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
-      text-align: center;
-    }}
-    .loading-spinner {{
-      width: 34px;
-      height: 34px;
-      margin: 0 auto 10px;
-      border: 4px solid #bfdbfe;
-      border-top-color: #1d4ed8;
-      border-radius: 50%;
-      animation: spin 0.9s linear infinite;
-    }}
+{LOADING_CARD_CSS}
     .loading-title {{ font-weight: 700; color: #1e3a5f; margin-bottom: 4px; }}
     .loading-subtitle {{ color: #334e68; font-size: 13px; }}
     @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
@@ -3165,24 +2447,13 @@ def _build_report_html(
           {"".join(f"<p><strong>Versions:</strong> {html.escape(text)}</p>" for text in provenance if text)}<p><strong>Important:</strong> this QC report complements QA views with burden percentages and ranking summaries per metric.</p>
         </div>
       </div>
-      <div class="report-tools">
-        <button id="grid-toggle-btn" class="tool-btn active" type="button">Hide grids</button>
-      </div>
-      <div class="tab-row">
-        {''.join(tab_buttons)}
-      </div>
+{REPORT_TOOLS_HTML}
+{tab_row_html(''.join(tab_buttons))}
       {''.join(tab_panels)}
-    </section>
-  </main>
+{BODY_END_HTML}
   {lazy_payload_scripts}
-  <script>
-    (function() {{
-      const buttons = Array.from(document.querySelectorAll('.tab-btn'));
-      const tabs = Array.from(document.querySelectorAll('.tab-content'));
-      const gridToggleBtn = document.getElementById('grid-toggle-btn');
-      const loadingOverlay = document.getElementById('report-loading-overlay');
-      const lazyPayloadCache = {{}};
-      let gridsVisible = true;
+{SCRIPT_START_JS}
+{PAGE_SCRIPT_VARIABLES_JS}
 
       function getPayloadFromScript(payloadId) {{
         if (!payloadId) return null;
@@ -3208,247 +2479,8 @@ def _build_report_html(
           if (loadingOverlay && loadingOverlay.parentNode) loadingOverlay.parentNode.removeChild(loadingOverlay);
         }}, 260);
       }}
-
-      function runPlotlyControlAction(plotEl, control) {{
-        if (!plotEl || !control || typeof Plotly === 'undefined') {{
-          return;
-        }}
-        const method = String(control.method || 'restyle').toLowerCase();
-        const args = Array.isArray(control.args) ? control.args : [];
-        try {{
-          if (method === 'relayout') {{
-            Plotly.relayout(plotEl, ...(args || []));
-          }} else if (method === 'update') {{
-            Plotly.update(plotEl, ...(args || []));
-          }} else {{
-            Plotly.restyle(plotEl, ...(args || []));
-          }}
-        }} catch (err) {{
-          // no-op
-        }}
-      }}
-
-      function renderExternalControls(plotEl, controls, kind) {{
-        const wrap = plotEl ? plotEl.closest('.lazy-plot-wrap') : null;
-        const panel = wrap ? wrap.querySelector('.plot-controls') : null;
-        if (!panel) {{
-          return;
-        }}
-        panel.innerHTML = '';
-        const groups = Array.isArray(controls) ? controls : [];
-        if (groups.length === 0) {{
-          panel.classList.remove('active');
-          return;
-        }}
-        panel.classList.add('active');
-        groups.forEach((group) => {{
-          const title = String((group && group.title) || 'Control');
-          const buttons = Array.isArray(group && group.buttons) ? group.buttons : [];
-          if (buttons.length === 0) {{
-            return;
-          }}
-          const gEl = document.createElement('div');
-          gEl.className = 'plot-control-group';
-
-          const tEl = document.createElement('div');
-          tEl.className = 'plot-control-title';
-          tEl.textContent = title;
-          gEl.appendChild(tEl);
-
-          const row = document.createElement('div');
-          row.className = 'plot-control-row';
-          const activeIdx = Number.isFinite(Number(group.active)) ? Number(group.active) : 0;
-          buttons.forEach((btn, idx) => {{
-            const bEl = document.createElement('button');
-            bEl.type = 'button';
-            bEl.className = 'plot-control-btn' + (idx === activeIdx ? ' active' : '');
-            bEl.textContent = String((btn && btn.label) || String(idx + 1));
-            bEl.addEventListener('click', () => {{
-              Array.from(row.querySelectorAll('.plot-control-btn')).forEach((x) => x.classList.remove('active'));
-              bEl.classList.add('active');
-              runPlotlyControlAction(plotEl, btn || {{}});
-            }});
-            row.appendChild(bEl);
-          }});
-          gEl.appendChild(row);
-          panel.appendChild(gEl);
-        }});
-        if (typeof __psRegisterPlot === 'function') {{ __psRegisterPlot(plotEl, groups, kind); }}
-      }}
-
-      const summaryStyleState = {{}};
-      const summaryDotMap = {{1: 3.0, 2: 4.0, 3: 5.5, 4: 7.0, 5: 8.5, 6: 10.0, 7: 12.0, 8: 14.0}};
-      const summaryDispMap = {{1: 0.00, 2: 0.02, 3: 0.04, 4: 0.06, 5: 0.08, 6: 0.10, 7: 0.12, 8: 0.14, 9: 0.16, 10: 0.18, 11: 0.20, 12: 0.22}};
-
-      function getSummaryGrids(groupId) {{
-        if (!groupId) return [];
-        return Array.from(document.querySelectorAll(`.summary-dist-grid[data-summary-group="${{groupId}}"]`));
-      }}
-
-      function getSummaryPlots(groupId) {{
-        const grids = getSummaryGrids(groupId);
-        if (grids.length === 0) return [];
-        const plots = [];
-        grids.forEach((grid) => {{
-          plots.push(...Array.from(grid.querySelectorAll('.js-plotly-plot')));
-        }});
-        return plots;
-      }}
-
-      function applySummaryLineLevel(plotEl, level) {{
-        const lw = Number(level);
-        const lineWidth = (plotEl.data || []).map((tr) => {{
-          const t = String((tr && tr.type) || '');
-          return (t === 'scatter' || t === 'scattergl' || t === 'violin' || t === 'box') ? lw : null;
-        }});
-        const markerLineWidth = (plotEl.data || []).map((tr) => {{
-          const t = String((tr && tr.type) || '');
-          const mode = String((tr && tr.mode) || '');
-          if (t === 'histogram') return Math.max(0.5, lw * 0.6);
-          if ((t === 'scatter' || t === 'scattergl') && mode.includes('markers')) return Math.max(0.25, lw * 0.2);
-          return null;
-        }});
-        try {{
-          Plotly.restyle(plotEl, {{'line.width': lineWidth, 'marker.line.width': markerLineWidth}});
-        }} catch (err) {{}}
-      }}
-
-      function applySummaryDotLevel(plotEl, level) {{
-        const size = Number(summaryDotMap[level] || 8.0);
-        const markerSize = (plotEl.data || []).map((tr) => {{
-          const t = String((tr && tr.type) || '');
-          const mode = String((tr && tr.mode) || '');
-          return ((t === 'scatter' || t === 'scattergl') && mode.includes('markers')) ? size : null;
-        }});
-        try {{
-          Plotly.restyle(plotEl, {{'marker.size': markerSize}});
-        }} catch (err) {{}}
-      }}
-
-      function _summaryScatterIdx(plotEl) {{
-        const out = [];
-        (plotEl.data || []).forEach((tr, idx) => {{
-          const t = String((tr && tr.type) || '');
-          const mode = String((tr && tr.mode) || '');
-          if ((t === 'scatter' || t === 'scattergl') && mode.includes('markers')) out.push(idx);
-        }});
-        return out;
-      }}
-
-      function applySummaryDotVisibility(plotEl, visibleLevel) {{
-        const visible = Number(visibleLevel) > 0;
-        const traceVisible = (plotEl.data || []).map((tr) => {{
-          const t = String((tr && tr.type) || '');
-          const mode = String((tr && tr.mode) || '');
-          return ((t === 'scatter' || t === 'scattergl') && mode.includes('markers')) ? visible : null;
-        }});
-        try {{
-          Plotly.restyle(plotEl, {{'visible': traceVisible}});
-        }} catch (err) {{}}
-      }}
-
-      function applySummaryDisplacement(plotEl, level) {{
-        const shift = Number(summaryDispMap[level] ?? 0.0);
-        if (!plotEl.__summaryBaseX) plotEl.__summaryBaseX = {{}};
-        if (!plotEl.__summaryEverDisplaced) plotEl.__summaryEverDisplaced = false;
-        const idxs = _summaryScatterIdx(plotEl);
-        const xUpdate = [];
-        const traceIdx = [];
-        idxs.forEach((i) => {{
-          if (!plotEl.__summaryBaseX.hasOwnProperty(i)) {{
-            // Read the DECODED x. Plotly leaves gd.data[i].x as the raw
-            // {{dtype,bdata}} base64 typed-array spec (Array.from() of which is
-            // empty -> the dots would vanish); the decoded array is in _fullData.
-            const fdX = (plotEl._fullData && plotEl._fullData[i]) ? plotEl._fullData[i].x : null;
-            const rawX = (fdX != null) ? fdX : (plotEl.data[i] && plotEl.data[i].x);
-            const base = (rawX != null) ? Array.from(rawX) : [];
-            plotEl.__summaryBaseX[i] = base;
-          }}
-          const base = plotEl.__summaryBaseX[i] || [];
-          xUpdate.push(base.map((v) => Number(v) + shift));
-          traceIdx.push(i);
-        }});
-        if (traceIdx.length === 0) return;
-        if (shift === 0.0 && !plotEl.__summaryEverDisplaced) return;
-        plotEl.__summaryEverDisplaced = true;
-        try {{
-          Plotly.restyle(plotEl, {{'x': xUpdate}}, traceIdx);
-        }} catch (err) {{}}
-      }}
-
-      function applySummaryAxisLevel(plotEl, level) {{
-        const tickMap = {{1: 9, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 22}};
-        const tick = Number(tickMap[level] || 14);
-        const title = tick + 2;
-        const layout = plotEl.layout || {{}};
-        const axisKeys = Object.keys(layout).filter((k) => k.startsWith('xaxis') || k.startsWith('yaxis'));
-        const upd = {{}};
-        if (axisKeys.length === 0) {{
-          upd['xaxis.tickfont.size'] = tick;
-          upd['xaxis.title.font.size'] = title;
-          upd['yaxis.tickfont.size'] = tick;
-          upd['yaxis.title.font.size'] = title;
-        }} else {{
-          axisKeys.forEach((k) => {{
-            upd[`${{k}}.tickfont.size`] = tick;
-            upd[`${{k}}.title.font.size`] = title;
-          }});
-        }}
-        try {{
-          Plotly.relayout(plotEl, upd);
-        }} catch (err) {{}}
-      }}
-
-      function applySummaryState(groupId) {{
-        const state = summaryStyleState[groupId] || {{line: 4, dot: 4, axis: 4, dotvis: 1, disp: 1}};
-        const grids = getSummaryGrids(groupId);
-        const run = () => {{
-          const plots = getSummaryPlots(groupId);
-          plots.forEach((plotEl) => {{
-            applySummaryLineLevel(plotEl, state.line);
-            applySummaryDotLevel(plotEl, state.dot);
-            applySummaryDotVisibility(plotEl, state.dotvis);
-            applySummaryDisplacement(plotEl, state.disp);
-            applySummaryAxisLevel(plotEl, state.axis);
-          }});
-        }};
-        if (grids.length > 0) {{
-          Promise.all(grids.map((grid) => renderLazyInScope(grid))).then(run);
-        }} else {{
-          run();
-        }}
-      }}
-
-      function bindSummarySharedControls(scopeRoot) {{
-        const scope = scopeRoot || document;
-        const panels = Array.from(scope.querySelectorAll('.summary-shared-controls'));
-        panels.forEach((panel) => {{
-          if (panel.dataset.bound === '1') return;
-          panel.dataset.bound = '1';
-          const groupId = panel.dataset.summaryGroup;
-          if (!groupId) return;
-          if (!summaryStyleState[groupId]) {{
-            summaryStyleState[groupId] = {{line: 4, dot: 4, axis: 4, dotvis: 1, disp: 1}};
-          }}
-          Array.from(panel.querySelectorAll('.plot-control-btn[data-summary-kind]')).forEach((btn) => {{
-            btn.addEventListener('click', () => {{
-              const kind = String(btn.dataset.summaryKind || '');
-              const level = Number(btn.dataset.level || 4);
-              if (!(kind in summaryStyleState[groupId])) return;
-              summaryStyleState[groupId][kind] = level;
-              const row = btn.parentElement;
-              if (row) {{
-                Array.from(row.querySelectorAll('.plot-control-btn')).forEach((b) => b.classList.remove('active'));
-              }}
-              btn.classList.add('active');
-              applySummaryState(groupId);
-            }});
-          }});
-          applySummaryState(groupId);
-          if (typeof __psRegisterSharedBar === 'function') {{ __psRegisterSharedBar(panel); }}
-        }});
-      }}
-
+{PLOTLY_CONTROL_ACTION_JS}
+{CONTROLS_AND_SUMMARY_BARS_JS}
       function renderLazyInScope(scopeRoot) {{
         if (typeof Plotly === 'undefined') return Promise.resolve();
         const scope = scopeRoot || document;
@@ -3472,28 +2504,7 @@ def _build_report_html(
         }});
         return renderPromises.length ? Promise.all(renderPromises).then(() => undefined) : Promise.resolve();
       }}
-
-      function teardownLazyInScope(scopeRoot) {{
-        if (typeof Plotly === 'undefined') return;
-        const scope = scopeRoot || document;
-        const placeholders = Array.from(scope.querySelectorAll('.js-lazy-plot[data-rendered="1"]'));
-        placeholders.forEach((el) => {{
-          try {{
-            Plotly.purge(el);
-          }} catch (err) {{
-            // no-op
-          }}
-          el.innerHTML = '';
-          delete el.dataset.rendered;
-          const wrap = el.closest('.lazy-plot-wrap');
-          const panel = wrap ? wrap.querySelector('.plot-controls') : null;
-          if (panel) {{
-            panel.innerHTML = '';
-            panel.classList.remove('active');
-          }}
-        }});
-      }}
-
+{LAZY_TEARDOWN_JS}
 {_PLOT_SETTINGS_JS}
       function applyGridToPlot(plotEl, show) {{
         if (typeof Plotly === 'undefined' || !plotEl) return;
@@ -3552,15 +2563,7 @@ def _build_report_html(
       }}
 
       function activateSubtab(groupId, targetId) {{
-        const subButtons = Array.from(document.querySelectorAll(`.subtab-btn[data-tab-group="${{groupId}}"]`));
-        const subPanels = Array.from(document.querySelectorAll(`.subtab-content[data-tab-group="${{groupId}}"]`));
-        const prevPanel = subPanels.find((p) => p.classList.contains('active'));
-        if (prevPanel && prevPanel.id !== targetId) {{
-          teardownLazyInScope(prevPanel);
-        }}
-        subPanels.forEach(p => p.classList.toggle('active', p.id === targetId));
-        subButtons.forEach(b => b.classList.toggle('active', b.dataset.target === targetId));
-        const activePanel = document.getElementById(targetId);
+{SUBTAB_SWITCH_JS}
         if (activePanel) renderLazyInScope(activePanel);
         const activeTop = tabs.find(t => t.classList.contains('active'));
         if (activeTop) window.requestAnimationFrame(() => resizePlots(activeTop.id));

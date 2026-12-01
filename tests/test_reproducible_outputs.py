@@ -22,6 +22,7 @@ from meg_qc import summaries
 from meg_qc.calculation.objects import QC_channel
 from meg_qc.outputs import Analysis, scan
 from meg_qc.outputs.location import stored_path
+from meg_qc.plotting import lazy_figures
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import universal_plots as up
 from meg_qc.plotting.meg_qc_plots import METRIC_ORDER, in_report_order
@@ -148,9 +149,9 @@ def _decoded(obj):
 def _heatmap_rows_shown(acc) -> dict:
     """What the dataset report's channel-by-epoch map shows: the values of
     each row, by the channel name the row is labeled with."""
-    dsp._reset_lazy_figure_store()
+    lazy_figures.start_page()
     dsp._build_global_qa_section(acc, "MAG", "fT", False)
-    for payload_json in dsp._LAZY_PLOT_PAYLOADS.values():
+    for payload_json in lazy_figures.LAZY_PLOT_PAYLOADS.values():
         figure = _decoded(json.loads(payload_json.replace("<\\/", "</")))["figure"]
         for trace in figure["data"]:
             if trace.get("type") == "heatmap":
@@ -223,10 +224,10 @@ def test_one_and_three_jobs_give_the_same_report(tmp_path):
         epoch maps: what the merge of 1.2.0 combined differently), of the MAG
         and the combined tab. The rest of a report is drawn from the same
         accumulators, compared in full above."""
-        dsp._reset_lazy_figure_store()
+        lazy_figures.start_page()
         dsp._build_global_qa_section(acc["mag"], "MAG", "fT", False)
         dsp._build_global_qa_section(dsp._combine_accumulators(acc), "Combined (mag+grad)", "fT", True)
-        return dict(dsp._LAZY_PLOT_PAYLOADS)
+        return dict(lazy_figures.LAZY_PLOT_PAYLOADS)
 
     first, second = payloads(one), payloads(three)
     assert first and first == second

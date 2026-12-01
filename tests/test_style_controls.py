@@ -208,11 +208,9 @@ def test_plot_settings_matches_buttons_whatever_their_padding():
 def _registered_titles(div_html: str) -> list:
     import json
     import re
-    from meg_qc.plotting import meg_qc_dataset_plots, meg_qc_dataset_qc_plots
+    from meg_qc.plotting.lazy_figures import LAZY_PLOT_PAYLOADS
     pid = re.search(r"data-payload-id='([^']+)'", div_html).group(1)
-    store = (meg_qc_dataset_qc_plots._LAZY_PLOT_PAYLOADS if "qc" in pid
-             else meg_qc_dataset_plots._LAZY_PLOT_PAYLOADS)
-    payload = json.loads(store[pid].replace("<\\/", "</"))
+    payload = json.loads(LAZY_PLOT_PAYLOADS[pid].replace("<\\/", "</"))
     return [g["title"] for g in payload["controls"]]
 
 
@@ -220,10 +218,12 @@ def _ecdf(width: float = 3.0) -> go.Figure:
     return go.Figure([go.Scatter(x=[0, 1, 2], y=[0, 0.5, 1], mode="lines", line={"width": width})])
 
 
-@pytest.mark.parametrize("module", ["meg_qc_dataset_plots", "meg_qc_dataset_qc_plots"])
-def test_a_line_plot_of_the_dataset_reports_gets_the_thickness_control(module):
-    import importlib
-    to_div = importlib.import_module(f"meg_qc.plotting.{module}")._figure_to_div
+# The dataset QA (and multi-dataset) page, and the dataset QC page.
+@pytest.mark.parametrize("page", [{}, {"id_prefix": "lazy-qc", "empty_text": "No data available for this panel.",
+                                       "default_height": 620}])
+def test_a_line_plot_of_the_dataset_reports_gets_the_thickness_control(page):
+    from meg_qc.plotting.lazy_figures import figure_to_div as to_div, start_page
+    start_page(**page)
     titles = _registered_titles(to_div(_ecdf()))
     assert "Line thickness level" in titles
     # A summary strip keeps none of its own: its grid's shared bar is its control.
@@ -249,13 +249,12 @@ def test_dataset_means_has_the_shared_bar_of_every_summary_grid():
     assert "class='summary-shared-controls' data-summary-group='g-qa'" in qa
     import inspect
     qc_source = inspect.getsource(_summary_distribution_dataset_grid_html)
-    assert "_summary_shared_controls_panel_html(summary_group_id)" in qc_source
+    assert "summary_shared_controls_panel_html(summary_group_id)" in qc_source
 
 
 def test_every_shared_bar_takes_part_in_the_plot_settings():
     """The panel lists the bars' controls (``__psSources``) and presses their
     buttons; every report registers its bars when it binds them."""
-    import inspect
     from meg_qc.plotting import (meg_qc_dataset_plots, meg_qc_dataset_qc_plots,
                                  meg_qc_multi_dataset_plots)
     from meg_qc.plotting.meg_qc_plots import _PLOT_SETTINGS_JS as js
@@ -264,11 +263,16 @@ def test_every_shared_bar_takes_part_in_the_plot_settings():
         body = js[js.index(f"function {name}("):]
         body = body[:body.index("\n      }\n")]
         assert "__psSources()" in body and "__psAllPayloads()" not in body, name
-    for module in (meg_qc_dataset_plots, meg_qc_dataset_qc_plots, meg_qc_multi_dataset_plots):
-        source = inspect.getsource(module)
-        bind = source[source.index("function bindSummarySharedControls"):]
+    pages = {  # each report's page, empty: its script is the same whatever it shows
+        "dataset QA": meg_qc_dataset_plots._build_report_html("ds", {}, {}),
+        "dataset QC": meg_qc_dataset_qc_plots._build_report_html("ds", pd.DataFrame(), [], "", {}, {},
+                                                                 allowed_tabs=[]),
+        "multi-dataset QA": meg_qc_multi_dataset_plots._build_multi_dataset_report_html([], []),
+    }
+    for name, page in pages.items():
+        bind = page[page.index("function bindSummarySharedControls"):]
         bind = bind[:bind.index("function renderLazyInScope")]
-        assert "__psRegisterSharedBar(panel)" in bind, module.__name__
+        assert "__psRegisterSharedBar(panel)" in bind, name
 
 
 def test_figures_are_asked_only_for_the_channel_types_a_table_holds(tmp_path, found_file):

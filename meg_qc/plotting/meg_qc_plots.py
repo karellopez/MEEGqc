@@ -1,9 +1,7 @@
 import os
-import json
 import datetime as dt
 import html
 from collections import defaultdict
-from itertools import count
 import re
 import uuid
 from typing import Any, Dict, List, Sequence
@@ -27,7 +25,23 @@ from meg_qc.plotting.reference_sources import (
 from meg_qc.plotting.style_controls import (
     attach_distribution_style_controls as _attach_distribution_style_controls,
 )
-from plotly.utils import PlotlyJSONEncoder
+from meg_qc.plotting.report_page import (
+    CONTROLS_PANEL_JS,
+    HTML_HEAD_START,
+    LOADING_HIDDEN_CSS,
+    PLOTLY_CONTROL_ACTION_JS,
+    BODY_END_HTML,
+    SCRIPT_START_JS,
+    tab_row_html,
+    subtabs_html,
+)
+from meg_qc.plotting.lazy_figures import (
+    attach_axis_label_size_controller,
+    extract_figure_controls,
+    payload_script_tags_html,
+    register_lazy_figure,
+    start_page,
+)
 from plotly.offline import get_plotlyjs
 from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc.outputs import (
@@ -360,22 +374,11 @@ def _collect_run_sensor_derivatives(derivs_for_this_raw: Sequence["Deriv_to_plot
     return [], []
 
 
-# Lazy Plotly storage kept in-memory per report build.
-# We keep one serialized payload per figure and parse it on-demand in the
-# browser when that placeholder becomes visible. This avoids one giant
-# ``JSON.parse`` over hundreds of MB.
-_LAZY_PLOT_PAYLOADS: Dict[str, str] = {}
-_LAZY_PLOT_COUNTER = count(1)
-_LAZY_PAYLOAD_COUNTER = count(1)
+# The report's figures are kept as one serialized payload each
+# (meg_qc.plotting.lazy_figures), parsed on demand in the browser when their
+# placeholder becomes visible. This avoids one giant ``JSON.parse`` over
+# hundreds of MB.
 _PLOTLY_JS_BUNDLE: Optional[str] = None
-
-
-def _reset_lazy_figure_store() -> None:
-    """Clear lazy figure registry before creating a new subject report."""
-    global _LAZY_PLOT_COUNTER, _LAZY_PAYLOAD_COUNTER
-    _LAZY_PLOT_PAYLOADS.clear()
-    _LAZY_PLOT_COUNTER = count(1)
-    _LAZY_PAYLOAD_COUNTER = count(1)
 
 
 def _inline_plotly_bundle_script() -> str:
@@ -394,14 +397,6 @@ def _inline_plotly_bundle_script() -> str:
     return f"<script>{_PLOTLY_JS_BUNDLE}</script>"
 
 
-def _lazy_payload_script_tags_html() -> str:
-    """Return inline JSON script tags for lazily-rendered Plotly payloads."""
-    return "".join(
-        f"<script id='{payload_id}' type='application/json'>{payload_json}</script>"
-        for payload_id, payload_json in _LAZY_PLOT_PAYLOADS.items()
-    )
-
-
 def _has_xy_or_scene_axes(fig: go.Figure) -> bool:
     """Return True when figure layout exposes cartesian or 3D scene axes."""
     layout_dict = fig.to_plotly_json().get("layout", {})
@@ -412,193 +407,12 @@ def _has_xy_or_scene_axes(fig: go.Figure) -> bool:
     return False
 
 
-def _attach_axis_label_size_controller(fig: go.Figure) -> None:
-    """Attach numeric axis-label/ticks-size controller when axes are available."""
-    if fig is None:
-        return
-    existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    if any(str(getattr(m, "name", "") or "") == "Axis label/ticks size level" for m in existing):
-        return
-
-    layout_dict = fig.to_plotly_json().get("layout", {})
-    axis_keys = [k for k in layout_dict.keys() if str(k).startswith("xaxis") or str(k).startswith("yaxis")]
-    scene_keys = [k for k in layout_dict.keys() if re.fullmatch(r"scene\d*", str(k) or "")]
-    if not axis_keys:
-        cartesian_types = {"scatter", "scattergl", "bar", "histogram", "box", "violin", "heatmap", "contour"}
-        has_cartesian = any(str(getattr(tr, "type", "") or "").lower() in cartesian_types for tr in fig.data)
-        if has_cartesian:
-            axis_keys = ["xaxis", "yaxis"]
-    if (not axis_keys) and (not scene_keys):
-        return
-
-    axis_level_to_tick = {1: 9, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 22}
-
-    def _axis_relayout(level: int) -> Dict[str, int]:
-        tick_sz = int(axis_level_to_tick.get(level, 14))
-        title_sz = tick_sz + 2
-        payload: Dict[str, int] = {}
-        for key in axis_keys:
-            payload[f"{key}.tickfont.size"] = tick_sz
-            payload[f"{key}.title.font.size"] = title_sz
-        for sk in scene_keys:
-            payload[f"{sk}.xaxis.tickfont.size"] = tick_sz
-            payload[f"{sk}.yaxis.tickfont.size"] = tick_sz
-            payload[f"{sk}.zaxis.tickfont.size"] = tick_sz
-            payload[f"{sk}.xaxis.title.font.size"] = title_sz
-            payload[f"{sk}.yaxis.title.font.size"] = title_sz
-            payload[f"{sk}.zaxis.title.font.size"] = title_sz
-        return payload
-
-    existing.append(
-        dict(
-            name="Axis label/ticks size level",
-            type="buttons",
-            direction="right",
-            showactive=True,
-            active=3,
-            buttons=[dict(label=str(level), method="relayout", args=[_axis_relayout(level)]) for level in range(1, 9)],
-        )
-    )
-    fig.update_layout(updatemenus=existing)
-
-
-def _infer_updatemenu_title(menu, idx: int) -> str:
-    """Infer a readable external control title from updatemenu semantics.
-
-    Every control should get a descriptive title (never a generic "Figure
-    control N") so the Plot settings panel can show and deduplicate it cleanly.
-    """
-    explicit = str(getattr(menu, "name", "") or "").strip()
-    if explicit:
-        return explicit
-    buttons = list(getattr(menu, "buttons", []) or [])
-    labels: List[str] = [str(getattr(btn, "label", "") or "").strip() for btn in buttons]
-    low = " ".join(l.lower() for l in labels)
-    methods = {str(getattr(btn, "method", "") or "").lower() for btn in buttons}
-    arg_keys: set[str] = set()
-    for btn in buttons:
-        args = getattr(btn, "args", None)
-        if isinstance(args, (list, tuple)) and args and isinstance(args[0], dict):
-            arg_keys.update(str(k) for k in args[0].keys())
-
-    # Label-based hints
-    if "heat:" in low:
-        return "Heat summary variant"
-    if "top:" in low:
-        return "Top profile summary"
-    if "right:" in low:
-        return "Right profile summary"
-    if "cap" in low:
-        return "3D cap display"
-    if low.startswith("channels:") or "natural order" in low or "sorted (high" in low:
-        return "Channel order"
-    if "always show" in low or "show on hover" in low:
-        return "Channel labels"
-
-    # Property-based hints (what the buttons actually change)
-    if "xaxis.type" in arg_keys:
-        return "X axis scale"
-    if "yaxis.type" in arg_keys:
-        return "Y axis scale"
-    if any(("colorscale" in k) or ("reversescale" in k) for k in arg_keys):
-        return "Color map"
-    if "mode" in arg_keys:
-        return "Channel labels"
-
-    # Numeric 1-8 size sliders
-    if labels and all(l in {str(i) for i in range(1, 9)} for l in labels):
-        if "relayout" in methods:
-            return "Axis label/ticks size level"
-        if "marker.size" in arg_keys:
-            return "Dot size level"
-        if "line.width" in arg_keys:
-            return "Line thickness level"
-        return "Style level"
-
-    return f"Figure control {idx + 1}"
-
-
-def _extract_figure_controls(fig: go.Figure) -> List[Dict[str, object]]:
-    """Extract Plotly updatemenus as external HTML controls and clear layout menus."""
-    menus = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    controls: List[Dict[str, object]] = []
-    if not menus:
-        return controls
-
-    for idx, menu in enumerate(menus):
-        mj = menu.to_plotly_json() if hasattr(menu, "to_plotly_json") else dict(menu)
-        raw_buttons = list(mj.get("buttons", []) or [])
-        buttons: List[Dict[str, object]] = []
-        for b in raw_buttons:
-            if not isinstance(b, dict):
-                continue
-            buttons.append(
-                {
-                    "label": str(b.get("label", "")),
-                    "method": str(b.get("method", "restyle")),
-                    "args": b.get("args", []),
-                }
-            )
-        if not buttons:
-            continue
-        controls.append(
-            {
-                "title": _infer_updatemenu_title(menu, idx),
-                "active": int(mj.get("active", 0) or 0),
-                "buttons": buttons,
-            }
-        )
-
-    # Explicit assignment is more reliable than update_layout(updatemenus=[]).
-    fig.layout.updatemenus = None
-    return controls
-
-
-def _infer_figure_kind(fig: go.Figure) -> str:
-    """Classify a figure into a coarse plot kind for the Plot settings
-    per-type controls: Topography 3D / Topography 2D / Heatmap / Distribution /
-    Line / spectrum / Other. Inferred from the figure's traces so no per-metric
-    tagging is required.
-    """
-    data = list(getattr(fig, "data", []) or [])
-    types = [str(getattr(t, "type", "") or "scatter").lower() for t in data]
-    if any(t in ("scatter3d", "mesh3d", "surface", "cone") for t in types):
-        return "Topography 3D"
-    if any(t == "heatmap" for t in types):
-        return "Heatmap"
-    if any(t in ("box", "violin", "histogram") for t in types):
-        return "Distribution"
-    # 2D topography: a scatter whose markers are color-mapped PER POINT (sensor
-    # values over positions), i.e. a color scale/bar AND an array of colors.
-    for t in data:
-        marker = getattr(t, "marker", None)
-        if marker is None:
-            continue
-        color = getattr(marker, "color", None)
-        has_scale = (getattr(marker, "colorbar", None) is not None
-                     or bool(getattr(marker, "showscale", None))
-                     or getattr(marker, "colorscale", None) is not None)
-        if has_scale and color is not None and not isinstance(color, str):
-            return "Topography 2D"
-    # Line / spectrum: a scatter trace drawn with lines (PSD, amplitude curves).
-    for t in data:
-        typ = str(getattr(t, "type", "") or "scatter").lower()
-        if typ not in ("scatter", "scattergl"):
-            continue
-        mode = str(getattr(t, "mode", "") or "").lower()
-        if "lines" in mode or ("markers" not in mode and "text" not in mode):
-            return "Line / spectrum"
-    return "Other"
-
-
 def _register_lazy_plotly_figure(fig: go.Figure, *, min_height_px: int = 520) -> str:
     """Register one Plotly figure and return a placeholder ``div``.
 
     The browser renders placeholders only when their tab is visible. This keeps
     initial page load responsive even when a subject has many heavy figures.
     """
-    fig_id = f"lazy-plot-{next(_LAZY_PLOT_COUNTER)}"
-    payload_id = f"lazy-payload-{next(_LAZY_PAYLOAD_COUNTER)}"
     fig_out = go.Figure(fig)
 
     # Reserve extra top margin and title padding to prevent overlaps with the
@@ -620,32 +434,14 @@ def _register_lazy_plotly_figure(fig: go.Figure, *, min_height_px: int = 520) ->
     # Attach figure-level style controllers where meaningful, then externalize
     # all updatemenus into a dedicated panel below the plot.
     _attach_distribution_style_controls(fig_out)
-    _attach_axis_label_size_controller(fig_out)
-    controls = _extract_figure_controls(fig_out)
+    attach_axis_label_size_controller(fig_out, axes_from_traces=True)
+    controls = extract_figure_controls(fig_out)
 
     height = fig_out.layout.height
     if not isinstance(height, (int, float)):
         height = 640
     height = max(int(height), int(min_height_px))
-
-    payload_json = json.dumps(
-        {
-            "figure": fig_out.to_plotly_json(),
-            "config": {"responsive": True, "displaylogo": False},
-            "controls": controls,
-            "kind": _infer_figure_kind(fig),
-        },
-        cls=PlotlyJSONEncoder,
-        separators=(",", ":"),
-    ).replace("</", "<\\/")
-    _LAZY_PLOT_PAYLOADS[payload_id] = payload_json
-    return (
-        "<div class='lazy-plot-wrap'>"
-        f"<div id='{fig_id}' class='js-lazy-plot' data-payload-id='{payload_id}' "
-        f"style='height:{height}px; width:100%;'></div>"
-        "<div class='plot-controls'></div>"
-        "</div>"
-    )
+    return register_lazy_figure(fig_out, height_px=f"{height}px", controls=controls)
 
 
 def _build_lazy_summary_iframe(summary_html: str, *, frame_id: str) -> str:
@@ -827,10 +623,10 @@ def _build_channel_tabs_from_derivatives(
         return "<p>No figures were generated for this source.</p>"
     if len(ch_tabs) == 1:
         return ch_tabs[0][1]
-    return _build_subtabs_html(
+    return subtabs_html(
         group_id=f"{group_prefix}-chtype-{_sanitize_token(metric_key)}-{_sanitize_token(run_label)}",
         tabs=ch_tabs,
-        level=3,
+        level=3, escape_labels=True,
     )
 
 
@@ -873,33 +669,7 @@ def _build_derivative_plot_tabs(
         used_labels[clean_base] += 1
         label = clean_base if used_labels[clean_base] == 1 else f"{clean_base} ({used_labels[clean_base]})"
         fig_tabs.append((label, _plot_block_from_derivative(deriv, display_title=label)))
-    return _build_subtabs_html(group_id=group_id, tabs=fig_tabs, level=level)
-
-
-def _build_subtabs_html(group_id: str, tabs: Sequence[Tuple[str, str]], *, level: int = 1) -> str:
-    """Render one reusable tab group with explicit hierarchy depth."""
-    if not tabs:
-        return "<p>No content available.</p>"
-
-    buttons = []
-    panels = []
-    for idx, (label, body_html) in enumerate(tabs):
-        panel_id = f"{group_id}-panel-{idx}"
-        active = " active" if idx == 0 else ""
-        buttons.append(
-            f"<button class='subtab-btn{active}' data-tab-group='{group_id}' "
-            f"data-target='{panel_id}'>{html.escape(label)}</button>"
-        )
-        panels.append(
-            f"<div id='{panel_id}' class='subtab-content{active}' data-tab-group='{group_id}'>{body_html}</div>"
-        )
-    lvl = max(1, int(level))
-    return (
-        f"<div class='subtab-group level-{lvl}'>"
-        f"<div class='subtab-row'>{''.join(buttons)}</div>"
-        f"{''.join(panels)}"
-        "</div>"
-    )
+    return subtabs_html(group_id=group_id, tabs=fig_tabs, level=level, escape_labels=True)
 
 
 def _build_metric_run_panel(
@@ -977,10 +747,10 @@ def _build_metric_run_panel(
                 return "<p>No figures were generated for this source.</p>"
             if len(ch_tabs) == 1:
                 return ch_tabs[0][1]
-            return _build_subtabs_html(
+            return subtabs_html(
                 group_id=f"{group_prefix}-chtype",
                 tabs=ch_tabs,
-                level=3,
+                level=3, escape_labels=True,
             )
 
         if len(source_groups) > 1:
@@ -1007,10 +777,10 @@ def _build_metric_run_panel(
                     )
             if source_tabs:
                 blocks.append(
-                    _build_subtabs_html(
+                    subtabs_html(
                         group_id=f"source-{_sanitize_token(metric_key)}-{_sanitize_token(run_label)}",
                         tabs=source_tabs,
-                        level=3,
+                        level=3, escape_labels=True,
                     )
                 )
             for info_block in reference_info_blocks:
@@ -1154,8 +924,8 @@ def _build_subject_overview_section(
                 ch_type_tabs.append(("All sensors", _build_derivative_plot_tabs(
                     group_id=f"overview-sensors-all-{_sanitize_token(run_label)}",
                     metric_key="SENSORS", derivatives=derivs, level=4)))
-            sensor_content = src_html + _build_subtabs_html(
-                f"overview-sensors-chtype-{_sanitize_token(run_label)}", ch_type_tabs, level=3
+            sensor_content = src_html + subtabs_html(
+                f"overview-sensors-chtype-{_sanitize_token(run_label)}", ch_type_tabs, level=3, escape_labels=True
             )
         else:
             # One plot subtab per layout (3D / 2D) so users can switch views.
@@ -1170,7 +940,7 @@ def _build_subject_overview_section(
         overview_html += (
             "<h3>Sensor positions (3D &amp; 2D, one panel per run)</h3>"
             "<p>Sensor geometry is shown once here to avoid repeating the same view under every metric tab.</p>"
-            + _build_subtabs_html("overview-sensors-runs", sensor_tabs, level=2)
+            + subtabs_html("overview-sensors-runs", sensor_tabs, level=2, escape_labels=True)
         )
 
     header_tabs: List[Tuple[str, str]] = []
@@ -1193,7 +963,7 @@ def _build_subject_overview_section(
         overview_html += (
             "<h3>Recording header information</h3>"
             "<p>Per-run MNE header metadata from the original raw info file.</p>"
-            + _build_subtabs_html("overview-header-runs", header_tabs, level=2)
+            + subtabs_html("overview-header-runs", header_tabs, level=2, escape_labels=True)
         )
 
     return overview_html
@@ -1272,10 +1042,10 @@ def _build_subject_summary_section(
             metric_tabs.append(
                 (
                     metric_labels.get(metric, metric),
-                    _build_subtabs_html(
+                    subtabs_html(
                         group_id=f"subject-qc-metric-{_sanitize_token(metric)}",
                         tabs=run_tabs,
-                        level=3,
+                        level=3, escape_labels=True,
                     ),
                 )
             )
@@ -1283,7 +1053,7 @@ def _build_subject_summary_section(
     if not metric_tabs:
         return "<p>No QC summary material is available for this subject.</p>"
 
-    return _build_subtabs_html("subject-qc-summary-metrics", metric_tabs, level=2)
+    return subtabs_html("subject-qc-summary-metrics", metric_tabs, level=2, escape_labels=True)
 
 
 def _collect_subject_gqi_task_rows(
@@ -1731,7 +1501,7 @@ def _build_settings_snapshot_section(settings_snapshot: Optional[Found]) -> str:
 # into the report f-strings via {_PLOT_SETTINGS_CSS/HTML/JS} placeholders. The
 # JS reuses the existing per-figure primitives (runPlotlyControlAction,
 # getPayloadFromScript) and hooks renderExternalControls via __psRegisterPlot.
-# Controls are deduplicated by their title (the value _infer_updatemenu_title
+# Controls are deduplicated by their title (the value infer_updatemenu_title
 # assigns), so a control common to many plots appears once and drives them all.
 # ===========================================================================
 _PLOT_SETTINGS_CSS = """
@@ -2073,7 +1843,7 @@ def _build_subject_report_html(
         EEG channels were detected within the MEG recording and are included
         as an EEG tab inside this MEG report.
     """
-    _reset_lazy_figure_store()
+    start_page()
 
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     megqc_version = _megqc_version()
@@ -2112,10 +1882,10 @@ def _build_subject_report_html(
         top_tabs.append(
             (
                 _human_metric_label(metric),
-                _build_subtabs_html(
+                subtabs_html(
                     group_id=f"metric-runs-{_sanitize_token(metric)}",
                     tabs=run_tabs,
-                    level=2,
+                    level=2, escape_labels=True,
                 ),
             )
         )
@@ -2149,15 +1919,11 @@ def _build_subject_report_html(
         tab_panels.append(f"<div id='{tab_id}' class='tab-content{active}'>{panel_html}</div>")
 
     plotly_bundle_script = _inline_plotly_bundle_script()
-    lazy_payload_scripts = _lazy_payload_script_tags_html()
+    lazy_payload_scripts = payload_script_tags_html()
     from meg_qc.plotting.universal_plots import SETTINGS_TAB_CSS as settings_css
 
     return f"""
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+{HTML_HEAD_START}
   <title>MEEGqc subject report sub-{html.escape(subject)}</title>
   {plotly_bundle_script}
   <style>
@@ -2377,29 +2143,7 @@ def _build_subject_report_html(
       justify-content: center;
       transition: opacity 220ms ease;
     }}
-    .loading-overlay.hidden {{
-      opacity: 0;
-      pointer-events: none;
-    }}
-    .loading-card {{
-      min-width: 280px;
-      max-width: 420px;
-      padding: 18px 20px;
-      border-radius: 14px;
-      border: 1px solid #93c5fd;
-      background: #ffffff;
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
-      text-align: center;
-    }}
-    .loading-spinner {{
-      width: 34px;
-      height: 34px;
-      margin: 0 auto 10px;
-      border: 4px solid #bfdbfe;
-      border-top-color: #1d4ed8;
-      border-radius: 50%;
-      animation: spin 0.9s linear infinite;
-    }}
+{LOADING_HIDDEN_CSS}
     @keyframes spin {{
       to {{ transform: rotate(360deg); }}
     }}
@@ -2421,15 +2165,11 @@ def _build_subject_report_html(
       <h1>MEEGqc subject report</h1>
       <p><strong>Dataset:</strong> {html.escape(dataset_name)} | <strong>Subject:</strong> sub-{html.escape(subject)} | <strong>Generated:</strong> {generated} | <strong>MEEGqc version:</strong> {html.escape(megqc_version)}</p>
       <p>This report consolidates all metrics into one HTML file. Figures are lazily rendered when their tab becomes visible.</p>
-      <div class="tab-row">
-        {''.join(tab_buttons)}
-      </div>
+{tab_row_html(''.join(tab_buttons))}
       {''.join(tab_panels)}
-    </section>
-  </main>
+{BODY_END_HTML}
   {lazy_payload_scripts}
-  <script>
-    (function() {{
+{SCRIPT_START_JS}
       const loadingOverlay = document.getElementById('report-loading-overlay');
       const topButtons = Array.from(document.querySelectorAll('.tab-btn'));
       const topPanels = Array.from(document.querySelectorAll('.tab-content'));
@@ -2464,39 +2204,10 @@ def _build_subject_report_html(
           }}
         }}, 260);
       }}
-
-      function runPlotlyControlAction(plotEl, control) {{
-        if (!plotEl || !control || typeof Plotly === 'undefined') {{
-          return;
-        }}
-        const method = String(control.method || 'restyle').toLowerCase();
-        const args = Array.isArray(control.args) ? control.args : [];
-        try {{
-          if (method === 'relayout') {{
-            Plotly.relayout(plotEl, ...(args || []));
-          }} else if (method === 'update') {{
-            Plotly.update(plotEl, ...(args || []));
-          }} else {{
-            Plotly.restyle(plotEl, ...(args || []));
-          }}
-        }} catch (err) {{
-          // no-op
-        }}
-      }}
+{PLOTLY_CONTROL_ACTION_JS}
 
       function renderExternalControls(plotEl, controls, kind) {{
-        const wrap = plotEl ? plotEl.closest('.lazy-plot-wrap') : null;
-        const panel = wrap ? wrap.querySelector('.plot-controls') : null;
-        if (!panel) {{
-          return;
-        }}
-        panel.innerHTML = '';
-        const groups = Array.isArray(controls) ? controls : [];
-        if (groups.length === 0) {{
-          panel.classList.remove('active');
-          return;
-        }}
-        panel.classList.add('active');
+{CONTROLS_PANEL_JS}
         groups.forEach((group) => {{
           const title = String((group && group.title) || 'Control');
           const buttons = Array.isArray(group && group.buttons) ? group.buttons : [];
