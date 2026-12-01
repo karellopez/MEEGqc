@@ -15,6 +15,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from meg_qc.plotting.report_options import ReportOptions
 import plotly.graph_objects as go
 import pytest
 
@@ -155,12 +157,14 @@ def _pages(values_once: bool) -> dict:
     return {
         "subject": meg_qc_plots._build_subject_report_html(subject="sub-01", dataset_name="ds", metrics_payload={},
                                                            overview_payload=[], summary_payload=[],
-                                                           values_once=values_once),
-        "dataset QA": meg_qc_dataset_plots._build_report_html("ds", {}, {}, values_once=values_once),
-        "dataset QC": meg_qc_dataset_qc_plots._build_report_html("ds", pd.DataFrame(), [], "", {}, {},
-                                                                 allowed_tabs=[], values_once=values_once),
+                                                           report_options=ReportOptions(values_once=values_once)),
+        "dataset QA": meg_qc_dataset_plots._build_report_html(
+            "ds", {}, {}, report_options=ReportOptions(values_once=values_once)),
+        "dataset QC": meg_qc_dataset_qc_plots._build_report_html(
+            "ds", pd.DataFrame(), [], "", {}, {}, allowed_tabs=[],
+            report_options=ReportOptions(values_once=values_once)),
         "multi-dataset QA": meg_qc_multi_dataset_plots._build_multi_dataset_report_html(
-            [], [], values_once=values_once),
+            [], [], report_options=ReportOptions(values_once=values_once)),
     }
 
 
@@ -171,10 +175,14 @@ def test_every_page_with_the_option_reads_its_payloads_through_the_script_that_p
         assert "const payload = withPlotTemplate(JSON.parse(payloadEl.textContent));" in page, name
     for name, page in _pages(False).items():
         assert page.count(SCRIPT_START_JS) == 1 and "withSharedArrays" not in page, name
-    # The option's page is the default page with the script's start changed, and only that.
+    # The option's page is the default page with the script's start changed and the line
+    # that says the page was built with the option (3.1f), and only that.
+    said = "<p><strong>Report options:</strong> --store-values-once</p>"
     for (name, plain), once in zip(_pages(False).items(), _pages(True).values()):
         stamp = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
-        assert stamp.sub("", once.replace(SCRIPT_START_VALUES_ONCE_JS, SCRIPT_START_JS)) == stamp.sub("", plain), name
+        assert once.count(said) == 1, name
+        assert stamp.sub("", once.replace(SCRIPT_START_VALUES_ONCE_JS, SCRIPT_START_JS).replace(said, "")) == \
+            stamp.sub("", plain), name
 
 
 _NODE = shutil.which("node")

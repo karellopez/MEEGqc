@@ -1,4 +1,6 @@
 """Report rendering: subject and dataset QA / QC reports (run-meegqc-plotting)."""
+import re
+
 import pytest
 
 pytestmark = pytest.mark.realdata
@@ -72,3 +74,63 @@ def test_reports_into_a_folder_apart_from_the_calculation(one_meg, isolated_data
     assert list(reports.glob("desc-datasetQcReportAttempt*_meg.html")), _files(out)
     # The calculation's folder is left as it was.
     assert _files(inside) == before
+
+
+def _compare_outputs():
+    import importlib.util
+    import sys
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[2] / "scripts" / "compare_outputs.py"
+    spec = importlib.util.spec_from_file_location("compare_outputs_realdata", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["compare_outputs_realdata"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_report_options_of_3_1f_on_a_real_recording(one_meg, isolated_dataset, full_config, cli, tmp_path):
+    """M3.1f on a real recording: with --split-output every report is a folder (index.html, a page per other
+    tab, plotly.js once) found by the outputs package; with --sections only the sections asked for are built
+    and the page names the others; with --stimulus-as-events every stimulus channel drawn as a line is a step
+    line through its change points from which every sample of the stimulus table is rebuilt exactly."""
+    import numpy as np
+    import pandas as pd
+    from meg_qc.outputs import Analysis, scan
+    from meg_qc.outputs.formats import SPLIT_KINDS
+    from meg_qc.outputs.split_reports import is_split
+    compare = _compare_outputs()
+    ds = isolated_dataset(one_meg[1])
+    root = _calc(cli, ds, full_config)
+    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject", "--qa-dataset", "--qc-dataset",
+             "--split-output", "--sections", "stimulus,psd", "--stimulus-as-events"])
+    assert r.returncode == 0, r.stdout[-3000:]
+    reports = root / "reports"
+    assert not list(reports.rglob("*Report*.html")), "no report as a single file"
+    found = [f for f in scan(Analysis(root=root, source=root, dataset=ds)).found if f.kind in SPLIT_KINDS]
+    assert {f.kind for f in found} == {"subject_report", "dataset_qa_report", "dataset_qc_report"}
+    assert all(is_split(f) and f.path.is_file() for f in found)
+    for f in found:
+        page = compare.split_page(f.path.parent)
+        assert "this report leaves out" in page and "--sections psd,stimulus" in page
+    subject = next(f for f in found if f.kind == "subject_report").path.parent
+    page = compare.split_page(subject)
+    tabs = re.findall(r"<button class='tab-btn[^']*' data-target='[^']+'>([^<]*)</button>", page)
+    assert tabs == ["Overview", "PSD", "Stimulus", "QC summary", "Settings"]
+    tables = sorted(root.rglob("*_desc-stimulus_meg.tsv"))
+    assert tables, "the recording has a stimulus table"
+    table = pd.read_csv(tables[0], sep="\t")
+    if table.columns[0] != "time" and table.iloc[:, 0].equals(pd.Series(table.index)):
+        table = table.drop(columns=table.columns[0])  # an index column, as the report drops it
+    lines = 0
+    for payload in compare.payloads_as_drawn(page):
+        data = payload["figure"]["data"]
+        if len(data) == 1 and (data[0].get("line") or {}).get("shape") == "hv":
+            name = data[0]["name"]
+            x = np.asarray(compare._decode(data[0]["x"]), dtype=float)
+            y = np.asarray(compare._decode(data[0]["y"]), dtype=float)
+            at = np.searchsorted(x, table["time"].to_numpy(dtype=float), side="right") - 1
+            assert np.array_equal(y[at], table[name].to_numpy(dtype=float), equal_nan=True), name
+            lines += 1
+    lines_expected = sum(1 for col in table.columns if col != "time"
+                         and not 1 < len(table[col][table[col] > 0].unique()) <= 30)
+    assert lines == lines_expected

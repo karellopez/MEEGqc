@@ -68,6 +68,16 @@ What is compared, per file (paths relative to A and B):
   (universal_plots.py:3262); the dots' values are compared.
 * Run logs (``*.log``): presence only. Their text is clocks, durations and
   process ids by nature.
+* A split report (the report option ``--split-output``, 3.1f: a folder named
+  like the report's file holding ``index.html``, one ``NN-<tab>.html`` per
+  other top tab and ``plotly-<version>.min.js``) is read back as the single
+  page it was cut from (:func:`split_page`): its tabs' panels in the page's
+  order, every page's figure payloads ordered by their ids (the page's
+  order; a split keeps the ids), its plot templates once, the folder's own
+  parts (the links between its pages, their style, the plotly.js file's
+  script element) taken out. It is listed under the single file's name, so
+  a split folder compares with a single page and with another split folder,
+  by the rules above.
 
 ``--strict-order`` (added for M1 1.14, the reproducibility proof and the M2.2
 refactoring steps, which must change no output at all): the same rules, except
@@ -570,6 +580,101 @@ def _decode(obj):
     return obj
 
 
+#: A split report's folder (meg_qc.outputs.split_reports): its first page,
+#: and the names of the files it holds.
+_SPLIT_INDEX = "index.html"
+_SPLIT_FILE = re.compile(r"index\.html|\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.html|plotly-[0-9A-Za-z.+-]+\.min\.js")
+_SPLIT_STYLE = re.compile(r"  <style>\n    a\.tab-link \{ display: inline-block;.*?  </style>\n", re.S)
+_SPLIT_NAV = re.compile(r"      <nav class='split-nav'>.*?</nav>\n", re.S)
+_ROW_ITEM = re.compile(r"<a class='tab-link' href='([^']+)'>(.*?)</a>|"
+                       r"<button class='tab-btn(?: active)?' data-target='([^']+)'>(.*?)</button>")
+_PAYLOAD_NUMBER = re.compile(r"-(\d+)$")
+_BODY_END = "\n    </section>\n  </main>"
+#: The first line of every page's script, after its payloads.
+_SCRIPT_OPEN = "\n  <script>\n    (function() {"
+#: The line a page built with report options says them in (meg_qc.plotting.page_sections.note_html),
+#: when it holds --split-output: the folder's own option, not the page's.
+_SPLIT_FLAG = re.compile(r"<p><strong>Report options:</strong> ([^<]*?)\s?--split-output\s?([^<]*)</p>")
+
+
+def is_split_folder(folder: Path) -> bool:
+    """True when ``folder`` is a split report's: its index and nothing but
+    a split report's files."""
+    try:
+        names = [p.name for p in folder.iterdir()]
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    return _SPLIT_INDEX in names and all(_SPLIT_FILE.fullmatch(name) for name in names)
+
+
+def _panels(text: str) -> dict:
+    """The panels of a split report's page ``text``, by tab: each from its
+    start to the next one's, the last to the end of the page's body, the
+    open one's opening tag as a closed one's."""
+    row = text.index('<div class="tab-row">')
+    targets = [m.group(3) for m in _ROW_ITEM.finditer(text, row, text.index("</div>", row)) if m.group(3)]
+    starts = sorted((text.index(f"<div id='{t}' class='tab-content"), t) for t in targets)
+    ends = [start for start, _ in starts[1:]] + [text.index(_BODY_END, starts[-1][0])]
+    return {t: text[start:end].rstrip("\n").replace(f"<div id='{t}' class='tab-content active'>",
+                                                     f"<div id='{t}' class='tab-content'>", 1)
+            for (start, t), end in zip(starts, ends)}
+
+
+def split_page(folder: Path) -> str:
+    """A split report's folder read back as the single page it was cut from:
+    the index with every tab's button and panel in the page's order (the
+    first open), every page's plot templates and figure payloads in the
+    order of their ids, and without the folder's own parts (the links, their
+    style, the list of pages)."""
+    pages = {p.name: p.read_text(encoding="utf-8", errors="replace") for p in sorted(folder.glob("*.html"))}
+    panels = {}
+    for text in pages.values():
+        panels.update(_panels(text))
+    index = pages[_SPLIT_INDEX]
+    row = index.index('<div class="tab-row">')
+    row_end = index.index("</div>", row)
+    buttons, cut = [], []
+    for k, item in enumerate(_ROW_ITEM.finditer(index, row, row_end)):
+        if item.group(1):
+            target = re.search(r"<button class='tab-btn active' data-target='([^']+)'>", pages[item.group(1)]).group(1)
+        else:
+            target = item.group(3)
+        label = item.group(2) if item.group(1) else item.group(4)
+        buttons.append(f"<button class='tab-btn{' active' if k == 0 else ''}' data-target='{target}'>{label}</button>")
+        cut.append(panels[target].replace(f"<div id='{target}' class='tab-content'>",
+                                          f"<div id='{target}' class='tab-content active'>", 1) if k == 0
+                   else panels[target])
+    scripts = {}
+    for text in pages.values():
+        for kind in (_TEMPLATE, _PAYLOAD):
+            for m in kind.finditer(text):
+                scripts.setdefault(m.group(1), m.group(0))
+
+    def order(ident):
+        number = _PAYLOAD_NUMBER.search(ident)
+        return "plot-template" not in scripts[ident], int(number.group(1)) if number else 0
+
+    first_panel = index.index("<div id='", row_end)
+    body_end = index.index(_BODY_END, first_panel)
+    after = index[body_end:]
+    found = list(_TEMPLATE.finditer(after)) + list(_PAYLOAD.finditer(after))
+    # Where the page's templates and payloads are (in an index without a figure: before its script).
+    start = min(m.start() for m in found) if found else after.index(_SCRIPT_OPEN)
+    end = max(m.end() for m in found) if found else start
+    after = after[:start] + "".join(scripts[i] for i in sorted(scripts, key=order)) + after[end:]
+    head = _SPLIT_NAV.sub("", _SPLIT_STYLE.sub("", index[:row]))
+    head = _SPLIT_FLAG.sub(lambda m: "" if m.group(1) == m.group(2) == "" else m.group(0).replace(" --split-output", "")
+                           .replace("--split-output ", ""), head)
+    return (head + '<div class="tab-row">\n        ' + "".join(buttons) + "\n      </div>"
+            + index[row_end + len("</div>"):first_panel] + "".join(cut) + after)
+
+
+def read_page(path: Path) -> str:
+    """A report page's text: the file's, or a split report folder's page
+    (:func:`split_page`)."""
+    return split_page(path) if path.is_dir() else path.read_text(encoding="utf-8", errors="replace")
+
+
 def payloads_as_drawn(page: str) -> list:
     """The page's figure payloads as its script draws them: each one's plot
     template put back where its layout names one of the page's templates (a
@@ -621,9 +726,14 @@ def _flat_numbers(v):
         return None
 
 
+#: plotly.js loaded from a split report's folder, read as a page's own (both a script left out).
+_PLOTLY_FILE_SCRIPT = re.compile(r'<script src="plotly-[0-9A-Za-z.+-]+\.min\.js"></script>')
+
+
 def _page_text(html: str) -> list:
     html = _TEMPLATE.sub("", _PAYLOAD.sub("", html))
     html = _ANY_SCRIPT.sub(lambda m: "<script/>" if len(m.group(1)) > 200_000 else m.group(0), html)
+    html = _PLOTLY_FILE_SCRIPT.sub("<script/>", html)
     html = _IMG.sub("<img>", html)
     html = norm_text(html)
     html = _VERSION.sub(lambda m: m.group(1) + "<version>", html)
@@ -671,8 +781,7 @@ def _signature(d: dict) -> str:
 
 
 def compare_html(pa: Path, pb: Path, rel: str, tally: Tally):
-    sa = pa.read_text(encoding="utf-8", errors="replace")
-    sb = pb.read_text(encoding="utf-8", errors="replace")
+    sa, sb = read_page(pa), read_page(pb)
     keep = (lambda d: d) if STRICT else _mask_random
     da = [keep(_decode(p)) for p in payloads_as_drawn(sa)]
     db = [keep(_decode(p)) for p in payloads_as_drawn(sb)]
@@ -810,10 +919,19 @@ def comparer(rel: str):
 
 # --------------------------------------------------------------------------- #
 def tree(root: Path):
+    """Every file below ``root`` by its name (:func:`norm_name`); a split
+    report's folder as one file, under the name of the report's single file."""
     files = defaultdict(list)
+    split: dict = {}
     for p in sorted(root.rglob("*")):
-        if p.is_file() and p.name != ".DS_Store":
+        if not p.is_file() or p.name == ".DS_Store":
+            continue
+        if p.parent not in split:
+            split[p.parent] = is_split_folder(p.parent)
+        if not split[p.parent]:
             files[norm_name(p.relative_to(root).as_posix())].append(p)
+        elif p.name == _SPLIT_INDEX:
+            files[norm_name(p.parent.relative_to(root).as_posix() + ".html")].append(p.parent)
     return files
 
 

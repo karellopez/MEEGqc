@@ -4,6 +4,7 @@ import argparse
 
 from meg_qc.outputs import analysis_for
 from meg_qc.plotting.meg_qc_dataset_plots import make_dataset_plots_meg_qc
+from meg_qc.plotting.report_flags import add_report_options, report_options_from
 
 
 def get_dataset_plots() -> None:
@@ -36,6 +37,9 @@ def get_dataset_plots() -> None:
         required=False,
         help="Number of parallel workers for subject-level loading (1=sequential, -1=all cores).",
     )
+    # The report options, as run-meegqc-plotting reads them (each at its
+    # default unless given), handed to the report below.
+    add_report_options(parser)
     args = parser.parse_args()
 
     data_directory = args.inputdata
@@ -49,6 +53,7 @@ def get_dataset_plots() -> None:
         data_directory,
         derivatives_base=derivatives_base,
         n_jobs=args.njobs,
+        report_options=report_options_from(args),
     )
     if not out:
         print("___MEGqc___: No group QA reports were generated.")

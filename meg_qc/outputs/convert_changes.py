@@ -18,9 +18,10 @@ or name another file by the SHA-256 of its bytes, and change with it:
   summaries are up to date in the converted folder (no rebuild, no stale
   warning); the index's sorted list of settings hashes stays sorted;
 * ``report``: a subject's and a dataset's reports show the settings the run
-  used, ``output_format`` among them (:mod:`meg_qc.outputs.report_row`). The
-  reports across datasets are not changed: they show other analyses'
-  settings too.
+  used, ``output_format`` among them (:mod:`meg_qc.outputs.report_row`),
+  written a block at a time (:func:`meg_qc.outputs.report_row.converted_blocks`,
+  never through :func:`changed`). The reports across datasets are not
+  changed: they show other analyses' settings too.
 
 The files the BIDS layout defines (channels, events, physio, motion) are
 made from the MEEGqc tables (:func:`bids_defined`), the same way a
@@ -53,7 +54,7 @@ from typing import Callable, Dict, List, Mapping, Optional
 from . import formats
 from . import kinds as K
 from .files import Found, read, read_pieces
-from .report_row import report_bytes, report_sha256
+from .report_row import report_sha256
 
 #: The change each kind's content undergoes (see the module docstring).
 CHANGES: Mapping[str, str] = {
@@ -175,18 +176,21 @@ def with_conversion(description: dict, entry: dict) -> dict:
 def changed(found: Found, layout: str, hashes: Mapping[str, str]):
     """The content the converted file of ``found`` holds in ``layout``: bytes,
     or a JSON value for :func:`meg_qc.outputs.write` to write in its kind's
-    style; None when the kind's content does not change."""
+    style; None when the kind's content does not change. A report is not
+    read here: it is written a block at a time
+    (:func:`meg_qc.outputs.report_row.converted_blocks`)."""
     change = CHANGES.get(found.kind)
     if change is None:
         return None
+    if change == "report":
+        raise ValueError(f"{found.relpath} is a report: a conversion writes it a block at a time "
+                         "(report_row.converted_blocks)")
     if change in ("manifest", "hashes") and K.kind(found.kind).form == "json":
         content = read(found)
         return manifest(content, layout) if change == "manifest" else summary_hashes(found.kind, content, hashes)
     data = Path(found.path).read_bytes()
     if change == "settings":
         return settings_bytes(data, layout)
-    if change == "report":
-        return report_bytes(data, layout)
     return mapped_bytes(data, hashes)
 
 

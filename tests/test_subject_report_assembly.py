@@ -94,7 +94,7 @@ class Recorder:
         return "No head positions." if stem in self.head_notes else ""
 
     def page(self, **kwargs):
-        self.options.append(("page", kwargs.pop("values_once")))
+        self.options.append(("page", kwargs.pop("report_options")))
         self.calls.append(["page", _canonical(kwargs)])
         if self.fail_report:
             raise OSError("the page could not be built")
@@ -1058,5 +1058,5 @@ def test_the_report_options_reach_the_figures_and_the_pages(options, tmp_path, m
         **({} if options is None else {"report_options": options}))
     expected = options or ReportOptions()
     assert {value for step, value in recorder.options if step == "build"} == {expected.stimulus_events}
-    assert [value for step, value in recorder.options if step == "page"] == [expected.values_once] * 2
+    assert [value for step, value in recorder.options if step == "page"] == [expected] * 2
     assert json.loads(json.dumps(recorder.calls, default=str)) == EXPECTED["meg_and_eeg"]["calls"]

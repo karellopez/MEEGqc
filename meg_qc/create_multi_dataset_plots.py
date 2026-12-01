@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 
 from meg_qc.plotting.meg_qc_multi_dataset_plots import make_multi_dataset_plots_meg_qc
+from meg_qc.plotting.report_flags import add_report_options, report_options_from
 
 
 def get_multi_dataset_plots() -> None:
@@ -37,6 +38,9 @@ def get_multi_dataset_plots() -> None:
         required=False,
         help="Optional explicit output HTML path for the multi-dataset report",
     )
+    # The report options, as run-meegqc-plotting reads them (each at its
+    # default unless given), handed to the report below.
+    add_report_options(parser)
     parser.add_argument(
         "-njobs",
         "--njobs",
@@ -56,6 +60,7 @@ def get_multi_dataset_plots() -> None:
         derivatives_bases=derivatives_bases,
         output_report_path=args.output_report,
         n_jobs=args.njobs,
+        report_options=report_options_from(args),
     )
     if not out:
         print("___MEGqc___: No multi-dataset QA report was generated.")

@@ -52,6 +52,7 @@ from . import kinds as K
 from .kinds import (NotInLayout, compiled, fill, generation_of, kind_for_desc, kind_for_old_desc, table_for_desc,
                     values_of)
 from .names import Matched, Recording, UnknownEntity, has_split, in_order, ordered, parse_name
+from .formats import single_form, split_match
 
 LAYOUT = "meegqc"
 #: The form :func:`relpath` names: today's generation.
@@ -348,9 +349,27 @@ def _match_calculation(parts: List[str]) -> Optional[Matched]:
     return Matched(k.name, rec, tuple((p, values.get(p, "")) for p in k.params), LAYOUT, variant)
 
 
+def _named_recording(values: Mapping[str, str], variant: str) -> Tuple[bool, Optional[Recording], str]:
+    """The recording a name's values name, and the name's generation: True
+    with None for a name without a recording's stem; False when its stem is
+    no name MEEGqc writes, or names another subject than its folder; a name
+    carrying ``split`` is of 1.2.0 or earlier."""
+    stem = values.get("stem")
+    if stem is None:
+        return True, None, variant
+    rec, split = _recording_from(stem, values["mod"])
+    if rec is None or ("sub" in values and values["sub"] != rec.subject):
+        return False, None, variant
+    return True, rec, _older(variant, K.SPLIT_NAMES_UNTIL) if split else variant
+
+
 def match(relpath: str) -> Optional[Matched]:
     """Which kind ``relpath`` (POSIX, relative to ``<M>``) is, in today's
-    form or a released version's; None when no version wrote such a name."""
+    form or a released version's; None when no version wrote such a name.
+    A split report's ``index.html`` is its report, in today's form
+    (:mod:`meg_qc.outputs.split_reports`)."""
+    if single_form(relpath) != relpath:
+        return split_match(match(single_form(relpath)), K.CURRENT)
     parts = relpath.split("/")
     if parts[0] == K.CALCULATION and len(parts) > 2:
         return _match_calculation(parts)
@@ -363,14 +382,9 @@ def match(relpath: str) -> Optional[Matched]:
         values.update(fixed)
         if k.name == "column_descriptions" and table_for_desc(values["table"]) is None:
             continue
-        rec = None
-        stem = values.get("stem")
-        if stem is not None:
-            rec, split = _recording_from(stem, values["mod"])
-            if rec is None or ("sub" in values and values["sub"] != rec.subject):
-                continue
-            if split:
-                variant = _older(variant, K.SPLIT_NAMES_UNTIL)
+        named, rec, variant = _named_recording(values, variant)
+        if not named:
+            continue
         if k.until is not None:
             variant = _older(variant, generation_of(k.until))
         return Matched(k.name, rec, tuple((p, values.get(p, "")) for p in k.params), LAYOUT, variant)

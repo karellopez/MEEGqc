@@ -49,8 +49,9 @@ from . import kinds as K
 from . import released
 from .convert_plan import (DESCRIPTIONS, LAYOUT_TEXTS, Part, Plan, Refused, apart, final_root, how_to_use, key,
                            plan, plan_lines, staging_of, unit_of)
-from .files import LAYOUTS, Found, detect, found_for, held, os_path, read, scan, write
+from .files import LAYOUTS, Found, _replace, detect, found_for, held, os_path, read, scan, write
 from .location import Analysis
+from .report_row import converted_blocks
 
 __all__ = ["Completed", "Converted", "Refused", "SwapFailed", "check", "complete", "convert", "write_files"]
 
@@ -102,6 +103,45 @@ def _copy(source: Path, target: Path) -> None:
     shutil.copy2(os_path(os.fspath(source)), os_path(os.fspath(target)))
 
 
+def _converted(part: Part, move, hashes: Dict[str, str]) -> Optional[Path]:
+    """Write the converted file of ``move`` (a report a block at a time, in
+    its form: a split report's ``index.html``, :mod:`meg_qc.outputs.split_reports`;
+    any other changed file in its kind's style) and return its path; None
+    when its content does not change in the target layout (it is copied)."""
+    if not part.converts:
+        return None
+    if C.CHANGES.get(move.source.kind) == "report":
+        return _write_converted_report(Path(move.source.path), Path(move.target.path), part.target.layout)
+    content = C.changed(move.source, part.target.layout, hashes)
+    if content is None:
+        return None
+    return write(part.target, move.source.kind, content, recording=move.source.recording,
+                 **dict(move.source.params))
+
+
+def _write_converted_report(source: Path, target: Path, layout: str) -> Path:
+    """Write the converted report: at ``target``, the report ``source`` with
+    its settings row saying ``layout``. It is read and written a block at a
+    time (:func:`meg_qc.outputs.report_row.converted_blocks`, the bytes
+    ``bytes.replace`` gives on the whole page), never held whole: a subject
+    report can be hundreds of megabytes, and a conversion that read it whole
+    and copied it rose by more than a gigabyte for one report. The file is
+    written beside its place under a temporary name and put in place when
+    complete, as every output is. Returns ``target``."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    try:
+        with open(os_path(os.fspath(tmp)), "wb") as fh:
+            for data in converted_blocks(source, layout):
+                fh.write(data)
+        _replace(tmp, target)
+    except BaseException:
+        if tmp.exists():
+            os.remove(os_path(os.fspath(tmp)))
+        raise
+    return target
+
+
 def write_files(part: Part) -> None:
     """Write a part's files into its temporary folder: each move (a changed
     file through :func:`meg_qc.outputs.write`, in its kind's style; the
@@ -110,12 +150,10 @@ def write_files(part: Part) -> None:
     hashes: Dict[str, str] = {}
     os.makedirs(os_path(os.fspath(part.target.root)), exist_ok=True)
     for move in sorted(part.moves, key=lambda m: C.WRITE_ORDER.get(m.source.kind, 1)):
-        content = C.changed(move.source, part.target.layout, hashes) if part.converts else None
-        if content is None:
+        path = _converted(part, move, hashes)
+        if path is None:
             _copy(Path(move.source.path), Path(move.target.path))
             continue
-        path = write(part.target, move.source.kind, content, recording=move.source.recording,
-                     **dict(move.source.params))
         before, after = C.file_sha256(move.source.path), C.file_sha256(path)
         if before != after:
             hashes[before] = after

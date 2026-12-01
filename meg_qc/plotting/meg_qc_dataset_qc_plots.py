@@ -65,7 +65,9 @@ from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_JS,
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.page_sections import kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
+from meg_qc.plotting.report_split import write_report
 from meg_qc.plotting.distribution_figures import (
     DEFAULT_SIDE_LEVEL,
     SIDE_DISPLACEMENT_BY_LEVEL,
@@ -93,6 +95,12 @@ from meg_qc.summaries import CH_TYPES, TYPES_OF, calculation_inventory, prepare,
 
 
 METRIC_ORDER = ("GQI", "STD", "PtP", "PSD", "ECG", "EOG", "Muscle")
+#: The report sections (meg_qc.plotting.report_options.SECTIONS) of the
+#: QC reports' metrics (dataset and multi-dataset): a metric's sub-tab and
+#: summary card are built only when its section is (the report option
+#: ``sections``). The GQI, the overview's tables, the provenance and the
+#: Settings tab are always built.
+SECTION_OF = {"STD": "std", "PtP": "ptp", "PSD": "psd", "ECG": "ecg", "EOG": "eog", "Muscle": "muscle"}
 TOP_TABS = ("Combined (mag+grad)", "MAG", "GRAD", "EEG")
 
 @dataclass(frozen=True)
@@ -814,7 +822,7 @@ def _summary_distribution_components(df: pd.DataFrame, view: str) -> List[Tuple[
     eog = _summary_component_frame(df, _series_for_component(df, COMPONENTS["EOG"][0], view))
     muscle = _summary_component_frame(df, _series_for_component(df, COMPONENTS["Muscle"][0], view))
 
-    return [
+    return kept([
         ("GQI", "GQI (%)", gqi),
         ("STD", "STD pooled noisy/flat channels (% channels)", std),
         ("PtP", "PtP pooled noisy/flat channels (% channels)", ptp),
@@ -822,7 +830,7 @@ def _summary_distribution_components(df: pd.DataFrame, view: str) -> List[Tuple[
         ("ECG", "ECG high-correlation channels (% channels)", ecg),
         ("EOG", "EOG high-correlation channels (% channels)", eog),
         ("Muscle", "Muscle events (count)", muscle),
-    ]
+    ], SECTION_OF)
 
 
 # ---------------------------------------------------------------------------
@@ -2202,7 +2210,7 @@ def _tab_content(
     has_view_data = _has_channel_type_data(df, view) if view in {"mag", "grad", "eeg"} else True
     metric_tabs: List[Tuple[str, str]] = []
     if has_view_data:
-        for metric in METRIC_ORDER:
+        for metric in kept(METRIC_ORDER, SECTION_OF, str):
             metric_tabs.append((metric, _metric_tab_content(df, metric, view=view, view_label=top_tab)))
     else:
         metric_tabs.append(
@@ -2265,15 +2273,19 @@ def _build_report_html(
     gqi_settings_snapshots: Dict[str, dict],
     allowed_tabs: Optional[Sequence[str]] = None,
     provenance: Sequence[str] = (),
-    values_once: bool = False,
+    report_options: ReportOptions = ReportOptions(),
 ) -> str:
     """``provenance``: the sentences saying a dataset's recordings were
     computed by different MEEGqc versions or settings
     (:func:`meg_qc.summaries.provenance_note`), shown near the top;
-    ``values_once``: the report option (:mod:`meg_qc.plotting.shared_values`)."""
+    ``report_options``: how the page is built (:mod:`meg_qc.plotting.report_options`:
+    ``values_once``, :mod:`meg_qc.plotting.shared_values`; ``sections``,
+    :data:`SECTION_OF`; a page built with any option not its default says so
+    under its header)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
+    values_once = report_options.values_once
     start_page(id_prefix="lazy-qc", empty_text="No data available for this panel.", default_height=620,
-               values_once=values_once)
+               values_once=values_once, sections=report_options.sections)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
 
@@ -2452,7 +2464,7 @@ def _build_report_html(
           <p><strong>Generated:</strong> {generated}</p>
           <p><strong>MEEGqc version:</strong> {version}</p>
           <p><strong>Attempt selection:</strong> {html.escape(attempt_text)}</p>
-          {"".join(f"<p><strong>Versions:</strong> {html.escape(text)}</p>" for text in provenance if text)}<p><strong>Important:</strong> this QC report complements QA views with burden percentages and ranking summaries per metric.</p>
+          {"".join(f"<p><strong>Versions:</strong> {html.escape(text)}</p>" for text in provenance if text)}{note_html(report_options, SECTION_OF.values())}<p><strong>Important:</strong> this QC report complements QA views with burden percentages and ranking summaries per metric.</p>
         </div>
       </div>
 {REPORT_TOOLS_HTML}
@@ -2623,31 +2635,28 @@ def _combined_report(output_html: Optional[str], **page) -> Optional[Path]:
     per-modality pages are the same whether this one was built or not."""
     if not output_html or not names_a_file(output_html):
         return None
-    return _write_combined_report(_build_report_html(**page), output_html)
+    return _write_combined_report(_build_report_html(**page), output_html, page["report_options"].split_output)
 
 
-def _write_combined_report(report_html: str, output_html: str) -> Path:
-    """Write the report of both modalities at the file path given."""
-    path = Path(output_html)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(report_html, encoding="utf-8")
-    return path
+def _write_combined_report(report_html: str, output_html: str, split: bool = False) -> Path:
+    """Write the report of both modalities at the file path given (``split``,
+    the report option ``split_output``: as a folder,
+    :mod:`meg_qc.plotting.report_split`)."""
+    return write_report(report_html, Path(output_html), split)
 
 
 def _write_qc_report(bundle: QCDatasetBundle, report_html: str, modality: str,
-                     output_html: Optional[str]) -> Path:
+                     output_html: Optional[str], split: bool = False) -> Path:
     """Write one modality's QC report of ``bundle``'s attempt: into its
     analysis folder (:func:`meg_qc.outputs.write`), or where ``output_html``
-    says."""
+    says; ``split`` (the report option ``split_output``): as a folder
+    (:mod:`meg_qc.plotting.report_split`)."""
+    default = path_for(bundle.analysis, "dataset_qc_report", attempt=bundle.attempt, modality=modality)
     if not output_html:
-        return write(bundle.analysis, "dataset_qc_report", report_html, attempt=bundle.attempt,
-                     modality=modality)
-    default_name = path_for(bundle.analysis, "dataset_qc_report", attempt=bundle.attempt,
-                            modality=modality).name
-    path = report_path(output_html, modality, default_name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(report_html, encoding="utf-8")
-    return path
+        return write_report(report_html, default, split,
+                            lambda page: write(bundle.analysis, "dataset_qc_report", page, attempt=bundle.attempt,
+                                               modality=modality))
+    return write_report(report_html, report_path(output_html, modality, default.name), split)
 
 
 def make_dataset_qc_plots_meg_qc(
@@ -2712,7 +2721,7 @@ def make_dataset_qc_plots_meg_qc(
         attempt_text=str(bundle.attempt) if bundle.attempt is not None else "n/a",
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
-        values_once=report_options.values_once,
+        report_options=report_options,
     )
     if out_path:
         print(f"___MEGqc___: QC dataset report created: {out_path}")
@@ -2730,7 +2739,7 @@ def make_dataset_qc_plots_meg_qc(
         attempt_text=str(bundle.attempt) if bundle.attempt is not None else "n/a",
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
-        values_once=report_options.values_once,
+        report_options=report_options,
     )
 
     # MEG-only report (Combined+MAG+GRAD) — only if this dataset has MEG recordings.
@@ -2744,7 +2753,7 @@ def make_dataset_qc_plots_meg_qc(
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"], **_common_kw,
             provenance=[provenance_note(bundle.recordings.get("meg"))],
         )
-        meg_path = _write_qc_report(bundle, meg_html, "meg", output_html)
+        meg_path = _write_qc_report(bundle, meg_html, "meg", output_html, report_options.split_output)
         print(f"___MEGqc___:   MEG QC report: {meg_path}")
 
     # EEG-only report — only if this dataset has genuine EEG recordings.
@@ -2756,7 +2765,7 @@ def make_dataset_qc_plots_meg_qc(
             allowed_tabs=["EEG"], **_common_kw,
             provenance=[provenance_note(bundle.recordings.get("eeg"))],
         )
-        eeg_path = _write_qc_report(bundle, eeg_html, "eeg", output_html)
+        eeg_path = _write_qc_report(bundle, eeg_html, "eeg", output_html, report_options.split_output)
         print(f"___MEGqc___:   EEG QC report: {eeg_path}")
 
     if out_path:
@@ -2846,7 +2855,7 @@ def make_dataset_qc_plots_multi_meg_qc(
         attempt_text=attempt_text,
         general_settings_snapshots=general_snapshots,
         gqi_settings_snapshots=gqi_snapshots,
-        values_once=report_options.values_once,
+        report_options=report_options,
     )
     if out_path:
         print(f"___MEGqc___: QC multi-dataset report created: {out_path}")
@@ -2866,12 +2875,12 @@ def make_dataset_qc_plots_multi_meg_qc(
         says, as a dataset's report: beside it with the modality in the name
         (``report_meg.html``), or in it when it is a folder."""
         values = dict(attempt=attempt, stamp=run_id, modality=modality)
+        default = path_for(bundles[0].analysis, "multi_qc_report", **values)
         if not output_html:
-            return write(bundles[0].analysis, "multi_qc_report", report_html, **values)
-        path = report_path(output_html, modality, path_for(bundles[0].analysis, "multi_qc_report", **values).name)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(report_html, encoding="utf-8")
-        return path
+            return write_report(report_html, default, report_options.split_output,
+                                lambda page: write(bundles[0].analysis, "multi_qc_report", page, **values))
+        return write_report(report_html, report_path(output_html, modality, default.name),
+                            report_options.split_output)
 
     def _modality_subset(modality_df):
         """Restrict title/sources/snapshots to the datasets actually present in
@@ -2901,7 +2910,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=meg_gen, gqi_settings_snapshots=meg_gqi,
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"],
             provenance=[provenance_note(b.recordings.get("meg"), b.dataset_name) for b in bundles],
-            values_once=report_options.values_once,
+            report_options=report_options,
         )
         meg_path = _write_multi(meg_html, "meg")
         print(f"___MEGqc___:   MEG QC multi report: {meg_path}")
@@ -2918,7 +2927,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=eeg_gen, gqi_settings_snapshots=eeg_gqi,
             allowed_tabs=["EEG"],
             provenance=[provenance_note(b.recordings.get("eeg"), b.dataset_name) for b in bundles],
-            values_once=report_options.values_once,
+            report_options=report_options,
         )
         eeg_path = _write_multi(eeg_html, "eeg")
         print(f"___MEGqc___:   EEG QC multi report: {eeg_path}")

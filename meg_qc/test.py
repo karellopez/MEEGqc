@@ -36,7 +36,8 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
     }
 
 from meg_qc.timing import Laps, Run, end_log_with_timings, format_duration, use_duration_format
-from meg_qc.plotting.report_options import ReportOptions, add_report_options, report_options_from
+from meg_qc.plotting.report_flags import add_report_options, report_options_from
+from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.derivative_description import write_description
 from meg_qc.logs import utf8_console
 from meg_qc.outputs import LAYOUTS, Analysis, analysis_for, find, scan
@@ -1252,9 +1253,14 @@ def get_plots():
         type=str,
         required=False,
         help=(
-            "Optional explicit output HTML path. Allowed only when exactly one "
-            "single-report mode is selected: --qa-multi-dataset, --qc-dataset, "
-            "or --qc-multi-dataset."
+            "Optional explicit report path, allowed when exactly one of --qa-dataset "
+            "(one dataset), --qa-multi-dataset, --qc-dataset (one dataset) or "
+            "--qc-multi-dataset is selected. One rule for every report: a file path "
+            "(report.html) puts each modality's report beside it as report_meg.html "
+            "and report_eeg.html (the QC reports also write the report of both "
+            "modalities at the path itself); a folder takes each report under its "
+            "usual name. With --split-output each report is the folder named like "
+            "its file (report_meg/)."
         ),
     )
     dataset_path_parser.add_argument(

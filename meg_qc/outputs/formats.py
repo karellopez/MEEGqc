@@ -76,13 +76,43 @@ def named(value, accepted: Sequence[str], where: str = "") -> str:
 # --------------------------------------------------------------------------- #
 # Which layouts a folder's files are written in
 # --------------------------------------------------------------------------- #
+#: A split report's first page (the report option ``split_output``,
+#: :mod:`meg_qc.outputs.split_reports`): a folder named like the report's
+#: file holds it, and it is read as the report.
+SPLIT_INDEX = "index.html"
+
+
+def single_form(rel: str) -> str:
+    """``rel`` (POSIX) of a split report's ``index.html`` as the place of the
+    report's single file (``reports/X/index.html`` gives ``reports/X.html``),
+    where a layout places the report; any other path as it is."""
+    folder, sep, name = rel.rpartition("/")
+    return folder + ".html" if sep and name == SPLIT_INDEX else rel
+
+
+#: The kinds a report can be written as a folder (the report option
+#: ``split_output``, :mod:`meg_qc.outputs.split_reports`): the folder's
+#: ``index.html`` is the report.
+SPLIT_KINDS = frozenset({"subject_report", "dataset_qa_report", "dataset_qc_report", "multi_qa_report",
+                         "multi_qc_report"})
+
+
+def split_match(matched, variant: str):
+    """A layout's reading (``matched``) of the single file's place of a split
+    report's ``index.html``, when it is a report of today's form ``variant``
+    (only today's version splits a report); None otherwise."""
+    if matched is None or matched.kind not in SPLIT_KINDS or matched.variant != variant:
+        return None
+    return matched
+
+
 def placed_at(layout, matched, rel: str) -> bool:
     """True when ``layout`` puts ``matched``'s kind, recording and values at
     ``rel`` (a layout refuses a kind it has no place for with a LookupError,
     a missing value with a KeyError, a recording it cannot name with a
     ValueError)."""
     try:
-        return layout.relpath(matched.kind, matched.recording, dict(matched.params)) == rel
+        return layout.relpath(matched.kind, matched.recording, dict(matched.params)) == single_form(rel)
     except (LookupError, ValueError):
         return False
 

@@ -1,14 +1,15 @@
-"""A report's settings row in the other layout (roadmap 2.6a, M3.1e).
+"""A report's settings row in the other layout (roadmap 2.6a, M3.1e, M3.1f).
 
 A subject's and a dataset's reports show the settings the run used,
 ``output_format`` among them, in a row of their settings table
 (:data:`SETTINGS_ROW`): a conversion writes the converted report with that
-row saying the target layout (:func:`report_bytes`), and its check compares
-the converted report with the source's bytes so changed, by their SHA-256
-(:func:`report_sha256`). A report can be hundreds of megabytes: the check
-reads it a block at a time and never holds it whole (it held it twice:
-1.65 to 1.74 GB for a 402 MB report), and hashes the bytes
-``bytes.replace`` gives on the whole file.
+row saying the target layout, and its check compares the converted report
+with the source's bytes so changed, by their SHA-256 (:func:`report_sha256`).
+A report can be hundreds of megabytes: both read it a block at a time
+(:func:`converted_blocks`) and never hold it whole (the check held it twice:
+1.65 to 1.74 GB for a 402 MB report; the writing read it whole and copied
+it), and give the bytes ``bytes.replace`` gives on the whole file. A split
+report's (:mod:`meg_qc.outputs.split_reports`) row is in its ``index.html``.
 """
 from __future__ import annotations
 
@@ -24,26 +25,24 @@ SETTINGS_ROW = "<td class='set-key'>{key}</td><td class='set-val'>{value}</td>"
 BLOCK_BYTES = 1 << 20
 
 
-def report_bytes(data: bytes, layout: str) -> bytes:
-    """A report's bytes whose settings row says ``output_format`` ``layout``.
-    The row is ASCII, so it is replaced in the bytes, in any encoding that
-    keeps ASCII as it is (UTF-8, as the reports are written), without
-    decoding a page that can be hundreds of MB."""
-    for old, new in _row_changes(layout):
-        data = data.replace(old, new)
-    return data
-
-
-def report_sha256(path, layout: str, block: int = BLOCK_BYTES) -> str:
-    """``sha256(report_bytes(<the file's bytes>, layout))``, the file read in
-    blocks of ``block`` bytes: never a whole report held, let alone twice."""
-    digest = hashlib.sha256()
+def converted_blocks(path, layout: str, block: int = BLOCK_BYTES) -> Iterator[bytes]:
+    """The report's bytes with its settings row saying ``output_format``
+    ``layout`` (the bytes ``bytes.replace`` of each row change gives on the
+    whole file), the file read in blocks of ``block`` bytes: never a whole
+    report held."""
     with open(path, "rb") as fh:
         blocks: Iterable[bytes] = iter(lambda: fh.read(block), b"")
         for old, new in _row_changes(layout):
             blocks = replaced(blocks, old, new)
-        for data in blocks:
-            digest.update(data)
+        yield from blocks
+
+
+def report_sha256(path, layout: str, block: int = BLOCK_BYTES) -> str:
+    """The SHA-256 of :func:`converted_blocks` ``(path, layout, block)``: never
+    a whole report held, let alone twice."""
+    digest = hashlib.sha256()
+    for data in converted_blocks(path, layout, block):
+        digest.update(data)
     return digest.hexdigest()
 
 

@@ -51,6 +51,7 @@ from .released import RETIRED_WHY
 from .files import (LAYOUTS, MEEGQC_FOLDER_FILES, Found, Inventory, found_for, held, is_analysis_folder, read,
                     scan)
 from .location import DERIVATIVES_FOLDER, MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, Analysis
+from .split_reports import as_split, is_split, split_folders
 
 #: An analysis's descriptions, and the files a layout writes beside them.
 DESCRIPTIONS = ("description", "holder_description")
@@ -59,6 +60,9 @@ LAYOUT_TEXTS = ("readme", "bidsignore", "holder_readme", "holder_bidsignore")
 _OS_FILES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
 #: A run's temporary folders at the top of an analysis folder.
 _TEMPORARY = frozenset({K.TEMPORARY, K.OLD_TEMPORARY})
+#: Why a split report's other pages and its plotly.js are copied unchanged:
+#: its settings row, which a conversion changes, is in its index.
+SPLIT_WHY = "a page of a split report, or its plotly.js"
 #: Why a run's temporary files are not carried over.
 _TEMPORARY_WHY = "a run's temporary files, deleted by the next run"
 
@@ -277,8 +281,9 @@ def _walk_unmatched(part: Part, inventory: Inventory) -> None:
     """The files of a part no kind matches: copied unchanged, or left out."""
     known = {Path(f.path) for f in inventory.found + inventory.duplicates}
     taken = {Path(m.target.path) for m in part.moves}
+    pages = split_folders(part.moves)
     for rel, path, is_link in _files_below(Path(part.source.root), part.source.profile is None):
-        if path in known:
+        if path in known or _with_its_index(part, rel, path, pages):
             continue
         target = Path(part.target.root).joinpath(*rel.split("/"))
         why = _unmatched(rel, is_link) or ("its place in the converted folder is a converted file's"
@@ -291,9 +296,19 @@ def _walk_unmatched(part: Part, inventory: Inventory) -> None:
             _leave(part, rel, why)
 
 
+def _with_its_index(part: Part, rel: str, path: Path, pages: Dict[Path, Path]) -> bool:
+    """A split report's other page or plotly.js (``pages``: each split
+    report's folder, by the converted one's) is kept beside its index: True."""
+    if path.parent not in pages:
+        return False
+    part.kept.append((rel, path, pages[path.parent] / path.name, SPLIT_WHY))
+    return True
+
+
 def _add_move(part: Part, found: Found) -> None:
     try:
         target = found_for(part.target, found.kind, found.recording, **dict(found.params))
+        target = as_split(target) if is_split(found) else target
     except (K.NotInLayout, ValueError, KeyError):
         place = released.retired_place(part.target, found.relpath)
         part.kept.append((found.relpath, Path(found.path), Path(part.target.root).joinpath(*place.split("/")),

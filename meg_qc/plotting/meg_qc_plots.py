@@ -42,7 +42,9 @@ from meg_qc.plotting.lazy_figures import (
     validated_menus,
 )
 from meg_qc.plotting.payload_json import page_copy
+from meg_qc.plotting.page_sections import note_html
 from meg_qc.plotting.report_options import ReportOptions
+from meg_qc.plotting.report_split import write_report
 from meg_qc.raw_dataset import load_raw_dataset
 from meg_qc.outputs import (
     Analysis, Found, Inventory, Recording, analysis_for, gqi_of, listed_as, listed_name, newest_first, path_for,
@@ -96,6 +98,28 @@ METRIC_LABELS = {
     "Head": "Head",
     "stimulus": "Stimulus",
 }
+
+#: The report sections (meg_qc.plotting.report_options.SECTIONS) of the
+#: subject report's metrics: each one's tab, its figures and its files are
+#: built only when its section is (the report option ``sections``). The
+#: Overview, QC summary and Settings tabs are always built.
+SECTION_OF = {
+    "STDs": "std",
+    "PtPsManual": "ptp",
+    "PSDs": "psd",
+    "ECGs": "ecg",
+    "EOGs": "eog",
+    "Muscle": "muscle",
+    "Head": "head",
+    "stimulus": "stimulus",
+    "EventSummary": "stimulus",
+}
+
+
+def _builds(metric: str, sections) -> bool:
+    """True when the report builds ``metric``'s tab: its section is one of
+    ``sections`` (the report option), or it has none (:data:`SECTION_OF`)."""
+    return metric not in SECTION_OF or SECTION_OF[metric] in sections
 
 
 def in_report_order(metrics) -> List[str]:
@@ -1814,7 +1838,7 @@ def _build_subject_report_html(
     gqi_tables: Sequence[Found] = (),
     settings_snapshot: Optional[Found] = None,
     embedded_eeg_note: bool = False,
-    values_once: bool = False,
+    report_options: ReportOptions = ReportOptions(),
 ) -> str:
     """Compose one self-contained subject report.
 
@@ -1827,11 +1851,15 @@ def _build_subject_report_html(
         When True, a note is added to the overview informing the user that
         EEG channels were detected within the MEG recording and are included
         as an EEG tab inside this MEG report.
-    values_once : bool
-        The report option: each figure stores once the arrays several of its
-        traces hold (:mod:`meg_qc.plotting.shared_values`).
+    report_options : ReportOptions
+        How the report is built (:mod:`meg_qc.plotting.report_options`):
+        ``values_once``, each figure stores once the arrays several of its
+        traces hold (:mod:`meg_qc.plotting.shared_values`); a page built with
+        any option not its default says so under its header
+        (:func:`meg_qc.plotting.page_sections.note_html`).
     """
-    start_page(values_once=values_once)
+    values_once = report_options.values_once
+    start_page(values_once=values_once, sections=report_options.sections)
 
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     megqc_version = _megqc_version()
@@ -2151,7 +2179,7 @@ def _build_subject_report_html(
     <section>
       <h1>MEEGqc subject report</h1>
       <p><strong>Dataset:</strong> {html.escape(dataset_name)} | <strong>Subject:</strong> sub-{html.escape(subject)} | <strong>Generated:</strong> {generated} | <strong>MEEGqc version:</strong> {html.escape(megqc_version)}</p>
-      <p>This report consolidates all metrics into one HTML file. Figures are lazily rendered when their tab becomes visible.</p>
+      <p>This report consolidates all metrics into one HTML file. Figures are lazily rendered when their tab becomes visible.</p>{note_html(report_options, SECTION_OF.values())}
 {tab_row_html(''.join(tab_buttons))}
       {''.join(tab_panels)}
 {BODY_END_HTML}
@@ -2552,8 +2580,8 @@ class _ReportContext:
     dataset_name: str
     gqi_tables: Sequence[Found]
     settings_snapshot: Optional[Found]
-    #: The report option: each figure stores shared arrays once.
-    values_once: bool = False
+    #: How the reports are built (meg_qc.plotting.report_options).
+    report_options: ReportOptions = ReportOptions()
 
 
 def _subject_runs(sub: str, derivs_to_plot: Sequence[Deriv_to_plot]) -> Dict[str, List[Deriv_to_plot]]:
@@ -2730,10 +2758,14 @@ def _write_report(context: _ReportContext, modality: str, tabs, overview, summar
         summary_payload=summary,
         gqi_tables=context.gqi_tables,
         settings_snapshot=context.settings_snapshot,
-        values_once=context.values_once,
+        report_options=context.report_options,
         **extra,
     )
-    write(context.analysis, "subject_report", report_html, subject=context.subject, modality=modality)
+    write_report(report_html, path_for(context.analysis, "subject_report", subject=context.subject,
+                                       modality=modality),
+                 context.report_options.split_output,
+                 lambda page: write(context.analysis, "subject_report", page, subject=context.subject,
+                                    modality=modality))
 
 
 def _write_modality_report(context: _ReportContext, report: _SubjectReport, modality: str, run_labels) -> None:
@@ -2791,7 +2823,7 @@ def process_subject(
     """
     by_run = _subject_runs(sub, derivs_to_plot)
     run_labels = _run_labels(by_run)
-    metrics_to_plot = [m for m in metrics if m not in _RUN_FILES]
+    metrics_to_plot = [m for m in metrics if m not in _RUN_FILES and _builds(m, report_options.sections)]
     report = _SubjectReport()
     for name, derivs in by_run.items():
         _add_recording(report, sub, run_labels[name], derivs, metrics_to_plot, plot_settings, report_options.stimulus_events)
@@ -2801,7 +2833,7 @@ def process_subject(
     # meg folder, derivatives of EEG channels such as _eeg_meg.tsv) and a
     # truly multimodal dataset (meg and eeg folders).
     modality_of = {run_labels[name]: _run_modality(derivs) for name, derivs in by_run.items()}
-    context = _ReportContext(analysis, sub, dataset_name, gqi_tables, settings_snapshot, report_options.values_once)
+    context = _ReportContext(analysis, sub, dataset_name, gqi_tables, settings_snapshot, report_options)
     modalities = _write_subject_reports(context, report, modality_of)
     _write_subject_metric_log(
         analysis=analysis,

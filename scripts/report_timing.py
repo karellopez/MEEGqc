@@ -5,7 +5,7 @@ its sections cost the time and the bytes (roadmap M3.1).
     python scripts/report_timing.py measure --inputdata DS [DS ...]
         --outputs DIR --work DIR --label NAME [--tree DIR]
         [--scopes qa_subject,qa_dataset,qc_dataset,qa_multi_dataset,qc_multi_dataset]
-        [--options stimulus_events,values_once]
+        [--options "--stimulus-as-events --sections psd --split-output"]
     python scripts/report_timing.py table RESULT.json [--out table.md]
     python scripts/report_timing.py compare BEFORE.json AFTER.json [--out diff.md]
 
@@ -47,9 +47,11 @@ replaced by a timer around it) and records, per report:
 peak GB); ``compare`` writes two results side by side with the differences.
 ``measure`` writes ``<work>/<label>.json`` and ``<work>/<label>.md``.
 
-``--options`` builds the reports with report options on (the fields of
-:class:`meg_qc.plotting.report_options.ReportOptions`, comma-separated; none:
-the defaults, today's reports), recorded in the result.
+``--options`` builds the reports with report options: their flags as both
+commands take them (:mod:`meg_qc.plotting.report_options`, one string; none:
+the defaults, today's reports), recorded in the result. A split report (the
+option ``--split-output``) is its folder: its size is every file's in it
+(its pages and plotly.js), its sections those of its pages.
 
 ``--tree`` measures another source tree (a frozen copy, ``git archive`` of a
 commit): MEEGqc is imported from it through PYTHONPATH, with its own version
@@ -565,8 +567,11 @@ def child(spec: dict) -> int:
     error = None
     options = {}
     if spec.get("options"):
-        from meg_qc.plotting.report_options import ReportOptions
-        options["report_options"] = ReportOptions(**{name: True for name in spec["options"]})
+        import shlex
+        from meg_qc.plotting.report_flags import add_report_options, report_options_from
+        parser = argparse.ArgumentParser()
+        add_report_options(parser)
+        options["report_options"] = report_options_from(parser.parse_args(shlex.split(spec["options"])))
     try:
         run_plotting_dispatch(spec["datasets"], derivatives_output=spec["outputs"], njobs=1,
                               **{spec["scope"]: True}, **options)
@@ -671,9 +676,17 @@ def report_sections(pages: Sequence[dict], entries: Sequence[dict]) -> List[dict
     return rows
 
 
+def split_folder_extra(files: Sequence[Path]) -> int:
+    """The bytes of a split report's folders that are not its pages (the
+    plotly.js each holds once): a folder holding ``index.html`` and
+    ``plotly-<version>.min.js``."""
+    folders = {Path(f).parent for f in files if (Path(f).parent / "index.html").is_file()}
+    return sum(p.stat().st_size for folder in folders for p in folder.glob("plotly-*.min.js"))
+
+
 def _report_entry(scope: str, unit: dict, files: List[Path], root: Path, dataset: str) -> dict:
     pages = [section_sizes(path.read_bytes()) for path in files]
-    sizes = sum(page["bytes"] for page in pages)
+    sizes = sum(page["bytes"] for page in pages) + split_folder_extra(files)
     sections = report_sections(pages, unit["sections"])
     name = f"{dataset} {unit['name']} subject QA" if scope == "qa_subject" else f"{dataset} {SCOPE_LABELS[scope]}"
     return {"report": name, "unit": unit["name"], "files": [str(p.relative_to(root)) for p in files],
@@ -698,7 +711,7 @@ def measure(args) -> int:
     logs = work / "logs" / args.label
     logs.mkdir(parents=True, exist_ok=True)
     scopes = [s for s in args.scopes.split(",") if s]
-    options = [name for name in (args.options or "").split(",") if name]
+    options = args.options or ""
     result = {"tool": "scripts/report_timing.py", "label": args.label, "tree": str(tree or REPO),
               "commit": _commit(tree), "python": sys.version.split()[0], "datasets": names, "options": options,
               "outputs": str(out), "started": time.strftime("%Y-%m-%d %H:%M:%S"), "scopes": []}
@@ -754,7 +767,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     m.add_argument("--label", required=True, help="names this measurement (out_<label>, <label>.json)")
     m.add_argument("--tree", help="a source tree to measure (default: the MEEGqc this Python imports)")
     m.add_argument("--scopes", default=",".join(SCOPES))
-    m.add_argument("--options", default="", help="report options on: ReportOptions fields, comma-separated")
+    m.add_argument("--options", default="",
+                   help="the report options' flags, one string (\"--sections psd --split-output\")")
     t = sub.add_parser("table", help="a result as a markdown table")
     t.add_argument("result")
     t.add_argument("--out")

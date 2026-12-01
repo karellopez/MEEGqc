@@ -46,6 +46,7 @@ from . import kinds as K
 from . import layout_meegqc
 from .kinds import NotInLayout, compiled, fill, kind_for_desc, table_for_desc, values_of
 from .names import Matched, Recording, UnknownEntity, ordered, parse_name
+from .formats import single_form, split_match
 
 LAYOUT = "bids"
 #: Its only form: not released.
@@ -329,7 +330,10 @@ def _match_recording(rel: str, parts: List[str]) -> Optional[Matched]:
 
 def match(relpath: str) -> Optional[Matched]:
     """Which kind ``relpath`` is in this layout (the parts it shares with the
-    MEEGqc layout are read there first; files.LAYOUTS orders the layouts)."""
+    MEEGqc layout are read there first; files.LAYOUTS orders the layouts). A
+    split report's ``index.html`` is its report (:mod:`meg_qc.outputs.split_reports`)."""
+    if single_form(relpath) != relpath:
+        return split_match(match(single_form(relpath)), VARIANT)
     parts = relpath.split("/")
     if parts[0] == K.CALCULATION:
         if len(parts) == 2:

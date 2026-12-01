@@ -23,6 +23,17 @@ from meg_qc.plotting import lazy_figures as lf
 from meg_qc.plotting import meg_qc_plots
 from meg_qc.plotting import universal_plots as up
 
+
+def _load_helper(name: str):
+    """A helper module of the tests (tests/<name>.py)."""
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+as_drawn = _load_helper("payload_as_drawn")
 N = 200
 #: STI101: (first sample, number of samples, value). ID 5 from the first sample, a one-sample ID 5, ID 3 followed
 #: at once by ID 5, a negative value (not drawn), ID 5 up to the last sample.
@@ -143,12 +154,54 @@ def test_every_sample_of_every_id_is_rebuilt_from_the_page(table):
     assert np.array_equal(rebuilt, np.where(values > 0, values, 0))
 
 
-def test_a_channel_not_drawn_as_ids_is_the_same_with_the_option(table):
+def rebuilt_line(times, values, table_times) -> np.ndarray:
+    """A step line's samples over the table's time axis, as plotly draws
+    ``line_shape='hv'``: each sample the value of the last point at or
+    before its time."""
+    at = np.searchsorted(np.asarray(times, dtype=float), np.asarray(table_times, dtype=float), side="right") - 1
+    return np.asarray(values)[at]
+
+
+def test_a_channel_drawn_as_a_line_is_a_step_line_through_its_changes_with_the_option(table):
+    """M3.1f (3.1e's defect a): a channel drawn as a line (one value above 0,
+    or more than 30) is drawn, with the option, as a step line through the
+    samples where its value changes and the last one: every sample's value
+    rebuilt exactly from the page's payload over the table's time axis. The
+    default is as before (every sample)."""
     default, events = up.plot_stim_csv(table), up.plot_stim_csv(table, as_events=True)
     assert [d.name for d in events] == ["Stimulus - STI101", "Stimulus - STI001", "Stimulus - STI301"]
-    for d, e in zip(default[1:], events[1:]):
-        assert d.content.to_plotly_json() == e.content.to_plotly_json()
-        assert d.content.data[0].mode == "lines"
+    df = pd.read_csv(table.path, sep="\t")
+    for d, e, col in zip(default[1:], events[1:], ("STI001", "STI301")):
+        dj, ej = d.content.to_plotly_json(), e.content.to_plotly_json()
+        assert d.content.data[0].mode == "lines" and d.content.data[0].line.shape is None
+        assert len(d.content.data[0].x) == N, "the default keeps every sample"
+        trace = e.content.data[0]
+        assert trace.mode == "lines" and trace.line.shape == "hv" and trace.name == col
+        assert ej["layout"] == dj["layout"]
+        x, y = np.asarray(trace.x, dtype=float), np.asarray(trace.y)
+        assert x[0] == df["time"].iloc[0] and x[-1] == df["time"].iloc[-1]
+        # STI001 holds 1 at every 50th sample (a point at each change); STI301 changes at every sample.
+        assert len(x) == {"STI001": 9, "STI301": N}[col] and np.all(np.diff(x) > 0)
+        assert np.array_equal(rebuilt_line(x, y, df["time"]), df[col].to_numpy())
+        # Through the page's payload, as it is stored and drawn.
+        lf.start_page()
+        lf.figure_to_div(e.content)
+        drawn = as_drawn.as_drawn(lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"], lf.LAZY_PLOT_TEMPLATES)
+        line = drawn["figure"]["data"][0]
+        assert line["line"]["shape"] == "hv"
+        assert np.array_equal(rebuilt_line(line["x"], line["y"], df["time"]), df[col].to_numpy())
+
+
+@pytest.mark.parametrize("values, rows", [
+    ([0, 0, 1, 1, 0], [0, 2, 4]), ([3], [0]), ([1, 1, 1], [0, 2]), ([], []),
+    ([0.0, np.nan, np.nan, 2.0, 2.0], [0, 1, 3, 4]), ([5, 4, 3], [0, 1, 2])])
+def test_the_change_points_of_a_line_are_its_first_its_changes_and_its_last(values, rows):
+    assert up.change_points(np.asarray(values)).tolist() == rows
+    if values:
+        kept_rows = up.change_points(np.asarray(values))
+        times = np.arange(len(values)) * 0.001
+        rebuilt = rebuilt_line(times[kept_rows], np.asarray(values)[kept_rows], times)
+        assert np.array_equal(rebuilt, np.asarray(values), equal_nan=True)
 
 
 def test_the_option_reaches_the_stimulus_figure_of_a_subject_report(table):

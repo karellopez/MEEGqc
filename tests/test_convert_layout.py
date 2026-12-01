@@ -984,7 +984,7 @@ def test_the_manifest_the_hashes_and_the_reports_change_only_where_they_name_the
     assert C.mapped_bytes(f"x\t{old}\t{other}\n".encode(), {old: new}) == f"x\t{new}\t{other}\n".encode()
     row = R.SETTINGS_ROW.format(key="output_format", value="meegqc")
     page = f"<p>output_format meegqc é</p>{row}".encode("utf-8")
-    assert R.report_bytes(page, "bids") == ("<p>output_format meegqc é</p>" + R.SETTINGS_ROW.format(
+    assert _report_bytes(page, "bids") == ("<p>output_format meegqc é</p>" + R.SETTINGS_ROW.format(
         key="output_format", value="bids")).encode("utf-8")
 
 
@@ -1089,6 +1089,17 @@ def _row(layout: str) -> bytes:
     return R.SETTINGS_ROW.format(key="output_format", value=layout).encode("ascii")
 
 
+def _report_bytes(data: bytes, layout: str) -> bytes:
+    """A page's bytes with every settings row saying another layout changed
+    to say ``layout``, by ``bytes.replace`` on the whole page: what the
+    conversion's reading in blocks must give."""
+    from meg_qc.outputs.formats import LAYOUT_NAMES
+    for other in LAYOUT_NAMES:
+        if other != layout:
+            data = data.replace(_row(other), _row(layout))
+    return data
+
+
 def _report_at(path: Path, data: bytes):
     from meg_qc.outputs import Found
     path.write_bytes(data)
@@ -1106,7 +1117,7 @@ def test_a_report_s_hash_read_in_blocks_is_that_of_its_bytes_with_the_row_change
     path = tmp_path / "report.html"
     for page in pages:
         path.write_bytes(page)
-        expected = C.sha256(R.report_bytes(page, layout))
+        expected = C.sha256(_report_bytes(page, layout))
         for block in (1, 2, 5, len(other) - 1, len(other), len(other) + 1, 64, R.BLOCK_BYTES):
             assert R.report_sha256(path, layout, block) == expected, (page[:40], block)
 
@@ -1118,7 +1129,7 @@ def test_the_check_of_a_report_never_holds_the_page(tmp_path, monkeypatch):
     import tracemalloc
     page = (b"<p>" + b"x" * 4000 + b"</p>\n") * 2000 + _row("meegqc") + b"<p>end</p>"
     source = _report_at(tmp_path / "a.html", page)
-    target = _report_at(tmp_path / "b.html", R.report_bytes(page, "bids"))
+    target = _report_at(tmp_path / "b.html", _report_bytes(page, "bids"))
     monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail(f"{self.name} read whole"))
     tracemalloc.start()
     try:
@@ -1134,11 +1145,11 @@ def test_a_report_check_s_verdict_and_message_are_as_before(tmp_path):
     elsewhere differs: "its text differs", as when the page was read whole."""
     page = b"<html>" + _row("meegqc") + b"<p>" + b"y" * 3_000_000 + b"</p></html>"
     source = _report_at(tmp_path / "a.html", page)
-    cases = {"converted": R.report_bytes(page, "bids"), "row not changed": page,
+    cases = {"converted": _report_bytes(page, "bids"), "row not changed": page,
              "row of a third layout": page.replace(_row("meegqc"), _row("third")),
-             "a byte elsewhere": R.report_bytes(page, "bids").replace(b"yyy</p>", b"yyz</p>")}
+             "a byte elsewhere": _report_bytes(page, "bids").replace(b"yyy</p>", b"yyz</p>")}
     for name, data in cases.items():
         target = _report_at(tmp_path / f"{name}.html", data)
-        before = C.sha256(R.report_bytes(page, "bids")) == C.file_sha256(target.path)
+        before = C.sha256(_report_bytes(page, "bids")) == C.file_sha256(target.path)
         assert C.differences(source, target, "bids", {}) == ([] if before else ["its text differs"]), name
         assert before == (name == "converted")

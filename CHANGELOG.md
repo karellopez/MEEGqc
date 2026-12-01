@@ -340,7 +340,14 @@ Updates page.
   the multi-dataset QA and QC reports go beside it with the modality in their name
   (`comparison_meg.html`), as a dataset's reports do; they were put in a `meg/` or `eeg/`
   folder beside it. A folder given as the path receives the multi-dataset QA report under its
-  usual name; it went to `<parent>/meg/<folder name>_meg.html`, outside the folder.
+  usual name; it went to `<parent>/meg/<folder name>_meg.html`, outside the folder. One rule for
+  every report: with `--split-output`, each is the folder named like its file
+  (`comparison_meg/`); the help of `--output_report` says the rule.
+- A conversion to the other file layout (`meegqc-convert-layout`) writes each converted report a
+  block at a time: it read the page whole and wrote a copy with its settings row changed. Measured
+  on the fixture's 20-minute recording (a 398 MB subject report): the conversion peaks at 0.5 GB
+  instead of 1.6, in the same time and with the same files; writing the converted files took
+  0.01 GB more than at its start instead of 1.1 GB.
 - The GUI's choice of where the MEEGqc folder sits in an output folder is now labeled "Folder
   placement" (it was "Layout"), so that it is not taken for the new "File layout".
 - A recording saved in parts (`split-01`, `split-02`) is one recording, as MNE reads it, so its
@@ -464,10 +471,38 @@ Updates page.
 - `--stimulus-as-events` (`run-meegqc-plotting`, and `run-meegqc --run-all`) draws each event of
   a stimulus channel in the subject reports as one line from its first sample to its last, with
   one hover text (ID, onset, duration, samples), instead of one marker and one hover text per
-  sample. Nothing is lost: every sample of every event can be read from the page. CamCAN's subject
-  reports are 10 % smaller with it (280 MB instead of 314; its STI201 figure 6 kB instead of 32 MB)
-  and built 9 to 13 % faster; a stimulus channel drawn as a line, not by ID, is drawn as before.
-  Off by default.
+  sample, and a stimulus channel drawn as a line (one value above 0, or more than 30) as a step
+  line through the samples where its value changes, instead of every sample. Nothing is lost:
+  every sample of every event, and every sample of a line, can be read from the page. Measured on
+  full datasets, CamCAN's subject reports are 62 % smaller with it (119 MB instead of 314; its
+  STI201 figure 6 kB instead of 32 MB) and built 22 to 28 % faster, ds_meg_example_1's 11 %
+  smaller, MOUS's 3 to 9 %. Off by default.
+- `--sections KEY[,KEY...]` (the same two commands) builds only the sections of the metric
+  families named: std, ptp, psd, ecg, eog, muscle, head and stimulus (all of them by default).
+  The other families' tabs, sub-tabs, summary cards, maps and figures are not built and their
+  files are not read; each page names the sections it leaves out under its header, so that a
+  missing tab is never read as missing data. The page's header, overview, summary tables, the
+  Global Quality Index and the settings are always there. Measured on full datasets with
+  `--sections psd`: a subject report of 7 to 9 MB instead of 314 to 1,339, built in 0.7 to 2.6 s
+  instead of 8 to 57; a dataset QA report of 13 to 17 MB instead of 146 to 736, in 3 to 12 s
+  instead of 20 to 55; the multi-dataset QA report across CamCAN, ds_meg_example_1 and MOUS 35 MB
+  instead of 1,213, in 17 s instead of 98; a dataset QC report a quarter smaller in half the time.
+  An unknown key stops the command with an error that lists the keys.
+- `--split-output` (the same two commands) writes each report as a folder named like its file:
+  `index.html` (the header, the first tab, the settings and links to the other pages, with their
+  sizes), one page per other top tab (`01-std.html`, `02-ptp-manual.html`, ...) and plotly.js
+  once (`plotly-<version>.min.js`), which every page of the folder loads by its name: keep the
+  folder whole. Each page has the report's header and links to the index and to the tabs before
+  and after it; every figure is the single page's. A page opens on what it holds: on the 64-minute
+  MOUS recording, the subject report's index shows its first figure in Chrome after 2.1 s and its
+  largest page (EOG, 441 MB) after 3.4 to 4.1 s, against 5.7 to 7.0 s for the single page of 1,339
+  MB; a dataset QA report's index holds its first tab, its heaviest, and opens as the single page
+  does. The folders are the size of the single pages (each page repeats the styles: +0.1 %),
+  built 2 to 10 % slower, with 0.1 to 1.6 GB less memory.
+  `meegqc-convert-layout` converts a split report, and a report written in one form replaces an
+  earlier one of the same name in the other.
+- A report built with any report option says so under its header, in one line listing the
+  options (made from their definition): "Report options: --sections psd --split-output".
 - `--store-values-once` (the same two commands) stores once in each page the values that several
   traces of a figure draw (a violin, its box and its dots; the frequencies of every channel's
   spectrum), and the page puts them back before drawing: every figure is drawn as without the

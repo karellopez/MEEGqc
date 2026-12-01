@@ -103,7 +103,9 @@ from meg_qc.plotting.meg_qc_plots import (
     latest_settings_snapshot,
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.page_sections import builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
+from meg_qc.plotting.report_split import write_report
 from meg_qc.plotting.distribution_figures import (
     DEFAULT_SIDE_LEVEL,
     SIDE_DISPLACEMENT_BY_LEVEL,
@@ -127,6 +129,29 @@ MAX_RECORDINGS_OVERVIEW = 2200
 MAX_SUBJECT_LINES = 160
 _FIG_TOGGLE_COUNTER = count(1)
 TESLA_TO_PICO = 1e12
+
+
+#: The report sections (meg_qc.plotting.report_options.SECTIONS) of the
+#: dataset QA report's labels (and the multi-dataset QA report's, which uses
+#: them): a metric's sub-tab, card, topographic map, profile or cumulative
+#: distribution is built only when its section is (the report option
+#: ``sections``). The header, the overview's tables and heatmaps, the
+#: provenance and the Settings tab are always built.
+SECTION_OF = {
+    "STD": "std",
+    "PtP": "ptp",
+    "PSD": "psd",
+    "PSD mains ratio": "psd",
+    "ECG": "ecg",
+    "ECG correlation": "ecg",
+    "EOG": "eog",
+    "EOG correlation": "eog",
+    "Muscle": "muscle",
+    "Muscle score": "muscle",
+    "Head motion": "head",
+}
+#: The summary strip's environmental and hardware noise; the others are physiological.
+_ENVIRONMENTAL = ("STD", "PtP", "PSD")
 
 
 @dataclass
@@ -3678,18 +3703,18 @@ def summary_card_html(df: pd.DataFrame, col: str, metric_name: str, y_label: str
 
 def noise_category_blocks_html(metric_defs: Sequence[tuple], cards_html) -> str:
     """A summary strip's two blocks of cards: environmental/hardware noise
-    (the first three metrics of ``metric_defs``) and physiological noise (the
-    others), each a grid of ``cards_html(<its metrics>)``."""
-    return (
-        "<div class='summary-category-block'>"
-        "<h3>Environmental/Hardware noise</h3>"
-        + cards_html(metric_defs[:3])
-        + "</div>"
-        "<div class='summary-category-block'>"
-        "<h3>Physiological noise</h3>"
-        + cards_html(metric_defs[3:])
-        + "</div>"
-    )
+    (STD, PtP and PSD of ``metric_defs``, each named first) and physiological
+    noise (the others), each a grid of ``cards_html(<its metrics>)``; a block
+    without a metric (the report option ``sections``) is left out."""
+    blocks = (("Environmental/Hardware noise", [d for d in metric_defs if d[0] in _ENVIRONMENTAL]),
+              ("Physiological noise", [d for d in metric_defs if d[0] not in _ENVIRONMENTAL]))
+    return "".join("<div class='summary-category-block'>" f"<h3>{title}</h3>" + cards_html(defs) + "</div>"
+                   for title, defs in blocks if defs)
+
+
+def _named(item) -> str:
+    """The label of an enumerated (index, (label, ...)) item."""
+    return item[1][0]
 
 
 def _head_motion_frame(df: pd.DataFrame) -> pd.DataFrame:
@@ -3710,8 +3735,9 @@ def _head_motion_frame(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _head_motion_cards(df: pd.DataFrame, summary_group_id: str) -> str:
-    """The summary strip's head motion block, or nothing without head motion."""
-    head = _head_motion_frame(df)
+    """The summary strip's head motion block, or nothing without head motion
+    (or with the head motion section left out, the report option ``sections``)."""
+    head = _head_motion_frame(df) if builds(SECTION_OF["Head motion"]) else pd.DataFrame()
     if head.empty:
         return ""
     defs = [
@@ -3783,6 +3809,7 @@ def _build_summary_distributions_section(
         ("EOG", "eog_mean_abs_corr", "EOG |r| mean", "#7B5CC4", eog_nch_total),
         ("Muscle", "muscle_mean", "Muscle mean score", "#0B8F8C", muscle_nch_total),
     ]
+    metric_defs = kept(metric_defs, SECTION_OF)
 
     def _metric_cards(defs: Sequence[Tuple[str, str, str, str, Optional[int]]]) -> str:
         cards = [summary_card_html(df, col, metric_name, y_label, color, str(int(nch_total)) if int(nch_total) > 0 else "n/a")
@@ -3798,7 +3825,7 @@ def _build_summary_distributions_section(
         ("Muscle", {}, None, "Muscle mean score"),
     ]
     topo_tabs: List[Tuple[str, str]] = []
-    for idx, (metric_name, payloads, counts, color_title) in enumerate(topo_specs):
+    for idx, (metric_name, payloads, counts, color_title) in kept(enumerate(topo_specs), SECTION_OF, _named):
         pooled = _pooled_topomap_payload(payloads, counts)
         if pooled is None:
             topo_tabs.append((metric_name, "<p>Topographic maps are not available for this metric in stored outputs.</p>"))
@@ -3899,20 +3926,6 @@ def _build_cohort_overview_section(acc: ChTypeAccumulator, amplitude_unit: str, 
     overview_heatmap = plot_recording_metric_heatmap(df, metric_specs=metric_specs, title=f"Recording-by-metric cohort overview{suffix}")
     subject_matrix = plot_subject_metric_heatmap(df, f"Subject-by-metric normalized summary matrix{suffix} (raw values on hover)")
     ranking = plot_subject_ranking_table(df, "Subject ranking by robust summary footprint")
-    std_profiles = plot_subject_epoch_small_multiples(
-        acc.std_subject_profiles,
-        _subject_scores_from_df(df, "std_upper_tail"),
-        f"Top subject epoch profiles (STD){suffix}",
-        y_label=f"STD ({amplitude_unit})",
-        top_n=12,
-    )
-    ptp_profiles = plot_subject_epoch_small_multiples(
-        acc.ptp_subject_profiles,
-        _subject_scores_from_df(df, "ptp_upper_tail"),
-        f"Top subject epoch profiles (PtP){suffix}",
-        y_label=f"PtP ({amplitude_unit})",
-        top_n=12,
-    )
 
     heatmap_tabs = subtabs_html(
         f"cohort-heatmaps-{token}",
@@ -3940,26 +3953,7 @@ def _build_cohort_overview_section(acc: ChTypeAccumulator, amplitude_unit: str, 
         ],
         level=2,
     )
-    profile_tabs = subtabs_html(
-        f"cohort-profiles-{token}",
-        [
-            (
-                "STD",
-                _figure_block(
-                    std_profiles,
-                    "Each panel is one subject, showing epoch-wise channel quantile bands for STD. Panels are ordered by subject upper-tail summary.",
-                ),
-            ),
-            (
-                "PtP",
-                _figure_block(
-                    ptp_profiles,
-                    "Each panel is one subject, showing epoch-wise channel quantile bands for PtP. Panels are ordered by subject upper-tail summary.",
-                ),
-            ),
-        ],
-        level=2,
-    )
+    profile_tabs = _epoch_profile_tabs(acc, df, token, suffix, amplitude_unit)
 
     return (
         "<section>"
@@ -3975,10 +3969,27 @@ def _build_cohort_overview_section(acc: ChTypeAccumulator, amplitude_unit: str, 
         )
         + "<h3>Cohort matrices</h3>"
         + heatmap_tabs
-        + "<h3>Top subject epoch profiles</h3>"
         + profile_tabs
         + "</section>"
     )
+
+
+def _epoch_profile_tabs(acc: ChTypeAccumulator, df: pd.DataFrame, token: str, suffix: str,
+                        amplitude_unit: str) -> str:
+    """The cohort overview's top subject epoch profiles of STD and PtP, under
+    their heading: those of the sections the page builds (nothing when
+    neither is)."""
+    specs = kept([("STD", acc.std_subject_profiles, "std_upper_tail"),
+                  ("PtP", acc.ptp_subject_profiles, "ptp_upper_tail")], SECTION_OF)
+    if not specs:
+        return ""
+    tabs = [(name, _figure_block(
+        plot_subject_epoch_small_multiples(profiles, _subject_scores_from_df(df, column),
+                                           f"Top subject epoch profiles ({name}){suffix}",
+                                           y_label=f"{name} ({amplitude_unit})", top_n=12),
+        f"Each panel is one subject, showing epoch-wise channel quantile bands for {name}. Panels are ordered "
+        "by subject upper-tail summary.")) for name, profiles, column in specs]
+    return "<h3>Top subject epoch profiles</h3>" + subtabs_html(f"cohort-profiles-{token}", tabs, level=2)
 
 
 def _build_condition_effect_section(acc: ChTypeAccumulator, amplitude_unit: str, is_combined: bool) -> str:
@@ -4054,7 +4065,7 @@ def _build_condition_effect_section(acc: ChTypeAccumulator, amplitude_unit: str,
     ]
 
     metric_tabs: List[Tuple[str, str]] = []
-    for metric in metric_defs:
+    for metric in kept(metric_defs, SECTION_OF, _name_of):
         metric_name = str(metric["name"])
         variants = metric["variants"]
         default = str(metric["default"])
@@ -4091,6 +4102,10 @@ def _build_condition_effect_section(acc: ChTypeAccumulator, amplitude_unit: str,
         + subtabs_html(f"task-effects-main-{token}", metric_tabs, level=2)
         + "</section>"
     )
+
+
+def _name_of(metric: dict) -> str:
+    return metric["name"]
 
 
 def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, is_combined: bool) -> str:
@@ -4378,278 +4393,287 @@ def _build_metric_details_section(acc: ChTypeAccumulator, amplitude_unit: str, i
 
         return "".join(blocks)
 
-    std_heatmap_by_condition = acc.std_heatmap_variants_by_condition
-    std_heatmap_epoch_notes = _epoch_consistency_notes(acc.std_epochs_by_condition)
-    std_panel = _metric_panel(
-        metric_name="STD",
-        rec_variants=_ordered_variant_specs(
-            "Median",
-            {
-                "Median": _run_values_by_condition(df, "std_median"),
-                "Mean": _run_values_by_condition(df, "std_mean"),
-                "Upper tail": _run_values_by_condition(df, "std_upper_tail"),
-            },
-            {"Median": "std_median", "Mean": "std_mean", "Upper tail": "std_upper_tail"},
-        ),
-        ch_variants=_ordered_variant_specs(
-            "Median",
-            {
-                "Median": acc.std_dist_by_condition,
-                "Mean": acc.std_dist_mean_by_condition,
-                "Upper tail": acc.std_dist_upper_by_condition,
-            },
-            {"Median": "std_median", "Mean": "std_mean", "Upper tail": "std_upper_tail"},
-        ),
-        epoch_variants=_ordered_variant_specs(
-            "Median",
-            {
-                "Median": _epoch_values_from_profiles(acc.std_window_profiles_by_condition, field="q50"),
-                "Mean": _epoch_values_from_profiles(acc.std_window_profiles_by_condition, field="mean"),
-                "Upper tail": _epoch_values_from_profiles(acc.std_window_profiles_by_condition, field="q95"),
-            },
-            {"Median": "std_median", "Mean": "std_mean", "Upper tail": "std_upper_tail"},
-        ),
-        unit_label=f"STD ({amplitude_unit})",
-        formula_a="Median: median_c(median_t STD[c,t]); Mean: mean_c(mean_t STD[c,t]); Upper tail: q95_c(q95_t STD[c,t]).",
-        formula_b="Median: median_t STD[c,t] per channel c; Mean: mean_t STD[c,t] per channel c; Upper tail: q95_t STD[c,t] per channel c.",
-        formula_c="Median: median_c STD[c,t] per epoch t; Mean: mean_c STD[c,t] per epoch t; Upper tail: q95_c STD[c,t] per epoch t.",
-        heatmap_matrices_by_condition=std_heatmap_by_condition,
-        heatmap_epoch_notes=std_heatmap_epoch_notes,
-        topomap_payloads=acc.std_topomap_by_condition,
-        heatmap_channels=acc.std_channels_by_condition,
-        fingerprint_spec=(
-            "std_median",
-            "std_upper_tail",
-            f"Median channel STD per recording ({amplitude_unit})",
-            f"Upper-tail channel STD per recording ({amplitude_unit})",
-        ),
-    )
+    def _std_panel() -> str:
+        std_heatmap_by_condition = acc.std_heatmap_variants_by_condition
+        std_heatmap_epoch_notes = _epoch_consistency_notes(acc.std_epochs_by_condition)
+        return _metric_panel(
+            metric_name="STD",
+            rec_variants=_ordered_variant_specs(
+                "Median",
+                {
+                    "Median": _run_values_by_condition(df, "std_median"),
+                    "Mean": _run_values_by_condition(df, "std_mean"),
+                    "Upper tail": _run_values_by_condition(df, "std_upper_tail"),
+                },
+                {"Median": "std_median", "Mean": "std_mean", "Upper tail": "std_upper_tail"},
+            ),
+            ch_variants=_ordered_variant_specs(
+                "Median",
+                {
+                    "Median": acc.std_dist_by_condition,
+                    "Mean": acc.std_dist_mean_by_condition,
+                    "Upper tail": acc.std_dist_upper_by_condition,
+                },
+                {"Median": "std_median", "Mean": "std_mean", "Upper tail": "std_upper_tail"},
+            ),
+            epoch_variants=_ordered_variant_specs(
+                "Median",
+                {
+                    "Median": _epoch_values_from_profiles(acc.std_window_profiles_by_condition, field="q50"),
+                    "Mean": _epoch_values_from_profiles(acc.std_window_profiles_by_condition, field="mean"),
+                    "Upper tail": _epoch_values_from_profiles(acc.std_window_profiles_by_condition, field="q95"),
+                },
+                {"Median": "std_median", "Mean": "std_mean", "Upper tail": "std_upper_tail"},
+            ),
+            unit_label=f"STD ({amplitude_unit})",
+            formula_a="Median: median_c(median_t STD[c,t]); Mean: mean_c(mean_t STD[c,t]); Upper tail: q95_c(q95_t STD[c,t]).",
+            formula_b="Median: median_t STD[c,t] per channel c; Mean: mean_t STD[c,t] per channel c; Upper tail: q95_t STD[c,t] per channel c.",
+            formula_c="Median: median_c STD[c,t] per epoch t; Mean: mean_c STD[c,t] per epoch t; Upper tail: q95_c STD[c,t] per epoch t.",
+            heatmap_matrices_by_condition=std_heatmap_by_condition,
+            heatmap_epoch_notes=std_heatmap_epoch_notes,
+            topomap_payloads=acc.std_topomap_by_condition,
+            heatmap_channels=acc.std_channels_by_condition,
+            fingerprint_spec=(
+                "std_median",
+                "std_upper_tail",
+                f"Median channel STD per recording ({amplitude_unit})",
+                f"Upper-tail channel STD per recording ({amplitude_unit})",
+            ),
+        )
 
-    ptp_heatmap_by_condition = acc.ptp_heatmap_variants_by_condition
-    ptp_heatmap_epoch_notes = _epoch_consistency_notes(acc.ptp_epochs_by_condition)
-    ptp_panel = _metric_panel(
-        metric_name="PtP",
-        rec_variants=_ordered_variant_specs(
-            "Upper tail",
-            {
-                "Median": _run_values_by_condition(df, "ptp_median"),
-                "Mean": _run_values_by_condition(df, "ptp_mean"),
-                "Upper tail": _run_values_by_condition(df, "ptp_upper_tail"),
-            },
-            {"Median": "ptp_median", "Mean": "ptp_mean", "Upper tail": "ptp_upper_tail"},
-        ),
-        ch_variants=_ordered_variant_specs(
-            "Upper tail",
-            {
-                "Median": acc.ptp_dist_by_condition,
-                "Mean": acc.ptp_dist_mean_by_condition,
-                "Upper tail": acc.ptp_dist_upper_by_condition,
-            },
-            {"Median": "ptp_median", "Mean": "ptp_mean", "Upper tail": "ptp_upper_tail"},
-        ),
-        epoch_variants=_ordered_variant_specs(
-            "Upper tail",
-            {
-                "Median": _epoch_values_from_profiles(acc.ptp_window_profiles_by_condition, field="q50"),
-                "Mean": _epoch_values_from_profiles(acc.ptp_window_profiles_by_condition, field="mean"),
-                "Upper tail": _epoch_values_from_profiles(acc.ptp_window_profiles_by_condition, field="q95"),
-            },
-            {"Median": "ptp_median", "Mean": "ptp_mean", "Upper tail": "ptp_upper_tail"},
-        ),
-        unit_label=f"PtP ({amplitude_unit})",
-        formula_a="Upper tail (default): q95_c(q99_t PtP[c,t]); Mean: mean_c(mean_t PtP[c,t]); Median: median_c(q95_t PtP[c,t]).",
-        formula_b="Upper tail (default): q99_t PtP[c,t] per channel c; Mean: mean_t PtP[c,t] per channel c; Median: stored central channel summary per c.",
-        formula_c="Upper tail (default): q95_c PtP[c,t] per epoch t; Mean: mean_c PtP[c,t] per epoch t; Median: median_c PtP[c,t] per epoch t.",
-        heatmap_matrices_by_condition=ptp_heatmap_by_condition,
-        heatmap_epoch_notes=ptp_heatmap_epoch_notes,
-        topomap_payloads=acc.ptp_topomap_by_condition,
-        heatmap_channels=acc.ptp_channels_by_condition,
-        fingerprint_spec=(
-            "ptp_median",
-            "ptp_upper_tail",
-            f"Median channel PtP per recording ({amplitude_unit})",
-            f"Upper-tail channel PtP per recording ({amplitude_unit})",
-        ),
-    )
+    def _ptp_panel() -> str:
+        ptp_heatmap_by_condition = acc.ptp_heatmap_variants_by_condition
+        ptp_heatmap_epoch_notes = _epoch_consistency_notes(acc.ptp_epochs_by_condition)
+        return _metric_panel(
+            metric_name="PtP",
+            rec_variants=_ordered_variant_specs(
+                "Upper tail",
+                {
+                    "Median": _run_values_by_condition(df, "ptp_median"),
+                    "Mean": _run_values_by_condition(df, "ptp_mean"),
+                    "Upper tail": _run_values_by_condition(df, "ptp_upper_tail"),
+                },
+                {"Median": "ptp_median", "Mean": "ptp_mean", "Upper tail": "ptp_upper_tail"},
+            ),
+            ch_variants=_ordered_variant_specs(
+                "Upper tail",
+                {
+                    "Median": acc.ptp_dist_by_condition,
+                    "Mean": acc.ptp_dist_mean_by_condition,
+                    "Upper tail": acc.ptp_dist_upper_by_condition,
+                },
+                {"Median": "ptp_median", "Mean": "ptp_mean", "Upper tail": "ptp_upper_tail"},
+            ),
+            epoch_variants=_ordered_variant_specs(
+                "Upper tail",
+                {
+                    "Median": _epoch_values_from_profiles(acc.ptp_window_profiles_by_condition, field="q50"),
+                    "Mean": _epoch_values_from_profiles(acc.ptp_window_profiles_by_condition, field="mean"),
+                    "Upper tail": _epoch_values_from_profiles(acc.ptp_window_profiles_by_condition, field="q95"),
+                },
+                {"Median": "ptp_median", "Mean": "ptp_mean", "Upper tail": "ptp_upper_tail"},
+            ),
+            unit_label=f"PtP ({amplitude_unit})",
+            formula_a="Upper tail (default): q95_c(q99_t PtP[c,t]); Mean: mean_c(mean_t PtP[c,t]); Median: median_c(q95_t PtP[c,t]).",
+            formula_b="Upper tail (default): q99_t PtP[c,t] per channel c; Mean: mean_t PtP[c,t] per channel c; Median: stored central channel summary per c.",
+            formula_c="Upper tail (default): q95_c PtP[c,t] per epoch t; Mean: mean_c PtP[c,t] per epoch t; Median: median_c PtP[c,t] per epoch t.",
+            heatmap_matrices_by_condition=ptp_heatmap_by_condition,
+            heatmap_epoch_notes=ptp_heatmap_epoch_notes,
+            topomap_payloads=acc.ptp_topomap_by_condition,
+            heatmap_channels=acc.ptp_channels_by_condition,
+            fingerprint_spec=(
+                "ptp_median",
+                "ptp_upper_tail",
+                f"Median channel PtP per recording ({amplitude_unit})",
+                f"Upper-tail channel PtP per recording ({amplitude_unit})",
+            ),
+        )
 
-    psd_panel = _metric_panel(
-        metric_name="PSD mains ratio",
-        rec_variants=_ordered_variant_specs(
-            "Mean",
+    def _psd_panel() -> str:
+        return _metric_panel(
+            metric_name="PSD mains ratio",
+            rec_variants=_ordered_variant_specs(
+                "Mean",
+                {
+                    "Median": _run_values_by_condition(df, "mains_ratio"),
+                    "Mean": _run_values_by_condition(df, "mains_ratio"),
+                    "Upper tail": _run_values_by_condition(df, "mains_harmonics_ratio"),
+                },
+                {"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"},
+            ),
+            ch_variants=_ordered_variant_specs(
+                "Mean",
+                {
+                    "Median": acc.psd_ratio_by_condition,
+                    "Mean": acc.psd_ratio_by_condition,
+                    "Upper tail": acc.psd_harmonics_ratio_by_condition,
+                },
+                {"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"},
+            ),
+            epoch_variants=_ordered_variant_specs("Mean", {"Median": {}, "Mean": {}, "Upper tail": {}}, {"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"}),
+            unit_label="Relative amplitude (unitless)",
+            formula_a="Mean/Median: mean_c mains_ratio[c]; Upper tail: mean_c harmonics_ratio[c].",
+            formula_b="Mean/Median: mains_ratio[c] per channel c; Upper tail: harmonics_ratio[c] per channel c.",
+            formula_c="Not available: epoch-wise PSD summaries are not stored in run derivatives.",
+            topomap_payloads=acc.psd_topomap_by_condition,
+            fingerprint_spec=(
+                "mains_ratio",
+                "mains_harmonics_ratio",
+                "Mains relative amplitude per recording",
+                "Harmonics relative amplitude per recording",
+            ),
+        ) + _condition_figure_blocks(
             {
-                "Median": _run_values_by_condition(df, "mains_ratio"),
-                "Mean": _run_values_by_condition(df, "mains_ratio"),
-                "Upper tail": _run_values_by_condition(df, "mains_harmonics_ratio"),
+                cond: plot_psd_median_band(_aggregate_psd_profiles(profiles), title=f"PSD profile ({cond})")
+                for cond, profiles in sorted(acc.psd_profiles_by_condition.items())
             },
-            {"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"},
-        ),
-        ch_variants=_ordered_variant_specs(
-            "Mean",
-            {
-                "Median": acc.psd_ratio_by_condition,
-                "Mean": acc.psd_ratio_by_condition,
-                "Upper tail": acc.psd_harmonics_ratio_by_condition,
-            },
-            {"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"},
-        ),
-        epoch_variants=_ordered_variant_specs("Mean", {"Median": {}, "Mean": {}, "Upper tail": {}}, {"Median": "mains_ratio", "Mean": "mains_ratio", "Upper tail": "mains_harmonics_ratio"}),
-        unit_label="Relative amplitude (unitless)",
-        formula_a="Mean/Median: mean_c mains_ratio[c]; Upper tail: mean_c harmonics_ratio[c].",
-        formula_b="Mean/Median: mains_ratio[c] per channel c; Upper tail: harmonics_ratio[c] per channel c.",
-        formula_c="Not available: epoch-wise PSD summaries are not stored in run derivatives.",
-        topomap_payloads=acc.psd_topomap_by_condition,
-        fingerprint_spec=(
-            "mains_ratio",
-            "mains_harmonics_ratio",
-            "Mains relative amplitude per recording",
-            "Harmonics relative amplitude per recording",
-        ),
-    ) + _condition_figure_blocks(
-        {
-            cond: plot_psd_median_band(_aggregate_psd_profiles(profiles), title=f"PSD profile ({cond})")
-            for cond, profiles in sorted(acc.psd_profiles_by_condition.items())
-        },
-        "Line and quantile bands summarize channel PSD profiles by task (frequency in Hz).",
-        normalized_variant=True,
-        norm_mode="y",
-    )
+            "Line and quantile bands summarize channel PSD profiles by task (frequency in Hz).",
+            normalized_variant=True,
+            norm_mode="y",
+        )
 
-    ecg_panel = _metric_panel(
-        metric_name="ECG correlation",
-        rec_variants=_ordered_variant_specs(
-            "Mean",
-            {
-                "Median": _run_values_by_condition(df, "ecg_mean_abs_corr"),
-                "Mean": _run_values_by_condition(df, "ecg_mean_abs_corr"),
-                "Upper tail": _run_values_by_condition(df, "ecg_p95_abs_corr"),
-            },
-            {"Median": "ecg_mean_abs_corr", "Mean": "ecg_mean_abs_corr", "Upper tail": "ecg_p95_abs_corr"},
-        ),
-        ch_variants=_ordered_variant_specs(
-            "Mean",
-            {
-                "Median": acc.ecg_corr_by_condition,
-                "Mean": acc.ecg_corr_by_condition,
-                "Upper tail": acc.ecg_corr_by_condition,
-            },
-            {"Median": "ecg_mean_abs_corr", "Mean": "ecg_mean_abs_corr", "Upper tail": "ecg_p95_abs_corr"},
-        ),
-        epoch_variants=_ordered_variant_specs("Mean", {"Median": {}, "Mean": {}, "Upper tail": {}}, {"Median": "ecg_mean_abs_corr", "Mean": "ecg_mean_abs_corr", "Upper tail": "ecg_p95_abs_corr"}),
-        unit_label="|r| (unitless)",
-        formula_a="Mean/Median: mean_c |r[c]|; Upper tail: q95_c |r[c]|.",
-        formula_b="Channel values are |r[c]|. Median and mean variants coincide with stored channel-level magnitudes.",
-        formula_c="Not available: epoch-wise ECG channel summaries are not stored in run derivatives.",
-        topomap_payloads=acc.ecg_topomap_by_condition,
-        fingerprint_spec=(
-            "ecg_mean_abs_corr",
-            "ecg_p95_abs_corr",
-            "Mean |ECG correlation| per recording",
-            "Upper-tail |ECG correlation| per recording",
-        ),
-    )
+    def _ecg_panel() -> str:
+        return _metric_panel(
+            metric_name="ECG correlation",
+            rec_variants=_ordered_variant_specs(
+                "Mean",
+                {
+                    "Median": _run_values_by_condition(df, "ecg_mean_abs_corr"),
+                    "Mean": _run_values_by_condition(df, "ecg_mean_abs_corr"),
+                    "Upper tail": _run_values_by_condition(df, "ecg_p95_abs_corr"),
+                },
+                {"Median": "ecg_mean_abs_corr", "Mean": "ecg_mean_abs_corr", "Upper tail": "ecg_p95_abs_corr"},
+            ),
+            ch_variants=_ordered_variant_specs(
+                "Mean",
+                {
+                    "Median": acc.ecg_corr_by_condition,
+                    "Mean": acc.ecg_corr_by_condition,
+                    "Upper tail": acc.ecg_corr_by_condition,
+                },
+                {"Median": "ecg_mean_abs_corr", "Mean": "ecg_mean_abs_corr", "Upper tail": "ecg_p95_abs_corr"},
+            ),
+            epoch_variants=_ordered_variant_specs("Mean", {"Median": {}, "Mean": {}, "Upper tail": {}}, {"Median": "ecg_mean_abs_corr", "Mean": "ecg_mean_abs_corr", "Upper tail": "ecg_p95_abs_corr"}),
+            unit_label="|r| (unitless)",
+            formula_a="Mean/Median: mean_c |r[c]|; Upper tail: q95_c |r[c]|.",
+            formula_b="Channel values are |r[c]|. Median and mean variants coincide with stored channel-level magnitudes.",
+            formula_c="Not available: epoch-wise ECG channel summaries are not stored in run derivatives.",
+            topomap_payloads=acc.ecg_topomap_by_condition,
+            fingerprint_spec=(
+                "ecg_mean_abs_corr",
+                "ecg_p95_abs_corr",
+                "Mean |ECG correlation| per recording",
+                "Upper-tail |ECG correlation| per recording",
+            ),
+        )
 
-    eog_panel = _metric_panel(
-        metric_name="EOG correlation",
-        rec_variants=_ordered_variant_specs(
-            "Mean",
-            {
-                "Median": _run_values_by_condition(df, "eog_mean_abs_corr"),
-                "Mean": _run_values_by_condition(df, "eog_mean_abs_corr"),
-                "Upper tail": _run_values_by_condition(df, "eog_p95_abs_corr"),
-            },
-            {"Median": "eog_mean_abs_corr", "Mean": "eog_mean_abs_corr", "Upper tail": "eog_p95_abs_corr"},
-        ),
-        ch_variants=_ordered_variant_specs(
-            "Mean",
-            {
-                "Median": acc.eog_corr_by_condition,
-                "Mean": acc.eog_corr_by_condition,
-                "Upper tail": acc.eog_corr_by_condition,
-            },
-            {"Median": "eog_mean_abs_corr", "Mean": "eog_mean_abs_corr", "Upper tail": "eog_p95_abs_corr"},
-        ),
-        epoch_variants=_ordered_variant_specs("Mean", {"Median": {}, "Mean": {}, "Upper tail": {}}, {"Median": "eog_mean_abs_corr", "Mean": "eog_mean_abs_corr", "Upper tail": "eog_p95_abs_corr"}),
-        unit_label="|r| (unitless)",
-        formula_a="Mean/Median: mean_c |r[c]|; Upper tail: q95_c |r[c]|.",
-        formula_b="Channel values are |r[c]|. Median and mean variants coincide with stored channel-level magnitudes.",
-        formula_c="Not available: epoch-wise EOG channel summaries are not stored in run derivatives.",
-        topomap_payloads=acc.eog_topomap_by_condition,
-        fingerprint_spec=(
-            "eog_mean_abs_corr",
-            "eog_p95_abs_corr",
-            "Mean |EOG correlation| per recording",
-            "Upper-tail |EOG correlation| per recording",
-        ),
-    )
+    def _eog_panel() -> str:
+        return _metric_panel(
+            metric_name="EOG correlation",
+            rec_variants=_ordered_variant_specs(
+                "Mean",
+                {
+                    "Median": _run_values_by_condition(df, "eog_mean_abs_corr"),
+                    "Mean": _run_values_by_condition(df, "eog_mean_abs_corr"),
+                    "Upper tail": _run_values_by_condition(df, "eog_p95_abs_corr"),
+                },
+                {"Median": "eog_mean_abs_corr", "Mean": "eog_mean_abs_corr", "Upper tail": "eog_p95_abs_corr"},
+            ),
+            ch_variants=_ordered_variant_specs(
+                "Mean",
+                {
+                    "Median": acc.eog_corr_by_condition,
+                    "Mean": acc.eog_corr_by_condition,
+                    "Upper tail": acc.eog_corr_by_condition,
+                },
+                {"Median": "eog_mean_abs_corr", "Mean": "eog_mean_abs_corr", "Upper tail": "eog_p95_abs_corr"},
+            ),
+            epoch_variants=_ordered_variant_specs("Mean", {"Median": {}, "Mean": {}, "Upper tail": {}}, {"Median": "eog_mean_abs_corr", "Mean": "eog_mean_abs_corr", "Upper tail": "eog_p95_abs_corr"}),
+            unit_label="|r| (unitless)",
+            formula_a="Mean/Median: mean_c |r[c]|; Upper tail: q95_c |r[c]|.",
+            formula_b="Channel values are |r[c]|. Median and mean variants coincide with stored channel-level magnitudes.",
+            formula_c="Not available: epoch-wise EOG channel summaries are not stored in run derivatives.",
+            topomap_payloads=acc.eog_topomap_by_condition,
+            fingerprint_spec=(
+                "eog_mean_abs_corr",
+                "eog_p95_abs_corr",
+                "Mean |EOG correlation| per recording",
+                "Upper-tail |EOG correlation| per recording",
+            ),
+        )
 
-    muscle_epoch_profiles = muscle_second_profiles(acc)
-    muscle_panel = _metric_panel(
-        metric_name="Muscle score",
-        rec_variants=_ordered_variant_specs(
-            "Median",
+    def _muscle_panel() -> str:
+        muscle_epoch_profiles = muscle_second_profiles(acc)
+        return _metric_panel(
+            metric_name="Muscle score",
+            rec_variants=_ordered_variant_specs(
+                "Median",
+                {
+                    "Median": _run_values_by_condition(df, "muscle_median"),
+                    "Mean": _run_values_by_condition(df, "muscle_mean"),
+                    "Upper tail": _run_values_by_condition(df, "muscle_p95"),
+                },
+                {"Median": "muscle_median", "Mean": "muscle_mean", "Upper tail": "muscle_p95"},
+            ),
+            ch_variants=_ordered_variant_specs(
+                "Median",
+                {
+                    "Median": _run_values_by_condition(df, "muscle_median"),
+                    "Mean": _run_values_by_condition(df, "muscle_mean"),
+                    "Upper tail": _run_values_by_condition(df, "muscle_p95"),
+                },
+                {"Median": "muscle_median", "Mean": "muscle_mean", "Upper tail": "muscle_p95"},
+            ),
+            epoch_variants=_ordered_variant_specs(
+                "Median",
+                {
+                    "Median": _epoch_values_from_profiles(muscle_epoch_profiles, field="q50"),
+                    "Mean": _epoch_values_from_profiles(muscle_epoch_profiles, field="mean"),
+                    "Upper tail": _epoch_values_from_profiles(muscle_epoch_profiles, field="q95"),
+                },
+                {"Median": "muscle_median", "Mean": "muscle_mean", "Upper tail": "muscle_p95"},
+            ),
+            unit_label="Muscle score (z-score)",
+            formula_a="Median: median_t score[t] per run; Mean: mean_t score[t] per run; Upper tail: q95_t score[t] per run.",
+            formula_b="Stored run-level summaries are reused (single channel-agnostic muscle score sequence per run).",
+            formula_c=("Values are each second's highest score, max over t in second s of score[t], per run; "
+                       "Median/Mean/Upper tail are computed across the pooled seconds."),
+            fingerprint_spec=(
+                "muscle_median",
+                "muscle_p95",
+                "Median muscle score per recording",
+                "Upper-tail muscle score per recording",
+            ),
+        ) + _condition_figure_blocks(
             {
-                "Median": _run_values_by_condition(df, "muscle_median"),
-                "Mean": _run_values_by_condition(df, "muscle_mean"),
-                "Upper tail": _run_values_by_condition(df, "muscle_p95"),
+                cond: plot_quantile_band_timecourse(
+                    profile,
+                    title=f"Muscle score envelope per second ({cond})",
+                    x_title=MUSCLE_SECOND_AXIS,
+                    y_title="Muscle score (z-score)",
+                )
+                for cond, profile in sorted(acc.muscle_profile_by_condition.items())
             },
-            {"Median": "muscle_median", "Mean": "muscle_mean", "Upper tail": "muscle_p95"},
-        ),
-        ch_variants=_ordered_variant_specs(
-            "Median",
-            {
-                "Median": _run_values_by_condition(df, "muscle_median"),
-                "Mean": _run_values_by_condition(df, "muscle_mean"),
-                "Upper tail": _run_values_by_condition(df, "muscle_p95"),
-            },
-            {"Median": "muscle_median", "Mean": "muscle_mean", "Upper tail": "muscle_p95"},
-        ),
-        epoch_variants=_ordered_variant_specs(
-            "Median",
-            {
-                "Median": _epoch_values_from_profiles(muscle_epoch_profiles, field="q50"),
-                "Mean": _epoch_values_from_profiles(muscle_epoch_profiles, field="mean"),
-                "Upper tail": _epoch_values_from_profiles(muscle_epoch_profiles, field="q95"),
-            },
-            {"Median": "muscle_median", "Mean": "muscle_mean", "Upper tail": "muscle_p95"},
-        ),
-        unit_label="Muscle score (z-score)",
-        formula_a="Median: median_t score[t] per run; Mean: mean_t score[t] per run; Upper tail: q95_t score[t] per run.",
-        formula_b="Stored run-level summaries are reused (single channel-agnostic muscle score sequence per run).",
-        formula_c=("Values are each second's highest score, max over t in second s of score[t], per run; "
-                   "Median/Mean/Upper tail are computed across the pooled seconds."),
-        fingerprint_spec=(
-            "muscle_median",
-            "muscle_p95",
-            "Median muscle score per recording",
-            "Upper-tail muscle score per recording",
-        ),
-    ) + _condition_figure_blocks(
-        {
-            cond: plot_quantile_band_timecourse(
-                profile,
-                title=f"Muscle score envelope per second ({cond})",
-                x_title=MUSCLE_SECOND_AXIS,
-                y_title="Muscle score (z-score)",
-            )
-            for cond, profile in sorted(acc.muscle_profile_by_condition.items())
-        },
-        ("Muscle score per second by task: median and quantile bands over recordings of each "
-         "second's highest z-score, recordings lined up by time."),
-        normalized_variant=True,
-        norm_mode="y",
-    )
+            ("Muscle score per second by task: median and quantile bands over recordings of each "
+             "second's highest z-score, recordings lined up by time."),
+            normalized_variant=True,
+            norm_mode="y",
+        )
 
+    panels = kept([("STD", _std_panel), ("PtP", _ptp_panel), ("PSD", _psd_panel), ("ECG", _ecg_panel),
+                   ("EOG", _eog_panel), ("Muscle", _muscle_panel)], SECTION_OF)
     return metric_details_section_html(
         f"metric-main-{tab_token}",
-        (std_panel, ptp_panel, psd_panel, ecg_panel, eog_panel, muscle_panel),
+        [(label, panel()) for label, panel in panels],
         "Each metric has three distribution panels (A/B/C), summary variants (default metric summary first, then the two alternatives), and recording fingerprint scatter for recording-level spread. STD and PtP also include channel-epoch heatmap variants.",
     )
 
 
-def metric_details_section_html(group_id: str, panels: Sequence[str], intro: str) -> str:
+def metric_details_section_html(group_id: str, panels: Sequence[Tuple[str, str]], intro: str) -> str:
     """The "QA metrics details" section: ``intro``, then one sub-tab per
-    metric (``panels`` of STD, PtP, PSD, ECG, EOG, Muscle, in that order)."""
-    metric_tabs = subtabs_html(group_id, list(zip(("STD", "PtP", "PSD", "ECG", "EOG", "Muscle"), panels)), level=2)
+    metric (``panels``: (metric, panel) pairs of STD, PtP, PSD, ECG, EOG,
+    Muscle, in that order, those of the sections the page builds)."""
+    metric_tabs = subtabs_html(group_id, list(panels), level=2)
     return (
         "<section>"
         "<h2>QA metrics details</h2>"
@@ -4774,23 +4798,27 @@ def _build_subject_drilldown_section(acc: ChTypeAccumulator, amplitude_unit: str
 
 def _build_statistical_appendix_section(acc: ChTypeAccumulator, amplitude_unit: str, is_combined: bool) -> str:
     suffix = " (all channels)" if is_combined else ""
-    std_ecdf = _make_ecdf_figure(acc.std_dist_by_condition, f"STD ECDF{suffix}", f"STD ({amplitude_unit})")
-    ptp_ecdf = _make_ecdf_figure(acc.ptp_dist_by_condition, f"PtP ECDF{suffix}", f"PtP ({amplitude_unit})")
-    psd_ecdf = _make_ecdf_figure(acc.psd_ratio_by_condition, "Mains relative amplitude ECDF", "Mains ratio")
-    ecg_ecdf = _make_ecdf_figure(acc.ecg_corr_by_condition, "ECG |r| ECDF", "|r|")
-    eog_ecdf = _make_ecdf_figure(acc.eog_corr_by_condition, "EOG |r| ECDF", "|r|")
-    muscle_ecdf = _make_ecdf_figure(acc.muscle_scalar_by_condition, "Muscle score ECDF", "Muscle score")
+    specs = kept([
+        ("STD", acc.std_dist_by_condition, f"STD ECDF{suffix}", f"STD ({amplitude_unit})",
+         "Cumulative distribution of channel-level STD summaries."),
+        ("PtP", acc.ptp_dist_by_condition, f"PtP ECDF{suffix}", f"PtP ({amplitude_unit})",
+         "Cumulative distribution of channel-level PtP summaries."),
+        ("PSD", acc.psd_ratio_by_condition, "Mains relative amplitude ECDF", "Mains ratio",
+         "Cumulative distribution of mains relative amplitude summaries."),
+        ("ECG", acc.ecg_corr_by_condition, "ECG |r| ECDF", "|r|",
+         "Cumulative distribution of ECG correlation magnitude summaries."),
+        ("EOG", acc.eog_corr_by_condition, "EOG |r| ECDF", "|r|",
+         "Cumulative distribution of EOG correlation magnitude summaries."),
+        ("Muscle", acc.muscle_scalar_by_condition, "Muscle score ECDF", "Muscle score",
+         "Cumulative distribution of recording-level muscle summaries."),
+    ], SECTION_OF)
 
     return (
         "<section>"
         "<h2>Cumulative distributions</h2>"
         "<p>Supplementary distribution views for readers who prefer cumulative representations.</p>"
-        + _figure_block(std_ecdf, "Cumulative distribution of channel-level STD summaries.")
-        + _figure_block(ptp_ecdf, "Cumulative distribution of channel-level PtP summaries.")
-        + _figure_block(psd_ecdf, "Cumulative distribution of mains relative amplitude summaries.")
-        + _figure_block(ecg_ecdf, "Cumulative distribution of ECG correlation magnitude summaries.")
-        + _figure_block(eog_ecdf, "Cumulative distribution of EOG correlation magnitude summaries.")
-        + _figure_block(muscle_ecdf, "Cumulative distribution of recording-level muscle summaries.")
+        + "".join(_figure_block(_make_ecdf_figure(values, title, x_title), text)
+                  for _name, values, title, x_title, text in specs)
         + "</section>"
     )
 
@@ -4858,14 +4886,18 @@ def _build_report_html(
     tab_accumulators: Dict[str, ChTypeAccumulator],
     settings_snapshot: dict,
     provenance: str = "",
-    values_once: bool = False,
+    report_options: ReportOptions = ReportOptions(),
 ) -> str:
     """Compose the self-contained HTML report (tabs + plots + client JS).
     ``provenance``: the sentence saying the recordings were computed by
     different MEEGqc versions or settings (:func:`meg_qc.summaries.provenance_note`);
-    ``values_once``: the report option (:mod:`meg_qc.plotting.shared_values`)."""
+    ``report_options``: how it is built (:mod:`meg_qc.plotting.report_options`:
+    ``values_once``, :mod:`meg_qc.plotting.shared_values`; ``sections``,
+    :data:`SECTION_OF`; a page built with any option not its default says so
+    under its header)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
-    start_page(values_once=values_once)
+    values_once = report_options.values_once
+    start_page(values_once=values_once, sections=report_options.sections)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
     tab_order = ["Combined (mag+grad)", "MAG", "GRAD", "EEG"]
@@ -4921,7 +4953,7 @@ def _build_report_html(
           <p><strong>Epoch label:</strong> epochs</p>
         </div>
       </div>
-      {_provenance_html(provenance)}<p><strong>Important:</strong> Cohort QA overview combines global cohort footprints and subject-aware summaries; metric-level panels preserve recording identity in hover text.</p>
+      {_provenance_html(provenance)}{note_html(report_options, SECTION_OF.values())}<p><strong>Important:</strong> Cohort QA overview combines global cohort footprints and subject-aware summaries; metric-level panels preserve recording identity in hover text.</p>
 {REPORT_TOOLS_HTML}
 {tab_row_html("".join(tab_buttons))}
       {"".join(tab_divs)}
@@ -5329,16 +5361,16 @@ def _provenance_html(sentence: str) -> str:
 
 
 def _write_dataset_report(analysis: Analysis, report_html: str, modality: str,
-                          output_report_path: Optional[str]) -> Path:
+                          output_report_path: Optional[str], split: bool = False) -> Path:
     """Write one modality's dataset QA report: into the analysis folder
-    (:func:`meg_qc.outputs.write`), or where ``output_report_path`` says."""
+    (:func:`meg_qc.outputs.write`), or where ``output_report_path`` says;
+    ``split`` (the report option ``split_output``): as a folder
+    (:mod:`meg_qc.plotting.report_split`)."""
     if not output_report_path:
-        return write(analysis, "dataset_qa_report", report_html, modality=modality)
+        return write_report(report_html, path_for(analysis, "dataset_qa_report", modality=modality), split,
+                            lambda page: write(analysis, "dataset_qa_report", page, modality=modality))
     default_name = path_for(analysis, "dataset_qa_report", modality=modality).name
-    path = report_path(output_report_path, modality, default_name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(report_html, encoding="utf-8")
-    return path
+    return write_report(report_html, report_path(output_report_path, modality, default_name), split)
 
 
 def make_dataset_plots_meg_qc(
@@ -5416,9 +5448,10 @@ def make_dataset_plots_meg_qc(
             tab_accumulators=meg_accs,
             settings_snapshot=settings_snapshot,
             provenance=provenance.get("meg", ""),
-            values_once=report_options.values_once,
+            report_options=report_options,
         )
-        written["meg"] = _write_dataset_report(analysis, meg_html, "meg", output_report_path)
+        written["meg"] = _write_dataset_report(analysis, meg_html, "meg", output_report_path,
+                                               report_options.split_output)
         print(f"___MEGqc___:   MEG report: {written['meg']}")
 
     # EEG report: EEG tab only (only if EEG data exists)
@@ -5429,9 +5462,10 @@ def make_dataset_plots_meg_qc(
             tab_accumulators={"EEG": eeg_acc},
             settings_snapshot=settings_snapshot,
             provenance=provenance.get("eeg", ""),
-            values_once=report_options.values_once,
+            report_options=report_options,
         )
-        written["eeg"] = _write_dataset_report(analysis, eeg_html, "eeg", output_report_path)
+        written["eeg"] = _write_dataset_report(analysis, eeg_html, "eeg", output_report_path,
+                                               report_options.split_output)
         print(f"___MEGqc___:   EEG report: {written['eeg']}")
 
     # The primary report: MEG's when there is one.

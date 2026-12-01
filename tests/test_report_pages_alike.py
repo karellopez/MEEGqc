@@ -117,10 +117,12 @@ def test_the_bundle_s_characters_beyond_ascii_are_escaped_and_every_page_is_asci
         assert page.isascii(), name
     monkeypatch.setattr(plotly_bundle, "get_plotlyjs", lambda: "a=/[\u00b5\u6708\U0001f600]/;'</script>'")
     plotly_bundle.plotly_js_html.cache_clear()
+    plotly_bundle._bundle.cache_clear()
     try:
         assert plotly_bundle.plotly_js_html() == "<script>a=/[\\u00b5\\u6708\\ud83d\\ude00]/;'<\\/script>'</script>"
     finally:
         plotly_bundle.plotly_js_html.cache_clear()
+    plotly_bundle._bundle.cache_clear()
 
 
 def test_every_page_puts_a_figure_s_template_back_before_drawing_it():

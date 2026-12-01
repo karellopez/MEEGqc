@@ -48,6 +48,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import plotly.graph_objects as go
 
+from meg_qc.plotting import page_sections
 from meg_qc.plotting.control_arrays import binary_controls
 from meg_qc.plotting.payload_json import Menu, PageCopy, page_copy, page_json, payload_text
 from meg_qc.plotting.shared_values import PAYLOAD_KEY, store_once
@@ -69,6 +70,7 @@ def start_page(
     empty_text: str = "No distribution is available for this section.",
     default_height: int = 640,
     values_once: bool = False,
+    sections=None,
 ) -> None:
     """Start a report page: no figure stored, the figures numbered from 1.
 
@@ -78,7 +80,10 @@ def start_page(
     the height of a figure that sets none (:func:`figure_to_div`). With
     ``values_once`` (the report option) each payload stores once the arrays
     several of its traces hold (:mod:`meg_qc.plotting.shared_values`), and
-    the page's script is ``report_page.script_start_js(True)``."""
+    the page's script is ``report_page.script_start_js(True)``. ``sections``
+    (the report option; every section when None): the sections the page
+    builds (:mod:`meg_qc.plotting.page_sections`)."""
+    page_sections.start(sections)
     LAZY_PLOT_PAYLOADS.clear()
     LAZY_PLOT_TEMPLATES.clear()
     _page.update(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height, numbers=count(1),

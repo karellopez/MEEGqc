@@ -929,9 +929,11 @@ def plot_stim_csv(found: Found, as_events: bool = False) -> List[QC_derivative]:
     as_events : bool
         The report option ``stimulus_events``: each event drawn as one line
         from its first sample to its last, with one hover text (ID, onset,
-        duration, samples), instead of one marker per sample. Nothing is
-        lost: each ID's samples are its events' runs, from the first
-        sample's time to the last's.
+        duration, samples), instead of one marker per sample; a channel
+        drawn as a line, as a step line through the samples where its value
+        changes (:func:`_stim_line_figure`). Nothing is lost: each ID's
+        samples are its events' runs, from the first sample's time to the
+        last's, and each sample of a line its last change point's value.
 
     Returns
     -------
@@ -968,20 +970,49 @@ def id_events(samples) -> Tuple[np.ndarray, np.ndarray]:
     return np.flatnonzero(held & ~before), np.flatnonzero(held & ~after)
 
 
+def _stim_line_figure(col: str, time: pd.Series, y_data: pd.Series, as_events: bool) -> go.Figure:
+    """A stimulus channel drawn as a line (one value above 0, or more than
+    30): every sample; with ``as_events`` (the report option
+    ``stimulus_events``) a step line (``line_shape='hv'``) through the
+    samples where the value changes (:func:`change_points`), which holds
+    every sample's value: each sample's is the value at the last change
+    point at or before its time, over the table's time axis."""
+    fig = go.Figure()
+    if as_events:
+        kept_rows = change_points(y_data)
+        fig.add_trace(go.Scatter(x=time.iloc[kept_rows], y=y_data.iloc[kept_rows], mode='lines', name=col,
+                                 line=dict(shape='hv')))
+    else:
+        fig.add_trace(go.Scatter(x=time, y=y_data, mode='lines', name=col))
+    fig.update_layout(
+        title=col,
+        title_x=0.5,  # Center the title
+        xaxis_title='Time (s)',
+        showlegend=False
+    )
+    return fig
+
+
+def change_points(values) -> np.ndarray:
+    """The rows of a channel's samples a step line through it needs: the
+    first, each one whose value differs from the one before (two NaN are the
+    same value), and the last."""
+    y = np.asarray(values)
+    if len(y) == 0:
+        return np.arange(0)
+    same = y[1:] == y[:-1]
+    if y.dtype.kind == 'f':
+        same |= np.isnan(y[1:]) & np.isnan(y[:-1])
+    rows = np.flatnonzero(np.concatenate(([True], ~same)))
+    return rows if rows[-1] == len(y) - 1 else np.append(rows, len(y) - 1)
+
+
 def _stim_channel_figure(col: str, time: pd.Series, y_data: pd.Series, as_events: bool) -> go.Figure:
     """One stimulus channel's figure (:func:`plot_stim_csv`)."""
     unique_values = y_data[y_data > 0].unique()
-    fig = go.Figure()
     if not 1 < len(unique_values) <= 30:
-        # Create the figure as originally
-        fig.add_trace(go.Scatter(x=time, y=y_data, mode='lines', name=col))
-        fig.update_layout(
-            title=col,
-            title_x=0.5,  # Center the title
-            xaxis_title='Time (s)',
-            showlegend=False
-        )
-        return fig
+        return _stim_line_figure(col, time, y_data, as_events)
+    fig = go.Figure()
     ordered_ids = sorted([int(v) for v in unique_values])
     category_labels = [f'ID-{v}' for v in ordered_ids]
     events = {stim_id: id_events(y_data == stim_id) for stim_id in ordered_ids}
