@@ -165,6 +165,39 @@ def test_a_tab_another_file_holds_is_a_link_styled_as_the_page_styles_its_tabs(p
         assert "a.tab-link { display: inline-block; text-decoration: none; }" in head
 
 
+def test_the_links_to_the_other_pages_are_in_the_page_s_own_colors(pages, tmp_path):
+    """M3.1g item 2: the index's list of the pages and a tab page's Index, Previous and Next were the browser's
+    default blue, underlined; they take the page's own colors (its open tab's, in its tab buttons' weight; on
+    hover its tab buttons' text color), in the folder's own style element, in every file of every kind."""
+    for kind, page in pages.items():
+        own_head = page[:page.index("</head>")]
+        color = re.search(r"\n *\.tab-btn \{[^}]*?(?<![-\w])color: *([^;]+);", own_head).group(1)
+        weight = re.search(r"\n *\.tab-btn \{[^}]*?font-weight: *([^;]+);", own_head).group(1)
+        accent = re.search(r"\n *\.tab-btn\.active \{[^}]*?background: *([^;]+);", own_head).group(1)
+        folder = _split(page, tmp_path / ("nav-" + report_split.slug(kind)))
+        files = sorted(folder.glob("*.html"))
+        assert len(files) > 1, kind
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            head = text[:text.index("</head>")]
+            assert (f".split-nav a {{ color: {accent}; font-weight: {weight}; text-decoration: none; }}"
+                    in head), (kind, path.name)
+            assert f".split-nav a:hover {{ color: {color}; text-decoration: underline; }}" in head, (kind, path.name)
+            assert head.count("<style>") == own_head.count("<style>") + 1, "the folder's own style element"
+            assert "class='split-nav'" in text
+
+
+def test_the_subject_report_says_what_is_true_in_both_forms(tmp_path):
+    """M3.1g item 3: "consolidates all metrics into one HTML file" was untrue in a split folder."""
+    page = _subject_page()
+    sentence = ("<p>This report consolidates all metrics of the subject. Figures are drawn when their tab becomes "
+                "visible.</p>")
+    assert page.count(sentence) == 1 and "into one HTML file" not in page and "lazily rendered when" not in page
+    folder = _split(page, tmp_path / "subject")
+    for path in folder.glob("*.html"):
+        assert sentence in path.read_text(encoding="utf-8"), path.name
+
+
 def test_a_page_with_only_its_first_tab_and_settings_is_one_index(tmp_path):
     page = plots._build_subject_report_html(subject="01", dataset_name="ds", metrics_payload={},
                                             overview_payload=[], summary_payload=[])

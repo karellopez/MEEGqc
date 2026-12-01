@@ -1,7 +1,7 @@
-"""M3.1e, M3.1f: the report options, defined once (meg_qc.plotting.report_options),
+"""M3.1e, M3.1f, M3.1g: the report options, defined once (meg_qc.plotting.report_options),
 read by both commands that build reports and handed by the plotting dispatch
-to every report builder; the sections a report can leave out, and what a page
-built with options says (meg_qc.plotting.page_sections)."""
+to every report builder; the sections a report can leave out, the presets,
+and what a page built with options says (meg_qc.plotting.page_sections)."""
 from __future__ import annotations
 
 import argparse
@@ -14,12 +14,13 @@ import pytest
 
 import meg_qc.test as cli
 from meg_qc.plotting.report_flags import add_report_options, given, report_options_from
-from meg_qc.plotting.report_options import OPTIONS, SECTION_KEYS, SECTIONS, ReportOptions
+from meg_qc.plotting.report_options import ENVELOPE_BINS, OPTIONS, PRESETS, SECTION_KEYS, SECTIONS, ReportOptions
 
 ALL_FLAGS = [option.flag for option in OPTIONS]
 #: Each option given on the command line, and the value it then has.
 ON = {"stimulus_events": ([ "--stimulus-as-events"], True), "values_once": (["--store-values-once"], True),
-      "sections": (["--sections", "psd,STD"], frozenset({"psd", "std"})), "split_output": (["--split-output"], True)}
+      "sections": (["--sections", "psd,STD"], frozenset({"psd", "std"})), "split_output": (["--split-output"], True),
+      "trace_envelope": (["--trace-envelope"], True), "heatmap_float32": (["--float32-heatmaps"], True)}
 ALL_ON_ARGS = [arg for args, _value in ON.values() for arg in args]
 ALL_ON = ReportOptions(**{name: value for name, (_args, value) in ON.items()})
 BUILDERS = ("meg_qc_plots.make_plots_meg_qc", "meg_qc_dataset_plots.make_dataset_plots_meg_qc",
@@ -34,7 +35,7 @@ def test_every_option_has_a_flag_a_help_text_and_what_the_gui_shows():
     assert len(set(ALL_FLAGS)) == len(ALL_FLAGS)
     assert set(ON) == set(fields), "every option is tested on"
     for option in OPTIONS:
-        assert re.fullmatch(r"--[a-z]+(-[a-z]+)*", option.flag), option.flag
+        assert re.fullmatch(r"--[a-z][a-z0-9]*(-[a-z0-9]+)*", option.flag), option.flag
         # One plain sentence: what changes in the report and, losing nothing, that nothing is lost.
         assert option.help.endswith(".") and option.help.count(". ") == 0, option.help
         assert option.label and option.label[0].isupper() and not option.label.endswith("."), option.label
@@ -45,6 +46,57 @@ def test_every_option_has_a_flag_a_help_text_and_what_the_gui_shows():
     sections = next(option for option in OPTIONS if option.name == "sections")
     assert not sections.lossless and "names the sections it leaves out" in sections.help
     assert all(key in sections.help for key in SECTION_KEYS)
+
+
+def test_the_lossy_options_say_what_is_lost_and_what_a_page_built_with_them_changed():
+    """M3.1g: the envelope and the 32-bit heatmaps lose something, and say what in their help, label and
+    tooltip; each has the sentence a page built with it says (from the definition), with its count."""
+    by_name = {option.name: option for option in OPTIONS}
+    envelope, float32 = by_name["trace_envelope"], by_name["heatmap_float32"]
+    assert ENVELOPE_BINS == 2000
+    assert envelope.flag == "--trace-envelope" and float32.flag == "--float32-heatmaps"
+    for option in (envelope, float32):
+        assert not option.lossless and not option.metavar
+        for text in (option.help, option.tooltip, option.note):
+            assert "nothing is lost" not in text and "lose nothing" not in text
+        assert "{count}" in option.note and option.flag in option.note
+        assert option.note.format(count=7).count("(7 in this report)") == 1
+    for text in (envelope.help, envelope.tooltip):
+        assert "zooming in shows" in text and "not every sample" in text and "4,000" in text and "2,000" in text
+    assert "zooming in does not show every sample" in envelope.note
+    assert "Long traces" in envelope.label and "envelope" in envelope.label
+    for text in (float32.help, float32.tooltip):
+        assert "32-bit floats" in text and "about 7 significant digits" in text
+    assert "32-bit" in float32.label and "about 7 significant digits" in float32.note
+    # Only the options that lose something by changing values have a sentence of their own.
+    assert {option.name for option in OPTIONS if option.note} == {"trace_envelope", "heatmap_float32"}
+
+
+def test_the_compact_preset_turns_on_every_option_that_makes_reports_smaller_without_leaving_a_section_out():
+    """M3.1g: --compact is data in the definition, read by report_flags: it sets its fields; each stays a flag of
+    its own (given with the preset, no error); a page lists the fields, not the preset."""
+    (compact,) = PRESETS
+    assert compact.name == "compact" and compact.flag == "--compact" and compact.label == "Compact"
+    assert compact.fields == ("stimulus_events", "values_once", "trace_envelope", "heatmap_float32")
+    by_name = {option.name: option for option in OPTIONS}
+    assert all(type(getattr(ReportOptions(), name)) is bool for name in compact.fields)
+    assert "sections" not in compact.fields and "split_output" not in compact.fields
+    for name in compact.fields:
+        assert by_name[name].flag in compact.help, name
+    assert compact.help.endswith(".") and compact.help.count(". ") == 0 and "nothing is lost" not in compact.help
+    assert compact.tooltip.endswith(".") and "nothing is lost" not in compact.tooltip
+    assert "envelope" in compact.help and "7 significant digits" in compact.help
+    parser = argparse.ArgumentParser()
+    add_report_options(parser)
+    on = ReportOptions(**dict.fromkeys(compact.fields, True))
+    assert report_options_from(parser.parse_args(["--compact"])) == on
+    assert report_options_from(parser.parse_args(["--compact", "--trace-envelope", "--store-values-once"])) == on
+    assert report_options_from(parser.parse_args(["--compact", "--split-output", "--sections", "psd"])) == (
+        dataclasses.replace(on, split_output=True, sections=frozenset({"psd"})))
+    # Each of its options is still its own flag.
+    assert report_options_from(parser.parse_args(["--float32-heatmaps"])) == ReportOptions(heatmap_float32=True)
+    assert given(report_options_from(parser.parse_args(["--compact"]))) == (
+        "--stimulus-as-events --store-values-once --trace-envelope --float32-heatmaps")
 
 
 def test_the_defaults_are_the_reports_without_any_option():
@@ -105,7 +157,8 @@ def test_a_section_that_is_none_is_an_error_naming_every_key(capsys, text):
 
 def test_the_options_a_page_was_built_with_are_listed_from_the_definition(monkeypatch):
     assert given(ReportOptions()) == ""
-    assert given(ALL_ON) == "--stimulus-as-events --store-values-once --sections std,psd --split-output"
+    assert given(ALL_ON) == ("--stimulus-as-events --store-values-once --sections std,psd --split-output "
+                             "--trace-envelope --float32-heatmaps")
     assert given(ReportOptions(split_output=True)) == "--split-output"
     # A later option is listed from its entry in OPTIONS alone.
     from meg_qc.plotting import report_flags as F
@@ -175,9 +228,16 @@ def test_both_commands_list_the_options_in_their_help(monkeypatch, capsys, entry
         getattr(cli, entry)()
     text = capsys.readouterr().out
     assert "report options" in text
-    for option in OPTIONS:
+    for option in OPTIONS + PRESETS:
         assert option.flag in text
         assert " ".join(option.help.split()[:6]) in " ".join(text.split()), option.flag
+
+
+@pytest.mark.parametrize("command", [_plotting_command, _calculation_command], ids=["plotting", "--run-all"])
+def test_both_commands_accept_the_compact_preset(monkeypatch, command):
+    on = ReportOptions(**dict.fromkeys(PRESETS[0].fields, True))
+    assert command(monkeypatch, ["--compact"]) == on
+    assert command(monkeypatch, ["--compact", "--split-output"]) == dataclasses.replace(on, split_output=True)
 
 
 def test_run_all_hands_the_options_to_the_plotting_dispatch(monkeypatch):

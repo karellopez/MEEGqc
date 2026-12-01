@@ -193,6 +193,31 @@ def test_a_dataset_level_report_builds_its_sections_as_the_full_page_does(datase
         assert sum("GQI" in t for t in where_b) == sum("GQI" in t for t in where_a) > 0
 
 
+@pytest.mark.parametrize("kind", ["dataset QA", "dataset QC", "multi-dataset QC", "multi-dataset QA"])
+def test_the_ecg_eog_provenance_belongs_to_ecg_and_eog(datasets, kind):
+    """M3.1g item 4: the "ECG/EOG signal provenance" sub-tab was the frame; it is ECG's and EOG's, built when the
+    page builds either, and left out (with what it would read) otherwise."""
+    label = "ECG/EOG signal provenance"
+    assert label in _pages(datasets, ReportOptions())[kind]
+    assert label not in _pages(datasets, PSD)[kind]
+    for keys in ({"ecg"}, {"eog"}, {"psd", "ecg"}):
+        assert label in _pages(datasets, ReportOptions(sections=frozenset(keys)))[kind], keys
+
+
+def test_the_provenance_left_out_costs_nothing(datasets, monkeypatch):
+    calls = []
+    monkeypatch.setattr(dsp, "_reference_provenance_html", lambda *a, **k: calls.append("QA") or "")
+    monkeypatch.setattr(qcp, "_qc_provenance_section_html", lambda *a, **k: calls.append("QC") or "")
+    monkeypatch.setattr(multi, "_build_multi_reference_provenance_section", lambda *a, **k: calls.append("multi") or "")
+    first, second = datasets
+    dsp.make_dataset_plots_meg_qc(str(first), report_options=PSD)
+    qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=PSD)
+    multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], report_options=PSD)
+    assert calls == []
+    dsp.make_dataset_plots_meg_qc(str(first), report_options=ReportOptions(sections=frozenset({"eog"})))
+    assert "QA" in calls
+
+
 def test_a_left_out_section_costs_nothing(datasets, monkeypatch):
     """Its figures are never made: the channel x epoch maps (STD and PtP),
     one cumulative distribution per tab (PSD's), the QC report's metric

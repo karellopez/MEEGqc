@@ -34,7 +34,7 @@ from meg_qc.outputs.kinds import STAMP_FORMAT
 from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_path
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
-from meg_qc.plotting.page_sections import kept, note_html
+from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
 from meg_qc.plotting.distribution_figures import (
@@ -1569,7 +1569,8 @@ def _build_tab_content(
     # reconstruction, or a plugin's synthetic component - per dataset and pooled.
     # Without this, a plugin such as MEGnet is invisible above the single-recording report even
     # though the calculation module records it for every recording.
-    prov_html = _build_multi_reference_provenance_section(bundles, tab_name)
+    # It belongs to ECG and EOG: built when the page builds either.
+    prov_html = _build_multi_reference_provenance_section(bundles, tab_name) if builds(PROVENANCE) else ""
     if prov_html:
         sections.append(("ECG/EOG signal provenance", prov_html))
 
@@ -1596,7 +1597,7 @@ def _build_multi_dataset_report_html(
     default says so under its header)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     values_once = report_options.values_once
-    start_page(values_once=values_once, sections=report_options.sections)
+    start_page(options=report_options)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
     # Title/"Datasets" line list only the datasets actually compared in THIS

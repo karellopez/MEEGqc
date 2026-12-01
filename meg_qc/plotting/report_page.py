@@ -111,12 +111,20 @@ TOOL_BUTTON_CSS = """\
 
 
 #: Styles of the loading screen. Pages: dataset QA, dataset QC, multi-dataset QA.
+#: The screen covers the whole window while the page's script draws the
+#: first figures, its spinner turning; it blurs nothing behind it (no
+#: ``backdrop-filter``): a browser that composites in software (no GPU
+#: acceleration: a virtual machine, a remote desktop, headless Chrome) blurs
+#: the whole window again for every frame of the spinner, about 86 ms a
+#: frame, and every WebGL figure the script draws meanwhile waits behind
+#: those frames: MOUS's dataset QA page drew its first figures 47 s late
+#: (M3.1g). Under a screen 95 % opaque the blur barely showed: the page behind
+#: shows through at 5 %, sharp now, no pixel more than 10 of 255 apart.
 LOADING_SCREEN_CSS = """\
     .loading-overlay {
       position: fixed;
       inset: 0;
       background: rgba(241, 245, 249, 0.95);
-      backdrop-filter: blur(2px);
       z-index: 9999;
       display: flex;
       align-items: center;

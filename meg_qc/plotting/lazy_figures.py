@@ -30,12 +30,14 @@ page's script puts it back into the figure before drawing it
 controls give its traces are written as plotly writes a trace's arrays
 (:mod:`meg_qc.plotting.control_arrays`); with the report option
 ``values_once`` the arrays several traces of a figure hold are stored once in
-its payload (:mod:`meg_qc.plotting.shared_values`).
+its payload (:mod:`meg_qc.plotting.shared_values`), and with
+``trace_envelope`` and ``heatmap_float32`` its long traces and heatmaps are
+stored with less (:mod:`meg_qc.plotting.lossy_arrays`).
 
 One page is built at a time: :func:`start_page` empties the store and sets
 what differs between the reports' pages: the prefix of the figures' ids, the
 text shown where a figure could not be made, the height of a figure that
-sets none, and whether its payloads store shared arrays once.
+sets none, and the report options it is built with.
 """
 
 from __future__ import annotations
@@ -48,9 +50,10 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import plotly.graph_objects as go
 
-from meg_qc.plotting import page_sections
+from meg_qc.plotting import lossy_arrays, page_sections
 from meg_qc.plotting.control_arrays import binary_controls
 from meg_qc.plotting.payload_json import Menu, PageCopy, page_copy, page_json, payload_text
+from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.shared_values import PAYLOAD_KEY, store_once
 from meg_qc.plotting.style_controls import matching_levels, menu_names, style_menus
 
@@ -69,25 +72,28 @@ def start_page(
     id_prefix: str = "lazy",
     empty_text: str = "No distribution is available for this section.",
     default_height: int = 640,
-    values_once: bool = False,
-    sections=None,
+    options: ReportOptions = ReportOptions(),
 ) -> None:
     """Start a report page: no figure stored, the figures numbered from 1.
 
     ``id_prefix`` begins every figure's ids (``<prefix>-plot-<n>`` for its
     placeholder, ``<prefix>-payload-<n>`` for its payload), ``empty_text`` is
     shown where a figure could not be made, ``default_height`` (pixels) is
-    the height of a figure that sets none (:func:`figure_to_div`). With
-    ``values_once`` (the report option) each payload stores once the arrays
-    several of its traces hold (:mod:`meg_qc.plotting.shared_values`), and
-    the page's script is ``report_page.script_start_js(True)``. ``sections``
-    (the report option; every section when None): the sections the page
-    builds (:mod:`meg_qc.plotting.page_sections`)."""
-    page_sections.start(sections)
+    the height of a figure that sets none (:func:`figure_to_div`).
+    ``options``: the report options the page is built with
+    (:mod:`meg_qc.plotting.report_options`): with ``values_once`` each payload
+    stores once the arrays several of its traces hold
+    (:mod:`meg_qc.plotting.shared_values`; the page's script is then
+    ``report_page.script_start_js(True)``), ``sections`` are the sections the
+    page builds (:mod:`meg_qc.plotting.page_sections`), ``trace_envelope``
+    and ``heatmap_float32`` store long traces and heatmaps with less
+    (:mod:`meg_qc.plotting.lossy_arrays`)."""
+    page_sections.start(options.sections)
+    lossy_arrays.start(options)
     LAZY_PLOT_PAYLOADS.clear()
     LAZY_PLOT_TEMPLATES.clear()
     _page.update(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height, numbers=count(1),
-                 template_ids={}, values_once=values_once)
+                 template_ids={}, values_once=options.values_once)
 
 
 start_page()
@@ -126,12 +132,15 @@ def _register_payload(figure: dict, kind: str, height_px: str, controls: List[Di
     return its placeholder: a ``div`` of ``height_px`` the page's script
     draws the figure into, and the panel its ``controls`` are drawn in. Its
     template is held once in the page (:func:`_named_template`); on a page
-    started with ``values_once`` the arrays several of its traces hold are
-    stored once (its payload's ``sharedArrays``)."""
+    started with ``trace_envelope`` or ``heatmap_float32`` its long traces and
+    heatmaps are stored with less (:func:`meg_qc.plotting.lossy_arrays.reduce`);
+    with ``values_once`` the arrays several of its traces hold are stored
+    once (its payload's ``sharedArrays``)."""
     number = next(_page["numbers"])
     fig_id = f"{_page['id_prefix']}-plot-{number}"
     payload_id = f"{_page['id_prefix']}-payload-{number}"
     _named_template(figure)
+    lossy_arrays.reduce(figure, controls)
     payload = {
         "figure": figure,
         "config": {"responsive": True, "displaylogo": False},

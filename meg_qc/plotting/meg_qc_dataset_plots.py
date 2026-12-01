@@ -103,7 +103,7 @@ from meg_qc.plotting.meg_qc_plots import (
     latest_settings_snapshot,
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
-from meg_qc.plotting.page_sections import builds, kept, note_html
+from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
 from meg_qc.plotting.distribution_figures import (
@@ -4865,20 +4865,26 @@ def _build_tab_content(tab_name: str, acc: ChTypeAccumulator, is_combined: bool)
         ("Cumulative distributions", _build_statistical_appendix_section(acc, amplitude_unit=amplitude_unit, is_combined=is_combined)),
     ]
 
-    # ECG/EOG provenance for this dataset: how many recordings used a real
-    # channel, an MNE reconstruction, or a plugin's synthetic component (e.g.
-    # MEGnet's). The calculation module records this per recording; without
-    # surfacing it here a plugin's contribution is invisible above the
-    # single-recording report.
-    try:
-        _prov_html = _reference_provenance_html(_run_rows_dataframe(acc.run_rows))
-    except Exception:
-        _prov_html = ""
-    if _prov_html:
-        sections.append(("ECG/EOG signal provenance", _prov_html))
+    sections += _provenance_sections(acc)
 
     group_id = f"main-{re.sub(r'[^a-z0-9]+', '-', tab_name.lower())}"
     return combined_notice + subtabs_html(group_id, sections, level=1)
+
+
+def _provenance_sections(acc: ChTypeAccumulator) -> List[Tuple[str, str]]:
+    """The tab's ECG/EOG signal provenance sub-tab: how many recordings used a
+    real channel, an MNE reconstruction, or a plugin's synthetic component
+    (e.g. MEGnet's). The calculation module records this per recording;
+    without surfacing it here a plugin's contribution is invisible above the
+    single-recording report. None when it has nothing to show, or when the
+    page builds neither ECG nor EOG (it belongs to both)."""
+    if not builds(PROVENANCE):
+        return []
+    try:
+        prov_html = _reference_provenance_html(_run_rows_dataframe(acc.run_rows))
+    except Exception:
+        prov_html = ""
+    return [("ECG/EOG signal provenance", prov_html)] if prov_html else []
 
 
 def _build_report_html(
@@ -4897,7 +4903,7 @@ def _build_report_html(
     under its header)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     values_once = report_options.values_once
-    start_page(values_once=values_once, sections=report_options.sections)
+    start_page(options=report_options)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
     tab_order = ["Combined (mag+grad)", "MAG", "GRAD", "EEG"]

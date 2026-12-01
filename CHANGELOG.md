@@ -8,6 +8,18 @@ Updates page.
 
 ### Fixed
 
+- The dataset QA, dataset QC and multi-dataset reports show their first figures without waiting in a
+  browser that draws WebGL in software (no GPU acceleration: a virtual machine, a remote desktop,
+  headless Chrome): their loading screen blurred the whole window again for every turn of its
+  spinner, and every WebGL figure the page drew meanwhile waited behind those frames. In headless
+  Chrome, MOUS's dataset QA report (736 MB) showed its first figure after 54 to 55 s, now after 4.4
+  to 5.3 s, and the multi-dataset QA report across CamCAN, ds_meg_example_1 and MOUS (1.2 GB) after
+  56 to 58 s, now 5.8 to 6.8 s: the time it takes to read the page. With a GPU they were fast
+  before (MOUS: 3.9 s). The loading screen no longer blurs the page behind it, which showed through
+  it at 5 % only.
+- `--sections` without `ecg` and `eog` leaves out the "ECG/EOG signal provenance" sub-tab of the
+  dataset QA, QC and multi-dataset reports, which belongs to them: it was kept as part of the page's
+  frame. With either section it is there as before.
 - The subject report's stimulus figures count events, as their legend says: a run of consecutive
   samples holding one ID is one event, as `mne.find_events` counts them. "Total events", each ID's
   "(n=...)" and the hover text's "count" gave the number of samples holding the ID: CamCAN
@@ -277,6 +289,9 @@ Updates page.
 
 ### Changed
 
+- The subject report's first sentence says what is true of it as one page and as a split folder:
+  "This report consolidates all metrics of the subject. Figures are drawn when their tab becomes
+  visible." It said "into one HTML file".
 - The arrays a figure's controls give its traces (the buttons under a figure that switch its view,
   its heat summary variant or its channel order) are stored in plotly's binary form where that is
   shorter, as the figures' own numbers are since this release; every control does what it did.
@@ -468,6 +483,36 @@ Updates page.
 
 ### Added
 
+- `--trace-envelope` (`run-meegqc-plotting`, and `run-meegqc --run-all`) draws each line over time
+  of more than 4,000 samples in the subject reports (the ECG and EOG reference channels, the muscle
+  z-scores, the stimulus channels drawn as a line) through the lowest and the highest sample of each
+  of 2,000 equal spans of its samples and its first and last sample: every point drawn is a real
+  sample at its real time, so every peak and dip stays and a hover shows a true value, but zooming
+  in shows this envelope, not every sample. Marker and event traces are drawn as before. A page
+  built with it says so and how many lines it drew this way. Measured on full datasets: subject
+  reports 34 to 66 % smaller (CamCAN 107 MB instead of 314, ds_meg_example_1 213 to 263 instead of
+  398 to 510, MOUS 417 to 886 instead of 829 to 1,339), built in the same time with 0.9 to 2.4 GB
+  less memory; the other reports hold no such line. Off by default.
+- `--float32-heatmaps` (the same two commands) stores the values of every heatmap (the channel x
+  epoch maps, the cohort overviews), and the values their controls switch them to, as 32-bit floats
+  instead of 64-bit: a value read from a heatmap has about 7 significant digits instead of 16 (every
+  value within float32 rounding, at most 6e-8 of itself; NaN stays NaN). A hover shows the digits it
+  showed but for a value on a rounding boundary of those digits, whose last digit can be one apart
+  (22 of the 4 million values of MOUS's dataset QA report), and the maps look the same (drawn, at
+  most 8 of 1.2 million pixels differ, by 1 of 255 in a color). A page built with it says so.
+  Measured on full datasets: dataset QA reports 14 to 18 % smaller (MOUS 606 MB instead of 736), the
+  multi-dataset QA report 17 % (1,002 MB instead of 1,213), subject reports 1 to 5 %, in the same
+  time and with up to 0.9 GB less memory; the QC reports hold no heatmap. Off by default.
+- `--compact` (the same two commands) turns on every option that makes the reports smaller without
+  leaving a section out: `--stimulus-as-events`, `--store-values-once`, `--trace-envelope` and
+  `--float32-heatmaps` (each stays a flag of its own; a page lists those four). What is lost is what
+  the last two lose: long traces show their envelope when zoomed in, heatmap values have about 7
+  significant digits. Combine it with `--split-output` or `--sections` by giving both. Measured on
+  full datasets: subject reports 45 to 82 % smaller (CamCAN 56 to 61 MB instead of 314 to 316,
+  MOUS 385 to 740 instead of 829 to 1,339), dataset QA reports 18 to 20 %, dataset QC reports 7 to
+  11 %, the multi-dataset QA report 19 % (984 MB instead of 1,213) and the multi-dataset QC report
+  16 %, built in the same time or faster (CamCAN's subject reports in 6.2 to 6.8 s instead of 8.3
+  to 8.5) with less memory (a MOUS subject report 4.8 to 6.3 GB instead of 7.7 to 9.8).
 - `--stimulus-as-events` (`run-meegqc-plotting`, and `run-meegqc --run-all`) draws each event of
   a stimulus channel in the subject reports as one line from its first sample to its last, with
   one hover text (ID, onset, duration, samples), instead of one marker and one hover text per
@@ -490,15 +535,15 @@ Updates page.
   An unknown key stops the command with an error that lists the keys.
 - `--split-output` (the same two commands) writes each report as a folder named like its file:
   `index.html` (the header, the first tab, the settings and links to the other pages, with their
-  sizes), one page per other top tab (`01-std.html`, `02-ptp-manual.html`, ...) and plotly.js
-  once (`plotly-<version>.min.js`), which every page of the folder loads by its name: keep the
-  folder whole. Each page has the report's header and links to the index and to the tabs before
-  and after it; every figure is the single page's. A page opens on what it holds: on the 64-minute
-  MOUS recording, the subject report's index shows its first figure in Chrome after 2.1 s and its
-  largest page (EOG, 441 MB) after 3.4 to 4.1 s, against 5.7 to 7.0 s for the single page of 1,339
-  MB; a dataset QA report's index holds its first tab, its heaviest, and opens as the single page
-  does. The folders are the size of the single pages (each page repeats the styles: +0.1 %),
-  built 2 to 10 % slower, with 0.1 to 1.6 GB less memory.
+  sizes), one page per other top tab (`01-std.html`, `02-ptp-manual.html`, ...) and plotly.js once
+  (`plotly-<version>.min.js`), which every page of the folder loads by its name: keep the folder
+  whole. Each page has the report's header and links to the index and to the tabs before and after
+  it, in the page's own colors (its open tab's blue); every figure is the single page's. A page
+  opens on what it holds: on the 64-minute MOUS recording, the subject report's index shows its
+  first figure in Chrome after 2.1 s and its largest page (EOG, 441 MB) after 3.4 to 4.1 s, against
+  5.7 to 7.0 s for the single page of 1,339 MB; a dataset QA report's index holds its first tab, its
+  heaviest, and opens as the single page does. The folders are the size of the single pages (each
+  page repeats the styles: +0.1 %), built 2 to 10 % slower, with 0.1 to 1.6 GB less memory.
   `meegqc-convert-layout` converts a split report, and a report written in one form replaces an
   earlier one of the same name in the other.
 - A report built with any report option says so under its header, in one line listing the

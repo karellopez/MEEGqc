@@ -95,7 +95,7 @@
   "meg_qc/outputs/names.py::parse_name": 14,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_auto_figure_details": 59,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_build_metric_details_section._metric_panel": 11,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::_build_tab_content": 15,
+  "meg_qc/plotting/meg_qc_dataset_plots.py::_build_tab_content": 13,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_payloads": 15,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_plot_summary_distribution_recordings": 21,
   "meg_qc/plotting/meg_qc_dataset_plots.py::_pooled_topomap_payload": 32,
@@ -256,6 +256,7 @@
   "meg_qc/plotting/control_arrays.py": 60.5,
   "meg_qc/plotting/distribution_figures.py": 52.41,
   "meg_qc/plotting/lazy_figures.py": 40.64,
+  "meg_qc/plotting/lossy_arrays.py": 43.63,
   "meg_qc/plotting/meg_qc_dataset_plots.py": 0.0,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 0.0,
   "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 0.0,
@@ -267,8 +268,10 @@
   "meg_qc/plotting/report_flags.py": 78.53,
   "meg_qc/plotting/report_options.py": 89.39,
   "meg_qc/plotting/report_page.py": 69.26,
+  "meg_qc/plotting/report_presets.py": 100.0,
   "meg_qc/plotting/report_split.py": 51.79,
   "meg_qc/plotting/shared_values.py": 70.04,
+  "meg_qc/plotting/split_style.py": 85.4,
   "meg_qc/plotting/style_controls.py": 54.69,
   "meg_qc/plotting/topomap_2d.py": 26.21,
   "meg_qc/plotting/trace_arrays.py": 66.52,
@@ -608,10 +611,16 @@
   ],
   "meg_qc/plotting/lazy_figures.py": [
    "meg_qc.plotting.control_arrays",
+   "meg_qc.plotting.lossy_arrays",
    "meg_qc.plotting.page_sections",
    "meg_qc.plotting.payload_json",
+   "meg_qc.plotting.report_options",
    "meg_qc.plotting.shared_values",
    "meg_qc.plotting.style_controls"
+  ],
+  "meg_qc/plotting/lossy_arrays.py": [
+   "meg_qc.plotting.control_arrays",
+   "meg_qc.plotting.report_options"
   ],
   "meg_qc/plotting/meg_qc_dataset_plots.py": [
    "meg_qc",
@@ -687,6 +696,7 @@
    "meg_qc.timing"
   ],
   "meg_qc/plotting/page_sections.py": [
+   "meg_qc.plotting.lossy_arrays",
    "meg_qc.plotting.report_flags",
    "meg_qc.plotting.report_options"
   ],
@@ -699,20 +709,26 @@
    "meg_qc.plugins.registry"
   ],
   "meg_qc/plotting/report_flags.py": [
-   "meg_qc.plotting.report_options"
+   "meg_qc.plotting.report_options",
+   "meg_qc.plotting.report_presets"
   ],
   "meg_qc/plotting/report_options.py": [],
   "meg_qc/plotting/report_page.py": [],
+  "meg_qc/plotting/report_presets.py": [
+   "meg_qc.plotting.report_options"
+  ],
   "meg_qc/plotting/report_split.py": [
    "meg_qc.outputs.files",
    "meg_qc.outputs.formats",
    "meg_qc.outputs.split_reports",
    "meg_qc.plotting.plotly_bundle",
-   "meg_qc.plotting.report_page"
+   "meg_qc.plotting.report_page",
+   "meg_qc.plotting.split_style"
   ],
   "meg_qc/plotting/shared_values.py": [
    "meg_qc.plotting.payload_json"
   ],
+  "meg_qc/plotting/split_style.py": [],
   "meg_qc/plotting/style_controls.py": [],
   "meg_qc/plotting/topomap_2d.py": [],
   "meg_qc/plotting/trace_arrays.py": [],
@@ -860,25 +876,28 @@
   "meg_qc/outputs/released.py": 5,
   "meg_qc/outputs/report_row.py": 6,
   "meg_qc/outputs/split_reports.py": 15,
-  "meg_qc/plotting/control_arrays.py": 13,
+  "meg_qc/plotting/control_arrays.py": 15,
   "meg_qc/plotting/distribution_figures.py": 9,
   "meg_qc/plotting/lazy_figures.py": 12,
+  "meg_qc/plotting/lossy_arrays.py": 14,
   "meg_qc/plotting/meg_qc_dataset_plots.py": 6,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 4,
   "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 4,
   "meg_qc/plotting/meg_qc_plots.py": 11,
   "meg_qc/plotting/page_sections.py": 13,
-  "meg_qc/plotting/payload_json.py": 15,
+  "meg_qc/plotting/payload_json.py": 17,
   "meg_qc/plotting/plotly_bundle.py": 13,
   "meg_qc/plotting/reference_sources.py": 31,
   "meg_qc/plotting/report_flags.py": 14,
-  "meg_qc/plotting/report_options.py": 15,
+  "meg_qc/plotting/report_options.py": 17,
   "meg_qc/plotting/report_page.py": 13,
+  "meg_qc/plotting/report_presets.py": 15,
   "meg_qc/plotting/report_split.py": 12,
   "meg_qc/plotting/shared_values.py": 13,
+  "meg_qc/plotting/split_style.py": 13,
   "meg_qc/plotting/style_controls.py": 14,
   "meg_qc/plotting/topomap_2d.py": 29,
-  "meg_qc/plotting/trace_arrays.py": 16,
+  "meg_qc/plotting/trace_arrays.py": 18,
   "meg_qc/plotting/universal_html_report.py": 10,
   "meg_qc/plotting/universal_plots.py": 28,
   "meg_qc/plugins/__init__.py": 0,

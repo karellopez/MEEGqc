@@ -33,6 +33,21 @@ def _pages() -> dict:
     }
 
 
+def test_the_loading_screen_blurs_nothing_behind_it():
+    """M3.1g item 1: the dataset-level pages' loading screen (fixed over the whole window, its spinner turning
+    while the page's script draws the first figures) held ``backdrop-filter: blur(2px)``. A browser compositing in
+    software blurs the whole window again for every frame of the spinner (85.5 ms a frame in headless Chrome,
+    SwiftShader), and every WebGL call of a figure drawn meanwhile waits for those frames: MOUS's dataset QA page
+    reached DOMContentLoaded at 52.6 s, its six first figures 7.7 to 8.1 s each; without the blur 5.6 s (the
+    timings in the plan, PROGRESS 3.1g). No page's styles blur what is behind an element."""
+    for name, page in _pages().items():
+        styles = "".join(re.findall(r"<style>(.*?)</style>", page[:page.index("</head>")], flags=re.S))
+        assert ".loading-overlay {" in styles, name
+        assert "backdrop-filter" not in styles and "filter:" not in styles, name
+        overlay = re.search(r"\.loading-overlay \{([^}]*)\}", styles).group(1)
+        assert "position: fixed" in overlay and "background: rgba(" in overlay, name
+
+
 def _render_external_controls(page: str) -> str:
     """The page's ``renderExternalControls``, its blank lines left out (the
     pages differ in them only)."""

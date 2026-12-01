@@ -1,5 +1,5 @@
-"""The report options on the command line (M3.1e, M3.1f), made from their
-definition (:mod:`meg_qc.plotting.report_options`).
+"""The report options on the command line (M3.1e, M3.1f, M3.1g), made from
+their definition (:mod:`meg_qc.plotting.report_options`).
 
 Both commands that build reports, ``run-meegqc-plotting`` and the
 calculation's ``run-meegqc --run-all`` (and the module helpers
@@ -7,7 +7,8 @@ calculation's ``run-meegqc --run-all`` (and the module helpers
 :func:`add_report_options`, in an argument group of its own, and read them
 back with :func:`report_options_from`. An on/off option is its flag; a
 valued one (``--sections KEY[,KEY...]``) is read by its reader, which refuses
-a value that names no section with an error that lists them all.
+a value that names no section with an error that lists them all; a preset
+(``--compact``) turns its options on (:mod:`meg_qc.plotting.report_presets`).
 :func:`given` lists the options that are not their default as the command
 line gives them, for the line a page built with them shows
 (:func:`meg_qc.plotting.page_sections.note_html`): a new option is listed
@@ -21,6 +22,7 @@ from dataclasses import fields
 from typing import FrozenSet
 
 from meg_qc.plotting.report_options import OPTIONS, SECTION_KEYS, ReportOptions
+from meg_qc.plotting.report_presets import add_presets
 
 
 def sections_from(text: str) -> FrozenSet[str]:
@@ -41,7 +43,8 @@ _READ = {"sections": sections_from}
 
 def add_report_options(parser: argparse.ArgumentParser, description: str = "") -> None:
     """Add every report option to ``parser`` as its flag (in a group of its
-    own, ``description`` under its title), each at its default unless given."""
+    own, ``description`` under its title), each at its default unless given,
+    and every preset."""
     group = parser.add_argument_group("report options", description or None)
     defaults = ReportOptions()
     for option in OPTIONS:
@@ -51,6 +54,7 @@ def add_report_options(parser: argparse.ArgumentParser, description: str = "") -
                                default=getattr(defaults, option.name), help=wrapped)
         else:
             group.add_argument(option.flag, dest=option.name, action="store_true", help=wrapped)
+    add_presets(group)
 
 
 def report_options_from(args: argparse.Namespace) -> ReportOptions:

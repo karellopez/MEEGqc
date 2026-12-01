@@ -65,7 +65,7 @@ from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_JS,
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
-from meg_qc.plotting.page_sections import kept, note_html
+from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
 from meg_qc.plotting.distribution_figures import (
@@ -2250,8 +2250,8 @@ def _tab_content(
             ("Cohort QC overview", overview_html),
             ("QC metrics details", metrics_html),
         ] + (
-            [("ECG/EOG signal provenance", _prov)]
-            if (_prov := _qc_provenance_section_html(
+            [("ECG/EOG signal provenance", _prov)]  # it belongs to ECG and EOG: built when either is
+            if builds(PROVENANCE) and (_prov := _qc_provenance_section_html(
                 df, multi=("dataset" in df.columns and df["dataset"].astype(str).nunique() > 1)))
             else []
         ),
@@ -2285,7 +2285,7 @@ def _build_report_html(
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     values_once = report_options.values_once
     start_page(id_prefix="lazy-qc", empty_text="No data available for this panel.", default_height=620,
-               values_once=values_once, sections=report_options.sections)
+               options=report_options)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
 

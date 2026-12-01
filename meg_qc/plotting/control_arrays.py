@@ -49,14 +49,14 @@ def binary_controls(controls: List[Dict[str, object]], traces: List[dict]) -> No
 
 def _button_arrays(button: dict, traces: List[dict]) -> List[_Entry]:
     """The arrays a restyle or update button gives the figure's traces."""
-    update, indices = _data_update(button)
+    update, indices = data_update(button)
     entries = []
     for key, values in update.items():
         if not isinstance(values, list):
             continue
         for place, value in enumerate(values):
             array = array_of(value)
-            kind = _trace_type(traces, indices, len(values), place) if array is not None else None
+            kind = trace_type(traces, indices, len(values), place) if array is not None else None
             if kind is not None:
                 entries.append((values, place, kind, key, array))
     return entries
@@ -75,7 +75,7 @@ def array_of(value) -> Optional[np.ndarray]:
     return None
 
 
-def _data_update(button: dict) -> Tuple[dict, object]:
+def data_update(button: dict) -> Tuple[dict, object]:
     """A button's data update and the traces it is for (None: all), as
     plotly.js reads ``restyle(gd, update, traces)`` and ``update(gd,
     dataUpdate, layoutUpdate, traces)``; an empty update for any other
@@ -87,12 +87,12 @@ def _data_update(button: dict) -> Tuple[dict, object]:
     return args[0], (args[first + 1] if len(args) > first + 1 else None)
 
 
-def _trace_type(traces: List[dict], indices, n_values: int, place: int) -> Optional[str]:
+def trace_type(traces: List[dict], indices, n_values: int, place: int) -> Optional[str]:
     """The type of the traces the ``place``-th entry of a per-trace list of
     ``n_values`` entries is given to (plotly.js: the i-th of the traces gets
     entry i modulo ``n_values``); None when they are not of one type, or no
     trace."""
-    named = _indices(indices, len(traces))
+    named = named_traces(indices, len(traces))
     targets = [i for k, i in enumerate(named or []) if k % n_values == place]
     if not targets or not all(0 <= i < len(traces) for i in targets):
         return None
@@ -100,7 +100,7 @@ def _trace_type(traces: List[dict], indices, n_values: int, place: int) -> Optio
     return kinds.pop() if len(kinds) == 1 else None
 
 
-def _indices(indices, n_traces: int) -> Optional[List[int]]:
+def named_traces(indices, n_traces: int) -> Optional[List[int]]:
     """The traces a button names, as plotly.js reads them: none named, all;
     one index, or a list of them, a negative one counted from the end; None
     for anything else."""

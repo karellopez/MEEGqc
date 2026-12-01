@@ -65,7 +65,7 @@ def _both_pages(fig: go.Figure, register=lambda f: lf.figure_to_div(f)):
     """The figure's payload text on a page without and with the option."""
     texts = []
     for values_once in (False, True):
-        lf.start_page(values_once=values_once)
+        lf.start_page(options=ReportOptions(values_once=values_once))
         register(fig)
         texts.append((lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"], dict(lf.LAZY_PLOT_TEMPLATES)))
     return texts
@@ -140,7 +140,7 @@ def test_a_page_without_the_option_writes_its_payloads_as_before():
     lf.start_page()
     lf.figure_to_div(fig)
     plain = lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"]
-    lf.start_page(values_once=False)
+    lf.start_page(options=ReportOptions(values_once=False))
     lf.figure_to_div(fig)
     assert lf.LAZY_PLOT_PAYLOADS["lazy-payload-1"] == plain and PAYLOAD_KEY not in plain
     assert script_start_js() == script_start_js(False) == SCRIPT_START_JS

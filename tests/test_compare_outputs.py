@@ -274,7 +274,8 @@ def _shared_figure():
 
 def _values_once_form(values_once: bool = True) -> str:
     from meg_qc.plotting import lazy_figures as lf
-    lf.start_page(values_once=values_once)
+    from meg_qc.plotting.report_options import ReportOptions
+    lf.start_page(options=ReportOptions(values_once=values_once))
     lf.figure_to_div(_shared_figure())
     return _page(lf.payload_script_tags_html())
 

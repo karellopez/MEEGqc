@@ -23,8 +23,10 @@ Each file holds the payloads of the figures in its panels and the plot
 templates those name, in the page's order, and nothing else of the page
 changes (every file is written as the single page is, in the platform's
 line endings, so the folder is its page on every system): the tab buttons of the tabs another file holds become links to
-that file (``a.tab-link``, styled as the page styles its tab buttons), and
-the open tab's panel and button are the active ones. So every figure of the
+that file (``a.tab-link``, styled as the page styles its tab buttons), the
+links to the other files are in the page's own colors
+(:mod:`meg_qc.plotting.split_style`), and the open tab's panel and button are
+the active ones. So every figure of the
 folder is the page's, drawn by the page's own script.
 """
 from __future__ import annotations
@@ -40,6 +42,7 @@ from meg_qc.outputs.formats import SPLIT_INDEX
 from meg_qc.outputs.split_reports import drop_other_form, write_folder, write_page
 from meg_qc.plotting.plotly_bundle import plotly_js_file, plotly_js_html
 from meg_qc.plotting.report_page import BODY_END_HTML
+from meg_qc.plotting.split_style import folder_style
 
 #: The row of top tab buttons (report_page.tab_row_html).
 _ROW = '<div class="tab-row">'
@@ -53,16 +56,6 @@ _USES = re.compile(r"data-payload-id='([^']+)'")
 _SCRIPT_OPEN = "\n  <script>\n    (function() {"
 #: The label of the tab the index holds besides the first.
 SETTINGS = "Settings"
-#: Styles of the folder's own parts: a tab of another file, the list of the
-#: files, the links to the other pages.
-_STYLE = """\
-  <style>
-    a.tab-link {{ display: inline-block; text-decoration: none; }}
-    .split-nav {{ margin: 12px 0 4px; font-size: 14px; line-height: 1.5; }}
-    .split-nav ul {{ margin: 6px 0 0 18px; padding: 0; }}
-{tab_style}
-  </style>
-"""
 
 
 class _Tab(NamedTuple):
@@ -115,13 +108,6 @@ def slug(label: str) -> str:
     """A tab's label as the name of its file (``Combined (mag+grad)`` gives
     ``combined-mag-grad``)."""
     return re.sub(r"[^a-z0-9]+", "-", html.unescape(label).lower()).strip("-") or "tab"
-
-
-def _tab_style(page: str) -> str:
-    """The page's own style of its tab buttons, given to the links of the
-    tabs another file holds (each kind of page styles them its own way)."""
-    rules = re.findall(r"\n( *)\.tab-btn \{([^}]*)\}", page[:page.index("</head>")])
-    return "\n".join(f"{indent}a.tab-link {{{body}}}" for indent, body in rules)
 
 
 def _uses(page: str, parts: _Page, tabs: Sequence[_Tab]) -> List[_Script]:
@@ -223,7 +209,7 @@ def fill_folder(page: str, folder: Path) -> None:
     with open(os_path(os.fspath(folder / name)), "w", encoding="utf-8") as fh:
         fh.write(bundle)
     script_src = f'<script src="{name}"></script>'
-    style = _STYLE.format(tab_style=_tab_style(page))
+    style = folder_style(page)
     names = _file_names(parts.tabs)
     others = [(tab, names[tab.target]) for tab in parts.tabs if names[tab.target] != SPLIT_INDEX]
     sizes = {}

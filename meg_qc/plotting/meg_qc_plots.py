@@ -1859,7 +1859,7 @@ def _build_subject_report_html(
         (:func:`meg_qc.plotting.page_sections.note_html`).
     """
     values_once = report_options.values_once
-    start_page(values_once=values_once, sections=report_options.sections)
+    start_page(options=report_options)
 
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     megqc_version = _megqc_version()
@@ -2179,7 +2179,7 @@ def _build_subject_report_html(
     <section>
       <h1>MEEGqc subject report</h1>
       <p><strong>Dataset:</strong> {html.escape(dataset_name)} | <strong>Subject:</strong> sub-{html.escape(subject)} | <strong>Generated:</strong> {generated} | <strong>MEEGqc version:</strong> {html.escape(megqc_version)}</p>
-      <p>This report consolidates all metrics into one HTML file. Figures are lazily rendered when their tab becomes visible.</p>{note_html(report_options, SECTION_OF.values())}
+      <p>This report consolidates all metrics of the subject. Figures are drawn when their tab becomes visible.</p>{note_html(report_options, SECTION_OF.values())}
 {tab_row_html(''.join(tab_buttons))}
       {''.join(tab_panels)}
 {BODY_END_HTML}

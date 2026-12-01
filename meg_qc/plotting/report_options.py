@@ -14,6 +14,14 @@ to these keys in one place (``SECTION_OF`` in each page module), and its
 page's frame (its header, overview, summary tables and settings) is always
 built.
 
+An option that loses something (``lossless`` False: the sections a report
+leaves out, the envelope of long traces, heatmaps in 32-bit floats) says so
+in its help and tooltip, and a page built with one says what it changed
+(``note``, a sentence of the page's; :mod:`meg_qc.plotting.page_sections`).
+A preset (:data:`PRESETS`) is a flag that turns several options on at once:
+"compact" turns on every option that makes a report smaller without leaving
+a section out; each of them stays a flag of its own.
+
 Both commands that build reports, ``run-meegqc-plotting`` and the
 calculation's ``run-meegqc --run-all``, add every option to their parser and
 read them back through :mod:`meg_qc.plotting.report_flags` (made from this
@@ -40,6 +48,13 @@ SECTIONS: Tuple[Tuple[str, str, str], ...] = (
 #: Their keys, in that order.
 SECTION_KEYS: Tuple[str, ...] = tuple(key for key, _label, _tooltip in SECTIONS)
 
+#: The option ``trace_envelope``: a line over time of more than twice this many
+#: samples is drawn through the lowest and the highest sample of each of this
+#: many equal spans of its samples (about 2 points per pixel of a figure 2,000
+#: pixels wide), and its first and last sample. (The options' texts below say
+#: 2,000 and 4,000: a test holds them to this number.)
+ENVELOPE_BINS = 2000
+
 
 @dataclass(frozen=True)
 class ReportOptions:
@@ -62,6 +77,16 @@ class ReportOptions:
     #: Every report is a folder named like its file: ``index.html`` and one
     #: HTML file per other top tab, plotly.js once beside them.
     split_output: bool = False
+    #: Every line over time of more than 2 x :data:`ENVELOPE_BINS` samples is
+    #: drawn through the lowest and the highest sample of each of
+    #: :data:`ENVELOPE_BINS` equal spans of its samples, in time order, and
+    #: its first and last sample: each point drawn is a real sample at its
+    #: real time, but zooming in shows the envelope, not every sample.
+    trace_envelope: bool = False
+    #: The values of every heatmap (and the values its controls give it) are
+    #: stored as 32-bit floats in plotly's binary form: about 7 significant
+    #: digits instead of 16.
+    heatmap_float32: bool = False
 
 
 @dataclass(frozen=True)
@@ -84,6 +109,29 @@ class ReportOption:
     lossless: bool = True
     #: The form of its value on the command line; "" for an on/off flag.
     metavar: str = ""
+    #: What a page built with the option says it changed, for an option that
+    #: loses something (the sections say it their own way): one sentence,
+    #: ``{count}`` the number of things it changed on the page; "" for none.
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class ReportPreset:
+    """A flag that turns several on/off options on at once (each stays a
+    flag of its own; a page lists the options, not the preset)."""
+
+    #: Its name.
+    name: str
+    #: Its command-line flag.
+    flag: str
+    #: Its command-line help.
+    help: str
+    #: What the GUI calls it.
+    label: str
+    #: What the GUI says of it on hover.
+    tooltip: str
+    #: The fields of :class:`ReportOptions` it turns on.
+    fields: Tuple[str, ...]
 
 
 OPTIONS: Tuple[ReportOption, ...] = (
@@ -132,5 +180,56 @@ OPTIONS: Tuple[ReportOption, ...] = (
         tooltip=("Each report is a folder: index.html with the first tab and the settings, one page per other "
                  "tab, and plotly.js once for all of them. Each page opens faster and nothing is lost; keep "
                  "the folder whole."),
+    ),
+    ReportOption(
+        name="trace_envelope",
+        flag="--trace-envelope",
+        help=("Draw each line over time of more than 4,000 samples in the reports (such as the ECG, EOG, muscle "
+              "and stimulus channels) through the lowest and the highest sample of each of 2,000 equal spans of "
+              "its samples and its first and last sample, so the reports are smaller and every peak and dip "
+              "stays, but zooming in shows this envelope, not every sample."),
+        label="Long traces as an envelope",
+        tooltip=("Each line over time of more than 4,000 samples is drawn through the lowest and the highest "
+                 "sample of each of 2,000 equal spans of its samples, and its first and last sample. Every point "
+                 "drawn is a real sample at its real time and every peak and dip stays, but zooming in shows the "
+                 "envelope, not every sample."),
+        lossless=False,
+        note=("<strong>Long traces as an envelope:</strong> because this report was built with --trace-envelope, "
+              "each of its lines over time of more than 4,000 samples ({count} in this report) is drawn through "
+              "the lowest and the highest sample of each of 2,000 equal spans of its samples and its first and "
+              "last sample, so a value read from such a line is a sample of its envelope and zooming in does not "
+              "show every sample."),
+    ),
+    ReportOption(
+        name="heatmap_float32",
+        flag="--float32-heatmaps",
+        help=("Store the values of every heatmap in the reports (the channel x epoch maps, the cohort "
+              "overviews) as 32-bit floats instead of 64-bit, so the reports are smaller, but a value read "
+              "from a heatmap has about 7 significant digits instead of 16."),
+        label="Heatmaps in 32-bit floats",
+        tooltip=("The values of every heatmap are stored as 32-bit floats instead of 64-bit. The report is "
+                 "smaller, but a value read from a heatmap has about 7 significant digits instead of 16."),
+        lossless=False,
+        note=("<strong>Heatmaps in 32-bit floats:</strong> because this report was built with --float32-heatmaps, "
+              "the values of its heatmaps ({count} in this report) are stored as 32-bit floats, so a value read "
+              "from a heatmap is a 32-bit float's (about 7 significant digits)."),
+    ),
+)
+
+#: The presets: flags that turn several options on at once.
+PRESETS: Tuple[ReportPreset, ...] = (
+    ReportPreset(
+        name="compact",
+        flag="--compact",
+        help=("Turn on every option that makes the reports smaller without leaving a section out "
+              "(--stimulus-as-events, --store-values-once, --trace-envelope and --float32-heatmaps), so the "
+              "reports are smaller, but long traces are drawn as their envelope and heatmap values have about "
+              "7 significant digits."),
+        label="Compact",
+        tooltip=("Every option that makes the reports smaller without leaving a section out: stimulus channels "
+                 "as events, shared values stored once, long traces as an envelope and heatmaps in 32-bit "
+                 "floats. Long traces then show their envelope when zoomed in and heatmap values have about 7 "
+                 "significant digits."),
+        fields=("stimulus_events", "values_once", "trace_envelope", "heatmap_float32"),
     ),
 )
