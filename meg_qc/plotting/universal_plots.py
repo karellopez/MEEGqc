@@ -3608,6 +3608,23 @@ def plot_affected_channels_csv(df, artifact_lvl: float, t: np.ndarray, m_or_g: s
     return fig
 
 
+def waveform_rows(df: pd.DataFrame, shifted: bool = False) -> pd.DataFrame:
+    """The rows of a reference table its mean waveform figure draws: from the
+    first to the last row that holds a time (``mean_rwave_time``) or a value
+    drawn (``mean_rwave``, and ``mean_rwave_shifted`` when the figure draws
+    the shifted waveform: ``shifted``). The table has one row
+    per sample of the recording and the waveform only its first few hundred;
+    the rows before and after them hold nothing a figure draws or reads (no
+    time, no value), so leaving them out changes no point, gap, hover text or
+    axis range. A row between them without a time stays, so a gap in the
+    waveform stays a gap. The table itself is not changed."""
+    held = df['mean_rwave_time'].notna() | df['mean_rwave'].notna()
+    if shifted:
+        held |= df['mean_rwave_shifted'].notna()
+    rows = np.flatnonzero(held.to_numpy())
+    return df.iloc[rows[0]:rows[-1] + 1] if rows.size else df.iloc[0:0]
+
+
 def plot_mean_rwave_csv(found: Found, ecg_or_eog: str):
 
     """
@@ -3684,6 +3701,7 @@ def plot_mean_rwave_csv(found: Found, ecg_or_eog: str):
     shape_check_failed = (
         ecg_or_eog.lower() == 'ecg' and not has_shifted
     )
+    df = waveform_rows(df, has_shifted)
 
     # Create the figure
     fig = go.Figure()

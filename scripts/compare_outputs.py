@@ -57,8 +57,16 @@ What is compared, per file (paths relative to A and B):
   lists before), and its arrays stored once put back into every trace that
   names one (since 3.1e, with the report option ``--store-values-once``, a
   payload's ``sharedArrays`` holds each array several of its traces hold, and
-  a trace names it as ``{"sharedArray": <index>}``); so a page of either form
-  is compared with a page of the other value by value. It is compared trace by trace, number by number; a
+  a trace names it as ``{"sharedArray": <index>}``), and its channel names
+  stored once put back (since 3.1h a channel x epoch map's payload holds each
+  list of its channel names once, ``rowLabels``, and a ``customdata`` of its
+  traces or controls names it: :func:`with_row_labels`); so a page of either
+  form is compared with a page of the other value by value. What the page's
+  Plot settings panel lists of its figures (since 3.1h, written once in the
+  page: ``<script id=... class='plot-settings' type='application/json'>``)
+  is not page text: it must list exactly each figure's kind and its
+  controls' titles and labels (:func:`panel_problem`), else the page differs.
+  It is compared trace by trace, number by number; a
   trace whose points are the same but in another order counts as
   ``order-only``. The rest of the page (with payloads, templates, the Plotly
   bundle and embedded images removed, and dates, durations and versions
@@ -554,6 +562,10 @@ def compare_fif(pa: Path, pb: Path, rel: str, tally: Tally):
 # --------------------------------------------------------------------------- #
 _PAYLOAD = re.compile(r"<script id='([^']+)' type='application/json'>(.*?)</script>", re.S)
 _TEMPLATE = re.compile(r"<script id='([^']+)' class='plot-template' type='application/json'>(.*?)</script>", re.S)
+#: What a page's Plot settings panel lists of its figures (since 3.1h; meg_qc.plotting.settings_panel).
+_PANEL = re.compile(r"<script id='[^']+' class='plot-settings' type='application/json'>(.*?)</script>", re.S)
+#: A figure payload's id.
+_PAYLOAD_ID_OF = re.compile(r"<script id='([^']+)' type='application/json'>")
 _ANY_SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script>", re.S)
 _IMG = re.compile(r"data:image/[a-z+]+;base64,[A-Za-z0-9+/=]+")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?")
@@ -687,8 +699,73 @@ def payloads_as_drawn(page: str) -> list:
         layout = payload.get("figure", {}).get("layout") if isinstance(payload.get("figure"), dict) else None
         if isinstance(layout, dict) and isinstance(layout.get("template"), str) and layout["template"] in templates:
             layout["template"] = json.loads(templates[layout["template"]])
-        out.append(with_shared_arrays(payload))
+        out.append(with_shared_arrays(with_row_labels(payload)))
     return out
+
+
+#: A payload's channel names stored once, and how a customdata names them (meg_qc.plotting.row_labels).
+_ROW_LABELS, _COLUMNS = "rowLabels", "columns"
+
+
+def with_row_labels(payload: dict) -> dict:
+    """A payload whose ``rowLabels`` (since 3.1h: the lists of channel names
+    of a channel x epoch map, stored once) are put back, as the page's script
+    does: into each trace's ``customdata`` and each ``customdata`` entry of
+    its restyle and update buttons' data updates that names one
+    (``{"rowLabels": i}``: the list; ``{"rowLabels": i, "columns": n}``: its
+    rows, each name repeated n times); the key itself removed. A payload
+    without one is given back as it is."""
+    lists = payload.pop(_ROW_LABELS, None) if isinstance(payload, dict) else None
+    if not isinstance(lists, list):
+        return payload
+    figure = payload.get("figure") if isinstance(payload.get("figure"), dict) else {}
+    for trace in figure.get("data") or []:
+        if isinstance(trace, dict) and "customdata" in trace:
+            trace["customdata"] = _named_labels(trace["customdata"], lists)
+    for control in payload.get("controls") or []:
+        for button in control.get("buttons") or []:
+            args = button.get("args")
+            update = args[0] if button.get("method") in ("restyle", "update") and isinstance(args, list) and args else None
+            if isinstance(update, dict) and isinstance(update.get("customdata"), list):
+                update["customdata"] = [_named_labels(value, lists) for value in update["customdata"]]
+    return payload
+
+
+def _named_labels(value, lists: list):
+    """``value``, or the names it names (a name the payload does not hold
+    stays as it is, and differs)."""
+    if not (isinstance(value, dict) and isinstance(value.get(_ROW_LABELS), int) and value[_ROW_LABELS] in range(len(lists))):
+        return value
+    names = list(lists[value[_ROW_LABELS]])
+    columns = value.get(_COLUMNS)
+    return names if columns is None else [[name] * columns for name in names]
+
+
+def panel_problem(page: str, payloads: list) -> str:
+    """What is wrong with what a page's Plot settings panel lists of its
+    figures (since 3.1h it is written once in the page:
+    meg_qc.plotting.settings_panel), against the page's own ``payloads`` (as
+    :func:`payloads_as_drawn` gives them, in the page's order): "" when it
+    lists exactly each figure's kind and its controls' titles and buttons'
+    labels, for the figures with controls, or when the page has no list (a
+    page built before 3.1h)."""
+    found = _PANEL.search(page)
+    if not found:
+        return ""
+    listed = json.loads(found.group(1))
+    expected = {}
+    for pid, payload in zip(_PAYLOAD_ID_OF.findall(page), payloads):
+        controls = payload.get("controls") or []
+        if controls:
+            expected[pid] = {"kind": payload.get("kind"), "controls": [
+                {"title": c.get("title"), "buttons": [{"label": b.get("label")} for b in c.get("buttons", ())]}
+                for c in controls]}
+    entries, of = listed.get("entries") or [], listed.get("of") or {}
+    got = {pid: entries[i] for pid, i in of.items() if isinstance(i, int) and i in range(len(entries))}
+    if got != expected or len(got) != len(of):
+        wrong = sorted(set(expected) ^ set(got) | {k for k in expected if k in got and got[k] != expected[k]})
+        return f"the Plot settings list differs from the figures' controls ({len(wrong)} figures, e.g. {wrong[:3]})"
+    return ""
 
 
 #: A payload's arrays stored once, and how a trace names one (meg_qc.plotting.shared_values).
@@ -731,7 +808,7 @@ _PLOTLY_FILE_SCRIPT = re.compile(r'<script src="plotly-[0-9A-Za-z.+-]+\.min\.js"
 
 
 def _page_text(html: str) -> list:
-    html = _TEMPLATE.sub("", _PAYLOAD.sub("", html))
+    html = _PANEL.sub("", _TEMPLATE.sub("", _PAYLOAD.sub("", html)))
     html = _ANY_SCRIPT.sub(lambda m: "<script/>" if len(m.group(1)) > 200_000 else m.group(0), html)
     html = _PLOTLY_FILE_SCRIPT.sub("<script/>", html)
     html = _IMG.sub("<img>", html)
@@ -787,6 +864,10 @@ def compare_html(pa: Path, pb: Path, rel: str, tally: Tally):
     db = [keep(_decode(p)) for p in payloads_as_drawn(sb)]
     if len(da) != len(db):
         return "diff", f"figure payloads {len(da)} vs {len(db)}"
+    wrong = [f"{side}: {problem}" for side, page, payloads in (("A", sa, da), ("B", sb, db))
+             for problem in [panel_problem(page, payloads)] if problem]
+    if wrong:
+        return "diff", "; ".join(wrong)
     if STRICT:
         return _compare_html_strict(da, db, sa, sb, tally)
     # Pair figures by what they are, in page order within one signature, so

@@ -20,7 +20,8 @@ ALL_FLAGS = [option.flag for option in OPTIONS]
 #: Each option given on the command line, and the value it then has.
 ON = {"stimulus_events": ([ "--stimulus-as-events"], True), "values_once": (["--store-values-once"], True),
       "sections": (["--sections", "psd,STD"], frozenset({"psd", "std"})), "split_output": (["--split-output"], True),
-      "trace_envelope": (["--trace-envelope"], True), "heatmap_float32": (["--float32-heatmaps"], True)}
+      "trace_envelope": (["--trace-envelope"], True), "heatmap_float32": (["--float32-heatmaps"], True),
+      "tabs_side_by_side": (["--build-tabs-side-by-side"], True)}
 ALL_ON_ARGS = [arg for args, _value in ON.values() for arg in args]
 ALL_ON = ReportOptions(**{name: value for name, (_args, value) in ON.items()})
 BUILDERS = ("meg_qc_plots.make_plots_meg_qc", "meg_qc_dataset_plots.make_dataset_plots_meg_qc",
@@ -160,6 +161,9 @@ def test_the_options_a_page_was_built_with_are_listed_from_the_definition(monkey
     assert given(ALL_ON) == ("--stimulus-as-events --store-values-once --sections std,psd --split-output "
                              "--trace-envelope --float32-heatmaps")
     assert given(ReportOptions(split_output=True)) == "--split-output"
+    # 3.1h: an option that changes how a report is built, not the report, is not listed: its page is the page.
+    assert given(ReportOptions(tabs_side_by_side=True)) == ""
+    assert [option.name for option in OPTIONS if not option.on_page] == ["tabs_side_by_side"]
     # A later option is listed from its entry in OPTIONS alone.
     from meg_qc.plotting import report_flags as F
     later = dataclasses.replace(F.OPTIONS[1], name="values_once", flag="--a-later-option")
@@ -178,6 +182,9 @@ def test_a_page_built_with_options_says_so_and_names_the_sections_it_leaves_out(
     assert note_html(ReportOptions(sections=frozenset({"std", "head"})), ("std",)) == (
         "<p><strong>Report options:</strong> --sections std,head</p>")
     assert note_html(ReportOptions(split_output=True), SECTION_KEYS) == (
+        "<p><strong>Report options:</strong> --split-output</p>")
+    assert note_html(ReportOptions(tabs_side_by_side=True), SECTION_KEYS) == "", "the page as without it"
+    assert note_html(ReportOptions(tabs_side_by_side=True, split_output=True), SECTION_KEYS) == (
         "<p><strong>Report options:</strong> --split-output</p>")
 
 
@@ -307,3 +314,45 @@ def test_the_module_helpers_hand_the_report_options_to_their_builder(monkeypatch
         getattr(script, function)()
         assert seen[-1] == expected, (module, flags)
     assert len(seen) == 2
+
+
+def test_the_option_to_build_tabs_side_by_side_says_what_it_costs():
+    """M3.1h: its flag, help, label and tooltip say what it does and costs (more memory while the reports are
+    built), that it is bounded by the plotting's jobs, and that nothing is lost; not in --compact."""
+    option = next(option for option in OPTIONS if option.name == "tabs_side_by_side")
+    assert option.flag == "--build-tabs-side-by-side" and option.label == "Build tabs side by side"
+    assert option.lossless and not option.on_page and not option.note and not option.metavar
+    for text in (option.help, option.tooltip):
+        assert "more memory while they are built" in text and "QA and QC reports" in text and "jobs" in text
+    assert "side by side" in option.help and "at the same time" in option.tooltip
+    assert "--njobs" in option.help and "-1: one per tab, never more than the machine's cores" in option.help
+    assert all("tabs_side_by_side" not in preset.fields for preset in PRESETS)
+
+
+@pytest.mark.parametrize("flags, n_jobs", [([], 1), (["--njobs", "3"], 3), (["--njobs", "-1"], -1)])
+def test_the_qc_helper_hands_its_number_of_jobs_to_both_builders(monkeypatch, flags, n_jobs):
+    """M3.1h: meg_qc/create_dataset_qc_plots.py takes --njobs, which bounds --build-tabs-side-by-side."""
+    import importlib
+    from types import SimpleNamespace
+    script = importlib.import_module("meg_qc.create_dataset_qc_plots")
+    seen = []
+    for builder in ("make_dataset_qc_plots_meg_qc", "make_dataset_qc_plots_multi_meg_qc"):
+        monkeypatch.setattr(script, builder, lambda *a, **k: seen.append(k.get("n_jobs")) or "x")
+    monkeypatch.setattr(script, "analysis_for", lambda *a, **k: SimpleNamespace(source="ds"))
+    for inputs in (["/data/ds1"], ["/data/ds1", "/data/ds2"]):
+        monkeypatch.setattr(sys, "argv", ["create_dataset_qc_plots", "--inputdata", *inputs, *flags])
+        script.get_dataset_qc_plots()
+    assert seen == [n_jobs, n_jobs]
+
+
+def test_the_dispatch_hands_its_number_of_jobs_to_every_dataset_level_builder(tmp_path, monkeypatch):
+    """M3.1h: the dataset and multi-dataset QA builders had the plotting's --njobs; the QC builders have it now
+    (it bounds --build-tabs-side-by-side)."""
+    received = {}
+    for name in BUILDERS:
+        def builder(*args, _name=name, **kwargs):
+            received[_name] = kwargs.get("n_jobs")
+        monkeypatch.setattr(f"meg_qc.plotting.{name}", builder)
+    first, second = _calculated(tmp_path, "ds_a"), _calculated(tmp_path, "ds_b")
+    cli.run_plotting_dispatch([str(first), str(second)], all_modes=True, njobs=-1, logger=lambda *_: None)
+    assert received == dict.fromkeys(BUILDERS, -1)

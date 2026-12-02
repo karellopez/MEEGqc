@@ -7,9 +7,9 @@ element, :func:`payload_script_tags_html`) beside a placeholder ``div``
 (:func:`figure_to_div`, :func:`register_with_controls`); the page's script
 draws a figure when its tab is shown, so a page of hundreds of figures opens
 at once. A figure's controls (Plotly update menus) are drawn as buttons under
-it, not in it, each named for what it changes (:func:`infer_updatemenu_title`),
-and the page's Plot settings panel groups the figures by kind
-(:func:`infer_figure_kind`).
+it, not in it, each named for what it changes, and the page's Plot settings
+panel groups the figures by kind (:mod:`meg_qc.plotting.settings_panel`, which
+names both and writes what the panel lists once in the page).
 
 A figure goes into its page as a copy (``go.Figure(fig)``: its JSON is the
 copy's, whose keys plotly orders), but the copy is made without the
@@ -28,7 +28,9 @@ payload names it by that element's id in its layout's ``template``, and the
 page's script puts it back into the figure before drawing it
 (:data:`meg_qc.plotting.report_page.PLOT_TEMPLATE_JS`). The arrays a figure's
 controls give its traces are written as plotly writes a trace's arrays
-(:mod:`meg_qc.plotting.control_arrays`); with the report option
+(:mod:`meg_qc.plotting.control_arrays`), and a channel x epoch map's channel
+names are stored once in its payload (:mod:`meg_qc.plotting.row_labels`);
+with the report option
 ``values_once`` the arrays several traces of a figure hold are stored once in
 its payload (:mod:`meg_qc.plotting.shared_values`), and with
 ``trace_envelope`` and ``heatmap_float32`` its long traces and heatmaps are
@@ -45,16 +47,17 @@ from __future__ import annotations
 import html
 import re
 from itertools import chain, count
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 import plotly.graph_objects as go
 
-from meg_qc.plotting import lossy_arrays, page_sections
+from meg_qc.plotting import lossy_arrays, page_sections, row_labels, settings_panel
 from meg_qc.plotting.control_arrays import binary_controls
 from meg_qc.plotting.payload_json import Menu, PageCopy, page_copy, page_json, payload_text
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.shared_values import PAYLOAD_KEY, store_once
+from meg_qc.plotting.settings_panel import AXIS_SIZE_MENU, infer_figure_kind, infer_updatemenu_title
 from meg_qc.plotting.style_controls import matching_levels, menu_names, style_menus
 
 #: The figures of the page being built: each payload's JSON, by payload id.
@@ -62,9 +65,15 @@ LAZY_PLOT_PAYLOADS: Dict[str, str] = {}
 #: The plot templates of the page being built: each one's JSON, by the id of
 #: its element (which a payload names it by).
 LAZY_PLOT_TEMPLATES: Dict[str, str] = {}
+#: What the page's Plot settings panel lists of its figures with controls,
+#: by payload id (:func:`meg_qc.plotting.settings_panel.entry`).
+LAZY_PLOT_SETTINGS: Dict[str, str] = {}
 
 #: What the page being built sets (:func:`start_page`).
 _page: Dict[str, object] = {}
+#: The ids of the figures' raw and normalized switches, numbered across every
+#: page this process builds (:func:`toggle_id`).
+_toggles: Dict[str, Iterator[str]] = {"names": (f"fig-toggle-{n}" for n in count(1))}
 
 
 def start_page(
@@ -92,23 +101,51 @@ def start_page(
     lossy_arrays.start(options)
     LAZY_PLOT_PAYLOADS.clear()
     LAZY_PLOT_TEMPLATES.clear()
+    LAZY_PLOT_SETTINGS.clear()
     _page.update(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height, numbers=count(1),
-                 template_ids={}, values_once=options.values_once)
+                 template_ids={}, values_once=options.values_once,
+                 arguments=dict(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height,
+                                options=options))
 
 
 start_page()
 
 
+def page_arguments() -> Dict[str, object]:
+    """What :func:`start_page` was given for the page being built."""
+    return dict(_page["arguments"])
+
+
+def figure_number() -> int:
+    """The number of the page's next figure (its ids
+    ``<prefix>-plot-<n>``, ``<prefix>-payload-<n>``)."""
+    return next(_page["numbers"])
+
+
+def toggle_id() -> str:
+    """The id of a figure's switch between its raw and normalized views
+    (``fig-toggle-<n>``): numbered across every page this process builds."""
+    return next(_toggles["names"])
+
+
+def name_toggles(names: Iterator[str]) -> None:
+    """Name the switches from now on with ``names`` (a part of a page built
+    in a process of its own: :mod:`meg_qc.plotting.tab_processes`)."""
+    _toggles["names"] = names
+
+
 def payload_script_tags_html() -> str:
     """The page's plot templates and figure payloads, each in its JSON
-    script element: the templates first, then the payloads, joined once
-    (most of a page: a second string of them would be held beside the
-    first)."""
+    script element: what its Plot settings panel lists first
+    (:func:`meg_qc.plotting.settings_panel.element_html`), then the
+    templates, then the payloads, joined once (most of a page: a second
+    string of them would be held beside the first)."""
     templates = (f"<script id='{template_id}' class='plot-template' type='application/json'>{text}</script>"
                  for template_id, text in LAZY_PLOT_TEMPLATES.items())
     payloads = (f"<script id='{payload_id}' type='application/json'>{payload_json}</script>"
                 for payload_id, payload_json in LAZY_PLOT_PAYLOADS.items())
-    return "".join(chain(templates, payloads))
+    panel = settings_panel.element_html(_page["id_prefix"], LAZY_PLOT_SETTINGS)
+    return "".join(chain((panel,), templates, payloads))
 
 
 def _named_template(figure: dict) -> None:
@@ -119,12 +156,18 @@ def _named_template(figure: dict) -> None:
     template = layout.get("template") if isinstance(layout, dict) else None
     if not template or not isinstance(template, dict):
         return
-    text = payload_text(template).replace("</", "<\\/")
+    layout["template"] = template_id(payload_text(template).replace("</", "<\\/"))
+
+
+def template_id(text: str) -> str:
+    """The id of the element holding the template ``text`` (its JSON) in the
+    page: the element that holds it, or a new one, numbered in the order the
+    page's figures first name them."""
     ids = _page["template_ids"]
     if text not in ids:
         ids[text] = f"{_page['id_prefix']}-template-{len(ids) + 1}"
         LAZY_PLOT_TEMPLATES[ids[text]] = text
-    layout["template"] = ids[text]
+    return ids[text]
 
 
 def _register_payload(figure: dict, kind: str, height_px: str, controls: List[Dict[str, object]]) -> str:
@@ -134,9 +177,11 @@ def _register_payload(figure: dict, kind: str, height_px: str, controls: List[Di
     template is held once in the page (:func:`_named_template`); on a page
     started with ``trace_envelope`` or ``heatmap_float32`` its long traces and
     heatmaps are stored with less (:func:`meg_qc.plotting.lossy_arrays.reduce`);
-    with ``values_once`` the arrays several of its traces hold are stored
-    once (its payload's ``sharedArrays``)."""
-    number = next(_page["numbers"])
+    its channel names are stored once (its payload's ``rowLabels``); with
+    ``values_once`` the arrays several of its traces hold are stored once
+    (its payload's ``sharedArrays``). What the Plot settings panel lists of
+    it is kept (:data:`LAZY_PLOT_SETTINGS`)."""
+    number = figure_number()
     fig_id = f"{_page['id_prefix']}-plot-{number}"
     payload_id = f"{_page['id_prefix']}-payload-{number}"
     _named_template(figure)
@@ -147,11 +192,17 @@ def _register_payload(figure: dict, kind: str, height_px: str, controls: List[Di
         "controls": controls,
         "kind": kind,
     }
+    labels = row_labels.store_once(figure, controls)
+    if labels:
+        payload[row_labels.PAYLOAD_KEY] = labels
     shared = store_once(figure) if _page["values_once"] else []
     if shared:
         payload[PAYLOAD_KEY] = shared
     payload_json = payload_text(payload).replace("</", "<\\/")
     LAZY_PLOT_PAYLOADS[payload_id] = payload_json
+    listed = settings_panel.entry(kind, controls)
+    if listed:
+        LAZY_PLOT_SETTINGS[payload_id] = listed
     return (
         "<div class='lazy-plot-wrap'>"
         f"<div id='{fig_id}' class='js-lazy-plot' data-payload-id='{payload_id}' "
@@ -259,7 +310,6 @@ def _controls(menus: Sequence[Menu]) -> List[Dict[str, object]]:
 # The axis-label size control
 # ---------------------------------------------------------------------------
 
-AXIS_SIZE_MENU = "Axis label/ticks size level"
 #: Tick font size at each level (the axis titles are 2 points larger).
 TICK_SIZE_BY_LEVEL = {1: 9, 2: 10, 3: 12, 4: 14, 5: 16, 6: 18, 7: 20, 8: 22}
 _CARTESIAN_TYPES = {"scatter", "scattergl", "bar", "histogram", "box", "violin", "heatmap", "contour"}
@@ -332,141 +382,3 @@ def _axis_relayout(level: int, axis_keys: Sequence[str], scene_keys: Sequence[st
         payload[f"{sk}.yaxis.title.font.size"] = title_sz
         payload[f"{sk}.zaxis.title.font.size"] = title_sz
     return payload
-
-
-# ---------------------------------------------------------------------------
-# What a control is called, and what kind of figure it controls
-# ---------------------------------------------------------------------------
-
-#: Words in a control's button labels and the title they give it, tried in
-#: this order (the first that matches names the control).
-_LABEL_TITLES = (
-    ("heat:", "Heat summary variant"),
-    ("top:", "Top profile summary"),
-    ("right:", "Right profile summary"),
-    ("cap", "3D cap display"),
-)
-
-
-def infer_updatemenu_title(menu, idx: int) -> str:
-    """Infer a readable external control title from updatemenu semantics.
-
-    Every control should get a descriptive title (never a generic "Figure
-    control N") so the Plot settings panel can show and deduplicate it cleanly.
-    Tried in order: the menu's own name, its buttons' labels, the properties
-    its buttons change, a 1-8 size slider; else "Figure control <n>".
-    """
-    explicit = str(getattr(menu, "name", "") or "").strip()
-    if explicit:
-        return explicit
-    buttons = list(getattr(menu, "buttons", []) or [])
-    labels = _button_labels(buttons)
-    arg_keys = _argument_keys(buttons)
-    return (_title_from_labels(" ".join(label.lower() for label in labels)) or _title_from_properties(arg_keys)
-            or _size_slider_title(labels, _button_methods(buttons), arg_keys) or f"Figure control {idx + 1}")
-
-
-def _button_labels(buttons) -> List[str]:
-    return [str(getattr(btn, "label", "") or "").strip() for btn in buttons]
-
-
-def _button_methods(buttons) -> set:
-    return {str(getattr(btn, "method", "") or "").lower() for btn in buttons}
-
-
-def _argument_keys(buttons) -> set:
-    """The properties the buttons change (the keys of their first argument)."""
-    arg_keys: set[str] = set()
-    for btn in buttons:
-        args = getattr(btn, "args", None)
-        if isinstance(args, (list, tuple)) and args and isinstance(args[0], dict):
-            arg_keys.update(str(k) for k in args[0].keys())
-    return arg_keys
-
-
-def _title_from_labels(low: str) -> Optional[str]:
-    """A title from the buttons' labels (lower case, joined), or None."""
-    for word, title in _LABEL_TITLES:
-        if word in low:
-            return title
-    if low.startswith("channels:") or "natural order" in low or "sorted (high" in low:
-        return "Channel order"
-    if "always show" in low or "show on hover" in low:
-        return "Channel labels"
-    return None
-
-
-def _title_from_properties(arg_keys: set) -> Optional[str]:
-    """A title from what the buttons change, or None."""
-    if "xaxis.type" in arg_keys:
-        return "X axis scale"
-    if "yaxis.type" in arg_keys:
-        return "Y axis scale"
-    if any(("colorscale" in k) or ("reversescale" in k) for k in arg_keys):
-        return "Color map"
-    if "mode" in arg_keys:
-        return "Channel labels"
-    return None
-
-
-def _size_slider_title(labels: List[str], methods: set, arg_keys: set) -> Optional[str]:
-    """The title of a 1-8 size slider, or None when the buttons are not one."""
-    if not (labels and all(label in {str(i) for i in range(1, 9)} for label in labels)):
-        return None
-    if "relayout" in methods:
-        return AXIS_SIZE_MENU
-    if "marker.size" in arg_keys:
-        return "Dot size level"
-    if "line.width" in arg_keys:
-        return "Line thickness level"
-    return "Style level"
-
-
-#: Trace types that make a figure of a kind, tried in this order.
-_KINDS_BY_TRACE_TYPE = (
-    ({"scatter3d", "mesh3d", "surface", "cone"}, "Topography 3D"),
-    ({"heatmap"}, "Heatmap"),
-    ({"box", "violin", "histogram"}, "Distribution"),
-)
-
-
-def infer_figure_kind(fig: go.Figure) -> str:
-    """Classify a figure into a coarse plot kind for the Plot settings
-    per-type controls: Topography 3D / Topography 2D / Heatmap / Distribution /
-    Line / spectrum / Other. Inferred from the figure's traces so no per-metric
-    tagging is required.
-    """
-    data = list(getattr(fig, "data", []) or [])
-    types = {str(getattr(t, "type", "") or "scatter").lower() for t in data}
-    for kind_types, kind in _KINDS_BY_TRACE_TYPE:
-        if types & kind_types:
-            return kind
-    if any(_colored_per_point(t) for t in data):
-        return "Topography 2D"
-    if any(_drawn_as_line(t) for t in data):
-        return "Line / spectrum"
-    return "Other"
-
-
-def _colored_per_point(trace) -> bool:
-    """2D topography: a scatter whose markers are color-mapped PER POINT
-    (sensor values over positions), i.e. a color scale/bar AND an array of
-    colors."""
-    marker = getattr(trace, "marker", None)
-    if marker is None:
-        return False
-    color = getattr(marker, "color", None)
-    has_scale = (getattr(marker, "colorbar", None) is not None
-                 or bool(getattr(marker, "showscale", None))
-                 or getattr(marker, "colorscale", None) is not None)
-    return bool(has_scale and color is not None and not isinstance(color, str))
-
-
-def _drawn_as_line(trace) -> bool:
-    """Line / spectrum: a scatter trace drawn with lines (PSD, amplitude
-    curves)."""
-    typ = str(getattr(trace, "type", "") or "scatter").lower()
-    if typ not in ("scatter", "scattergl"):
-        return False
-    mode = str(getattr(trace, "mode", "") or "").lower()
-    return "lines" in mode or ("markers" not in mode and "text" not in mode)

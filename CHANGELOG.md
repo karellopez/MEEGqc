@@ -8,6 +8,13 @@ Updates page.
 
 ### Fixed
 
+- Opening the Plot settings panel (the button at the top right of every report) no longer reads every figure of
+  the report: it read each figure's data to list its controls, so the browser held every figure of the page at
+  once and opening it took long on a large report. The page now holds, once, what the panel lists (each figure's
+  kind and its controls' titles and labels); the panel lists the same options and every setting changes the
+  figures as it did. Measured in headless Chrome: on MOUS's dataset QA report opening it took 0.73 s and the page's
+  memory went from 21 to 1,114 MB, now 0.03 s and 22 MB; on CamCAN's 0.21 s and 192 MB, now 0.04 s and 23 MB; on
+  MOUS sub-V1028's subject report 0.63 s and 1,527 MB, now 0.006 s and 11 MB.
 - The dataset QA, dataset QC and multi-dataset reports show their first figures without waiting in a
   browser that draws WebGL in software (no GPU acceleration: a virtual machine, a remote desktop,
   headless Chrome): their loading screen blurred the whole window again for every turn of its
@@ -289,6 +296,23 @@ Updates page.
 
 ### Changed
 
+- The subject report's mean R wave and mean blink figures hold the rows of the reference table that hold the
+  waveform: they held every row of it, one per sample of the recording, while the waveform fills only its first
+  few hundred (CamCAN sub-CC320904's ECG figure held 542,000 points, 161 of them with a time). Every point, gap,
+  hover text and axis range is the one shown before (a row inside the waveform without a time stays, so a gap
+  stays a gap); drawn in headless Chrome, every image is identical. Measured on full datasets: the 31 such figures
+  of the subject reports of CamCAN, ds_meg_example_1 and MOUS take 0.4 MB instead of 1,460 (28 % of those reports;
+  CamCAN sub-CC320904's ECG figure 10 kB instead of 23 MB).
+- A channel x epoch map (the dataset QA and multi-dataset QA reports' maps, the subject report's STD and PtP maps)
+  stores each list of its channel names once, instead of a channel's name in every cell of its row, again in every
+  variant its "Heat summary variant" and "Channel order" buttons switch to: the page puts the names back before a
+  map or a button is drawn, so every hover text and every button does what it did (drawn with every button
+  applied in turn, every state and image identical). Measured on full datasets: a dataset QA report 32 to
+  51 % smaller (CamCAN 99 MB instead of 146, ds_meg_example_1 211 instead of 349, MOUS 363 instead of 736), the
+  multi-dataset QA report across the three 654 MB instead of 1,213, the subject reports' STD and PtP tabs 285 MB
+  instead of 576; built in the same time with less memory (MOUS's dataset QA report 2.5 GB instead of 4.5). With
+  the change above, the subject reports are 13 to 45 % smaller (CamCAN 275 MB instead of 314, MOUS sub-V1028 745
+  instead of 1,339) and take less memory (MOUS sub-V1028 6.2 GB instead of 9.8).
 - The subject report's first sentence says what is true of it as one page and as a split folder:
   "This report consolidates all metrics of the subject. Figures are drawn when their tab becomes
   visible." It said "into one HTML file".
@@ -483,6 +507,18 @@ Updates page.
 
 ### Added
 
+- `--build-tabs-side-by-side` (`run-meegqc-plotting`, `run-meegqc --run-all` and the module helpers) builds the top
+  tabs (Combined, MAG, GRAD) of the dataset and multi-dataset QA and QC reports side by side, each in a process of
+  its own, as many at a time as the plotting's number of jobs allows (`--njobs`, or `--n_jobs` with `--run-all`;
+  -1: one per tab, never more than the machine's cores; with 1, the default, they are built one after another as
+  without the option). The reports are the same, byte for byte but the time they were built, built faster and with
+  more memory while they are built. Measured on full datasets (`--njobs -1`; the memory of the process building a
+  report and of the processes it starts, summed at the same moment): a dataset QA report in 8.8 s instead of 20.1
+  (CamCAN, 1.00 GB instead of 0.71), 14.9 instead of 33.3 (ds_meg_example_1, 1.56 GB instead of 1.37) and 32.9
+  instead of 53.7 (MOUS, 3.19 GB instead of 2.52); a dataset QC report in 3.3 to 3.9 s instead of 6.8 to 7.7 (0.67
+  GB instead of 0.18 to 0.24); the multi-dataset QA report across the three in 49.3 s instead of 95.3 (4.95 GB
+  instead of 4.03), the multi-dataset QC report in 7.6 s instead of 18.4 (0.70 GB instead of 0.30). Off by
+  default.
 - `--trace-envelope` (`run-meegqc-plotting`, and `run-meegqc --run-all`) draws each line over time
   of more than 4,000 samples in the subject reports (the ECG and EOG reference channels, the muscle
   z-scores, the stimulus channels drawn as a line) through the lowest and the highest sample of each

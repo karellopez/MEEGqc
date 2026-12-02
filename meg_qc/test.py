@@ -711,6 +711,7 @@ def run_plotting_dispatch(
                     analysis_id=effective_id,
                     output_layout=output_layout,
                     report_options=report_options,
+                    n_jobs=njobs,
                 )
         else:
             if input_tsv:
@@ -730,6 +731,7 @@ def run_plotting_dispatch(
                         analysis_id=effective_id,
                         output_layout=output_layout,
                         report_options=report_options,
+                        n_jobs=njobs,
                     )
 
     if modes["qc_multi_dataset"]:
@@ -744,6 +746,7 @@ def run_plotting_dispatch(
                 analysis_id=effective_id,
                 output_layout=output_layout,
                 report_options=report_options,
+                n_jobs=njobs,
             )
 
     if run.parts:

@@ -1507,8 +1507,10 @@ def _build_settings_snapshot_section(settings_snapshot: Optional[Found]) -> str:
 # apply it to every plot in the report that shares that control. These are
 # PLAIN strings (not f-strings) so their braces are literal; they are injected
 # into the report f-strings via {_PLOT_SETTINGS_CSS/HTML/JS} placeholders. The
-# JS reuses the existing per-figure primitives (runPlotlyControlAction,
-# getPayloadFromScript) and hooks renderExternalControls via __psRegisterPlot.
+# JS reuses the existing per-figure primitive runPlotlyControlAction and hooks
+# renderExternalControls via __psRegisterPlot; what it lists of the figures is
+# read from the page's element of class plot-settings
+# (meg_qc.plotting.settings_panel), never from their payloads.
 # Controls are deduplicated by their title (the value infer_updatemenu_title
 # assigns), so a control common to many plots appears once and drives them all.
 # ===========================================================================
@@ -1657,8 +1659,8 @@ _PLOT_SETTINGS_JS = """
           return { kind: bar.dataset.kind || 'Distribution', controls: __psBarControls(bar) };
         });
       }
-      // Everything that can be set: the figures' payloads and the shared bars.
-      function __psSources() { return __psAllPayloads().concat(__psSharedBars()); }
+      // Everything that can be set: the figures' controls and the shared bars.
+      function __psSources() { return __psFigureControls().concat(__psSharedBars()); }
       function __psRegisterSharedBar(bar) {
         if (!bar || bar.dataset.psRegistered === '1') return;
         bar.dataset.psRegistered = '1';
@@ -1677,8 +1679,9 @@ _PLOT_SETTINGS_JS = """
         __psRegistry.push(entry);
         __psApplyEntryAll(entry);
       }
-      // Which plot kinds expose a control with a given title (read from the
-      // payloads, so it covers plots that have not lazily rendered yet). Used to
+      // Which plot kinds expose a control with a given title (read from what
+      // the page lists of every figure, so it covers plots that have not lazily
+      // rendered yet). Used to
       // fan the general scope out to every relevant kind and to annotate titles.
       function __psTitleKinds() {
         var map = {};
@@ -1718,11 +1721,23 @@ _PLOT_SETTINGS_JS = """
         }
         return !!(__psMaster[scope] && __psMaster[scope][title] === label);
       }
-      function __psAllPayloads() {
+      // What the panel lists of each figure of the page with controls (its kind,
+      // its controls' titles and buttons' labels), in the page's order: read
+      // from the page's element of class plot-settings, written once when the
+      // page was built, never from the figures' payloads, so opening the panel
+      // parses none of them.
+      var __psListed = null;
+      function __psFigureControls() {
+        if (__psListed === null) {
+          var listedEl = document.querySelector("script.plot-settings[type='application/json']");
+          try { __psListed = listedEl ? JSON.parse(listedEl.textContent) : {}; } catch (e) { __psListed = {}; }
+        }
+        var entries = Array.isArray(__psListed.entries) ? __psListed.entries : [];
+        var of = (__psListed.of && typeof __psListed.of === 'object') ? __psListed.of : {};
         var out = [];
         Array.prototype.forEach.call(document.querySelectorAll('.js-lazy-plot'), function(el) {
-          var p = (typeof getPayloadFromScript === 'function') ? getPayloadFromScript(el.dataset.payloadId) : null;
-          if (p) out.push(p);
+          var id = el.dataset.payloadId;
+          if (id && Object.prototype.hasOwnProperty.call(of, id) && entries[of[id]]) out.push(entries[of[id]]);
         });
         return out;
       }

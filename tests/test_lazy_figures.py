@@ -12,7 +12,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +24,7 @@ import pytest
 from plotly.utils import PlotlyJSONEncoder
 
 from meg_qc.plotting import lazy_figures as lf
+from meg_qc.plotting import settings_panel
 from meg_qc.plotting.payload_json import page_copy
 
 
@@ -82,7 +86,10 @@ def test_a_payload_is_closed_tag_safe_and_listed_as_a_script():
     assert payload["controls"] == [] and payload["kind"] == "Line / spectrum"
     tags = lf.payload_script_tags_html()
     assert list(lf.LAZY_PLOT_TEMPLATES) == ["lazy-template-1"]  # plotly's default template, held once
-    assert tags == ("<script id='lazy-template-1' class='plot-template' type='application/json'>"
+    # 3.1h: what the Plot settings panel lists first (this figure has no control: nothing).
+    assert tags == ("<script id='lazy-plot-settings' class='plot-settings' type='application/json'>"
+                    '{"entries":[],"of":{}}</script>'
+                    "<script id='lazy-template-1' class='plot-template' type='application/json'>"
                     f"{lf.LAZY_PLOT_TEMPLATES['lazy-template-1']}</script>"
                     f"<script id='{pid}' type='application/json'>{lf.LAZY_PLOT_PAYLOADS[pid]}</script>")
 
@@ -190,7 +197,7 @@ def _menu(name="", labels=(), method="restyle", args0=None):
     (_menu(labels=["Channels: a", "cap"]), "3D cap display"),
 ])
 def test_a_control_is_named_for_what_it_changes(menu, title):
-    assert lf.infer_updatemenu_title(menu, 3) == title
+    assert settings_panel.infer_updatemenu_title(menu, 3) == title
 
 
 def test_a_figure_s_menus_are_buttons_under_it_and_not_in_it():
@@ -227,7 +234,7 @@ def test_a_figure_s_menus_are_buttons_under_it_and_not_in_it():
     ([], "Other"),
 ])
 def test_a_figure_s_kind_comes_from_its_traces(traces, kind):
-    assert lf.infer_figure_kind(go.Figure(traces)) == kind
+    assert settings_panel.infer_figure_kind(go.Figure(traces)) == kind
 
 
 # ---------------------------------------------------------------------------
@@ -446,8 +453,10 @@ def test_a_page_holds_each_plot_template_once_and_its_payloads_name_it():
     assert named == ["lazy-qc-template-1", "lazy-qc-template-2", "lazy-qc-template-1"]
     assert json.loads(lf.LAZY_PLOT_TEMPLATES["lazy-qc-template-1"])["layout"]["paper_bgcolor"] == "white"
     tags = lf.payload_script_tags_html()
-    assert tags.index("lazy-qc-template-2") < tags.index("lazy-qc-payload-1")  # the templates first
-    assert tags.count("class='plot-template'") == 2 and tags.count("type='application/json'") == 5
+    assert tags.index("lazy-qc-template-2") < tags.index("<script id='lazy-qc-payload-1'")  # the templates first
+    # 3.1h: what the Plot settings panel lists before them, once.
+    assert tags.startswith("<script id='lazy-qc-plot-settings' class='plot-settings' type='application/json'>")
+    assert tags.count("class='plot-template'") == 2 and tags.count("type='application/json'") == 6
     lf.start_page()
     assert lf.LAZY_PLOT_TEMPLATES == {}
 
@@ -463,3 +472,16 @@ def test_a_figure_without_a_template_names_none():
     assert lf.LAZY_PLOT_TEMPLATES == {}
     assert [json.loads(t)["figure"]["layout"] for t in lf.LAZY_PLOT_PAYLOADS.values()] == [{}, {"template": {}},
                                                                                             {"title": "t"}]
+
+
+def test_a_process_numbers_the_switches_from_one_on_across_its_pages(tmp_path):
+    """M3.1h: the switches' ids, ``lazy_figures.toggle_id`` (before,
+    ``meg_qc_dataset_plots._FIG_TOGGLE_COUNTER``), are numbered as before:
+    from ``fig-toggle-1`` in a process, on across every page it builds."""
+    code = ("from meg_qc.plotting import lazy_figures as lf\n"
+            "lf.start_page(); first = [lf.toggle_id(), lf.toggle_id()]\n"
+            "lf.start_page(id_prefix='other'); print(*first, lf.toggle_id())\n")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                          env={**os.environ, "MEEGQC_SETTINGS_DIR": str(tmp_path / "settings")})
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ["fig-toggle-1", "fig-toggle-2", "fig-toggle-3"]

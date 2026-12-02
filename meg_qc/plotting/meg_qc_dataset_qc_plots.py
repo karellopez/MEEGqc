@@ -65,6 +65,7 @@ from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_JS,
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.tab_processes import tab_contents, workers_for
 from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
@@ -2259,6 +2260,13 @@ def _tab_content(
     )
 
 
+def _tab_contents(df: pd.DataFrame, tabs: Sequence[str], options: ReportOptions, n_jobs: int) -> List[str]:
+    """Each top tab's content (:func:`_tab_content`), built side by side with
+    the option ``tabs_side_by_side`` (at most ``n_jobs`` at a time:
+    :mod:`meg_qc.plotting.tab_processes`)."""
+    return tab_contents(_tab_content, [(df, tab) for tab in tabs], workers_for(options, n_jobs, len(tabs)))
+
+
 # ---------------------------------------------------------------------------
 # Report assembly
 # ---------------------------------------------------------------------------
@@ -2274,6 +2282,7 @@ def _build_report_html(
     allowed_tabs: Optional[Sequence[str]] = None,
     provenance: Sequence[str] = (),
     report_options: ReportOptions = ReportOptions(),
+    n_jobs: int = 1,
 ) -> str:
     """``provenance``: the sentences saying a dataset's recordings were
     computed by different MEEGqc versions or settings
@@ -2281,7 +2290,8 @@ def _build_report_html(
     ``report_options``: how the page is built (:mod:`meg_qc.plotting.report_options`:
     ``values_once``, :mod:`meg_qc.plotting.shared_values`; ``sections``,
     :data:`SECTION_OF`; a page built with any option not its default says so
-    under its header)."""
+    under its header; ``tabs_side_by_side``, its top tabs built side by side,
+    at most ``n_jobs`` at a time: :mod:`meg_qc.plotting.tab_processes`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     values_once = report_options.values_once
     start_page(id_prefix="lazy-qc", empty_text="No data available for this panel.", default_height=620,
@@ -2297,13 +2307,12 @@ def _build_report_html(
 
     tab_buttons = []
     tab_panels = []
-    for idx, top_tab in enumerate(active_tabs):
+    for idx, (top_tab, content) in enumerate(zip(active_tabs, _tab_contents(df, active_tabs, report_options,
+                                                                            n_jobs))):
         tab_id = f"qc-top-tab-{idx}"
         active = " active" if idx == 0 else ""
         tab_buttons.append(f"<button class='tab-btn{active}' data-target='{tab_id}'>{top_tab}</button>")
-        tab_panels.append(
-            f"<div id='{tab_id}' class='tab-content{active}'>{_tab_content(df, top_tab)}</div>"
-        )
+        tab_panels.append(f"<div id='{tab_id}' class='tab-content{active}'>{content}</div>")
 
     # Dedicated Settings tab: general + GQI snapshots per dataset, plus the
     # machine-readable input subsection (moved out of the page body so it never
@@ -2669,6 +2678,7 @@ def make_dataset_qc_plots_meg_qc(
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
     report_options: ReportOptions = ReportOptions(),
+    n_jobs: int = 1,
 ) -> Optional[Path]:
     """Build one dataset-level QC HTML report from GQI summary TSV.
 
@@ -2693,6 +2703,10 @@ def make_dataset_qc_plots_meg_qc(
         ``derivatives_base`` as the folder containing ``MEEGqc``.
     report_options
         How the report is built (:mod:`meg_qc.plotting.report_options`).
+    n_jobs
+        The plotting's number of jobs: how many of a page's top tabs are
+        built side by side with the report option ``tabs_side_by_side``
+        (-1: one per tab, at most the machine's cores).
 
     Returns
     -------
@@ -2722,6 +2736,7 @@ def make_dataset_qc_plots_meg_qc(
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
         report_options=report_options,
+        n_jobs=n_jobs,
     )
     if out_path:
         print(f"___MEGqc___: QC dataset report created: {out_path}")
@@ -2740,6 +2755,7 @@ def make_dataset_qc_plots_meg_qc(
         general_settings_snapshots={bundle.dataset_name: bundle.general_settings_snapshot},
         gqi_settings_snapshots={bundle.dataset_name: bundle.gqi_settings_snapshot},
         report_options=report_options,
+        n_jobs=n_jobs,
     )
 
     # MEG-only report (Combined+MAG+GRAD) — only if this dataset has MEG recordings.
@@ -2787,9 +2803,12 @@ def make_dataset_qc_plots_multi_meg_qc(
     analysis_id: Optional[str] = None,
     output_layout: str = "bids",
     report_options: ReportOptions = ReportOptions(),
+    n_jobs: int = 1,
 ) -> Optional[Path]:
     """Build one multi-dataset QC HTML report from multiple GQI summary TSVs,
-    built with ``report_options`` (:mod:`meg_qc.plotting.report_options`)."""
+    built with ``report_options`` (:mod:`meg_qc.plotting.report_options`;
+    ``n_jobs``: the plotting's number of jobs, which bounds how many of a
+    page's top tabs are built side by side with ``tabs_side_by_side``)."""
     if not dataset_paths:
         print("___MEGqc___: QC multi report: no datasets provided.")
         return None
@@ -2856,6 +2875,7 @@ def make_dataset_qc_plots_multi_meg_qc(
         general_settings_snapshots=general_snapshots,
         gqi_settings_snapshots=gqi_snapshots,
         report_options=report_options,
+        n_jobs=n_jobs,
     )
     if out_path:
         print(f"___MEGqc___: QC multi-dataset report created: {out_path}")
@@ -2910,7 +2930,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=meg_gen, gqi_settings_snapshots=meg_gqi,
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"],
             provenance=[provenance_note(b.recordings.get("meg"), b.dataset_name) for b in bundles],
-            report_options=report_options,
+            report_options=report_options, n_jobs=n_jobs,
         )
         meg_path = _write_multi(meg_html, "meg")
         print(f"___MEGqc___:   MEG QC multi report: {meg_path}")
@@ -2927,7 +2947,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=eeg_gen, gqi_settings_snapshots=eeg_gqi,
             allowed_tabs=["EEG"],
             provenance=[provenance_note(b.recordings.get("eeg"), b.dataset_name) for b in bundles],
-            report_options=report_options,
+            report_options=report_options, n_jobs=n_jobs,
         )
         eeg_path = _write_multi(eeg_html, "eeg")
         print(f"___MEGqc___:   EEG QC multi report: {eeg_path}")

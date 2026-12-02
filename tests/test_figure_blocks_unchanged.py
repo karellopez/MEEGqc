@@ -78,7 +78,7 @@ def _figure_block_before(fig, interpretation, norm_mode):
     auto_details = dsp._auto_figure_details(fig)
     detailed_note = f"{interpretation} {auto_details}".strip()
     norm_fig = _normalize_figure_for_mode_before(fig, norm_mode)
-    toggle_id = f"fig-toggle-{next(dsp._FIG_TOGGLE_COUNTER)}"
+    toggle_id = lf.toggle_id()  # (3.1h: numbered by lazy_figures, as dsp._FIG_TOGGLE_COUNTER did before)
     raw_div = lf.figure_to_div(fig)
     norm_div = lf.figure_to_div(norm_fig)
     return (

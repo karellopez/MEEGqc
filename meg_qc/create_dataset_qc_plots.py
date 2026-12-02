@@ -60,6 +60,15 @@ def get_dataset_qc_plots() -> None:
         required=False,
         help="Optional explicit output HTML path for the QC dataset report.",
     )
+    parser.add_argument(
+        "-njobs",
+        "--njobs",
+        type=int,
+        default=1,
+        required=False,
+        help="Number of processes a report's top tabs are built in with --build-tabs-side-by-side "
+             "(1=one after another, -1=all cores).",
+    )
     # The report options, as run-meegqc-plotting reads them (each at its
     # default unless given), handed to the report below.
     add_report_options(parser)
@@ -82,6 +91,7 @@ def get_dataset_qc_plots() -> None:
             attempt=args.attempt,
             derivatives_base=derivatives_base,
             report_options=report_options,
+            n_jobs=args.njobs,
         )
     else:
         if args.input_tsv:
@@ -92,6 +102,7 @@ def get_dataset_qc_plots() -> None:
             attempt=args.attempt,
             derivatives_base=derivatives_base,
             report_options=report_options,
+            n_jobs=args.njobs,
         )
     if out is None:
         print("___MEGqc___: No QC dataset report was generated.")

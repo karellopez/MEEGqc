@@ -51,7 +51,14 @@ peak GB); ``compare`` writes two results side by side with the differences.
 commands take them (:mod:`meg_qc.plotting.report_options`, one string; none:
 the defaults, today's reports), recorded in the result. A split report (the
 option ``--split-output``) is its folder: its size is every file's in it
-(its pages and plotly.js), its sections those of its pages.
+(its pages and plotly.js), its sections those of its pages. ``--njobs`` is
+the plotting's number of jobs (default 1, the measurement's one job): with
+``--build-tabs-side-by-side`` it bounds the processes a dataset-level
+report's tabs are built in, which build those tabs (their sections are
+then timed in those processes, not here). Every report also records the
+peak of its process and the processes it started together
+(``tree_peak_bytes``): their resident memory summed at the same moment,
+sampled every 50 ms.
 
 ``--tree`` measures another source tree (a frozen copy, ``git archive`` of a
 commit): MEEGqc is imported from it through PYTHONPATH, with its own version
@@ -204,10 +211,12 @@ def _rows(result: dict) -> List[dict]:
         for report in scope.get("reports", []):
             name = report["report"]
             rows.append({"report": name, "section": "", "seconds": report.get("seconds"),
-                         "bytes": report.get("html_bytes"), "peak": report.get("peak_bytes")})
+                         "bytes": report.get("html_bytes"), "peak": report.get("peak_bytes"),
+                         "tree_peak": report.get("tree_peak_bytes")})
             for section in report.get("sections", []):
                 rows.append({"report": name, "section": section_key(section),
-                             "seconds": section.get("seconds"), "bytes": section.get("bytes"), "peak": None})
+                             "seconds": section.get("seconds"), "bytes": section.get("bytes"), "peak": None,
+                             "tree_peak": None})
     return rows
 
 
@@ -228,12 +237,14 @@ def table(result: dict) -> str:
     lines = [f"# Report build times and sizes: {result.get('label', '')}", "",
              f"Tree: {result.get('tree', '')} ({result.get('commit', '')}). "
              f"Datasets: {', '.join(result.get('datasets', []))}.", "",
-             "| Report | Section | Seconds | MB | Peak GB |", "|---|---|---:|---:|---:|"]
+             "| Report | Section | Seconds | MB | Peak GB | Peak GB with its processes |",
+             "|---|---|---:|---:|---:|---:|"]
     for row in _rows(result):
         report = f"**{row['report']}**" if not row["section"] else ""
         section = "total" if not row["section"] else row["section"]
         lines.append(f"| {report} | {section} | {_fmt(row['seconds'], 1, 1)} | "
-                     f"{_fmt(row['bytes'], MB, 2)} | {_fmt(row['peak'], GB, 2)} |")
+                     f"{_fmt(row['bytes'], MB, 2)} | {_fmt(row['peak'], GB, 2)} | "
+                     f"{_fmt(row.get('tree_peak'), GB, 2)} |")
     lines += ["", "Where the time went, per report (seconds; the pages it built, each call):", "",
               "| Report | " + " | ".join(CATEGORIES) + " | pages built |", "|---|" + "---:|" * (len(CATEGORIES) + 1)]
     for scope in result.get("scopes", []):
@@ -262,8 +273,8 @@ def compare(before: dict, after: dict) -> str:
     keys = list(old) + [k for k in new if k not in old]
     lines = [f"# Report build times and sizes: {before.get('label', '')} -> {after.get('label', '')}", "",
              "| Report | Section | s before | s after | change | MB before | MB after | change | "
-             "peak GB before | peak GB after |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+             "peak GB before | peak GB after | with its processes before | with its processes after |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for key in keys:
         a, b = old.get(key, {}), new.get(key, {})
         report, section = key
@@ -273,7 +284,8 @@ def compare(before: dict, after: dict) -> str:
             f"{_change(a.get('seconds'), b.get('seconds'))} | "
             f"{_fmt(a.get('bytes'), MB, 2)} | {_fmt(b.get('bytes'), MB, 2)} | "
             f"{_change(a.get('bytes'), b.get('bytes'))} | "
-            f"{_fmt(a.get('peak'), GB, 2)} | {_fmt(b.get('peak'), GB, 2)} |")
+            f"{_fmt(a.get('peak'), GB, 2)} | {_fmt(b.get('peak'), GB, 2)} | "
+            f"{_fmt(a.get('tree_peak'), GB, 2)} | {_fmt(b.get('tree_peak'), GB, 2)} |")
     return "\n".join(lines) + "\n"
 
 
@@ -358,6 +370,8 @@ class _Unit:
     end: float = 0.0
     wall_end: float = 0.0
     peak: int = 0
+    #: The peak of this process and the processes it started, their resident memory summed at one moment.
+    tree_peak: int = 0
     categories: Dict[str, float] = field(default_factory=dict)
     sections: List[dict] = field(default_factory=list)
     pages: List[float] = field(default_factory=list)
@@ -378,6 +392,8 @@ class Recorder:
         self.tab_in_sections = 0.0
         self.section_depth = 0
         self.missing: List[str] = []
+        #: The scope's peak of this process and the processes it started, summed at one moment.
+        self.tree_peak = 0
 
     def _flush(self) -> None:
         now = time.perf_counter()
@@ -530,16 +546,35 @@ def instrument(recorder: Recorder, scope: str) -> int:
 
 def _sample_memory(recorder: Recorder, stop) -> None:
     """Every 50 ms, the process's resident memory into the report being
-    built (its peak)."""
+    built (its peak), and with the resident memory of every process it
+    started (its descendants) added, at that moment, into the report's and
+    the scope's peak of them all."""
     try:
         import psutil
         process = psutil.Process()
     except Exception:
         return
     while not stop.wait(0.05):
+        own = process.memory_info().rss
+        together = own + _descendants_rss(process)
+        recorder.tree_peak = max(recorder.tree_peak, together)
         unit = recorder.unit
         if unit is not None:
-            unit.peak = max(unit.peak, process.memory_info().rss)
+            unit.peak = max(unit.peak, own)
+            unit.tree_peak = max(unit.tree_peak, together)
+
+
+def _descendants_rss(process) -> int:
+    """The resident memory of every process ``process`` started (and they
+    started), now; one that ended meanwhile counts nothing."""
+    import psutil
+    total = 0
+    for descendant in process.children(recursive=True):
+        try:
+            total += descendant.memory_info().rss
+        except psutil.Error:
+            continue
+    return total
 
 
 def _max_rss() -> int:
@@ -573,7 +608,7 @@ def child(spec: dict) -> int:
         add_report_options(parser)
         options["report_options"] = report_options_from(parser.parse_args(shlex.split(spec["options"])))
     try:
-        run_plotting_dispatch(spec["datasets"], derivatives_output=spec["outputs"], njobs=1,
+        run_plotting_dispatch(spec["datasets"], derivatives_output=spec["outputs"], njobs=spec.get("njobs", 1),
                               **{spec["scope"]: True}, **options)
     except BaseException as exc:  # recorded, then the child fails
         error = f"{type(exc).__name__}: {exc}"
@@ -581,9 +616,11 @@ def child(spec: dict) -> int:
     sampler.join()
     result = {
         "scope": spec["scope"], "seconds": time.perf_counter() - started, "wall_start": wall_started,
-        "peak_bytes": _max_rss(), "timed_functions": n_timed, "missing": recorder.missing, "error": error,
+        "peak_bytes": _max_rss(), "tree_peak_bytes": recorder.tree_peak, "timed_functions": n_timed,
+        "missing": recorder.missing, "error": error,
         "units": [{"name": u.name, "seconds": u.end - u.start, "wall_start": u.wall_start,
-                   "wall_end": u.wall_end, "peak_bytes": u.peak, "categories": u.categories,
+                   "wall_end": u.wall_end, "peak_bytes": u.peak, "tree_peak_bytes": u.tree_peak,
+                   "categories": u.categories,
                    "sections": u.sections, "pages": u.pages} for u in recorder.units],
     }
     Path(spec["result"]).write_text(json.dumps(result, indent=1), encoding="utf-8")
@@ -691,7 +728,7 @@ def _report_entry(scope: str, unit: dict, files: List[Path], root: Path, dataset
     name = f"{dataset} {unit['name']} subject QA" if scope == "qa_subject" else f"{dataset} {SCOPE_LABELS[scope]}"
     return {"report": name, "unit": unit["name"], "files": [str(p.relative_to(root)) for p in files],
             "seconds": unit["seconds"], "peak_bytes": unit["peak_bytes"], "sampled_peak_bytes": unit["peak_bytes"],
-            "html_bytes": sizes, "categories": unit["categories"], "pages": unit.get("pages", []),
+            "tree_peak_bytes": unit.get("tree_peak_bytes"), "html_bytes": sizes, "categories": unit["categories"], "pages": unit.get("pages", []),
             "sections": sections}
 
 
@@ -714,6 +751,7 @@ def measure(args) -> int:
     options = args.options or ""
     result = {"tool": "scripts/report_timing.py", "label": args.label, "tree": str(tree or REPO),
               "commit": _commit(tree), "python": sys.version.split()[0], "datasets": names, "options": options,
+              "njobs": args.njobs,
               "outputs": str(out), "started": time.strftime("%Y-%m-%d %H:%M:%S"), "scopes": []}
     runs = []
     for scope in scopes:
@@ -725,7 +763,7 @@ def measure(args) -> int:
     for scope, which in runs:
         tag = f"{scope}_{'_'.join(d.name for d in which) if len(which) == 1 else 'all'}"
         spec = {"scope": scope, "datasets": [str(d) for d in which], "outputs": str(out),
-                "result": str(logs / f"{tag}.json"), "options": options}
+                "result": str(logs / f"{tag}.json"), "options": options, "njobs": args.njobs}
         started = time.time()
         with open(logs / f"{tag}.log", "w") as log:
             done = subprocess.run([sys.executable, str(Path(__file__).absolute()), "_child", json.dumps(spec)],
@@ -740,9 +778,11 @@ def measure(args) -> int:
         if len(reports) == 1 and measured.get("peak_bytes"):
             # The process built this report alone: its peak is the report's.
             reports[0]["peak_bytes"] = measured["peak_bytes"]
+            reports[0]["tree_peak_bytes"] = measured.get("tree_peak_bytes")
         result["scopes"].append({"scope": scope, "datasets": [d.name for d in which], "returncode": done.returncode,
                                  "process_seconds": seconds, "seconds": measured.get("seconds"),
-                                 "peak_bytes": measured.get("peak_bytes"), "error": measured.get("error"),
+                                 "peak_bytes": measured.get("peak_bytes"),
+                                 "tree_peak_bytes": measured.get("tree_peak_bytes"), "error": measured.get("error"),
                                  "missing": measured.get("missing"), "log": str(logs / f"{tag}.log"),
                                  "reports": reports})
         print(f"[{args.label}] {tag}: rc={done.returncode} {seconds:.1f} s, "
@@ -769,6 +809,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     m.add_argument("--scopes", default=",".join(SCOPES))
     m.add_argument("--options", default="",
                    help="the report options' flags, one string (\"--sections psd --split-output\")")
+    m.add_argument("--njobs", type=int, default=1,
+                   help="the plotting's number of jobs (default 1; it bounds --build-tabs-side-by-side)")
     t = sub.add_parser("table", help="a result as a markdown table")
     t.add_argument("result")
     t.add_argument("--out")

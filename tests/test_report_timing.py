@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -115,10 +116,11 @@ def test_report_sections_join_bytes_and_seconds_in_page_order():
     ]
 
 
-def _result(label, seconds, size, section_seconds, peak=2 * rt.GB):
+def _result(label, seconds, size, section_seconds, peak=2 * rt.GB, tree_peak=None):
     return {"label": label, "tree": "t", "commit": "c", "datasets": ["ds"], "scopes": [{
         "scope": "qa_dataset", "reports": [{
             "report": "ds dataset QA", "seconds": seconds, "html_bytes": size, "peak_bytes": peak,
+            "tree_peak_bytes": tree_peak,
             "categories": {"building figures": seconds / 2, "page text and the rest": seconds / 2},
             "pages": [5.0, 2.5],
             "sections": [{"tab": "MAG", "section": "", "bytes": size, "seconds": section_seconds},
@@ -128,10 +130,13 @@ def _result(label, seconds, size, section_seconds, peak=2 * rt.GB):
 def test_table_lists_each_report_s_totals_then_its_sections():
     text = rt.table(_result("head", 12.0, 3_500_000, 4.0))
     lines = text.splitlines()
-    assert "| Report | Section | Seconds | MB | Peak GB |" in lines
-    assert "| **ds dataset QA** | total | 12.0 | 3.50 | 2.00 |" in lines
-    assert "|  | MAG | 4.0 | 3.50 |  |" in lines
-    assert "|  | MAG > Summary | 4.0 | 3.50 |  |" in lines
+    assert "| Report | Section | Seconds | MB | Peak GB | Peak GB with its processes |" in lines
+    assert "| **ds dataset QA** | total | 12.0 | 3.50 | 2.00 |  |" in lines
+    assert "|  | MAG | 4.0 | 3.50 |  |  |" in lines
+    assert "|  | MAG > Summary | 4.0 | 3.50 |  |  |" in lines
+    # 3.1h: the peak of the report's process and the processes it started, summed at one moment.
+    with_processes = rt.table(_result("tabs", 6.0, 3_500_000, 4.0, tree_peak=5 * rt.GB)).splitlines()
+    assert "| **ds dataset QA** | total | 6.0 | 3.50 | 2.00 | 5.00 |" in with_processes
     # Where the time went: the categories in their order, blank when none.
     assert "| ds dataset QA |  | 6.0 |  |  | 6.0 | 5.0 + 2.5 |" in lines
 
@@ -142,8 +147,8 @@ def test_compare_shows_both_sides_and_the_change():
     after["scopes"][0]["reports"][0]["sections"].append(
         {"tab": "MAG", "section": "New", "bytes": 1_000_000, "seconds": 1.0})
     lines = rt.compare(before, after).splitlines()
-    assert "| **ds dataset QA** | total | 10.0 | 5.0 | -50.0 % | 2.00 | 2.00 | +0.0 % | 2.00 | 2.00 |" in lines
-    assert "|  | MAG > New |  | 1.0 |  |  | 1.00 |  |  |  |" in lines
+    assert "| **ds dataset QA** | total | 10.0 | 5.0 | -50.0 % | 2.00 | 2.00 | +0.0 % | 2.00 | 2.00 |  |  |" in lines
+    assert "|  | MAG > New |  | 1.0 |  |  | 1.00 |  |  |  |  |  |" in lines
 
 
 @pytest.mark.parametrize("name, category", [
@@ -245,3 +250,39 @@ def test_the_table_and_compare_commands_write_their_files(tmp_path, capsys):
     assert "| **ds dataset QA** | total | 2.0 | 1.00 | 2.00 |" in (tmp_path / "a.md").read_text()
     assert rt.main(["compare", str(before), str(after)]) == 0
     assert "-50.0 %" in capsys.readouterr().out
+
+
+def test_the_peak_with_its_processes_adds_the_processes_a_process_started():
+    """M3.1h: the memory of the processes a report's process started is summed with its own at one moment."""
+    psutil = pytest.importorskip("psutil")
+    import subprocess
+    child = subprocess.Popen([sys.executable, "-c", "import time; x = bytearray(50_000_000); time.sleep(30)"])
+    try:
+        for _ in range(100):
+            if rt._descendants_rss(psutil.Process()) > 40_000_000:
+                break
+            time.sleep(0.1)
+        assert rt._descendants_rss(psutil.Process()) > 40_000_000
+    finally:
+        child.kill()
+        child.wait()
+    # The sampling adds them to its own, in the report being built and in the scope.
+    child = subprocess.Popen([sys.executable, "-c", "import time; x = bytearray(50_000_000); time.sleep(30)"])
+    recorder, stop = rt.Recorder(), threading.Event()
+    recorder.unit = rt._Unit(name="report", start=0.0, wall_start=0.0)
+    try:
+        for _ in range(100):
+            if rt._descendants_rss(psutil.Process()) > 40_000_000:
+                break
+            time.sleep(0.1)
+        sampling = threading.Thread(target=rt._sample_memory, args=(recorder, stop))
+        sampling.start()
+        time.sleep(0.5)
+        stop.set()
+        sampling.join()
+    finally:
+        child.kill()
+        child.wait()
+    assert recorder.unit.peak > 0
+    assert recorder.unit.tree_peak > recorder.unit.peak + 40_000_000
+    assert recorder.tree_peak == recorder.unit.tree_peak

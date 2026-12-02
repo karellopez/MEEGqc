@@ -80,6 +80,13 @@ def changed() -> Dict[str, int]:
     return dict(_page["changed"])
 
 
+def add_changed(counts: Dict[str, int]) -> None:
+    """Count on the page being built what a part of it built elsewhere
+    changed (its :func:`changed`; :mod:`meg_qc.plotting.tab_processes`)."""
+    for name, count in counts.items():
+        _page["changed"][name] += count
+
+
 def sentences_html(options: ReportOptions) -> str:
     """For each option of ``options`` with a ``note`` (one that loses
     something), its sentence with how many things it changed on the page

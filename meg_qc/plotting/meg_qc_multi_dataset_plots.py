@@ -20,7 +20,7 @@ import html
 import os
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -34,6 +34,7 @@ from meg_qc.outputs.kinds import STAMP_FORMAT
 from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_path
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.tab_processes import tab_contents, workers_for
 from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
@@ -1577,6 +1578,15 @@ def _build_tab_content(
     return subtabs_html(f"multi-main-{tab_token}", sections, level=1)
 
 
+def _tab_bundles(bundles: Sequence[SampleBundle], tab_name: str) -> List[SampleBundle]:
+    """The datasets as a top tab's process is given them: each with that
+    tab's accumulator only (what :func:`_build_tab_content` reads of them,
+    with its ``sample_id``), nothing else of its own."""
+    return [replace(bundle, settings_snapshot={}, provenance={},
+                    tab_accumulators={name: acc for name, acc in bundle.tab_accumulators.items() if name == tab_name})
+            for bundle in bundles]
+
+
 def _provenance_html(bundles: Sequence[SampleBundle], modality_label: str) -> str:
     """For each dataset whose recordings were computed by different MEEGqc
     versions or settings, the sentence saying so (nothing when none is)."""
@@ -1590,11 +1600,14 @@ def _build_multi_dataset_report_html(
     tab_order: Sequence[str],
     modality_label: str = "",
     report_options: ReportOptions = ReportOptions(),
+    n_jobs: int = 1,
 ) -> str:
     """``report_options``: how the page is built (:mod:`meg_qc.plotting.report_options`:
     ``values_once``, :mod:`meg_qc.plotting.shared_values`; ``sections``, the
     dataset QA report's ``SECTION_OF``; a page built with any option not its
-    default says so under its header)."""
+    default says so under its header; ``tabs_side_by_side``, its top tabs
+    built side by side, at most ``n_jobs`` at a time, each given only its own
+    accumulators: :mod:`meg_qc.plotting.tab_processes`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     values_once = report_options.values_once
     start_page(options=report_options)
@@ -1607,11 +1620,14 @@ def _build_multi_dataset_report_html(
 
     tab_buttons = []
     tab_divs = []
-    for idx, tab in enumerate(tab_order):
+    workers = workers_for(report_options, n_jobs, len(tab_order))
+    contents = tab_contents(_build_tab_content,
+                            [(_tab_bundles(bundles, tab) if workers > 1 else bundles, tab) for tab in tab_order],
+                            workers)
+    for idx, (tab, content) in enumerate(zip(tab_order, contents)):
         tab_id = f"tab-{idx}"
         active_class = " active" if idx == 0 else ""
         tab_buttons.append(f"<button class='tab-btn{active_class}' data-target='{tab_id}'>{tab}</button>")
-        content = _build_tab_content(bundles, tab)
         tab_divs.append(f"<div id='{tab_id}' class='tab-content{active_class}'>{content}</div>")
 
     # Dedicated Settings tab: each dataset's QA-safe settings snapshot plus the
@@ -1846,7 +1862,7 @@ def make_multi_dataset_plots_meg_qc(
                       if any(_bundle_has_modality(b, t) for b in meg_bundles)]
         if meg_shared:
             meg_html = _build_multi_dataset_report_html(meg_bundles, meg_shared, modality_label="MEG",
-                                                         report_options=report_options)
+                                                         report_options=report_options, n_jobs=n_jobs)
             meg_path = _write_report(meg_html, "meg")
             result["meg_report"] = meg_path
             print(f"___MEGqc___: Multi-sample MEG QA report created: {meg_path}")
@@ -1862,7 +1878,7 @@ def make_multi_dataset_plots_meg_qc(
     # ── EEG multi-dataset report ───────────────────────────────────────
     if len(eeg_bundles) >= 2:
         eeg_html = _build_multi_dataset_report_html(eeg_bundles, eeg_tabs_all, modality_label="EEG",
-                                                    report_options=report_options)
+                                                    report_options=report_options, n_jobs=n_jobs)
         eeg_path = _write_report(eeg_html, "eeg")
         result["eeg_report"] = eeg_path
         print(f"___MEGqc___: Multi-sample EEG QA report created: {eeg_path}")

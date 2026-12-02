@@ -22,7 +22,6 @@ import html
 import re
 import warnings
 from collections import Counter, defaultdict
-from itertools import count
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -102,7 +101,8 @@ from meg_qc.plotting.meg_qc_plots import (
     _PLOT_SETTINGS_JS,
     latest_settings_snapshot,
 )
-from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
+from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page, toggle_id
+from meg_qc.plotting.tab_processes import tab_contents, workers_for
 from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
@@ -127,7 +127,6 @@ MAX_HEATMAP_WINDOWS = 900
 MAX_HEATMAP_CHANNELS = 350
 MAX_RECORDINGS_OVERVIEW = 2200
 MAX_SUBJECT_LINES = 160
-_FIG_TOGGLE_COUNTER = count(1)
 TESLA_TO_PICO = 1e12
 
 
@@ -1459,16 +1458,16 @@ def _figure_block(
             f'<p class="fig-note"><strong>How to interpret:</strong> {detailed_note}</p>'
         )
 
-    toggle_id = f"fig-toggle-{next(_FIG_TOGGLE_COUNTER)}"
+    switch_id = toggle_id()
     raw_div = figure_to_div(fig)
     norm_div = figure_to_div(fig, transform=lambda copy: _normalize_in_place(copy, norm_mode))
     return (
-        f"<div class='fig-switch' data-fig-toggle='{toggle_id}'>"
-        f"<button class='fig-switch-btn active' data-target='{toggle_id}-raw'>Raw</button>"
-        f"<button class='fig-switch-btn' data-target='{toggle_id}-norm'>Normalized</button>"
+        f"<div class='fig-switch' data-fig-toggle='{switch_id}'>"
+        f"<button class='fig-switch-btn active' data-target='{switch_id}-raw'>Raw</button>"
+        f"<button class='fig-switch-btn' data-target='{switch_id}-norm'>Normalized</button>"
         f"</div>"
-        f"<div id='{toggle_id}-raw' class='fig-view active'>{raw_div}</div>"
-        f"<div id='{toggle_id}-norm' class='fig-view'>{norm_div}</div>"
+        f"<div id='{switch_id}-raw' class='fig-view active'>{raw_div}</div>"
+        f"<div id='{switch_id}-norm' class='fig-view'>{norm_div}</div>"
         f"<p class='fig-note'><strong>How to interpret:</strong> {detailed_note} "
         "The normalized view applies a robust scaling (median/IQR) to improve comparability of shape across tasks without changing rank structure.</p>"
     )
@@ -4893,6 +4892,7 @@ def _build_report_html(
     settings_snapshot: dict,
     provenance: str = "",
     report_options: ReportOptions = ReportOptions(),
+    n_jobs: int = 1,
 ) -> str:
     """Compose the self-contained HTML report (tabs + plots + client JS).
     ``provenance``: the sentence saying the recordings were computed by
@@ -4900,7 +4900,8 @@ def _build_report_html(
     ``report_options``: how it is built (:mod:`meg_qc.plotting.report_options`:
     ``values_once``, :mod:`meg_qc.plotting.shared_values`; ``sections``,
     :data:`SECTION_OF`; a page built with any option not its default says so
-    under its header)."""
+    under its header; ``tabs_side_by_side``, its top tabs built side by side,
+    at most ``n_jobs`` at a time: :mod:`meg_qc.plotting.tab_processes`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     values_once = report_options.values_once
     start_page(options=report_options)
@@ -4913,11 +4914,13 @@ def _build_report_html(
 
     tab_buttons = []
     tab_divs = []
-    for idx, tab in enumerate(available_tabs):
+    contents = tab_contents(_build_tab_content,
+                            [(tab, tab_accumulators[tab], tab == "Combined (mag+grad)") for tab in available_tabs],
+                            workers_for(report_options, n_jobs, len(available_tabs)))
+    for idx, (tab, content) in enumerate(zip(available_tabs, contents)):
         tab_id = f"tab-{idx}"
         active_class = " active" if idx == 0 else ""
         tab_buttons.append(f"<button class='tab-btn{active_class}' data-target='{tab_id}'>{tab}</button>")
-        content = _build_tab_content(tab, tab_accumulators[tab], is_combined=(tab == "Combined (mag+grad)"))
         tab_divs.append(f"<div id='{tab_id}' class='tab-content{active_class}'>{content}</div>")
 
     # Dedicated Settings tab (snapshot + machine-readable input subsection),
@@ -5455,6 +5458,7 @@ def make_dataset_plots_meg_qc(
             settings_snapshot=settings_snapshot,
             provenance=provenance.get("meg", ""),
             report_options=report_options,
+            n_jobs=n_jobs,
         )
         written["meg"] = _write_dataset_report(analysis, meg_html, "meg", output_report_path,
                                                report_options.split_output)
@@ -5469,6 +5473,7 @@ def make_dataset_plots_meg_qc(
             settings_snapshot=settings_snapshot,
             provenance=provenance.get("eeg", ""),
             report_options=report_options,
+            n_jobs=n_jobs,
         )
         written["eeg"] = _write_dataset_report(analysis, eeg_html, "eeg", output_report_path,
                                                report_options.split_output)

@@ -65,15 +65,16 @@ def report_options_from(args: argparse.Namespace) -> ReportOptions:
 
 
 def given(options: ReportOptions) -> str:
-    """The options that are not their default, as the command line gives
-    them (``--sections psd,std --split-output``); "" for the defaults."""
-    defaults, words = ReportOptions(), []
-    for option in OPTIONS:
-        value = getattr(options, option.name)
-        if value == getattr(defaults, option.name):
-            continue
-        words.append(f"{option.flag} {shown(value)}" if option.metavar else option.flag)
-    return " ".join(words)
+    """The options a page lists that are not their default, as the command
+    line gives them (``--sections psd,std --split-output``); "" for none."""
+    defaults = ReportOptions()
+    return " ".join(_flag(option, getattr(options, option.name)) for option in OPTIONS
+                    if option.on_page and getattr(options, option.name) != getattr(defaults, option.name))
+
+
+def _flag(option, value) -> str:
+    # An option given ``value``, as the command line gives it.
+    return f"{option.flag} {shown(value)}" if option.metavar else option.flag
 
 
 def shown(value) -> str:

@@ -121,6 +121,11 @@ def remember_label(source, label) -> None:
         _KNOWN_LABELS[str(source)] = str(label)
 
 
+def known_labels() -> dict:
+    """The plugin sources' display names noted so far (:func:`remember_label`)."""
+    return dict(_KNOWN_LABELS)
+
+
 def label_for(source: str) -> str:
     if source in _KNOWN_LABELS:
         return _KNOWN_LABELS[source]

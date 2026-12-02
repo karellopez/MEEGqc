@@ -1,7 +1,7 @@
 """Two runs of the same data write the same outputs, the dataset report
 combines recordings channel by channel, and no output holds a native absolute
 path (M1 1.14: findings F1, F3, F6 and decision D11)."""
-import base64
+import importlib.util
 import json
 import os
 import random
@@ -132,18 +132,15 @@ def test_a_channel_missing_from_some_recordings_is_said_in_the_figure(two_record
     assert "1 channel(s) are missing from some recordings" in dsp._coverage_sentence(payload)
 
 
-def _decoded(obj):
-    """A figure's JSON with plotly's typed arrays ({dtype, bdata}) as lists."""
-    if isinstance(obj, dict):
-        if "bdata" in obj and "dtype" in obj:
-            arr = np.frombuffer(base64.b64decode(obj["bdata"]), dtype=np.dtype(obj["dtype"]))
-            if obj.get("shape"):
-                arr = arr.reshape([int(n) for n in str(obj["shape"]).split(",")])
-            return arr.tolist()
-        return {k: _decoded(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_decoded(v) for v in obj]
-    return obj
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+#: A payload as its page draws it (its channel names stored once put back, its typed arrays decoded).
+drawn = _load("payload_as_drawn", Path(__file__).resolve().parent / "payload_as_drawn.py")
 
 
 def _heatmap_rows_shown(acc) -> dict:
@@ -152,7 +149,7 @@ def _heatmap_rows_shown(acc) -> dict:
     lazy_figures.start_page()
     dsp._build_global_qa_section(acc, "MAG", "fT", False)
     for payload_json in lazy_figures.LAZY_PLOT_PAYLOADS.values():
-        figure = _decoded(json.loads(payload_json.replace("<\\/", "</")))["figure"]
+        figure = drawn.as_drawn(payload_json, lazy_figures.LAZY_PLOT_TEMPLATES)["figure"]
         for trace in figure["data"]:
             if trace.get("type") == "heatmap":
                 return {row[0]: values for row, values in zip(trace["customdata"], trace["z"])}

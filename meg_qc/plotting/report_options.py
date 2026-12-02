@@ -18,6 +18,8 @@ An option that loses something (``lossless`` False: the sections a report
 leaves out, the envelope of long traces, heatmaps in 32-bit floats) says so
 in its help and tooltip, and a page built with one says what it changed
 (``note``, a sentence of the page's; :mod:`meg_qc.plotting.page_sections`).
+An option that changes how a report is built and not the report (``on_page``
+False: its top tabs built side by side) is not listed by the page.
 A preset (:data:`PRESETS`) is a flag that turns several options on at once:
 "compact" turns on every option that makes a report smaller without leaving
 a section out; each of them stays a flag of its own.
@@ -87,6 +89,12 @@ class ReportOptions:
     #: stored as 32-bit floats in plotly's binary form: about 7 significant
     #: digits instead of 16.
     heatmap_float32: bool = False
+    #: The top tabs of the dataset and multi-dataset QA and QC reports are
+    #: built side by side, each in a process of its own (as many at a time as
+    #: the plotting's number of jobs allows): the page is the same, built
+    #: faster, with more memory while it is built
+    #: (:mod:`meg_qc.plotting.tab_processes`).
+    tabs_side_by_side: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +121,10 @@ class ReportOption:
     #: loses something (the sections say it their own way): one sentence,
     #: ``{count}`` the number of things it changed on the page; "" for none.
     note: str = ""
+    #: True when a page built with the option lists it (its line of options:
+    #: :func:`meg_qc.plotting.page_sections.note_html`); False for an option
+    #: that changes how a report is built, not the report.
+    on_page: bool = True
 
 
 @dataclass(frozen=True)
@@ -213,6 +225,20 @@ OPTIONS: Tuple[ReportOption, ...] = (
         note=("<strong>Heatmaps in 32-bit floats:</strong> because this report was built with --float32-heatmaps, "
               "the values of its heatmaps ({count} in this report) are stored as 32-bit floats, so a value read "
               "from a heatmap is a 32-bit float's (about 7 significant digits)."),
+    ),
+    ReportOption(
+        name="tabs_side_by_side",
+        flag="--build-tabs-side-by-side",
+        help=("Build the top tabs (Combined, MAG, GRAD) of the dataset and multi-dataset QA and QC reports side "
+              "by side, each in a process of its own, as many at a time as the plotting's number of jobs allows "
+              "(--njobs, or --n_jobs with --run-all; -1: one per tab, never more than the machine's cores), so "
+              "these reports are built faster but use more memory while they are built, and nothing is lost."),
+        label="Build tabs side by side",
+        tooltip=("The top tabs (Combined, MAG, GRAD) of the dataset and multi-dataset QA and QC reports are built "
+                 "at the same time, each in a process of its own, as many at a time as the plotting's jobs allow: "
+                 "these reports are built faster but use more memory while they are built. The reports are the "
+                 "same and nothing is lost."),
+        on_page=False,
     ),
 )
 

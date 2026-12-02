@@ -19,7 +19,7 @@ import pytest
 from meg_qc.plotting import (meg_qc_dataset_plots, meg_qc_dataset_qc_plots, meg_qc_multi_dataset_plots,
                              meg_qc_plots)
 from meg_qc.plotting.plotly_bundle import plotly_js_html
-from meg_qc.plotting.report_page import PLOT_TEMPLATE_JS, subtabs_html
+from meg_qc.plotting.report_page import PLOT_TEMPLATE_JS, ROW_LABELS_JS, subtabs_html
 
 
 def _pages() -> dict:
@@ -169,7 +169,7 @@ def test_the_page_script_puts_back_the_template_a_payload_names():
     script = (f"const texts = {json.dumps(elements)};\n"
               "const elements = Object.fromEntries(Object.entries(texts).map(([k, v]) => [k, {textContent: v}]));\n"
               "const document = {getElementById: (id) => elements[id] || null};\n"
-              f"{PLOT_TEMPLATE_JS}\n"
+              f"{ROW_LABELS_JS}\n{PLOT_TEMPLATE_JS}\n"
               f"const out = {json.dumps(payloads)}.map(withPlotTemplate);\n"
               "out.push(out[0].figure.layout.template !== out[1].figure.layout.template);\n"
               "out.push(Object.keys(out[0].figure.layout));\n"

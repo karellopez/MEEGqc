@@ -26,6 +26,7 @@ import plotly.graph_objects as go
 from plotly.utils import PlotlyJSONEncoder
 
 from meg_qc.plotting import lazy_figures as lf
+from meg_qc.plotting import settings_panel
 from meg_qc.plotting.style_controls import attach_distribution_style_controls, matching_levels, menu_names
 
 _CARTESIAN_TYPES = {"scatter", "scattergl", "bar", "histogram", "box", "violin", "heatmap", "contour"}
@@ -45,7 +46,7 @@ def attach_axis_label_size_controller(fig: go.Figure, *, axes_from_traces: bool 
     if fig is None:
         return
     existing = list(fig.layout.updatemenus) if fig.layout.updatemenus else []
-    if lf.AXIS_SIZE_MENU in menu_names(existing):
+    if settings_panel.AXIS_SIZE_MENU in menu_names(existing):
         return
     layout = fig.to_plotly_json().get("layout", {})
     axis_keys = [k for k in layout if str(k).startswith("xaxis") or str(k).startswith("yaxis")]
@@ -71,7 +72,7 @@ def extract_figure_controls(fig: go.Figure) -> List[Dict[str, object]]:
                     "args": b.get("args", [])}
                    for b in list(mj.get("buttons", []) or []) if isinstance(b, dict)]
         if buttons:
-            controls.append({"title": lf.infer_updatemenu_title(menu, idx), "active": int(mj.get("active", 0) or 0),
+            controls.append({"title": settings_panel.infer_updatemenu_title(menu, idx), "active": int(mj.get("active", 0) or 0),
                              "buttons": buttons})
     fig.layout.updatemenus = None
     return controls
@@ -80,7 +81,7 @@ def extract_figure_controls(fig: go.Figure) -> List[Dict[str, object]]:
 def payload(fig_out: go.Figure, controls: Optional[List[Dict[str, object]]]) -> str:
     """A figure's payload as the page stored it: plotly's encoder."""
     return json.dumps({"figure": fig_out.to_plotly_json(), "config": {"responsive": True, "displaylogo": False},
-                       "controls": controls or [], "kind": lf.infer_figure_kind(fig_out)},
+                       "controls": controls or [], "kind": settings_panel.infer_figure_kind(fig_out)},
                       cls=PlotlyJSONEncoder, separators=(",", ":")).replace("</", "<\\/")
 
 

@@ -1090,12 +1090,53 @@ _TEMPLATE_PUT_BACK_JS = """\
           }
         }"""
 
+#: Script putting back into a figure's traces and the data updates of its
+#: controls the channel names its payload holds once (rowLabels,
+#: meg_qc.plotting.row_labels): a customdata that names a list of them
+#: ({"rowLabels": <its index>}) gets a copy of it, and one that also gives its
+#: columns ({"rowLabels": i, "columns": n}) its rows, each name repeated n
+#: times, so every hover and every control gives what it gave.
+ROW_LABELS_JS = """\
+      function withRowLabels(payload) {
+        const lists = payload ? payload.rowLabels : null;
+        if (!Array.isArray(lists)) {
+          return payload;
+        }
+        const putBack = (value) => {
+          if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.rowLabels !== 'number') {
+            return value;
+          }
+          const names = lists[value.rowLabels];
+          if (typeof value.columns !== 'number') {
+            return names.slice();
+          }
+          return names.map((name) => new Array(value.columns).fill(name));
+        };
+        ((payload.figure && payload.figure.data) || []).forEach((trace) => {
+          if (trace && 'customdata' in trace) {
+            trace.customdata = putBack(trace.customdata);
+          }
+        });
+        (payload.controls || []).forEach((control) => {
+          ((control && control.buttons) || []).forEach((button) => {
+            const method = button ? button.method : null;
+            const update = (method === 'restyle' || method === 'update') && Array.isArray(button.args) ? button.args[0] : null;
+            if (update && typeof update === 'object' && Array.isArray(update.customdata)) {
+              update.customdata = update.customdata.map(putBack);
+            }
+          });
+        });
+        delete payload.rowLabels;
+        return payload;
+      }"""
+
 #: Script putting a figure's plot template back into it: a page holds each
 #: template once, in a script element of its own (class plot-template), and a
 #: payload names it in its layout's template (meg_qc.plotting.lazy_figures).
-#: A payload whose template is not named is drawn as it is.
+#: A payload whose template is not named is drawn as it is. Its channel names
+#: stored once are put back too (:data:`ROW_LABELS_JS`).
 PLOT_TEMPLATE_JS = "\n".join((_TEMPLATE_PUT_BACK_JS, """\
-        return payload;
+        return withRowLabels(payload);
       }"""))
 
 #: Script putting back into a figure's traces the arrays its payload holds
@@ -1133,14 +1174,15 @@ _SCRIPT_OPEN_JS = """\
     (function() {"""
 
 #: The start of the page's script, after the figures' payloads, with the
-#: script putting a figure's template back (every page reads its payloads
-#: through it). Pages: subject, dataset QA, dataset QC, multi-dataset QA.
-SCRIPT_START_JS = "\n".join((_SCRIPT_OPEN_JS, PLOT_TEMPLATE_JS))
+#: script putting a figure's template and channel names back (every page
+#: reads its payloads through it). Pages: subject, dataset QA, dataset QC,
+#: multi-dataset QA.
+SCRIPT_START_JS = "\n".join((_SCRIPT_OPEN_JS, ROW_LABELS_JS, PLOT_TEMPLATE_JS))
 
 #: The start of the script of a page whose payloads store shared arrays once:
 #: withPlotTemplate also puts them back (:data:`SHARED_ARRAYS_JS`).
-SCRIPT_START_VALUES_ONCE_JS = "\n".join((_SCRIPT_OPEN_JS, SHARED_ARRAYS_JS, _TEMPLATE_PUT_BACK_JS, """\
-        return withSharedArrays(payload);
+SCRIPT_START_VALUES_ONCE_JS = "\n".join((_SCRIPT_OPEN_JS, ROW_LABELS_JS, SHARED_ARRAYS_JS, _TEMPLATE_PUT_BACK_JS, """\
+        return withSharedArrays(withRowLabels(payload));
       }"""))
 
 
