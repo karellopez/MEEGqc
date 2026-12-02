@@ -8,6 +8,21 @@ Updates page.
 
 ### Fixed
 
+- The channel x epoch maps of the dataset QA and multi-dataset QA reports show what their two rows of buttons say.
+  A "Heat" button (Median, Mean, Upper tail) gave its variant with the channels sorted whatever the "Channels"
+  buttons showed: after "Channels: Natural order", a click on "Heat: Mean" sorted the rows again while the axis
+  still said "Channel index (original)" and "Natural order" stayed marked. A "Channels" button gave the median
+  whatever variant was shown: after "Heat: Mean", "Natural order" showed the median's values. Every variant can now
+  be seen in either channel order, reached by either button first, with the values, hover texts and axis title of
+  that variant and order; the Plot settings panel applies the two choices the same way. A page holds as much data as
+  before (each variant in the natural order instead of the sorted median held twice more). The subject report's maps
+  have no "Heat" buttons and were right.
+- For contributors: `scripts/report_timing.py` samples memory every 5 ms (it was every 50 ms, which missed short
+  peaks: one CamCAN dataset QA report's sampled peak was 0.61 GB for a process whose peak was 0.71) and lists the
+  processes a report starts every second (it listed every process of the system at each sample, which cost 7 % of a
+  report's build time; now no time beyond the noise), and a report's peak is never below the exact peaks `getrusage`
+  gives (the process's own, and the largest process it started and waited for); its tables say how the peak is
+  measured.
 - Opening the Plot settings panel (the button at the top right of every report) no longer reads every figure of
   the report: it read each figure's data to list its controls, so the browser held every figure of the page at
   once and opening it took long on a large report. The page now holds, once, what the panel lists (each figure's
@@ -296,6 +311,21 @@ Updates page.
 
 ### Changed
 
+- The reports, measured before and after the report work of this release (the reports of three full datasets,
+  CamCAN, ds_meg_example_1 and MOUS, built with the default options: every figure drawn the same and nothing left out;
+  section 11 of the development plan has the table): subject reports 14 to 43 % smaller (MOUS's three 1,960 MB
+  instead of 3,414) and built 61 to 69 % faster (MOUS's in 104 s instead of 341) with about half the memory (MOUS
+  sub-V1028 6.2 GB instead of 12.9); dataset QA reports 44 to 60 % smaller (MOUS 363 MB instead of 907) and built in
+  19 to 52 s instead of 67 to 138; the multi-dataset QA report across the three 654 MB instead of 1,496, built in 91 s
+  instead of 240 with 4.0 GB instead of 8.4; the dataset QC reports built in 6 to 7 s instead of 41 to 44 and the
+  multi-dataset QC report in 18 s instead of 77 (the dataset QC reports 2 to 3 MB larger: plotly.js is inside every
+  page, so a report opens without a network connection). With `--compact` the subject reports are 84 to 92 % smaller
+  than before (CamCAN's 77 MB instead of 962) and the dataset QA reports 61 to 75 %; with
+  `--build-tabs-side-by-side --njobs -1` the dataset-level reports are built 37 to 57 % faster again. In headless Chrome
+  with WebGL in software (as on a virtual machine or a remote desktop), a dataset QA report shows its first figure
+  after 2.7 to 4.2 s instead of 49 to 52 s, and opens its Plot settings panel in 30 to 43 ms instead of 0.3 to 1.2 s
+  with 21 MB of memory instead of up to 1.1 GB; MOUS sub-V1028's subject report shows its first figure after 4.9 s
+  instead of 6.8 and opens its panel in 6 ms instead of 0.85 s.
 - The subject report's mean R wave and mean blink figures hold the rows of the reference table that hold the
   waveform: they held every row of it, one per sample of the recording, while the waveform fills only its first
   few hundred (CamCAN sub-CC320904's ECG figure held 542,000 points, 161 of them with a time). Every point, gap,
@@ -507,6 +537,15 @@ Updates page.
 
 ### Added
 
+- The GUI's "QA/QC plotting" tab (and Run ALL) has the report options: a row "Report options" with the preset
+  "Compact", a checkbox per option (stimulus channels as events, shared values stored once, split into one file per
+  tab, long traces as an envelope, heatmaps in 32-bit floats, build tabs side by side) and a checkbox per report
+  section, made from the same definition as the command-line flags (an option's text on hover is the definition's,
+  as its `--help` is). An option that
+  leaves something out is marked "(lossy)". "Compact" ticks and unticks its four options and shows partly ticked when
+  only some are. "Build tabs side by side" is grayed while the plotting runs one job (it takes effect with more). A run
+  with no section ticked is refused with a sentence. The choices are remembered. The reports built from the GUI with
+  given choices are those the command line builds with the same flags, byte for byte but the time they were built.
 - `--build-tabs-side-by-side` (`run-meegqc-plotting`, `run-meegqc --run-all` and the module helpers) builds the top
   tabs (Combined, MAG, GRAD) of the dataset and multi-dataset QA and QC reports side by side, each in a process of
   its own, as many at a time as the plotting's number of jobs allows (`--njobs`, or `--n_jobs` with `--run-all`;

@@ -29,9 +29,11 @@ replaced by a timer around it) and records, per report:
 
 * its wall time (the function that makes it: ``process_subject`` for a
   subject report, the scope's ``make_*`` function for the others), its peak
-  resident memory (the process's peak when the process built that report
-  alone; a subject report's sampled every 50 ms while it is built, beside
-  the subjects built before it in the same process) and its HTML size;
+  resident memory (the process's peak, ``getrusage``'s ``ru_maxrss``, when
+  the process built that report alone; a subject report's sampled every
+  5 ms while it is built, beside the subjects built before it in the same
+  process, and the process's ``ru_maxrss`` when it rose while the report was
+  built) and its HTML size;
 * per tab and per section as the reader sees them (the top tabs, and the
   ``<section>`` panels inside a dataset-level tab): the time of the functions
   that build that section (a section builder's time inside a tab, the tab's
@@ -58,7 +60,14 @@ report's tabs are built in, which build those tabs (their sections are
 then timed in those processes, not here). Every report also records the
 peak of its process and the processes it started together
 (``tree_peak_bytes``): their resident memory summed at the same moment,
-sampled every 50 ms.
+sampled every :data:`SAMPLE_SECONDS` (5 ms; the processes started are
+listed again every :data:`CHILDREN_SECONDS`, 1 s, as listing them reads
+every process of the system: 4 ms on macOS), and never below the two peaks
+``getrusage`` gives exactly (``ru_maxrss``): the process's own and that of
+the largest of the processes it started and waited for, each a lower bound
+of the peak of them all (a short peak between two samples is missed by the
+sampling, never by these; the result keeps both, ``rusage_self_bytes`` and
+``rusage_children_bytes``, beside the sampled ``sampled_tree_peak_bytes``).
 
 ``--tree`` measures another source tree (a frozen copy, ``git archive`` of a
 commit): MEEGqc is imported from it through PYTHONPATH, with its own version
@@ -93,6 +102,23 @@ SCOPE_LABELS = {
 }
 MB = 1_000_000
 GB = 1_000_000_000
+#: How often the memory of a report's process and of the processes it
+#: started is sampled (seconds).
+SAMPLE_SECONDS = 0.005
+#: How often the processes it started are listed again (seconds): listing
+#: them reads every process of the system (about 4 ms on macOS). Measured
+#: (3.1i) on CamCAN's dataset QA report (18.9 s with no sampling): every 5 ms
+#: with the list every 1 s costs no time beyond the noise, every 0.25 s
+#: about 0.4 s, and 3.1h's form (every 50 ms, the list each time) 1.3 s.
+CHILDREN_SECONDS = 1.0
+#: How the peak memory is measured, as the tables say it.
+PEAK_NOTE = (f"Peak GB: the process's peak resident memory (getrusage ru_maxrss) when it built the report alone; "
+             f"a subject report's sampled every {SAMPLE_SECONDS * 1000:g} ms while it was built, and the process's "
+             f"ru_maxrss when it rose meanwhile. Peak GB with its processes: the resident memory of the process "
+             f"and of the processes it started, summed at one moment, sampled every {SAMPLE_SECONDS * 1000:g} ms "
+             f"(those processes listed again every {CHILDREN_SECONDS:g} s), and never below the two "
+             f"exact peaks getrusage gives (ru_maxrss of the process itself and of the largest process it "
+             f"started and waited for), each a lower bound of it.")
 
 # ---------------------------------------------------------------------------
 # What a report's sections weigh (pure: read from the page alone)
@@ -237,6 +263,7 @@ def table(result: dict) -> str:
     lines = [f"# Report build times and sizes: {result.get('label', '')}", "",
              f"Tree: {result.get('tree', '')} ({result.get('commit', '')}). "
              f"Datasets: {', '.join(result.get('datasets', []))}.", "",
+             PEAK_NOTE, "",
              "| Report | Section | Seconds | MB | Peak GB | Peak GB with its processes |",
              "|---|---|---:|---:|---:|---:|"]
     for row in _rows(result):
@@ -372,6 +399,10 @@ class _Unit:
     peak: int = 0
     #: The peak of this process and the processes it started, their resident memory summed at one moment.
     tree_peak: int = 0
+    #: The process's peak (``ru_maxrss``) when the report was started.
+    rusage_before: int = 0
+    #: Its peak as sampled (before ``ru_maxrss`` is taken into account).
+    sampled_peak: int = 0
     categories: Dict[str, float] = field(default_factory=dict)
     sections: List[dict] = field(default_factory=list)
     pages: List[float] = field(default_factory=list)
@@ -414,7 +445,7 @@ class Recorder:
         if self.unit is not None:
             return None
         self._flush()
-        self.unit = _Unit(name=name, start=self.mark, wall_start=time.time())
+        self.unit = _Unit(name=name, start=self.mark, wall_start=time.time(), rusage_before=_max_rss())
         return self.unit
 
     def end_unit(self, unit: Optional[_Unit]) -> None:
@@ -422,6 +453,12 @@ class Recorder:
             return
         self._flush()
         unit.end, unit.wall_end = self.mark, time.time()
+        unit.sampled_peak = unit.peak
+        peak = _max_rss()
+        if peak > unit.rusage_before:
+            # The process's peak rose while this report was built: that peak was this report's.
+            unit.peak = max(unit.peak, peak)
+        unit.tree_peak = max(unit.tree_peak, unit.peak)
         self.units.append(unit)
         self.unit = None
 
@@ -545,18 +582,22 @@ def instrument(recorder: Recorder, scope: str) -> int:
 
 
 def _sample_memory(recorder: Recorder, stop) -> None:
-    """Every 50 ms, the process's resident memory into the report being
-    built (its peak), and with the resident memory of every process it
-    started (its descendants) added, at that moment, into the report's and
+    """Every :data:`SAMPLE_SECONDS`, the process's resident memory into the
+    report being built (its peak), and with the resident memory of every
+    process it started (its descendants, listed again every
+    :data:`CHILDREN_SECONDS`) added, at that moment, into the report's and
     the scope's peak of them all."""
     try:
         import psutil
         process = psutil.Process()
     except Exception:
         return
-    while not stop.wait(0.05):
+    descendants, listed = [], None
+    while not stop.wait(SAMPLE_SECONDS):
+        if listed is None or time.monotonic() - listed >= CHILDREN_SECONDS:
+            descendants, listed = _descendants(process), time.monotonic()
         own = process.memory_info().rss
-        together = own + _descendants_rss(process)
+        together = own + _rss_of(descendants)
         recorder.tree_peak = max(recorder.tree_peak, together)
         unit = recorder.unit
         if unit is not None:
@@ -564,28 +605,47 @@ def _sample_memory(recorder: Recorder, stop) -> None:
             unit.tree_peak = max(unit.tree_peak, together)
 
 
-def _descendants_rss(process) -> int:
-    """The resident memory of every process ``process`` started (and they
-    started), now; one that ended meanwhile counts nothing."""
+def _descendants(process) -> list:
+    """Every process ``process`` started (and they started), now."""
+    import psutil
+    try:
+        return process.children(recursive=True)
+    except psutil.Error:
+        return []
+
+
+def _rss_of(processes) -> int:
+    """The resident memory of ``processes``, now; one that ended meanwhile
+    counts nothing."""
     import psutil
     total = 0
-    for descendant in process.children(recursive=True):
+    for each in processes:
         try:
-            total += descendant.memory_info().rss
+            total += each.memory_info().rss
         except psutil.Error:
             continue
     return total
 
 
-def _max_rss() -> int:
-    """The process's peak resident memory in bytes (macOS gives bytes, Linux
-    KiB; Windows has no ``resource``: its peak working set)."""
+def _descendants_rss(process) -> int:
+    """The resident memory of every process ``process`` started (and they
+    started), now."""
+    return _rss_of(_descendants(process))
+
+
+def _max_rss(children: bool = False) -> int:
+    """The peak resident memory in bytes of this process, or with
+    ``children`` of the largest process it started and waited for
+    (``getrusage``'s ``ru_maxrss``: macOS gives bytes, Linux KiB; Windows
+    has no ``resource``: its peak working set, and 0 for the children)."""
     try:
         import resource
     except ImportError:
+        if children:
+            return 0
         import psutil
         return int(getattr(psutil.Process().memory_info(), "peak_wset", 0))
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak = resource.getrusage(resource.RUSAGE_CHILDREN if children else resource.RUSAGE_SELF).ru_maxrss
     return peak if sys.platform == "darwin" else peak * 1024
 
 
@@ -614,12 +674,16 @@ def child(spec: dict) -> int:
         error = f"{type(exc).__name__}: {exc}"
     stop.set()
     sampler.join()
+    own, children = _max_rss(), _max_rss(children=True)
     result = {
         "scope": spec["scope"], "seconds": time.perf_counter() - started, "wall_start": wall_started,
-        "peak_bytes": _max_rss(), "tree_peak_bytes": recorder.tree_peak, "timed_functions": n_timed,
+        "peak_bytes": own, "tree_peak_bytes": max(recorder.tree_peak, own, children),
+        "sampled_tree_peak_bytes": recorder.tree_peak, "rusage_self_bytes": own, "rusage_children_bytes": children,
+        "timed_functions": n_timed,
         "missing": recorder.missing, "error": error,
         "units": [{"name": u.name, "seconds": u.end - u.start, "wall_start": u.wall_start,
-                   "wall_end": u.wall_end, "peak_bytes": u.peak, "tree_peak_bytes": u.tree_peak,
+                   "wall_end": u.wall_end, "peak_bytes": u.peak, "sampled_peak_bytes": u.sampled_peak,
+                   "tree_peak_bytes": u.tree_peak,
                    "categories": u.categories,
                    "sections": u.sections, "pages": u.pages} for u in recorder.units],
     }
@@ -727,7 +791,7 @@ def _report_entry(scope: str, unit: dict, files: List[Path], root: Path, dataset
     sections = report_sections(pages, unit["sections"])
     name = f"{dataset} {unit['name']} subject QA" if scope == "qa_subject" else f"{dataset} {SCOPE_LABELS[scope]}"
     return {"report": name, "unit": unit["name"], "files": [str(p.relative_to(root)) for p in files],
-            "seconds": unit["seconds"], "peak_bytes": unit["peak_bytes"], "sampled_peak_bytes": unit["peak_bytes"],
+            "seconds": unit["seconds"], "peak_bytes": unit["peak_bytes"], "sampled_peak_bytes": unit.get("sampled_peak_bytes", unit["peak_bytes"]),
             "tree_peak_bytes": unit.get("tree_peak_bytes"), "html_bytes": sizes, "categories": unit["categories"], "pages": unit.get("pages", []),
             "sections": sections}
 
@@ -782,7 +846,11 @@ def measure(args) -> int:
         result["scopes"].append({"scope": scope, "datasets": [d.name for d in which], "returncode": done.returncode,
                                  "process_seconds": seconds, "seconds": measured.get("seconds"),
                                  "peak_bytes": measured.get("peak_bytes"),
-                                 "tree_peak_bytes": measured.get("tree_peak_bytes"), "error": measured.get("error"),
+                                 "tree_peak_bytes": measured.get("tree_peak_bytes"),
+                                 "sampled_tree_peak_bytes": measured.get("sampled_tree_peak_bytes"),
+                                 "rusage_self_bytes": measured.get("rusage_self_bytes"),
+                                 "rusage_children_bytes": measured.get("rusage_children_bytes"),
+                                 "error": measured.get("error"),
                                  "missing": measured.get("missing"), "log": str(logs / f"{tag}.log"),
                                  "reports": reports})
         print(f"[{args.label}] {tag}: rc={done.returncode} {seconds:.1f} s, "

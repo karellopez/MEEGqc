@@ -104,7 +104,7 @@
   "meg_qc/plotting/meg_qc_dataset_plots.py::make_dataset_plots_meg_qc": 12,
   "meg_qc/plotting/meg_qc_dataset_plots.py::plot_condition_effect_grid": 18,
   "meg_qc/plotting/meg_qc_dataset_plots.py::plot_condition_effect_single": 11,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_heatmap_sorted_channels_windows": 39,
+  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_heatmap_sorted_channels_windows": 37,
   "meg_qc/plotting/meg_qc_dataset_plots.py::plot_recording_metric_heatmap": 15,
   "meg_qc/plotting/meg_qc_dataset_plots.py::plot_topomap_3d_if_available": 14,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_attach_signal_provenance": 36,
@@ -230,6 +230,7 @@
   "meg_qc/miscellaneous/GUI/qc_viewer/file_panel.py": 51.2,
   "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py": 0.0,
   "meg_qc/miscellaneous/GUI/qc_viewer/viewer_window.py": 64.53,
+  "meg_qc/miscellaneous/GUI/report_options_group.py": 60.39,
   "meg_qc/miscellaneous/GUI/settings_store.py": 100.0,
   "meg_qc/miscellaneous/GUI/typefaces.py": 76.5,
   "meg_qc/miscellaneous/GUI/update_widgets.py": 63.37,
@@ -267,6 +268,7 @@
   "meg_qc/plotting/reference_sources.py": 45.07,
   "meg_qc/plotting/report_flags.py": 78.53,
   "meg_qc/plotting/report_options.py": 89.39,
+  "meg_qc/plotting/report_options_json.py": 82.66,
   "meg_qc/plotting/report_page.py": 69.26,
   "meg_qc/plotting/report_presets.py": 100.0,
   "meg_qc/plotting/report_split.py": 51.79,
@@ -441,6 +443,7 @@
    "meg_qc.miscellaneous.GUI.output_monitoring",
    "meg_qc.miscellaneous.GUI.plugins_dialog",
    "meg_qc.miscellaneous.GUI.qc_viewer",
+   "meg_qc.miscellaneous.GUI.report_options_group",
    "meg_qc.miscellaneous.GUI.settings_store",
    "meg_qc.miscellaneous.GUI.typefaces",
    "meg_qc.miscellaneous.GUI.update_widgets",
@@ -484,6 +487,10 @@
    "meg_qc.miscellaneous.GUI.qc_viewer.content_panel",
    "meg_qc.miscellaneous.GUI.qc_viewer.file_panel"
   ],
+  "meg_qc/miscellaneous/GUI/report_options_group.py": [
+   "meg_qc.plotting.report_options",
+   "meg_qc.plotting.report_options_json"
+  ],
   "meg_qc/miscellaneous/GUI/settings_store.py": [
    "meg_qc.preferences"
   ],
@@ -495,7 +502,8 @@
    "meg_qc"
   ],
   "meg_qc/miscellaneous/GUI/worker_entry.py": [
-   "meg_qc.logs"
+   "meg_qc.logs",
+   "meg_qc.plotting.report_options_json"
   ],
   "meg_qc/miscellaneous/examples/run_calculation_module.py": [
    "meg_qc",
@@ -721,6 +729,9 @@
    "meg_qc.plotting.report_presets"
   ],
   "meg_qc/plotting/report_options.py": [],
+  "meg_qc/plotting/report_options_json.py": [
+   "meg_qc.plotting.report_options"
+  ],
   "meg_qc/plotting/report_page.py": [],
   "meg_qc/plotting/report_presets.py": [
    "meg_qc.plotting.report_options"
@@ -872,6 +883,7 @@
   "meg_qc/miscellaneous/GUI/qc_viewer/file_panel.py": 3,
   "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py": 4,
   "meg_qc/miscellaneous/GUI/qc_viewer/viewer_window.py": 2,
+  "meg_qc/miscellaneous/GUI/report_options_group.py": 1,
   "meg_qc/miscellaneous/GUI/settings_store.py": 5,
   "meg_qc/miscellaneous/GUI/typefaces.py": 5,
   "meg_qc/miscellaneous/GUI/update_widgets.py": 1,
@@ -909,7 +921,8 @@
   "meg_qc/plotting/plotly_bundle.py": 13,
   "meg_qc/plotting/reference_sources.py": 32,
   "meg_qc/plotting/report_flags.py": 15,
-  "meg_qc/plotting/report_options.py": 18,
+  "meg_qc/plotting/report_options.py": 21,
+  "meg_qc/plotting/report_options_json.py": 3,
   "meg_qc/plotting/report_page.py": 13,
   "meg_qc/plotting/report_presets.py": 16,
   "meg_qc/plotting/report_split.py": 12,

@@ -30,6 +30,7 @@ from meg_qc.plotting import lazy_figures as lf
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import row_labels
 from meg_qc.plotting import universal_plots as up
+from meg_qc.plotting.control_arrays import data_updates
 from meg_qc.plotting.payload_json import payload_text
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_page import ROW_LABELS_JS, SCRIPT_START_JS, SCRIPT_START_VALUES_ONCE_JS
@@ -99,7 +100,8 @@ def test_a_channel_by_epoch_map_holds_its_channel_names_once(which, tmp_path, mo
     assert heatmap["customdata"] == {"rowLabels": 0, "columns": 30 if which == "dataset QA" else 25}
     assert [t["customdata"] for t in data if t["type"] == "scatter" and "customdata" in t] == [{"rowLabels": 0}] * 3
     named = [value for control in payload["controls"] for button in control["buttons"]
-             for value in (button["args"][0].get("customdata") or []) if isinstance(value, dict)]
+             for update, _traces in data_updates(button)
+             for value in (update.get("customdata") or []) if isinstance(value, dict)]
     assert named and all(set(v) <= {"rowLabels", "columns"} for v in named)
     assert {v["rowLabels"] for v in named} == {0, 1}
     assert "MEG0001" not in json.dumps(payload["controls"]) and now.count('"MEG0001"') == 2

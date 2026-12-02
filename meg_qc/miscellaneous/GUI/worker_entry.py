@@ -5,6 +5,13 @@ Each GUI action launches a fresh Python interpreter using
 workers live in a dedicated process tree.  The script imports the
 requested callable and executes it with the JSON-encoded arguments.
 It mirrors the robust termination model from the BIDS-Manager GUI.
+
+The arguments are JSON, which a ``ReportOptions`` is not: the GUI sends the
+report options of the plotting and of Run ALL (the keyword
+``report_options`` of ``meg_qc.test.run_plotting_dispatch`` and
+``run_all_dispatch``) as ``meg_qc.plotting.report_options_json.to_json``
+writes them, each option by its name, and they are read back here before
+the call, so the reports are built with the switches the GUI showed.
 """
 
 from __future__ import annotations
@@ -18,6 +25,7 @@ import traceback
 from typing import Any, Dict, List, Tuple
 
 from meg_qc.logs import utf8_console
+from meg_qc.plotting import report_options_json
 
 
 def _become_session_leader() -> None:
@@ -32,12 +40,18 @@ def _become_session_leader() -> None:
 
 
 def _decode_args(payload: str) -> Tuple[List[Any], Dict[str, Any]]:
-    """Deserialize the GUI's ``{"args": [...], "kwargs": {...}}`` payload."""
+    """Deserialize the GUI's ``{"args": [...], "kwargs": {...}}`` payload.
+    The report options (the keyword ``report_options`` of the dispatchers
+    that build reports) come as JSON and are read back as ``ReportOptions``
+    (:func:`meg_qc.plotting.report_options_json.from_json`)."""
 
     data = json.loads(payload)
     if not isinstance(data, dict):
         raise ValueError("payload must be a JSON object with 'args' and 'kwargs'")
-    return list(data.get("args", [])), dict(data.get("kwargs", {}))
+    kwargs = dict(data.get("kwargs", {}))
+    if "report_options" in kwargs:
+        kwargs["report_options"] = report_options_json.from_json(kwargs["report_options"])
+    return list(data.get("args", [])), kwargs
 
 
 def main() -> int:

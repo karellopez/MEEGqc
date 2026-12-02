@@ -711,7 +711,8 @@ def with_row_labels(payload: dict) -> dict:
     """A payload whose ``rowLabels`` (since 3.1h: the lists of channel names
     of a channel x epoch map, stored once) are put back, as the page's script
     does: into each trace's ``customdata`` and each ``customdata`` entry of
-    its restyle and update buttons' data updates that names one
+    its restyle and update buttons' data updates (their ``args`` and
+    ``args2``) that names one
     (``{"rowLabels": i}``: the list; ``{"rowLabels": i, "columns": n}``: its
     rows, each name repeated n times); the key itself removed. A payload
     without one is given back as it is."""
@@ -724,10 +725,11 @@ def with_row_labels(payload: dict) -> dict:
             trace["customdata"] = _named_labels(trace["customdata"], lists)
     for control in payload.get("controls") or []:
         for button in control.get("buttons") or []:
-            args = button.get("args")
-            update = args[0] if button.get("method") in ("restyle", "update") and isinstance(args, list) and args else None
-            if isinstance(update, dict) and isinstance(update.get("customdata"), list):
-                update["customdata"] = [_named_labels(value, lists) for value in update["customdata"]]
+            for args in (button.get("args"), button.get("args2")):
+                update = (args[0] if button.get("method") in ("restyle", "update") and isinstance(args, list) and args
+                          else None)
+                if isinstance(update, dict) and isinstance(update.get("customdata"), list):
+                    update["customdata"] = [_named_labels(value, lists) for value in update["customdata"]]
     return payload
 
 

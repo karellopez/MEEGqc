@@ -49,7 +49,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 import numpy as np
 import plotly.graph_objects as go
 
-from meg_qc.plotting.control_arrays import data_update, named_traces, trace_type
+from meg_qc.plotting.control_arrays import data_updates, named_traces, trace_type
 from meg_qc.plotting.report_options import ENVELOPE_BINS, OPTIONS, ReportOptions
 
 #: What the page being built changes, and how many of each it changed.
@@ -202,9 +202,9 @@ def _set_by_controls(controls: List[dict], n_traces: int) -> set:
     found = set()
     for control in controls:
         for button in control.get("buttons", ()):
-            update, indices = data_update(button)
-            if "x" in update or "y" in update:
-                found.update(named_traces(indices, n_traces) or range(n_traces))
+            for update, indices in data_updates(button):
+                if "x" in update or "y" in update:
+                    found.update(named_traces(indices, n_traces) or range(n_traces))
     return found
 
 
@@ -237,13 +237,13 @@ def _heatmap_entries(controls: List[dict], traces: List[dict]) -> Iterator[Tuple
     traces (one per trace, plotly.js's rule): its list, place and property."""
     for control in controls:
         for button in control.get("buttons", ()):
-            update, indices = data_update(button)
-            for key, values in update.items():
-                if not isinstance(values, list):
-                    continue
-                for place in range(len(values)):
-                    if trace_type(traces, indices, len(values), place) == "heatmap":
-                        yield values, place, key
+            for update, indices in data_updates(button):
+                for key, values in update.items():
+                    if not isinstance(values, list):
+                        continue
+                    for place in range(len(values)):
+                        if trace_type(traces, indices, len(values), place) == "heatmap":
+                            yield values, place, key
 
 
 def _as_float32(held: List[Tuple[object, object, str]]) -> int:

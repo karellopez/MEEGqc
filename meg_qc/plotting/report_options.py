@@ -19,7 +19,9 @@ leaves out, the envelope of long traces, heatmaps in 32-bit floats) says so
 in its help and tooltip, and a page built with one says what it changed
 (``note``, a sentence of the page's; :mod:`meg_qc.plotting.page_sections`).
 An option that changes how a report is built and not the report (``on_page``
-False: its top tabs built side by side) is not listed by the page.
+False: its top tabs built side by side) is not listed by the page; one that
+takes effect only when the plotting runs more than one job at a time
+(``parallel``) is grayed in the GUI with one job.
 A preset (:data:`PRESETS`) is a flag that turns several options on at once:
 "compact" turns on every option that makes a report smaller without leaving
 a section out; each of them stays a flag of its own.
@@ -28,7 +30,10 @@ Both commands that build reports, ``run-meegqc-plotting`` and the
 calculation's ``run-meegqc --run-all``, add every option to their parser and
 read them back through :mod:`meg_qc.plotting.report_flags` (made from this
 definition); the plotting dispatch (:func:`meg_qc.test.run_plotting_dispatch`)
-hands them to the report builders that read them.
+hands them to the report builders that read them. The GUI's switches are made
+from it too (``meg_qc.miscellaneous.GUI.report_options_group``) and send the
+options to the process that builds the reports as JSON
+(:mod:`meg_qc.plotting.report_options_json`).
 """
 from __future__ import annotations
 
@@ -125,6 +130,9 @@ class ReportOption:
     #: :func:`meg_qc.plotting.page_sections.note_html`); False for an option
     #: that changes how a report is built, not the report.
     on_page: bool = True
+    #: True for an option that takes effect only when the plotting runs more
+    #: than one job at a time (the GUI grays its switch with one job).
+    parallel: bool = False
 
 
 @dataclass(frozen=True)
@@ -239,6 +247,7 @@ OPTIONS: Tuple[ReportOption, ...] = (
                  "these reports are built faster but use more memory while they are built. The reports are the "
                  "same and nothing is lost."),
         on_page=False,
+        parallel=True,
     ),
 )
 

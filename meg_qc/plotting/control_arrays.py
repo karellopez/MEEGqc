@@ -48,17 +48,18 @@ def binary_controls(controls: List[Dict[str, object]], traces: List[dict]) -> No
 
 
 def _button_arrays(button: dict, traces: List[dict]) -> List[_Entry]:
-    """The arrays a restyle or update button gives the figure's traces."""
-    update, indices = data_update(button)
+    """The arrays a restyle or update button gives the figure's traces (in
+    its data updates, :func:`data_updates`)."""
     entries = []
-    for key, values in update.items():
-        if not isinstance(values, list):
-            continue
-        for place, value in enumerate(values):
-            array = array_of(value)
-            kind = trace_type(traces, indices, len(values), place) if array is not None else None
-            if kind is not None:
-                entries.append((values, place, kind, key, array))
+    for update, indices in data_updates(button):
+        for key, values in update.items():
+            if not isinstance(values, list):
+                continue
+            for place, value in enumerate(values):
+                array = array_of(value)
+                kind = trace_type(traces, indices, len(values), place) if array is not None else None
+                if kind is not None:
+                    entries.append((values, place, kind, key, array))
     return entries
 
 
@@ -75,16 +76,24 @@ def array_of(value) -> Optional[np.ndarray]:
     return None
 
 
-def data_update(button: dict) -> Tuple[dict, object]:
-    """A button's data update and the traces it is for (None: all), as
-    plotly.js reads ``restyle(gd, update, traces)`` and ``update(gd,
-    dataUpdate, layoutUpdate, traces)``; an empty update for any other
-    method."""
-    args = button.get("args") or []
+def data_update(button: dict, arguments: str = "args") -> Tuple[dict, object]:
+    """A button's data update and the traces it is for (None: all), in its
+    ``arguments`` (its ``args``, or its ``args2``), as plotly.js reads
+    ``restyle(gd, update, traces)`` and ``update(gd, dataUpdate,
+    layoutUpdate, traces)``; an empty update for any other method."""
+    args = button.get(arguments) or []
     first = 1 if button.get("method") == "update" else 0
     if button.get("method") not in ("restyle", "update") or not args or not isinstance(args[0], dict):
         return {}, None
     return args[0], (args[first + 1] if len(args) > first + 1 else None)
+
+
+def data_updates(button: dict) -> List[Tuple[dict, object]]:
+    """Every data update a button gives the figure's traces (each with the
+    traces it is for): its ``args``'s and, for a button holding its data in
+    a second form (a channel x epoch map's "Heat" button: the variant in the
+    natural channel order), its ``args2``'s."""
+    return [data_update(button, arguments) for arguments in ("args", "args2") if arguments in button]
 
 
 def trace_type(traces: List[dict], indices, n_values: int, place: int) -> Optional[str]:

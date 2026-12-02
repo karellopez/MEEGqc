@@ -246,6 +246,7 @@ from PyQt6.QtCore import (
     QCoreApplication,
     QTimer,
     QLocale,
+    QSettings,
     QSize,
     QStandardPaths,
     QUrl,
@@ -280,6 +281,8 @@ from meg_qc.timing import (
 # Output monitoring: live terminal streaming + CLI launcher
 from .output_monitoring import LiveTerminalDialog, open_cli_terminal
 from .log_panel import LogPanel
+from . import report_options_group
+from .report_options_group import ReportOptionsGroup
 from . import typefaces
 from .settings_store import SETTINGS_DIR_ENV, settings_store
 
@@ -2644,6 +2647,7 @@ class MainWindow(QMainWindow):
         out_lay.addWidget(self.plot_output_report)
         out_lay.addWidget(btn_output_report)
         plot_form.addRow("Output report:", out_row)
+        self.report_options_group = _report_options_group(plot_form, self.settings_store, self.plot_jobs)
 
         for chk in [
             self.chk_qa_subject,
@@ -3718,8 +3722,7 @@ class MainWindow(QMainWindow):
         if not self._ensure_no_active_pipeline_task("Plotting"):
             return
         dataset_paths = self._collect_dataset_paths()
-        if not dataset_paths:
-            QMessageBox.warning(self, "Plotting", "Please add at least one dataset.")
+        if not self._reports_can_start("Plotting", dataset_paths):
             return
         derivatives_dir = self.derivatives_dir.text().strip() or None
         # Block reporting on derivatives produced by an older, pre-BIDS-rename
@@ -3773,7 +3776,8 @@ class MainWindow(QMainWindow):
             qa_subject, qa_dataset, qa_multi_dataset, qc_dataset, qc_multi_dataset,
             False, False, False, analysis_mode, analysis_id,
         )
-        worker = Worker(run_plotting_dispatch, *args, output_layout=self._output_layout())
+        worker = Worker(run_plotting_dispatch, *args, output_layout=self._output_layout(),
+                        report_options=self.report_options_group.as_json())
         self._set_active_run_task("plot")
 
         def on_started():
@@ -3804,6 +3808,15 @@ class MainWindow(QMainWindow):
             self._log(f"Plotting error: {exc}")
             self.workers.pop("plot", None)
             self._reset_run_controls_if_idle()
+
+    def _reports_can_start(self, action: str, dataset_paths: List[str]) -> bool:
+        """True when a run that builds reports can start: a dataset is added
+        and the report options build a report (a section is ticked); else
+        a message says why."""
+        why = self.report_options_group.refusal() if dataset_paths else "Please add at least one dataset."
+        if why:
+            QMessageBox.warning(self, action, why)
+        return not why
 
     def stop_plot(self):
         worker = self.workers.get("plot")
@@ -3878,8 +3891,7 @@ class MainWindow(QMainWindow):
         if not self._ensure_no_active_pipeline_task("Run ALL"):
             return
         dataset_paths = self._collect_dataset_paths()
-        if not dataset_paths:
-            QMessageBox.warning(self, "Run ALL", "Please add at least one dataset.")
+        if not self._reports_can_start("Run ALL", dataset_paths):
             return
         derivatives_dir = self.derivatives_dir.text().strip() or None
         dataset_subs = self._collect_dataset_sub_overrides()
@@ -3912,7 +3924,7 @@ class MainWindow(QMainWindow):
             False, False, not requested_any_scope,
         )
         worker = Worker(run_all_dispatch, *args, output_layout=self._output_layout(),
-                        output_format=self._output_format(),
+                        output_format=self._output_format(), report_options=self.report_options_group.as_json(),
                         **self._memory_guard_kwargs())
         self._set_active_run_task("all")
 
@@ -4075,6 +4087,17 @@ class MainWindow(QMainWindow):
 #: Nothing is wrong and nothing in MEEGqc can prevent it; it only floods the
 #: terminal, one line per question.
 _STALE_ACCESSIBILITY_MESSAGE = re.compile(r"^Called \w+ on invalid object\b")
+
+
+def _report_options_group(form: QFormLayout, store: QSettings, plot_jobs: QSpinBox) -> ReportOptionsGroup:
+    """The plotting tab's report options (:mod:`.report_options_group`), a row
+    of ``form`` named by the group, its choices kept in ``store``, its
+    switches that need several jobs following ``plot_jobs``."""
+    group = ReportOptionsGroup(store, form.parentWidget())
+    group.set_plot_jobs(plot_jobs.value())
+    plot_jobs.valueChanged.connect(group.set_plot_jobs)
+    form.addRow(f"{report_options_group.TITLE}:", group)
+    return group
 
 
 def _qt_message(mode, context, message: str) -> None:

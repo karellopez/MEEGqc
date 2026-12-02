@@ -71,9 +71,9 @@ LAZY_PLOT_SETTINGS: Dict[str, str] = {}
 
 #: What the page being built sets (:func:`start_page`).
 _page: Dict[str, object] = {}
-#: The ids of the figures' raw and normalized switches, numbered across every
-#: page this process builds (:func:`toggle_id`).
-_toggles: Dict[str, Iterator[str]] = {"names": (f"fig-toggle-{n}" for n in count(1))}
+#: The ids of the figures' raw and normalized switches of the page being
+#: built, numbered from 1 on each page (:func:`start_page`, :func:`toggle_id`).
+_toggles: Dict[str, Iterator[str]] = {}
 
 
 def start_page(
@@ -83,7 +83,8 @@ def start_page(
     default_height: int = 640,
     options: ReportOptions = ReportOptions(),
 ) -> None:
-    """Start a report page: no figure stored, the figures numbered from 1.
+    """Start a report page: no figure stored, the figures and the switches
+    between a figure's raw and normalized views numbered from 1.
 
     ``id_prefix`` begins every figure's ids (``<prefix>-plot-<n>`` for its
     placeholder, ``<prefix>-payload-<n>`` for its payload), ``empty_text`` is
@@ -102,6 +103,7 @@ def start_page(
     LAZY_PLOT_PAYLOADS.clear()
     LAZY_PLOT_TEMPLATES.clear()
     LAZY_PLOT_SETTINGS.clear()
+    _toggles["names"] = (f"fig-toggle-{n}" for n in count(1))
     _page.update(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height, numbers=count(1),
                  template_ids={}, values_once=options.values_once,
                  arguments=dict(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height,
@@ -124,7 +126,8 @@ def figure_number() -> int:
 
 def toggle_id() -> str:
     """The id of a figure's switch between its raw and normalized views
-    (``fig-toggle-<n>``): numbered across every page this process builds."""
+    (``fig-toggle-<n>``): numbered from 1 on each page, so a page is the same
+    whatever this process built before it."""
     return next(_toggles["names"])
 
 
@@ -294,16 +297,27 @@ def _height_px(fig: go.Figure) -> str:
 
 def _controls(menus: Sequence[Menu]) -> List[Dict[str, object]]:
     """The controls drawn under a figure: one per menu with buttons, its
-    title (:func:`infer_updatemenu_title`), active button and buttons."""
+    title (:func:`infer_updatemenu_title`), active button and buttons (each
+    with its ``args2`` when it has them: a channel x epoch map's data in its
+    other channel order, which the page's script gives the map when that
+    order is chosen, :data:`meg_qc.plotting.report_page.CONTROL_FORMS_JS`)."""
     controls: List[Dict[str, object]] = []
     for idx, (mj, menu) in enumerate(menus):
-        buttons = [{"label": str(b.get("label", "")), "method": str(b.get("method", "restyle")),
-                    "args": b.get("args", [])}
-                   for b in list(mj.get("buttons", []) or []) if isinstance(b, dict)]
+        buttons = [_button(b) for b in list(mj.get("buttons", []) or []) if isinstance(b, dict)]
         if buttons:
             controls.append({"title": infer_updatemenu_title(menu, idx), "active": int(mj.get("active", 0) or 0),
                              "buttons": buttons})
     return controls
+
+
+def _button(button: dict) -> Dict[str, object]:
+    """A control's button as its payload holds it: its label, method and
+    arguments, and its ``args2`` when it has them."""
+    kept = {"label": str(button.get("label", "")), "method": str(button.get("method", "restyle")),
+            "args": button.get("args", [])}
+    if "args2" in button:
+        kept["args2"] = button["args2"]
+    return kept
 
 
 # ---------------------------------------------------------------------------

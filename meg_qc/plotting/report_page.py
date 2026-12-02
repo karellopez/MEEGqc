@@ -370,6 +370,7 @@ CONTROLS_PANEL_JS = """\
         }
         panel.innerHTML = '';
         const groups = Array.isArray(controls) ? controls : [];
+        rememberForms(plotEl, groups);
         if (groups.length === 0) {
           panel.classList.remove('active');
           return;
@@ -894,12 +895,67 @@ FIGURE_VARIANT_JS = """\
       }"""
 
 
-#: Script running a control button's Plotly method. Pages: subject, dataset QA, dataset QC, multi-dataset QA.
+#: Script giving a channel x epoch map the combination of its two controls
+#: (meg_qc.plotting.meg_qc_dataset_plots, M3.1i): a "Heat" button holds its
+#: variant in both channel orders, sorted in its args (none for the variant
+#: the map is drawn with: the map's own data, kept here when it is drawn,
+#: rememberForms) and natural in its args2; a "Channels" button is a skip
+#: button holding its order (0 sorted, 1 natural) and the axis title it
+#: names. The map keeps the variant and the order it shows, so each button
+#: gives its choice with the other's (controlInForm: what a button runs).
+#: Pages: subject, dataset QA, dataset QC, multi-dataset QA.
+CONTROL_FORMS_JS = """\
+
+      function rememberForms(plotEl, groups) {
+        if (!plotEl || plotEl.__forms) {
+          return;
+        }
+        const group = groups.find((g) => g && Array.isArray(g.buttons)
+          && g.buttons.some((b) => b && Array.isArray(b.args2)));
+        if (!group) {
+          return;
+        }
+        const shown = group.buttons[Number(group.active) || 0];
+        const update = shown.args2[0] || {};
+        const traces = shown.args2[1];
+        const own = {};
+        Object.keys(update).forEach((key) => {
+          own[key] = traces.map((i) => ((plotEl.data || [])[i] || {})[key]);
+        });
+        plotEl.__forms = {button: shown, order: 0, own: [own, traces]};
+      }
+
+      function controlInForm(plotEl, control) {
+        const forms = plotEl.__forms;
+        const choosesOrder = control.method === 'skip' && Array.isArray(control.args);
+        if (!forms || !(choosesOrder || Array.isArray(control.args2))) {
+          return control;
+        }
+        if (choosesOrder) {
+          forms.order = Number(control.args[0]) || 0;
+        } else {
+          forms.button = control;
+        }
+        const button = forms.button;
+        const first = (button.args || []).length ? button.args : forms.own;
+        const [update, traces] = forms.order === 1 ? button.args2 : first;
+        return choosesOrder
+          ? {method: 'update', args: [update, control.args[1] || {}, traces]}
+          : {method: 'restyle', args: [update, traces]};
+      }"""
+
+
+#: Script running a control button's Plotly method (a channel x epoch map's
+#: buttons through controlInForm, :data:`CONTROL_FORMS_JS`; a skip button
+#: runs nothing). Pages: subject, dataset QA, dataset QC, multi-dataset QA.
 PLOTLY_CONTROL_RUN_JS = """\
+        control = controlInForm(plotEl, control);
         const method = String(control.method || 'restyle').toLowerCase();
         const args = Array.isArray(control.args) ? control.args : [];
         try {
-          if (method === 'relayout') {
+          if (method === 'skip') {
+            return;
+          } else if (method === 'relayout') {
             Plotly.relayout(plotEl, ...(args || []));
           } else if (method === 'update') {
             Plotly.update(plotEl, ...(args || []));
@@ -913,6 +969,7 @@ PLOTLY_CONTROL_RUN_JS = """\
 
 #: Script running one control button on its figure. Pages: subject, dataset QA, dataset QC.
 PLOTLY_CONTROL_ACTION_JS = "\n".join((
+    CONTROL_FORMS_JS,
     """\
 
       function runPlotlyControlAction(plotEl, control) {
@@ -1091,7 +1148,7 @@ _TEMPLATE_PUT_BACK_JS = """\
         }"""
 
 #: Script putting back into a figure's traces and the data updates of its
-#: controls the channel names its payload holds once (rowLabels,
+#: controls (their args and args2) the channel names its payload holds once (rowLabels,
 #: meg_qc.plotting.row_labels): a customdata that names a list of them
 #: ({"rowLabels": <its index>}) gets a copy of it, and one that also gives its
 #: columns ({"rowLabels": i, "columns": n}) its rows, each name repeated n
@@ -1120,10 +1177,12 @@ ROW_LABELS_JS = """\
         (payload.controls || []).forEach((control) => {
           ((control && control.buttons) || []).forEach((button) => {
             const method = button ? button.method : null;
-            const update = (method === 'restyle' || method === 'update') && Array.isArray(button.args) ? button.args[0] : null;
-            if (update && typeof update === 'object' && Array.isArray(update.customdata)) {
-              update.customdata = update.customdata.map(putBack);
-            }
+            [button && button.args, button && button.args2].forEach((args) => {
+              const update = (method === 'restyle' || method === 'update') && Array.isArray(args) ? args[0] : null;
+              if (update && typeof update === 'object' && Array.isArray(update.customdata)) {
+                update.customdata = update.customdata.map(putBack);
+              }
+            });
           });
         });
         delete payload.rowLabels;

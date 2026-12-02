@@ -474,14 +474,15 @@ def test_a_figure_without_a_template_names_none():
                                                                                             {"title": "t"}]
 
 
-def test_a_process_numbers_the_switches_from_one_on_across_its_pages(tmp_path):
-    """M3.1h: the switches' ids, ``lazy_figures.toggle_id`` (before,
-    ``meg_qc_dataset_plots._FIG_TOGGLE_COUNTER``), are numbered as before:
-    from ``fig-toggle-1`` in a process, on across every page it builds."""
+def test_each_page_numbers_its_switches_from_one(tmp_path):
+    """M3.1i: the switches' ids (``lazy_figures.toggle_id``) are numbered
+    from ``fig-toggle-1`` on each page a process builds (before 3.1i, on
+    across every page it built: a page's bytes depended on the pages built
+    before it in the same process)."""
     code = ("from meg_qc.plotting import lazy_figures as lf\n"
             "lf.start_page(); first = [lf.toggle_id(), lf.toggle_id()]\n"
-            "lf.start_page(id_prefix='other'); print(*first, lf.toggle_id())\n")
+            "lf.start_page(id_prefix='other'); print(*first, lf.toggle_id(), lf.toggle_id())\n")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
                           env={**os.environ, "MEEGQC_SETTINGS_DIR": str(tmp_path / "settings")})
     assert done.returncode == 0, done.stderr
-    assert done.stdout.split() == ["fig-toggle-1", "fig-toggle-2", "fig-toggle-3"]
+    assert done.stdout.split() == ["fig-toggle-1", "fig-toggle-2", "fig-toggle-1", "fig-toggle-2"]

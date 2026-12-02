@@ -15,6 +15,10 @@ Since step 3.1d a payload names its plot template, which the page holds
 once, and holds its numbers in plotly's binary form where they were lists:
 the tests compare a payload written today with this record's as the page
 draws them (tests/payload_as_drawn.py).
+
+Since step 3.1i a control's button keeps its ``args2`` (a channel x epoch
+map's "Heat" button: its variant in the natural channel order), as today's
+page does; the record keeps it the same way.
 """
 from __future__ import annotations
 
@@ -68,8 +72,8 @@ def extract_figure_controls(fig: go.Figure) -> List[Dict[str, object]]:
     controls: List[Dict[str, object]] = []
     for idx, menu in enumerate(menus):
         mj = menu.to_plotly_json()
-        buttons = [{"label": str(b.get("label", "")), "method": str(b.get("method", "restyle")),
-                    "args": b.get("args", [])}
+        buttons = [dict({"label": str(b.get("label", "")), "method": str(b.get("method", "restyle")),
+                         "args": b.get("args", [])}, **({"args2": b["args2"]} if "args2" in b else {}))
                    for b in list(mj.get("buttons", []) or []) if isinstance(b, dict)]
         if buttons:
             controls.append({"title": settings_panel.infer_updatemenu_title(menu, idx), "active": int(mj.get("active", 0) or 0),

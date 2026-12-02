@@ -60,7 +60,8 @@ def as_drawn(text: str, templates: Optional[Dict[str, str]] = None) -> dict:
 def _with_row_labels(payload: dict) -> None:
     """The channel names stored once put back into each trace's
     ``customdata`` and each ``customdata`` entry of the controls' data
-    updates that names them (as the page's script does)."""
+    updates (their ``args`` and ``args2``) that names them (as the page's
+    script does)."""
     lists = payload.pop("rowLabels", None)
     if lists is None:
         return
@@ -76,10 +77,10 @@ def _with_row_labels(payload: dict) -> None:
             trace["customdata"] = named(trace["customdata"])
     for control in payload.get("controls") or []:
         for button in control.get("buttons") or []:
-            args = button.get("args") or []
-            if button.get("method") in ("restyle", "update") and args and isinstance(args[0], dict) \
-                    and isinstance(args[0].get("customdata"), list):
-                args[0]["customdata"] = [named(value) for value in args[0]["customdata"]]
+            for args in (button.get("args") or [], button.get("args2") or []):
+                if button.get("method") in ("restyle", "update") and args and isinstance(args[0], dict) \
+                        and isinstance(args[0].get("customdata"), list):
+                    args[0]["customdata"] = [named(value) for value in args[0]["customdata"]]
 
 
 def _put_back(holder: dict, shared: list) -> None:

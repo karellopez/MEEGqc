@@ -56,6 +56,7 @@ from meg_qc.plotting.report_page import (
     tab_row_html,
     PAGE_CSS,
     CONTROLS_AND_SUMMARY_BARS_JS,
+    CONTROL_FORMS_JS,
     FIGURE_VARIANT_JS,
     GRID_TOGGLE_JS,
     HIDE_LOADING_JS,
@@ -1697,7 +1698,7 @@ def _build_multi_dataset_report_html(
           return null;
         }}
       }}
-{HIDE_LOADING_JS}
+{HIDE_LOADING_JS}{CONTROL_FORMS_JS}
 
       function runPlotlyControlAction(plotEl, control) {{
         if (typeof Plotly === 'undefined' || !plotEl || !control) {{

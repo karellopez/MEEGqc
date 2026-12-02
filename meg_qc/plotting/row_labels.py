@@ -25,7 +25,7 @@ from typing import Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
-from meg_qc.plotting.control_arrays import data_update
+from meg_qc.plotting.control_arrays import data_updates
 
 #: The key of a payload's lists of names, and the key a ``customdata`` names one by.
 PAYLOAD_KEY = "rowLabels"
@@ -77,9 +77,10 @@ def _places(figure: dict, controls: List[dict]) -> Iterator[_Place]:
             yield trace, "customdata"
     for control in controls:
         for button in control.get("buttons", ()):
-            values = data_update(button)[0].get("customdata")
-            if isinstance(values, list):
-                yield from ((values, place) for place in range(len(values)))
+            for update, _traces in data_updates(button):
+                values = update.get("customdata")
+                if isinstance(values, list):
+                    yield from ((values, place) for place in range(len(values)))
 
 
 def _get(place: _Place):

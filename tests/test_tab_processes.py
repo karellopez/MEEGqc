@@ -24,7 +24,6 @@ import textwrap
 import threading
 import time
 import warnings
-from itertools import count
 from pathlib import Path
 
 import pytest
@@ -98,10 +97,6 @@ def _no_process_left():
     assert left == [], "no process of a tab left behind"
 
 
-def _toggles_from_one():
-    lf.name_toggles(f"fig-toggle-{n}" for n in count(1))
-
-
 # --------------------------------------------------------------------------- #
 # How many processes
 # --------------------------------------------------------------------------- #
@@ -127,7 +122,6 @@ def test_one_worker_or_one_tab_starts_nothing(monkeypatch):
         raise AssertionError("a process was started")
     monkeypatch.setattr(tp.multiprocessing, "get_context", refused)
     lf.start_page()
-    _toggles_from_one()
     here = tp.tab_contents(tab_of, [("A",), ("B",)], 1)
     assert [h.count("lazy-payload-") for h in here] == [2, 2] and "lazy-payload-3" in here[1]
     assert tp.tab_contents(tab_of, [("A",)], 4)[0].startswith("<h2>A</h2>")
@@ -154,7 +148,6 @@ def test_the_tabs_put_into_the_page_are_the_tabs_built_here():
     pages = []
     for workers in (1, 3):
         lf.start_page(options=ReportOptions(values_once=True, heatmap_float32=True))
-        _toggles_from_one()
         first = lf.figure_to_div(go.Figure(go.Scatter(x=[1], y=[2]), layout={"template": "plotly_dark"}))
         contents = tp.tab_contents(tab_of, [("Combined",), ("MAG",), ("GRAD",)], workers)
         pages.append((first, contents, lf.payload_script_tags_html(), lf.toggle_id()))
@@ -274,7 +267,6 @@ def _built(datasets, options, n_jobs):
                 [str(first), str(second)], report_options=options, n_jobs=n_jobs)),
             ("multi-dataset QA", lambda: multi.make_multi_dataset_plots_meg_qc(
                 [str(first), str(second)], report_options=options, n_jobs=n_jobs)["meg_report"])):
-        _toggles_from_one()  # each page as the first of its process
         made[name] = STAMP.sub("", Path(build()).read_text(encoding="utf-8"))
     return made
 
@@ -290,6 +282,20 @@ def test_every_dataset_level_page_built_side_by_side_is_the_page(datasets, other
     for name in plain:
         assert side_by_side[name] == plain[name], name
         assert plain[name].count("class='tab-btn") >= 3, name
+
+
+def test_a_page_is_the_same_built_alone_or_after_another(datasets):
+    """M3.1i: a page's switches are numbered from 1 on the page, so a page
+    built after other pages in one process is byte for byte the page built
+    first but its time stamp (before, its switches went on numbering)."""
+    first, second = datasets
+    build = lambda: STAMP.sub("", Path(dsp.make_dataset_plots_meg_qc(str(first))["report"]).read_text(  # noqa: E731
+        encoding="utf-8"))
+    alone = build()
+    multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])
+    qcp.make_dataset_qc_plots_meg_qc(str(second))
+    assert build() == alone
+    assert "fig-toggle-1'" in alone and alone.count("data-fig-toggle=") > 1
 
 
 def test_a_page_whose_tab_fails_in_its_process_is_not_written(datasets, monkeypatch):
@@ -320,7 +326,6 @@ class Broken:
 def test_the_option_changes_nothing_with_one_job(datasets, monkeypatch):
     monkeypatch.setattr(tp.multiprocessing, "get_context", lambda *a: (_ for _ in ()).throw(AssertionError))
     first, _second = datasets
-    _toggles_from_one()
     page = dsp.make_dataset_plots_meg_qc(str(first), report_options=ON, n_jobs=1)["report"]
     assert "lazy-payload-1" in Path(page).read_text(encoding="utf-8")
 

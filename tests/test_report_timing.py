@@ -7,11 +7,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import subprocess
 import sys
+import textwrap
 import threading
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -255,7 +258,6 @@ def test_the_table_and_compare_commands_write_their_files(tmp_path, capsys):
 def test_the_peak_with_its_processes_adds_the_processes_a_process_started():
     """M3.1h: the memory of the processes a report's process started is summed with its own at one moment."""
     psutil = pytest.importorskip("psutil")
-    import subprocess
     child = subprocess.Popen([sys.executable, "-c", "import time; x = bytearray(50_000_000); time.sleep(30)"])
     try:
         for _ in range(100):
@@ -286,3 +288,98 @@ def test_the_peak_with_its_processes_adds_the_processes_a_process_started():
     assert recorder.unit.peak > 0
     assert recorder.unit.tree_peak > recorder.unit.peak + 40_000_000
     assert recorder.tree_peak == recorder.unit.tree_peak
+
+
+def test_the_memory_is_sampled_every_5_ms_and_the_processes_listed_every_second(monkeypatch):
+    """M3.1i: a sample (this process's resident memory and that of the
+    processes it started, already listed) costs microseconds, so it is taken
+    every 5 ms; listing the processes reads every process of the system
+    (about 4 ms on macOS), so they are listed every second."""
+    pytest.importorskip("psutil")
+    assert rt.SAMPLE_SECONDS == 0.005 and rt.CHILDREN_SECONDS == 1.0
+    listed, sampled = [], []
+    real_descendants, real_rss = rt._descendants, rt._rss_of
+    monkeypatch.setattr(rt, "_descendants", lambda process: listed.append(time.monotonic()) or real_descendants(process))
+    monkeypatch.setattr(rt, "_rss_of", lambda processes: sampled.append(time.monotonic()) or real_rss(processes))
+    recorder, stop = rt.Recorder(), threading.Event()
+    sampling = threading.Thread(target=rt._sample_memory, args=(recorder, stop))
+    sampling.start()
+    time.sleep(2.5)
+    stop.set()
+    sampling.join()
+    assert len(sampled) > 150, "at least about one sample every 5 to 15 ms"
+    assert 2 <= len(listed) <= 4, "the processes listed every second"
+
+
+def test_a_short_peak_between_two_samples_of_50_ms_is_sampled():
+    """A peak of 30 ms (memory taken and given back) is in the sampled peak."""
+    pytest.importorskip("psutil")
+    recorder, stop = rt.Recorder(), threading.Event()
+    recorder.unit = rt._Unit(name="report", start=0.0, wall_start=0.0)
+    sampling = threading.Thread(target=rt._sample_memory, args=(recorder, stop))
+    sampling.start()
+    time.sleep(0.1)
+    before = recorder.unit.peak
+    block = np.ones(40_000_000)  # 320 MB, touched
+    time.sleep(0.03)
+    del block
+    time.sleep(0.1)
+    stop.set()
+    sampling.join()
+    assert recorder.unit.peak > before + 250_000_000
+
+
+def test_a_report_s_peak_is_its_process_s_ru_maxrss_when_that_rose_while_it_was_built(tmp_path):
+    """With nothing sampled, a report during which the process's peak rose
+    gets that peak (getrusage), and its peak with its processes is at least
+    its own; a report during which it did not rise is not given it (in a
+    process of its own, whose peak is its own)."""
+    code = textwrap.dedent(f"""
+        import json, sys
+        import numpy as np
+        sys.path.insert(0, {str(REPO / "scripts")!r})
+        import report_timing as rt
+        recorder = rt.Recorder()
+        unit = recorder.start_unit("report")
+        block = np.ones(50_000_000)  # 400 MB, touched
+        del block
+        recorder.end_unit(unit)
+        later = recorder.start_unit("next")
+        recorder.end_unit(later)
+        print(json.dumps([unit.sampled_peak, unit.peak, unit.tree_peak, rt._max_rss(), later.peak]))
+    """)
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                          env={**os.environ, "MEEGQC_SETTINGS_DIR": str(tmp_path / "settings")})
+    assert done.returncode == 0, done.stderr
+    sampled, peak, tree_peak, process_peak, later = json.loads(done.stdout)
+    assert sampled == 0 and peak == process_peak > 400_000_000 and tree_peak == peak
+    assert later == 0
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no getrusage")
+def test_the_peak_with_its_processes_is_never_below_the_largest_process_waited_for(tmp_path, monkeypatch):
+    """A process started and ended between two listings of the processes is
+    missed by the sampling; its peak (getrusage of the children waited for)
+    is a lower bound of the scope's peak with its processes, which keeps it."""
+    import meg_qc.test as entry
+    size = rt._max_rss() + 300_000_000  # more than this process ever held
+
+    def dispatch(*args, **kwargs):
+        time.sleep(0.2)  # the processes listed (none) before the child starts
+        subprocess.run([sys.executable, "-c", f"x = bytearray({size}); x[::4096] = b'1' * len(x[::4096])"],
+                       check=True)
+    monkeypatch.setattr(entry, "run_plotting_dispatch", dispatch)
+    monkeypatch.setattr(rt, "CHILDREN_SECONDS", 3600.0)  # and not again
+    monkeypatch.setattr(rt, "instrument", lambda recorder, scope: 0)
+    out = tmp_path / "result.json"
+    assert rt.child({"scope": "qa_dataset", "datasets": [], "outputs": "", "result": str(out)}) == 0
+    result = json.loads(out.read_text())
+    assert result["rusage_children_bytes"] >= size
+    assert result["sampled_tree_peak_bytes"] < result["rusage_children_bytes"], "the sampling missed it"
+    assert result["tree_peak_bytes"] == max(result["rusage_self_bytes"], result["rusage_children_bytes"])
+
+
+def test_the_tables_say_how_the_peak_is_measured():
+    text = rt.table(_result("head", 12.0, 3_500_000, 4.0))
+    assert rt.PEAK_NOTE in text.splitlines()
+    assert "5 ms" in rt.PEAK_NOTE and "ru_maxrss" in rt.PEAK_NOTE and "lower bound" in rt.PEAK_NOTE

@@ -823,84 +823,6 @@ def plot_heatmap_sorted_channels_windows(
 
     trace_indices = list(range(15))
 
-    def _variant_restyle_args(payload: Dict[str, np.ndarray]) -> Dict[str, List[object]]:
-        """Build one restyle payload for all heatmap/top/right traces.
-
-        Using direct restyle updates avoids intermittent redraw issues from
-        frame animation in very large HTML reports.
-        """
-        none = None
-        return {
-            "x": [
-                payload["x"],  # top q95
-                payload["x"],  # top q05
-                payload["x"],  # top q75
-                payload["x"],  # top q25
-                payload["x"],  # top median
-                payload["x"],  # top mean
-                payload["x"],  # top upper-tail
-                payload["x"],  # heatmap
-                payload["right_q95"],  # right q95
-                payload["right_q05"],  # right q05
-                payload["right_q75"],  # right q75
-                payload["right_q25"],  # right q25
-                payload["right_q50"],  # right median
-                payload["right_mean"],  # right mean
-                payload["right_q95"],  # right upper-tail
-            ],
-            "y": [
-                payload["top_q95"],
-                payload["top_q05"],
-                payload["top_q75"],
-                payload["top_q25"],
-                payload["top_q50"],
-                payload["top_mean"],
-                payload["top_q95"],
-                payload["y"],
-                payload["y"],
-                payload["y"],
-                payload["y"],
-                payload["y"],
-                payload["y"],
-                payload["y"],
-                payload["y"],
-            ],
-            "z": [
-                none,
-                none,
-                none,
-                none,
-                none,
-                none,
-                none,
-                payload["z"],
-                none,
-                none,
-                none,
-                none,
-                none,
-                none,
-                none,
-            ],
-            "customdata": [
-                none,
-                none,
-                none,
-                none,
-                none,
-                none,
-                none,
-                payload["heat_custom"],
-                none,
-                none,
-                none,
-                none,
-                payload["right_custom"],
-                payload["right_custom"],
-                payload["right_custom"],
-            ],
-        }
-
     metric_short = "STD" if "std" in color_title.lower() else ("PtP" if "ptp" in color_title.lower() else color_title)
     _ct = color_title.lower()
     if "mixed" in _ct:
@@ -916,35 +838,8 @@ def plot_heatmap_sorted_channels_windows(
     side_title = f"{metric_short} ({unit_short})" if unit_short else str(metric_short)
     colorbar_title = str(metric_short)
 
-    menus = []
-    if len(ordered_labels) > 1:
-        menus.append(
-            dict(
-                type="buttons",
-                direction="right",
-                x=0.00,
-                y=-0.18,
-                xanchor="left",
-                yanchor="top",
-                showactive=True,
-                bgcolor="#EAF4FF",
-                bordercolor="#1F5D9C",
-                borderwidth=2.0,
-                font=dict(size=14, color="#0F3D6E"),
-                pad=dict(r=16, t=10, l=14, b=10),
-                buttons=[
-                    dict(
-                        label=f"   Heat: {label}   ",
-                        method="restyle",
-                        args=[
-                            _variant_restyle_args(payload_by_label[label]),
-                            trace_indices,
-                        ],
-                    )
-                    for label in ordered_labels
-                ],
-            )
-        )
+    variant_menus, order_menu = _channel_menus(ordered_labels, payload_by_label, nat_payload_by_label, trace_indices)
+    menus = variant_menus
 
     menus.append(_profile_summary_menu("Top", -0.32, [4, 5, 6]))
     menus.append(
@@ -975,47 +870,7 @@ def plot_heatmap_sorted_channels_windows(
     )
     menus.append(_profile_summary_menu("Right", -0.46, [12, 13, 14]))
 
-    # ── Channel order toggle (sorted vs natural) ─────────────────────────
-    # The active (default) variant is whichever label is currently rendered.
-    active_label = ordered_labels[0]
-    sorted_full = _variant_restyle_args(payload_by_label[active_label])
-    natural_full = _variant_restyle_args(nat_payload_by_label[active_label])
-    menus.append(
-        dict(
-            type="buttons",
-            direction="right",
-            x=0.00,
-            y=-0.74,
-            xanchor="left",
-            yanchor="top",
-            showactive=True,
-            bgcolor="#FFF8E1",
-            bordercolor="#D4A017",
-            borderwidth=1.8,
-            font=dict(size=14, color="#7B6B1A"),
-            pad=dict(r=16, t=10, l=14, b=10),
-            buttons=[
-                dict(
-                    label="   Channels: Sorted (high→low)   ",
-                    method="update",
-                    args=[
-                        sorted_full,
-                        {"yaxis3.title.text": "Sorted channel index"},
-                        trace_indices,
-                    ],
-                ),
-                dict(
-                    label="   Channels: Natural order   ",
-                    method="update",
-                    args=[
-                        natural_full,
-                        {"yaxis3.title.text": "Channel index (original)"},
-                        trace_indices,
-                    ],
-                ),
-            ],
-        )
-    )
+    menus.append(order_menu)
 
     fig.update_xaxes(showticklabels=False, row=1, col=1)
     fig.update_yaxes(title_text=side_title, row=1, col=1, automargin=True, title_standoff=10)
@@ -1041,6 +896,158 @@ def plot_heatmap_sorted_channels_windows(
         updatemenus=menus,
     )
     return fig
+
+
+def _variant_restyle_args(payload: Dict[str, np.ndarray]) -> Dict[str, List[object]]:
+    """Build one restyle payload for all heatmap/top/right traces.
+
+    Using direct restyle updates avoids intermittent redraw issues from
+    frame animation in very large HTML reports.
+    """
+    none = None
+    return {
+        "x": [
+            payload["x"],  # top q95
+            payload["x"],  # top q05
+            payload["x"],  # top q75
+            payload["x"],  # top q25
+            payload["x"],  # top median
+            payload["x"],  # top mean
+            payload["x"],  # top upper-tail
+            payload["x"],  # heatmap
+            payload["right_q95"],  # right q95
+            payload["right_q05"],  # right q05
+            payload["right_q75"],  # right q75
+            payload["right_q25"],  # right q25
+            payload["right_q50"],  # right median
+            payload["right_mean"],  # right mean
+            payload["right_q95"],  # right upper-tail
+        ],
+        "y": [
+            payload["top_q95"],
+            payload["top_q05"],
+            payload["top_q75"],
+            payload["top_q25"],
+            payload["top_q50"],
+            payload["top_mean"],
+            payload["top_q95"],
+            payload["y"],
+            payload["y"],
+            payload["y"],
+            payload["y"],
+            payload["y"],
+            payload["y"],
+            payload["y"],
+            payload["y"],
+        ],
+        "z": [
+            none,
+            none,
+            none,
+            none,
+            none,
+            none,
+            none,
+            payload["z"],
+            none,
+            none,
+            none,
+            none,
+            none,
+            none,
+            none,
+        ],
+        "customdata": [
+            none,
+            none,
+            none,
+            none,
+            none,
+            none,
+            none,
+            payload["heat_custom"],
+            none,
+            none,
+            none,
+            none,
+            payload["right_custom"],
+            payload["right_custom"],
+            payload["right_custom"],
+        ],
+    }
+
+
+def _channel_menus(ordered_labels: List[str], sorted_by_label: dict, natural_by_label: dict,
+                   traces: List[int]) -> Tuple[List[dict], dict]:
+    """A channel x epoch map's "Heat" buttons (a menu when it has more than
+    one variant: none otherwise) and its "Channels" buttons, from each
+    variant's data in the sorted and the natural channel order
+    (:func:`_variant_button`, :func:`_order_button`)."""
+    variants = []
+    if len(ordered_labels) > 1:
+        variants.append(dict(
+            type="buttons",
+            direction="right",
+            x=0.00,
+            y=-0.18,
+            xanchor="left",
+            yanchor="top",
+            showactive=True,
+            bgcolor="#EAF4FF",
+            bordercolor="#1F5D9C",
+            borderwidth=2.0,
+            font=dict(size=14, color="#0F3D6E"),
+            pad=dict(r=16, t=10, l=14, b=10),
+            buttons=[_variant_button(label, None if label == ordered_labels[0] else
+                                     _variant_restyle_args(sorted_by_label[label]),
+                                     _variant_restyle_args(natural_by_label[label]), traces)
+                     for label in ordered_labels],
+        ))
+    orders = (("   Channels: Sorted (high→low)   ", "Sorted channel index", sorted_by_label),
+              ("   Channels: Natural order   ", "Channel index (original)", natural_by_label))
+    order_menu = dict(
+        type="buttons",
+        direction="right",
+        x=0.00,
+        y=-0.74,
+        xanchor="left",
+        yanchor="top",
+        showactive=True,
+        bgcolor="#FFF8E1",
+        bordercolor="#D4A017",
+        borderwidth=1.8,
+        font=dict(size=14, color="#7B6B1A"),
+        pad=dict(r=16, t=10, l=14, b=10),
+        buttons=[_order_button(order, label, title, None if variants else
+                               _variant_restyle_args(by_label[ordered_labels[0]]), traces)
+                 for order, (label, title, by_label) in enumerate(orders)],
+    )
+    return variants, order_menu
+
+
+def _variant_button(label: str, sorted_args: Optional[dict], natural_args: dict, traces: List[int]) -> dict:
+    """A channel x epoch map's "Heat" button: the variant ``label`` in both
+    channel orders, sorted as its ``args`` (none for the variant the map is
+    drawn with: the map's own data) and natural as its ``args2``. The page's
+    script gives the map the one the "Channels" buttons chose
+    (:data:`meg_qc.plotting.report_page.CONTROL_FORMS_JS`), so every variant
+    is reached in either order and the map shows what both buttons say."""
+    button = dict(label=f"   Heat: {label}   ", method="restyle", args2=[natural_args, traces])
+    if sorted_args is not None:
+        button["args"] = [sorted_args, traces]
+    return button
+
+
+def _order_button(order: int, label: str, title: str, data: Optional[dict], traces: List[int]) -> dict:
+    """A channel x epoch map's "Channels" button giving the channel order
+    ``order`` (0 sorted, 1 natural) and the axis ``title`` it names: with heat
+    variants a "skip" button (``[order, layout]``) the page's script reads,
+    giving the variant shown in that order; with one variant, its ``data``
+    in that order."""
+    layout = {"yaxis3.title.text": title}
+    if data is None:
+        return dict(label=label, method="skip", args=[order, layout])
+    return dict(label=label, method="update", args=[data, layout, traces])
 
 
 def _profile_summary_menu(side: str, y: float, trace_indices: List[int]) -> dict:
