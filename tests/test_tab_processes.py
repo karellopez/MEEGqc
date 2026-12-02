@@ -62,6 +62,14 @@ def tab_of(label: str) -> str:
             + lf.figure_to_div(go.Figure(go.Bar(x=[label], y=[1]))))
 
 
+def explained_tab(label: str) -> str:
+    """A tab whose figure has a help line (M3.2a), through the dataset QA page's figure block."""
+    import plotly.graph_objects as go
+    from meg_qc.plotting.meg_qc_dataset_plots import _figure_block
+    ident = {"A": "std_topomap_3d", "B": "psd_spectra"}[label]
+    return _figure_block(go.Figure(go.Scatter(x=[0, 1], y=[1, 2])), "Read it.", explanation=ident)
+
+
 def broken(label: str) -> str:
     if label == "B":
         raise ValueError(f"tab {label} broke")
@@ -125,6 +133,19 @@ def test_one_worker_or_one_tab_starts_nothing(monkeypatch):
     here = tp.tab_contents(tab_of, [("A",), ("B",)], 1)
     assert [h.count("lazy-payload-") for h in here] == [2, 2] and "lazy-payload-3" in here[1]
     assert tp.tab_contents(tab_of, [("A",)], 4)[0].startswith("<h2>A</h2>")
+
+
+def test_the_explanations_of_tabs_built_apart_are_the_page_s(monkeypatch):
+    """M3.2a: the help lines of tabs built in their own processes name
+    explanations the page holds once, as when the tabs are built here."""
+    from meg_qc.plotting import figure_help
+    pages = []
+    for workers in (1, 2):
+        lf.start_page()
+        contents = tp.tab_contents(explained_tab, [("A",), ("B",)], workers)
+        pages.append((contents, figure_help.used(), lf.payload_script_tags_html()))
+    assert pages[0] == pages[1]
+    assert pages[1][1] == ["std_topomap_3d", "psd_spectra"] and "figure-help-texts" in pages[1][2]
 
 
 def test_the_processes_are_started_with_spawn(monkeypatch):

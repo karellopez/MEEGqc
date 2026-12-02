@@ -61,11 +61,13 @@ def test_an_unnamed_control_button_is_named_by_its_number_in_every_page():
     empty button) and read the active button as
     ``Number.isFinite(group && group.active)``; the dataset-level pages
     gave its number and ``Number.isFinite(Number(group.active))``. One
-    function in every page now, the dataset-level pages'."""
+    function in every page now, the dataset-level pages' (since 3.2a the
+    active button read through ``shownButton``: the button last run on the
+    figure, else the payload's active one)."""
     functions = {name: _render_external_controls(page) for name, page in _pages().items()}
     for name, function in functions.items():
         assert "bEl.textContent = String((btn && btn.label) || String(idx + 1));" in function, name
-        assert "const activeIdx = Number.isFinite(Number(group.active)) ? Number(group.active) : 0;" in function
+        assert "const activeIdx = shownButton(plotEl, groups.indexOf(group), group);" in function
         assert "|| '');" not in function, name
     assert len(set(functions.values())) == 1, "one function in every page"
 

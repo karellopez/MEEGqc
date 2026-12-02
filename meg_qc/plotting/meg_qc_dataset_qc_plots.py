@@ -66,6 +66,7 @@ from meg_qc.plotting.meg_qc_plots import (
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
 from meg_qc.plotting.tab_processes import tab_contents, workers_for
+from meg_qc.plotting import figure_help
 from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
@@ -1796,9 +1797,13 @@ def _subject_ranking_table_html(df: pd.DataFrame, title: str, value_label: str) 
 # ---------------------------------------------------------------------------
 
 
-def _figure_block(fig: Optional[go.Figure], interpretation: str) -> str:
+def _figure_block(fig: Optional[go.Figure], interpretation: str, *, explanation: Optional[str] = None) -> str:
+    """A figure, its "How to read this" line (``explanation``: the id of its
+    explanation, :func:`meg_qc.plotting.figure_help.help_html`; none without
+    one) and its interpretation text."""
+    help_line = figure_help.help_html(explanation) if fig is not None else ""
     return (
-        f"<div class='fig'>{figure_to_div(fig)}</div>"
+        f"<div class='fig'>{figure_to_div(fig)}</div>{help_line}"
         f"<p class='fig-note'><strong>How to interpret:</strong> {interpretation}</p>"
     )
 
@@ -2333,6 +2338,7 @@ def _build_report_html(
     tab_panels.append(f"<div id='{settings_tab_id}' class='tab-content'>{settings_content}</div>")
 
     lazy_payload_scripts = payload_script_tags_html()
+    help_css, help_js = figure_help.page_css(), figure_help.page_js()
 
     return f"""
 {HTML_HEAD_START}
@@ -2453,7 +2459,7 @@ def _build_report_html(
     .loading-subtitle {{ color: #334e68; font-size: 13px; }}
     @keyframes spin {{ to {{ transform: rotate(360deg); }} }}
 {settings_css}
-{_PLOT_SETTINGS_CSS}
+{_PLOT_SETTINGS_CSS}{help_css}
   </style>
 </head>
 <body>
@@ -2622,7 +2628,7 @@ def _build_report_html(
         const active = tabs.find(t => t.classList.contains('active'));
         const p = active ? resizePlots(active.id) : Promise.resolve();
         p.then(() => window.setTimeout(hideLoadingOverlay, 120)).catch(() => hideLoadingOverlay());
-      }});
+      }});{help_js}
     }})();
   </script>
 </body>

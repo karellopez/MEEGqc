@@ -42,6 +42,7 @@ from meg_qc.plotting.lazy_figures import (
     validated_menus,
 )
 from meg_qc.plotting.payload_json import page_copy
+from meg_qc.plotting import figure_help
 from meg_qc.plotting.page_sections import note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
@@ -459,13 +460,18 @@ def _build_lazy_summary_iframe(summary_html: str, *, frame_id: str) -> str:
 
 
 def _plot_block_from_derivative(deriv: QC_derivative, *, display_title: Optional[str] = None) -> str:
-    """Render one derivative into an HTML block.
+    """Render one derivative into an HTML block: its title, the figure,
+    the facts of the recording its builder noted (``description_for_user``,
+    when it has any) and its "How to read this" line
+    (:func:`meg_qc.plotting.figure_help.help_html`, from the explanation its
+    builder named).
 
     Plotly derivatives are registered as lazy placeholders. Matplotlib
     derivatives are converted immediately to ``img`` HTML.
     """
     title = html.escape(str(display_title or getattr(deriv, "name", "plot")))
     description = html.escape(str(getattr(deriv, "description_for_user", "") or ""))
+    note = f"<p class='figure-note'>{description}</p>" if description else ""
     if deriv.content_type == "plotly":
         try:
             # _register_lazy_plotly_figure copies the figure (a copy of a copy
@@ -486,7 +492,8 @@ def _plot_block_from_derivative(deriv: QC_derivative, *, display_title: Optional
         "<div class='figure-card'>"
         f"<h4>{title}</h4>"
         f"{content_html}"
-        f"<p class='figure-note'>{description}</p>"
+        f"{note}"
+        f"{figure_help.help_html(getattr(deriv, 'explanation', ''))}"
         "</div>"
     )
 
@@ -1568,6 +1575,7 @@ _PLOT_SETTINGS_JS = """
       var __psRegistry = [];   // [{plotEl, groups, kind}]
       var __psMaster = {};     // plot kind -> {control title -> chosen label}
       var __psScope = '*';     // scope selected in the panel ('*' = All plots / general)
+      var __psMade = {};       // plot kind -> {control title -> the control run at which the choice was made}
       var __PS_STORAGE_KEY = 'meegqc-plot-settings';
 
       function __psSave() {
@@ -1617,6 +1625,14 @@ _PLOT_SETTINGS_JS = """
         var byKind = __psMaster[kind];
         return (byKind && byKind[title] !== undefined) ? byKind[title] : undefined;
       }
+      // When the choice for a control was made: a control run (ranSince),
+      // 0 for a choice saved on an earlier visit.
+      function __psMadeAt(kind, title) {
+        return (__psMade[kind] && __psMade[kind][title]) || 0;
+      }
+      // A figure is given the choice unless it ran that control since the
+      // choice was made (its reader's own later choice, which a figure drawn
+      // again keeps).
       function __psApplyEntryTitle(entry, title) {
         var label = __psEffective(entry.kind, title);
         if (label === undefined) return;
@@ -1625,7 +1641,9 @@ _PLOT_SETTINGS_JS = """
           if (String((groups[i] && groups[i].title) || '') !== title) continue;
           var btn = __psFindButton(groups[i], label);
           if (btn && entry.apply) { entry.apply(title, label); }
-          else if (btn) { runPlotlyControlAction(entry.plotEl, btn); __psSyncPerPlot(entry.plotEl, title, label); }
+          else if (btn && !ranSince(entry.plotEl, i, __psMadeAt(entry.kind, title))) {
+            runPlotlyControlAction(entry.plotEl, btn); __psSyncPerPlot(entry.plotEl, title, label);
+          }
           return;
         }
       }
@@ -1697,15 +1715,18 @@ _PLOT_SETTINGS_JS = """
         return out;
       }
       function __psSetChoice(scope, title, label) {
+        var made = nextControlRun();
         if (scope === '*') {
           // General = one shared value applied to EVERY plot kind that has this
           // control, so it is never masked by a per-kind choice and the two
           // views stay in sync.
           (__psTitleKinds()[title] || []).forEach(function(k) {
             (__psMaster[k] || (__psMaster[k] = {}))[title] = label;
+            (__psMade[k] || (__psMade[k] = {}))[title] = made;
           });
         } else {
           (__psMaster[scope] || (__psMaster[scope] = {}))[title] = label;
+          (__psMade[scope] || (__psMade[scope] = {}))[title] = made;
         }
         __psSave();
         __psRegistry.forEach(function(entry) { __psApplyEntryTitle(entry, title); });
@@ -1950,6 +1971,7 @@ def _build_subject_report_html(
         tab_panels.append(f"<div id='{tab_id}' class='tab-content{active}'>{panel_html}</div>")
 
     lazy_payload_scripts = payload_script_tags_html()
+    help_css, help_js = figure_help.page_css(), figure_help.page_js()
     from meg_qc.plotting.universal_plots import SETTINGS_TAB_CSS as settings_css
 
     return f"""
@@ -2178,7 +2200,7 @@ def _build_subject_report_html(
       to {{ transform: rotate(360deg); }}
     }}
 {settings_css}
-{_PLOT_SETTINGS_CSS}
+{_PLOT_SETTINGS_CSS}{help_css}
   </style>
 </head>
 <body>
@@ -2377,7 +2399,7 @@ def _build_subject_report_html(
         runPromise.then(() => {{
           window.setTimeout(hideLoadingOverlay, 120);
         }}).catch(() => hideLoadingOverlay());
-      }});
+      }});{help_js}
     }})();
   </script>
 </body>

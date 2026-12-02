@@ -1,9 +1,20 @@
 """Report rendering: subject and dataset QA / QC reports (run-meegqc-plotting)."""
 import re
+from pathlib import Path
 
 import pytest
 
 pytestmark = pytest.mark.realdata
+
+
+def _explained(pages) -> int:
+    """Every figure of the subject pages has its help line (M3.2a, tests/fixtures/explained_pages.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "explained_pages", Path(__file__).resolve().parents[1] / "fixtures" / "explained_pages.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.assert_explained(pages)
 
 
 def _calc(cli, ds, cfg):
@@ -21,6 +32,7 @@ def test_subject_and_dataset_qa_reports(one_meg, isolated_dataset, full_config, 
     subj = list(reports.glob("sub-*/*/*subjectQaReport*.html"))
     assert subj, "no subject QA report"
     assert all(h.stat().st_size > 1000 for h in subj)
+    assert _explained(subj) > 0
     assert list(reports.glob("desc-datasetQaReport_*.html")), "no dataset QA report"
 
 
@@ -37,8 +49,9 @@ def test_eeg_subject_qa_report(one_eeg, isolated_dataset, full_config, cli):
     root = _calc(cli, ds, full_config)
     r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject"])
     assert r.returncode == 0, r.stdout[-3000:]
-    assert list((root / "reports").glob("sub-*/eeg/*subjectQaReport*.html")), \
-        "no EEG subject QA report"
+    eeg_pages = list((root / "reports").glob("sub-*/eeg/*subjectQaReport*.html"))
+    assert eeg_pages, "no EEG subject QA report"
+    assert _explained(eeg_pages) > 0
 
 
 def _files(folder):

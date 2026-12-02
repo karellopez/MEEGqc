@@ -2,9 +2,21 @@
 import json
 import re
 
+from pathlib import Path
+
 import pytest
 
 pytestmark = pytest.mark.realdata
+
+
+def _explained(pages) -> int:
+    """Every figure of the subject pages has its help line (M3.2a, tests/fixtures/explained_pages.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "explained_pages", Path(__file__).resolve().parents[1] / "fixtures" / "explained_pages.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.assert_explained(pages)
 
 BASE = ["run-meegqc", "--n_jobs", "1"]
 
@@ -43,8 +55,9 @@ def test_latest_profile_resolves_newest_profile(one_meg, isolated_dataset, fast_
     r2 = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject",
               "--analysis_mode", "latest-profile"])
     assert r2.returncode == 0, r2.stdout[-3000:]
-    assert list((_profiles(ds) / "p1" / "reports").glob("sub-*/*/*subjectQaReport*.html")), \
-        "latest-profile did not render into the newest profile 'p1'"
+    pages = list((_profiles(ds) / "p1" / "reports").glob("sub-*/*/*subjectQaReport*.html"))
+    assert pages, "latest-profile did not render into the newest profile 'p1'"
+    assert _explained(pages) > 0
 
 
 def test_unknown_analysis_mode_is_rejected(one_meg, isolated_dataset, fast_config, cli):

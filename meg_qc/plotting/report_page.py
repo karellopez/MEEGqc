@@ -361,7 +361,9 @@ FIGURE_TAB_LOADING_CSS = "\n".join((
 ))
 
 
-#: Script finding the panel under a figure that holds its controls. Pages: subject, dataset QA, dataset QC, multi-dataset QA.
+#: Script finding the panel under a figure that holds its controls (and
+#: keeping the figure's controls, whose buttons it remembers as they run:
+#: :data:`CONTROL_FORMS_JS`). Pages: subject, dataset QA, dataset QC, multi-dataset QA.
 CONTROLS_PANEL_JS = """\
         const wrap = plotEl ? plotEl.closest('.lazy-plot-wrap') : null;
         const panel = wrap ? wrap.querySelector('.plot-controls') : null;
@@ -370,6 +372,7 @@ CONTROLS_PANEL_JS = """\
         }
         panel.innerHTML = '';
         const groups = Array.isArray(controls) ? controls : [];
+        plotEl.__controls = groups;
         rememberForms(plotEl, groups);
         if (groups.length === 0) {
           panel.classList.remove('active');
@@ -379,12 +382,14 @@ CONTROLS_PANEL_JS = """\
 
 
 #: Script drawing a control's row of buttons under a figure (an unnamed
-#: button named by its number), in ``renderExternalControls``. Pages: subject, dataset QA, dataset QC,
+#: button named by its number), in ``renderExternalControls``, the button
+#: the figure shows marked (the one last run on it, else the payload's
+#: active one: :data:`CONTROL_FORMS_JS`). Pages: subject, dataset QA, dataset QC,
 #: multi-dataset QA.
 CONTROL_ROW_JS = """\
           const row = document.createElement('div');
           row.className = 'plot-control-row';
-          const activeIdx = Number.isFinite(Number(group.active)) ? Number(group.active) : 0;
+          const activeIdx = shownButton(plotEl, groups.indexOf(group), group);
           buttons.forEach((btn, idx) => {
             const bEl = document.createElement('button');
             bEl.type = 'button';
@@ -903,8 +908,44 @@ FIGURE_VARIANT_JS = """\
 #: button holding its order (0 sorted, 1 natural) and the axis title it
 #: names. The map keeps the variant and the order it shows, so each button
 #: gives its choice with the other's (controlInForm: what a button runs).
+#: Every figure remembers, per control, the button last run on it, its own
+#: or the Plot settings panel's (rememberRun, numbered by controlRuns): a
+#: figure drawn again after its tab was left shows what it showed (its data
+#: is the payload its controls changed), and its buttons are marked as it
+#: shows them (shownButton); ranSince tells the panel whether a figure ran a
+#: control after the panel's choice was made. A control run on a figure that
+#: is not drawn does nothing (PLOTLY_CONTROL_RUN_JS).
 #: Pages: subject, dataset QA, dataset QC, multi-dataset QA.
 CONTROL_FORMS_JS = """\
+
+      var controlRuns = 0;
+
+      function nextControlRun() {
+        controlRuns += 1;
+        return controlRuns;
+      }
+
+      function rememberRun(plotEl, control) {
+        (plotEl.__controls || []).forEach((group, index) => {
+          const button = ((group && group.buttons) || []).indexOf(control);
+          if (button >= 0) {
+            (plotEl.__ran || (plotEl.__ran = {}))[index] = {button: button, run: nextControlRun()};
+          }
+        });
+      }
+
+      function shownButton(plotEl, index, group) {
+        const ran = (plotEl.__ran || {})[index];
+        if (ran) {
+          return ran.button;
+        }
+        return Number.isFinite(Number(group.active)) ? Number(group.active) : 0;
+      }
+
+      function ranSince(plotEl, index, run) {
+        const ran = (plotEl.__ran || {})[index];
+        return Boolean(ran) && ran.run > run;
+      }
 
       function rememberForms(plotEl, groups) {
         if (!plotEl || plotEl.__forms) {
@@ -947,8 +988,13 @@ CONTROL_FORMS_JS = """\
 
 #: Script running a control button's Plotly method (a channel x epoch map's
 #: buttons through controlInForm, :data:`CONTROL_FORMS_JS`; a skip button
-#: runs nothing). Pages: subject, dataset QA, dataset QC, multi-dataset QA.
+#: runs nothing), on a figure that is drawn, remembering it as the button
+#: the figure shows. Pages: subject, dataset QA, dataset QC, multi-dataset QA.
 PLOTLY_CONTROL_RUN_JS = """\
+        if (!plotEl.data) {
+          return;
+        }
+        rememberRun(plotEl, control);
         control = controlInForm(plotEl, control);
         const method = String(control.method || 'restyle').toLowerCase();
         const args = Array.isArray(control.args) ? control.args : [];

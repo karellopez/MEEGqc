@@ -6,11 +6,23 @@ MEGnet. The testbench installs it in every environment
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from meg_qc.plugins.registry import find
 
 pytestmark = pytest.mark.realdata
+
+
+def _explained(pages) -> int:
+    """Every figure of the subject pages has its help line (M3.2a, tests/fixtures/explained_pages.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "explained_pages", Path(__file__).resolve().parents[1] / "fixtures" / "explained_pages.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.assert_explained(pages)
 
 if find("megnet") is None:
     pytest.skip("the MEGnet plugin is not installed (or MEEGQC_PLUGINS=0)",
@@ -75,6 +87,7 @@ def test_megnet_writes_its_references_and_the_report_shows_them(
     assert reports
     assert any("MEGnet reference info" in p.read_text(encoding="utf-8", errors="replace")
                for p in reports)
+    assert _explained([p for p in reports if "subjectQaReport" in p.name]) > 0
 
 
 

@@ -889,9 +889,9 @@ def make_simple_metric_psd(mean_brain_waves_dict: dict, noise_ampl_global:dict, 
     """
 
     metric_global_name = 'PSD_global'
-    metric_global_description = 'Noise frequencies detected globally (based on average over all channels in this data file). Details show each detected noisy frequency in Hz with info about its amplitude and this amplitude relative to the whole signal amplitude. Brain wave bands mean: amplitudes (area under the curve) of functionally distinct frequency bands. mean_brain_waves_relative in %, mean_brain_waves_abs in mag/grad units.'
+    metric_global_description = 'Noise frequencies of the channel type\'s average amplitude spectrum (the square root of the power spectral density, averaged over its channels): its peaks that stand out by at least the spectrum\'s range divided by prominence_lvl_pos_avg ([PSD] of the internal settings). The details give each frequency in Hz with its amplitude (the area under the spectrum within 1 Hz of it) and that area as a percentage of the area under the whole spectrum. mean_brain_waves: the area under the same spectrum in each frequency band, absolute (an area, in the spectrum\'s unit times Hz) and as a percentage of the whole.'
     metric_local_name = 'PSD_local'
-    metric_local_description = 'Noise frequencies detected locally (present only on individual channels). Details show each detected noisy frequency in Hz with info about its amplitude and this amplitude relative to the whole signal amplitude. Brain wave bands per every channel - see csv files.'
+    metric_local_description = 'Noise frequencies of each channel\'s own amplitude spectrum: its peaks that stand out by at least the spectrum\'s range divided by prominence_lvl_pos_channels ([PSD] of the internal settings). The details give, for every channel, each frequency in Hz with its amplitude (the area under the channel\'s spectrum within 1 Hz of it) and that area as a percentage of the area under the channel\'s whole spectrum. Every channel\'s frequency bands are in the AbsAmpl and RelativeAmpl tables.'
 
     metric_global_content={'mag': None, 'grad': None, 'eeg': None}
     metric_local_content={'mag': None, 'grad': None, 'eeg': None}

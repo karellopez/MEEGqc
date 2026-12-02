@@ -302,7 +302,9 @@ def test_every_page_that_runs_controls_has_the_script():
     from meg_qc.plotting.report_page import CONTROLS_PANEL_JS, PLOTLY_CONTROL_RUN_JS
     assert CONTROL_FORMS_JS in PLOTLY_CONTROL_ACTION_JS
     assert "rememberForms(plotEl, groups);" in CONTROLS_PANEL_JS
-    assert PLOTLY_CONTROL_RUN_JS.lstrip().startswith("control = controlInForm(plotEl, control);")
+    run = PLOTLY_CONTROL_RUN_JS.lstrip()
+    assert run.startswith("if (!plotEl.data) {"), "a control runs on a figure that is drawn (3.2a)"
+    assert run.index("rememberRun(plotEl, control);") < run.index("control = controlInForm(plotEl, control);")
     assert "{CONTROL_FORMS_JS}" in open(meg_qc_multi_dataset_plots.__file__, encoding="utf-8").read()
 
 

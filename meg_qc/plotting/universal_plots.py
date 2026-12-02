@@ -601,6 +601,7 @@ def plot_stim_events_comparison_table(found: Found) -> List[QC_derivative]:
             name='Stimulus - Epoch summary table',
             content_type='plotly',
             fig_order=-3,
+            explanation='events_epoch_summary',
         ))
 
     # ── 2. Stim channel comparison table ──────────────────────────────────
@@ -651,6 +652,7 @@ def plot_stim_events_comparison_table(found: Found) -> List[QC_derivative]:
                 name='Stimulus - Stim channel events',
                 content_type='plotly',
                 fig_order=-2,
+                explanation='events_per_stim_channel',
             ))
 
     # ── 3. BIDS events.tsv summary table ──────────────────────────────────
@@ -688,6 +690,7 @@ def plot_stim_events_comparison_table(found: Found) -> List[QC_derivative]:
             name='Stimulus - BIDS events summary',
             content_type='plotly',
             fig_order=-1,
+            explanation='events_bids_summary',
         ))
 
     return derivs
@@ -824,6 +827,7 @@ def plot_event_timeline(found: Found) -> List[QC_derivative]:
         name='Stimulus - Event timeline',
         content_type='plotly',
         fig_order=0,
+        explanation='events_timeline',
     )]
 
 
@@ -893,6 +897,7 @@ def plot_event_count_bar(found: Found) -> List[QC_derivative]:
         name='Stimulus - Event count bar chart',
         content_type='plotly',
         fig_order=1,
+        explanation='events_per_id',
     )]
 
 
@@ -955,7 +960,8 @@ def plot_stim_csv(found: Found, as_events: bool = False) -> List[QC_derivative]:
     for col in df.columns:
         if col != 'time':
             fig = _stim_channel_figure(col, time, df[col], as_events)
-            qc_derivatives.append(QC_derivative(content=fig, name=f'Stimulus - {col}', content_type='plotly'))
+            qc_derivatives.append(QC_derivative(content=fig, name=f'Stimulus - {col}', content_type='plotly',
+                                                explanation='stimulus_channel'))
 
     return qc_derivatives
 
@@ -1418,12 +1424,6 @@ def plot_sensors_3d_csv(found: Found):
     if 'Lobe' not in df.columns or 'System' not in df.columns:
         return []
 
-    system = get_meg_system(df)
-    if system.upper() == 'TRIUX':
-        fig_desc = "Magnetometers names end with '1' like 'MEG0111'. Gradiometers names end with '2' and '3' like 'MEG0112', 'MEG0113'."
-    else:
-        fig_desc = ""
-
     unique_lobes = df['Lobe'].unique().tolist()
     lobes_dict = {}
     for lobe in unique_lobes:
@@ -1529,8 +1529,8 @@ def plot_sensors_3d_csv(found: Found):
             content=fig,
             name='Sensors_positions',
             content_type='plotly',
-            description_for_user=fig_desc,
-            fig_order=-1
+            fig_order=-1,
+            explanation='sensors_3d',
         )
     ]
     return qc_derivative
@@ -2068,13 +2068,8 @@ def boxplot_epoched_xaxis_channels_csv(found: Found, ch_type: str, what_data: st
     fig.update_xaxes(title_text='Channel profile', row=2, col=2)
     fig.update_yaxes(showticklabels=False, row=2, col=2, autorange='reversed')
 
-    description = (
-        'Single heatmap summary: rows are channels and columns are epochs. '
-        'Top strip shows epoch profile across channels with quantile bands. '
-        'Right strip shows channel profile across epochs with quantile bands. '
-        'Bottom controls switch median/mean/upper-tail variants independently for top and right profiles.'
-    )
-    fig_deriv = [QC_derivative(content=fig, name=fig_name, content_type='plotly', description_for_user=description)]
+    fig_deriv = [QC_derivative(content=fig, name=fig_name, content_type='plotly',
+                               explanation=f'{metric_title.lower()}_channel_epoch_map')]
 
     return fig_deriv
 
@@ -2167,7 +2162,7 @@ def plot_2d_topomap_std_ptp_csv(found: Found, ch_type: str, what_data: str):
     if fig is None:
         return []
 
-    return [QC_derivative(content=fig, name=fig_name, content_type='plotly')]
+    return [QC_derivative(content=fig, name=fig_name, content_type='plotly', explanation=f'{metric.lower()}_topomap_2d')]
 
 
 def plot_3d_topomap_std_ptp_csv(found: Found, ch_type: str, what_data: str):
@@ -2299,7 +2294,8 @@ def plot_3d_topomap_std_ptp_csv(found: Found, ch_type: str, what_data: str):
 
     fig.update_traces(hoverlabel=dict(font=dict(size=10))) #TEXT SIZE set to 10 again. This works for the "Show names on hover" option, but not for "Always show names" option
 
-    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly')]
+    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly',
+                                   explanation=f'{metric.lower()}_topomap_3d')]
 
     return qc_derivative
 
@@ -2312,9 +2308,10 @@ def _plot_3d_channel_metric_csv(
     metric_title: str,
     unit_title: str,
     fig_name: str,
-    description_for_user: str = "",
+    explanation: str,
 ):
-    """Plot one 3D channel-wise topomap from a per-channel scalar column."""
+    """Plot one 3D channel-wise topomap from a per-channel scalar column
+    (``explanation``: the id of the figure's explanation)."""
     required_cols = {'Name', 'Type', metric_column, 'Sensor_location_0', 'Sensor_location_1', 'Sensor_location_2'}
     if not required_cols.issubset(set(df.columns)):
         return []
@@ -2391,7 +2388,7 @@ def _plot_3d_channel_metric_csv(
             content=fig,
             name=fig_name,
             content_type='plotly',
-            description_for_user=description_for_user,
+            explanation=explanation,
         )
     ]
 
@@ -2441,7 +2438,7 @@ def plot_3d_topomap_psd_csv(found: Found, ch_type: str):
         metric_title=f'PSD channel-wise topomap (3D): mains relative amplitude for {ch_tit}',
         unit_title='ratio',
         fig_name=f'PSD_channel_wise_topomap_3D_{ch_tit}',
-        description_for_user='Per-channel scalar is the mains relative amplitude (the amplitude spectral density at the mains peak divided by the channel\'s low-frequency baseline).',
+        explanation='psd_mains_topomap_3d',
     )
 
 
@@ -2466,7 +2463,7 @@ def plot_3d_topomap_ecg_eog_csv(found: Found, ch_type: str, ecg_or_eog: str):
         metric_title=f'{upper_metric} correlation-magnitude topomap (3D) for {ch_tit}',
         unit_title='|r|',
         fig_name=f'{upper_metric}_channel_wise_topomap_3D_{ch_tit}',
-        description_for_user=f'Per-channel scalar is absolute {upper_metric} correlation magnitude |r|.',
+        explanation=f'{metric}_topomap_3d',
     )
 
 
@@ -2479,7 +2476,7 @@ def _plot_2d_channel_metric_csv(
     unit_title: str,
     color_title: str,
     fig_name: str,
-    description_for_user: str = "",
+    explanation: str,
 ):
     """Flattened 2D counterpart of ``_plot_3d_channel_metric_csv``.
 
@@ -2535,7 +2532,7 @@ def _plot_2d_channel_metric_csv(
             content=fig,
             name=fig_name,
             content_type='plotly',
-            description_for_user=description_for_user,
+            explanation=explanation,
         )
     ]
 
@@ -2553,7 +2550,7 @@ def plot_2d_topomap_psd_csv(found: Found, ch_type: str):
         unit_title='ratio',
         color_title='ratio',
         fig_name=f'PSD_channel_wise_topomap_2D_{ch_tit}',
-        description_for_user='Per-channel scalar is the mains relative amplitude (the amplitude spectral density at the mains peak divided by the channel\'s low-frequency baseline).',
+        explanation='psd_mains_topomap_2d',
     )
 
 
@@ -2579,7 +2576,7 @@ def plot_2d_topomap_ecg_eog_csv(found: Found, ch_type: str, ecg_or_eog: str):
         unit_title='|r|',
         color_title='|r|',
         fig_name=f'{upper_metric}_channel_wise_topomap_2D_{ch_tit}',
-        description_for_user=f'Per-channel scalar is absolute {upper_metric} correlation magnitude |r|.',
+        explanation=f'{metric}_topomap_2d',
     )
 
 
@@ -2608,12 +2605,6 @@ def plot_sensors_2d_csv(found: Found):
     if df.empty:
         return []
 
-    system = get_meg_system(df)
-    if system.upper() == 'TRIUX':
-        fig_desc = "Magnetometers names end with '1' like 'MEG0111'. Gradiometers names end with '2' and '3' like 'MEG0112', 'MEG0113'."
-    else:
-        fig_desc = ""
-
     names = df['Name'].fillna('').astype(str).tolist() if 'Name' in df.columns else [f'ch_{i}' for i in range(len(df))]
     colors = df['Lobe Color'].fillna('#1f77b4').astype(str).tolist() if 'Lobe Color' in df.columns else ['#1f77b4'] * len(df)
     lobes = df['Lobe'].fillna('Unknown').astype(str).tolist()
@@ -2635,8 +2626,8 @@ def plot_sensors_2d_csv(found: Found):
             content=fig,
             name='Sensors_positions_2D',
             content_type='plotly',
-            description_for_user=fig_desc,
             fig_order=-1,
+            explanation='sensors_2d',
         )
     ]
 
@@ -2773,7 +2764,7 @@ def Plot_psd_csv(m_or_g:str, found: Found, method: str):
 
     fig_name='PSD_all_data_'+tit
 
-    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly')]
+    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly', explanation='psd_spectra')]
 
     return qc_derivative
 
@@ -2939,7 +2930,8 @@ def plot_pie_chart_freq_csv(found: Found, m_or_g: str, noise_or_waves: str):
 
     fig_name=fig_name+ch_type_tit
 
-    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly')]
+    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly',
+                                   explanation=_PIE_EXPLANATIONS[noise_or_waves])]
 
     return qc_derivative
 
@@ -2979,6 +2971,12 @@ def assign_epoched_std_ptp_to_channels(what_data, chs_by_lobe, df_std_ptp):
         print('what_data should be either peaks or stds')
 
     return chs_by_lobe
+
+
+#: The metric of a figure of STDs or of peak-to-peak amplitudes (``what_data``), as its explanation's id names it.
+_METRIC_OF = {'stds': 'std', 'peaks': 'ptp'}
+#: The explanation of a PSD pie (``noise_or_waves``).
+_PIE_EXPLANATIONS = {'noise': 'psd_noise_pie', 'waves': 'psd_bands_pie'}
 
 
 def boxplot_all_time_csv(found: Found, ch_type: str, what_data: str):
@@ -3103,8 +3101,8 @@ def boxplot_all_time_csv(found: Found, ch_type: str, what_data: str):
         legend_groupclick='togglegroup') #this setting allows to select the whole group when clicking on 1 element of the group. But then you can not select only 1 element.
 
 
-    description_for_user = 'Positions of points on the Y axis do not hold information, made for visualization only.'
-    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly', description_for_user = description_for_user)]
+    qc_derivative = [QC_derivative(content=fig, name=fig_name, content_type='plotly',
+                                   explanation=f'{_METRIC_OF[what_data]}_distribution')]
 
     return qc_derivative
 
@@ -3154,7 +3152,7 @@ def plot_muscle_csv(found: Found):
     'xanchor': 'center',
     'yanchor': 'top'})
 
-    fig_derivs += [QC_derivative(fig, 'muscle_z_scores_over_time_based_on_'+tit, 'plotly', 'Calculation is done using MNE function annotate_muscle_zscore(). It requires a z-score threshold, which can be changed in the settings file. (by defaults 5). Values over this threshold are marked in red.')]
+    fig_derivs += [QC_derivative(fig, 'muscle_z_scores_over_time_based_on_'+tit, 'plotly', explanation='muscle_zscore')]
 
     return fig_derivs
 
@@ -3180,7 +3178,6 @@ def plot_head_motion_csv(found: Found) -> List[QC_derivative]:
     t = df['t'].to_numpy()
     disp_thr = _first_value(df, 'displacement_threshold_mm')
     fd_thr = _first_value(df, 'fd_threshold_mm')
-    radius = _first_value(df, 'fd_radius_mm', 50)
     source = _first_value(df, 'source', 'continuous head localization')
 
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
@@ -3205,14 +3202,7 @@ def plot_head_motion_csv(found: Found) -> List[QC_derivative]:
     fig.update_layout(
         title={'text': f'Head motion ({source})', 'x': 0.5, 'xanchor': 'center'},
         showlegend=False, height=560, margin=dict(t=90))
-    derivs = [QC_derivative(
-        fig, 'Head_motion_displacement', 'plotly', fig_order=1,
-        description_for_user=(
-            'Top: how far the head origin (between the ears) is from its position at the '
-            'start, each second. Bottom: framewise displacement as MRIQC computes it: the '
-            'summed changes of the three translations and the three rotations between '
-            f'consecutive seconds, rotations as arcs on a sphere of {float(radius):g} mm. '
-            'Dashed lines: the thresholds of the [Head_movement] settings.'))]
+    derivs = [QC_derivative(fig, 'Head_motion_displacement', 'plotly', fig_order=1, explanation='head_displacement')]
 
     fig2 = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08,
                          subplot_titles=('Translation from the start', 'Rotation from the start'))
@@ -3229,11 +3219,8 @@ def plot_head_motion_csv(found: Found) -> List[QC_derivative]:
     fig2.update_xaxes(title_text='Time, s', row=2, col=1)
     fig2.update_layout(title={'text': 'Head position and orientation, relative to the start',
                               'x': 0.5, 'xanchor': 'center'}, height=560, margin=dict(t=90))
-    derivs.append(QC_derivative(
-        fig2, 'Head_motion_translation_rotation', 'plotly', fig_order=2,
-        description_for_user=(
-            'Where the head origin moved in the device (x to the right, y to the front, z '
-            'up) and how the head turned, both relative to the start of the recording.')))
+    derivs.append(QC_derivative(fig2, 'Head_motion_translation_rotation', 'plotly', fig_order=2,
+                                explanation='head_translation_rotation'))
     return derivs
 
 
@@ -3259,12 +3246,7 @@ def plot_head_fit_csv(found: Found) -> List[QC_derivative]:
     fig.update_xaxes(title_text='Time, s', row=2, col=1)
     fig.update_layout(title={'text': 'Head localization quality', 'x': 0.5, 'xanchor': 'center'},
                       showlegend=False, height=460, margin=dict(t=90))
-    return [QC_derivative(
-        fig, 'Head_localization_quality', 'plotly', fig_order=3,
-        description_for_user=(
-            'For each head position: the mean goodness of fit of the coils used (1 is a '
-            'perfect dipole fit) and their mean distance from where they were digitized. '
-            'One set of coils is used for the whole recording.'))]
+    return [QC_derivative(fig, 'Head_localization_quality', 'plotly', fig_order=3, explanation='head_fit_quality')]
 
 
 def plot_reference_components_csv(found: Found) -> List[QC_derivative]:
@@ -3292,12 +3274,8 @@ def plot_reference_components_csv(found: Found) -> List[QC_derivative]:
                'xanchor': 'center'},
         xaxis=dict(title='ICA component (used for)', type='category', tickangle=-45),
         yaxis=dict(title='class'), height=380, margin=dict(t=80, b=110))
-    return [QC_derivative(
-        fig, f'{label}_component_classes', 'plotly', fig_order=0,
-        description_for_user=(
-            f'{label} gives every ICA component a probability for each class; a component '
-            'belongs to its most probable class. The components used as the ECG and EOG '
-            'references are marked under the axis.'))]
+    return [QC_derivative(fig, f'{label}_component_classes', 'plotly', fig_order=0,
+                          explanation='reference_components')]
 
 
 def plot_ECG_EOG_channel_csv(found: Found):
@@ -3404,7 +3382,8 @@ def plot_ECG_EOG_channel_csv(found: Found):
                 'xanchor': 'center',
                 'yanchor': 'top'})
     
-    ch_deriv = [QC_derivative(fig, ch_name, 'plotly', fig_order = 1)]
+    ch_deriv = [QC_derivative(fig, ch_name, 'plotly', fig_order = 1,
+                              explanation=found.kind.replace('_reference', '_reference_trace'))]
 
     return ch_deriv
 
@@ -3766,7 +3745,8 @@ def plot_mean_rwave_csv(found: Found, ecg_or_eog: str):
                 align="center"
         )] if annot_text else [])
 
-    mean_ecg_eog_ch_deriv = [QC_derivative(fig, ecg_or_eog+'mean_ch_data', 'plotly', fig_order = 2)]
+    mean_ecg_eog_ch_deriv = [QC_derivative(fig, ecg_or_eog+'mean_ch_data', 'plotly', fig_order = 2,
+                                           explanation=f'{ecg_or_eog.lower()}_mean_wave')]
 
     return mean_ecg_eog_ch_deriv
 
@@ -3851,9 +3831,10 @@ def plot_artif_per_ch_3_groups(found: Found, m_or_g: str, ecg_or_eog: str, flip_
     
     m_or_g_order = 0.1 if m_or_g == 'mag' else 0.2
     affected_derivs = []
-    affected_derivs += [QC_derivative(fig_most_affected, ecg_or_eog+'most_affected_channels_'+m_or_g, 'plotly', fig_order = 3.01+m_or_g_order)] #for example for mage we get: 3.11
-    affected_derivs += [QC_derivative(fig_middle_affected, ecg_or_eog+'middle_affected_channels_'+m_or_g, 'plotly', fig_order = 3.02+m_or_g_order)]
-    affected_derivs += [QC_derivative(fig_least_affected, ecg_or_eog+'least_affected_channels_'+m_or_g, 'plotly', fig_order = 3.03+m_or_g_order)]
+    explanation = ecg_or_eog + '_affected_channels'
+    affected_derivs += [QC_derivative(fig_most_affected, ecg_or_eog+'most_affected_channels_'+m_or_g, 'plotly', fig_order = 3.01+m_or_g_order, explanation=explanation)] #for example for mage we get: 3.11
+    affected_derivs += [QC_derivative(fig_middle_affected, ecg_or_eog+'middle_affected_channels_'+m_or_g, 'plotly', fig_order = 3.02+m_or_g_order, explanation=explanation)]
+    affected_derivs += [QC_derivative(fig_least_affected, ecg_or_eog+'least_affected_channels_'+m_or_g, 'plotly', fig_order = 3.03+m_or_g_order, explanation=explanation)]
 
    
     return affected_derivs

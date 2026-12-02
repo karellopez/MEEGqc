@@ -6,6 +6,16 @@ import pytest
 pytestmark = pytest.mark.realdata
 
 
+def _explained(pages) -> int:
+    """Every figure of the subject pages has its help line (M3.2a, tests/fixtures/explained_pages.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "explained_pages", Path(__file__).resolve().parents[1] / "fixtures" / "explained_pages.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.assert_explained(pages)
+
+
 def _internal_cfg() -> str:
     import meg_qc
     return str(Path(meg_qc.__file__).parent / "settings" / "settings_internal.ini")
@@ -30,4 +40,5 @@ def test_run_calculation_and_plotting_dispatch(one_meg, isolated_dataset, fast_c
 
     run_plotting_dispatch(dataset_paths=[str(ds)], qa_subject=True,
                           analysis_mode="non-profile")
-    assert list((ds / "derivatives" / "MEEGqc" / "reports").glob("sub-*/*/*subjectQaReport*.html"))
+    pages = list((ds / "derivatives" / "MEEGqc" / "reports").glob("sub-*/*/*subjectQaReport*.html"))
+    assert pages and _explained(pages) > 0

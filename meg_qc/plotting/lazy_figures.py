@@ -52,7 +52,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 import numpy as np
 import plotly.graph_objects as go
 
-from meg_qc.plotting import lossy_arrays, page_sections, row_labels, settings_panel
+from meg_qc.plotting import figure_help, lossy_arrays, page_sections, row_labels, settings_panel
 from meg_qc.plotting.control_arrays import binary_controls
 from meg_qc.plotting.payload_json import Menu, PageCopy, page_copy, page_json, payload_text
 from meg_qc.plotting.report_options import ReportOptions
@@ -100,6 +100,7 @@ def start_page(
     (:mod:`meg_qc.plotting.lossy_arrays`)."""
     page_sections.start(options.sections)
     lossy_arrays.start(options)
+    figure_help.start()
     LAZY_PLOT_PAYLOADS.clear()
     LAZY_PLOT_TEMPLATES.clear()
     LAZY_PLOT_SETTINGS.clear()
@@ -141,14 +142,16 @@ def payload_script_tags_html() -> str:
     """The page's plot templates and figure payloads, each in its JSON
     script element: what its Plot settings panel lists first
     (:func:`meg_qc.plotting.settings_panel.element_html`), then the
-    templates, then the payloads, joined once (most of a page: a second
-    string of them would be held beside the first)."""
+    explanations its figures' help lines use
+    (:func:`meg_qc.plotting.figure_help.element_html`, none on a page without
+    them), then the templates, then the payloads, joined once (most of a page:
+    a second string of them would be held beside the first)."""
     templates = (f"<script id='{template_id}' class='plot-template' type='application/json'>{text}</script>"
                  for template_id, text in LAZY_PLOT_TEMPLATES.items())
     payloads = (f"<script id='{payload_id}' type='application/json'>{payload_json}</script>"
                 for payload_id, payload_json in LAZY_PLOT_PAYLOADS.items())
     panel = settings_panel.element_html(_page["id_prefix"], LAZY_PLOT_SETTINGS)
-    return "".join(chain((panel,), templates, payloads))
+    return "".join(chain((panel, figure_help.element_html(_page["id_prefix"])), templates, payloads))
 
 
 def _named_template(figure: dict) -> None:

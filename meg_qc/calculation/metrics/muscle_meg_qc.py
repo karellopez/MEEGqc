@@ -482,7 +482,7 @@ def MUSCLE_meg_qc(
         print('___MEGqc___: ', muscle_str)
         return [], {'description': muscle_str}, muscle_str, None
 
-    muscle_note = "This metric shows high frequency artifacts in range between {}-{} Hz. High power in this frequency band compared to the rest of the signal is strongly correlated with muscles artifacts, as suggested by MNE. However, high frequency oscillations may also occur in this range for reasons other than muscle activity (for example, in an empty room recording). ".format(int(muscle_freqs[0]), int(muscle_freqs[1]))
+    muscle_note = "This metric shows high frequency activity in the {}-{} Hz band: the band's amplitude envelope as a z-score over the recording, summed over the channels. Amplitude in this band rising far above its usual level is strongly correlated with muscle artifacts, as MNE suggests. However, high frequency oscillations may also occur in this range for reasons other than muscle activity (for example, in an empty room recording). ".format(int(muscle_freqs[0]), int(muscle_freqs[1]))
     muscle_str_joined=muscle_note+"<p>"+muscle_str+"</p>"
 
     attach_sec = 3 # seconds

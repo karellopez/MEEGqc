@@ -2,9 +2,21 @@
 
 import shutil
 
+from pathlib import Path
+
 import pytest
 
 pytestmark = pytest.mark.realdata
+
+
+def _explained(pages) -> int:
+    """Every figure of the subject pages has its help line (M3.2a, tests/fixtures/explained_pages.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "explained_pages", Path(__file__).resolve().parents[1] / "fixtures" / "explained_pages.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.assert_explained(pages)
 
 
 @pytest.mark.parametrize("analysis_mode", ["non-profile", "new-profile"])
@@ -53,7 +65,7 @@ def test_literal_output_calculation_and_plotting(
     plotting = cli(["run-meegqc-plotting", *common, "--qa-subject"])
     assert plotting.returncode == 0, (plotting.stdout + plotting.stderr)[-3000:]
     reports = root / "reports"
-    assert list(reports.glob("sub-*/*/*subjectQaReport*.html"))
+    assert _explained(list(reports.glob("sub-*/*/*subjectQaReport*.html"))) > 0
 
 
 def test_literal_multi_dataset_profile_reports(one_meg, fast_config, cli, tmp_path):
@@ -86,5 +98,5 @@ def test_literal_multi_dataset_profile_reports(one_meg, fast_config, cli, tmp_pa
     ])
     assert plotting.returncode == 0, (plotting.stdout + plotting.stderr)[-3000:]
     for root in roots:
-        assert list((root / "reports").glob("sub-*/*/*subjectQaReport*.html"))
+        assert _explained(list((root / "reports").glob("sub-*/*/*subjectQaReport*.html"))) > 0
     assert list((roots[0] / "reports" / "multi-dataset").glob("desc-multiDataset*.html"))

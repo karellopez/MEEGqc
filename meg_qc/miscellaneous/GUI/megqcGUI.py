@@ -283,6 +283,7 @@ from .output_monitoring import LiveTerminalDialog, open_cli_terminal
 from .log_panel import LogPanel
 from . import report_options_group
 from .report_options_group import ReportOptionsGroup
+from .jobs_spin_box import JobsSpinBox
 from . import typefaces
 from .settings_store import SETTINGS_DIR_ENV, settings_store
 
@@ -2487,8 +2488,7 @@ class MainWindow(QMainWindow):
         calc_box = QGroupBox("")
         calc_form = QFormLayout(calc_box)
 
-        self.jobs = QSpinBox()
-        self.jobs.setRange(-1, os.cpu_count() or 1)
+        self.jobs = _jobs_spin_box()
         # Safe default: 1 job. Using all cores (-1) is opt-in via the "All cores"
         # checkbox, because -1 as a default can exhaust RAM on low-memory machines.
         self.jobs.setValue(1)
@@ -2614,8 +2614,7 @@ class MainWindow(QMainWindow):
         self.plot_attempt.setToolTip("0 means auto/latest attempt")
         plot_form.addRow("QC attempt (0=auto):", self.plot_attempt)
 
-        self.plot_jobs = QSpinBox()
-        self.plot_jobs.setRange(-1, os.cpu_count() or 1)
+        self.plot_jobs = _jobs_spin_box()
         self.plot_jobs.setValue(1)
         self.chk_plot_all_cores = self._make_all_cores_checkbox(self.plot_jobs)
         plot_jobs_row = QWidget()
@@ -3399,13 +3398,12 @@ class MainWindow(QMainWindow):
                 (self.plot_jobs, self.chk_plot_all_cores, "run/plot_jobs", "run/plot_all_cores"),
             ):
                 all_cores = bool(s.value(akey, False, type=bool))
-                val = int(s.value(jkey, 1, type=int))
                 if all_cores:
                     spin.setValue(1)          # base value under the checkbox
                     chk.setChecked(True)      # -> sets spin to -1 and disables it
                 else:
                     chk.setChecked(False)
-                    spin.setValue(val if val >= 1 else 1)
+                    spin.restore(s.value(jkey, 1))
             self.chk_mem_guard.setChecked(bool(s.value("run/mem_guard", True, type=bool)))
             level = str(s.value("run/mem_level", DEFAULT_GUARD_LEVEL))
             if level == self._GUARD_CUSTOM:
@@ -3473,10 +3471,9 @@ class MainWindow(QMainWindow):
             ds_item = QTableWidgetItem(ds)
             ds_item.setFlags(ds_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
             self.calc_jobs_table.setItem(row, 0, ds_item)
-            spin = QSpinBox()
-            spin.setRange(-1, max_jobs)
+            spin = _jobs_spin_box(max_jobs)
             restored = current_values.get(ds, self.jobs.value())
-            spin.setValue(restored if restored >= 1 else 1)
+            spin.restore(restored)
             all_cores = self._make_all_cores_checkbox(spin)
             if restored == -1:
                 all_cores.setChecked(True)  # reflect a saved all-cores override
@@ -4087,6 +4084,13 @@ class MainWindow(QMainWindow):
 #: Nothing is wrong and nothing in MEEGqc can prevent it; it only floods the
 #: terminal, one line per question.
 _STALE_ACCESSIBILITY_MESSAGE = re.compile(r"^Called \w+ on invalid object\b")
+
+
+def _jobs_spin_box(maximum: Optional[int] = None) -> JobsSpinBox:
+    """A spin box of jobs, -1 (every core) and 1 to ``maximum`` (this
+    machine's cores by default), never 0, which joblib refuses
+    (:mod:`.jobs_spin_box`)."""
+    return JobsSpinBox(maximum or os.cpu_count() or 1)
 
 
 def _report_options_group(form: QFormLayout, store: QSettings, plot_jobs: QSpinBox) -> ReportOptionsGroup:

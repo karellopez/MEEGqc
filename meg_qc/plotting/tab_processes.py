@@ -21,12 +21,13 @@ switches with a token of its own. What it built comes back: the tab's HTML,
 its payloads, templates and what the Plot settings panel lists of them, how
 many switches it named, what the lossy options changed
 (:func:`meg_qc.plotting.lossy_arrays.changed`), the display names it noted,
-and what it printed and warned. Here, tab after tab in the page's order,
+the explanations its figures' help lines use, and what it printed and
+warned. Here, tab after tab in the page's order,
 each is put into the page as if built here (:func:`_put_into_page`): its
 figures numbered after the page's figures before it, its templates held once
 (those the page holds already named by their ids, new ones numbered next),
-its switches numbered on, its lossy counts added, its names noted, its
-output printed. So the page is the one built without the option, byte for
+its switches numbered on, its lossy counts added, its names and
+explanations noted, its output printed. So the page is the one built without the option, byte for
 byte; only the time it was built differs.
 
 A tab whose build raises makes the page fail with that error (its traceback
@@ -53,7 +54,7 @@ from itertools import count
 from multiprocessing.connection import wait
 from typing import Callable, Dict, List, Sequence, Tuple
 
-from meg_qc.plotting import lazy_figures, lossy_arrays, reference_sources
+from meg_qc.plotting import figure_help, lazy_figures, lossy_arrays, reference_sources
 from meg_qc.plotting.report_options import ReportOptions
 
 #: How a tab's process is started, on every system.
@@ -191,6 +192,7 @@ def _build_tab(build, job, page: dict, token: str, writer) -> None:
         part = dict(payloads=list(lazy_figures.LAZY_PLOT_PAYLOADS.items()),
                     templates=list(lazy_figures.LAZY_PLOT_TEMPLATES.items()),
                     settings=list(lazy_figures.LAZY_PLOT_SETTINGS.items()), switches=switches.taken,
+                    help=figure_help.used(),
                     lossy=lossy_arrays.changed(), labels=reference_sources.known_labels())
         writer.send(("done", content, part, output))
     except BaseException as exc:  # noqa: BLE001 - every error of the tab goes back to the page
@@ -301,7 +303,8 @@ def _put_into_page(content: str, part: dict, output: list, token: str) -> str:
     as if built here (:mod:`meg_qc.plotting.tab_processes`): its output
     printed, its templates, payloads and Plot settings entries stored under
     the page's ids, its switches numbered on, its lossy counts added, its
-    names noted. Returns its content with the page's ids."""
+    names and the explanations its help lines use noted. Returns its content
+    with the page's ids."""
     _print(output)
     templates = {f'"{child}"': f'"{lazy_figures.template_id(text)}"' for child, text in part["templates"]}
     prefix = lazy_figures.page_arguments()["id_prefix"]
@@ -313,6 +316,7 @@ def _put_into_page(content: str, part: dict, output: list, token: str) -> str:
         lazy_figures.LAZY_PLOT_SETTINGS[f"{prefix}-payload-{numbers[child.rsplit('-', 1)[1]]}"] = entry
     switches = {str(n): lazy_figures.toggle_id() for n in range(1, part["switches"] + 1)}
     lossy_arrays.add_changed(part["lossy"])
+    figure_help.note(part["help"])
     for source, label in part["labels"].items():
         reference_sources.remember_label(source, label)
     try:

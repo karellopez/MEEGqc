@@ -5,9 +5,21 @@ Python version and platform in the CI matrix. Parallel worker startup (loky /
 spawn) is a common source of version- and OS-specific breakage, so it is worth
 a dedicated check separate from the serial tests.
 """
+from pathlib import Path
+
 import pytest
 
 pytestmark = pytest.mark.realdata
+
+
+def _explained(pages) -> int:
+    """Every figure of the subject pages has its help line (M3.2a, tests/fixtures/explained_pages.py)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "explained_pages", Path(__file__).resolve().parents[1] / "fixtures" / "explained_pages.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.assert_explained(pages)
 
 
 def _subjects(ds):
@@ -43,3 +55,4 @@ def test_parallel_plotting_njobs(two_subject_dataset, isolated_dataset, fast_con
     assert rp.returncode == 0, (rp.stdout[-4000:] + "\n--STDERR--\n" + rp.stderr[-2000:])
     reports = list((ds / "derivatives" / "MEEGqc" / "reports").glob("sub-*/*/*subjectQaReport*.html"))
     assert len(reports) >= 2, f"{name}: expected a subject report per subject"
+    assert _explained(reports) > 0

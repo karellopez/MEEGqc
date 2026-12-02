@@ -152,9 +152,18 @@ def test_no_report_label_calls_the_amplitude_spectrum_power():
     labels called it power. (The QC Viewer computes a real power spectrum
     itself, and the muscle metric's sentence is about its own band.)"""
     found = [(path.name, text) for path in sorted((REPO / "meg_qc" / "plotting").glob("*.py"))
+             if path.name != "explanations.py"
              for text in _strings(path)
              if "relative power" in text.lower() or "power spectral density" in text.lower()]
     assert found == []
+    # The figures' explanations (M3.2a) write out the acronym PSD as the power
+    # spectral density, and say that what is drawn is the amplitude spectrum.
+    from meg_qc.plotting.explanations import EXPLANATIONS, PARTS
+    for e in EXPLANATIONS.values():
+        for field, _heading in PARTS:
+            for sentence in getattr(e, field).split(". "):
+                if "power spectral density" in sentence.lower():
+                    assert "amplitude" in sentence.lower() and "relative power" not in sentence.lower(), (e.id, field)
     described = [f"{kind}.{column}" for kind, table in columns.COLUMNS.items() for column, text in table.items()
                  if "power" in text and column != "PSD_Hz_{frequency}"]
     assert described == []

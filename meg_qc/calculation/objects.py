@@ -259,11 +259,15 @@ class QC_derivative:
     description_for_user : str, optional
         The description of the derivative, by default 'Add measurement description for a user...'
         Used in the report to describe the derivative.
+    explanation : str, optional
+        The id of the figure's explanation (:mod:`meg_qc.plotting.explanations`),
+        shown under it in the report as its "How to read this" line; '' for none.
     
 
     """
 
-    def __init__(self, content, name: str, content_type: str, description_for_user: str = '', fig_order: float = 0):
+    def __init__(self, content, name: str, content_type: str, description_for_user: str = '', fig_order: float = 0,
+                 explanation: str = ''):
 
         """
         Constructor method
@@ -282,6 +286,8 @@ class QC_derivative:
             Used in the report to describe the derivative.
         fig_order : int, optional
             The order of the figure in the report, by default 0. Used for sorting.
+        explanation : str, optional
+            The id of the figure's explanation, '' for none.
         
 
         """
@@ -291,6 +297,7 @@ class QC_derivative:
         self.content_type = content_type
         self.description_for_user = description_for_user
         self.fig_order = fig_order
+        self.explanation = explanation
 
     def __repr__(self):
 

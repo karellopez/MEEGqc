@@ -154,8 +154,8 @@
   "meg_qc/plotting/universal_plots.py::plot_event_timeline": 14,
   "meg_qc/plotting/universal_plots.py::plot_mean_rwave_csv": 23,
   "meg_qc/plotting/universal_plots.py::plot_pie_chart_freq_csv": 13,
-  "meg_qc/plotting/universal_plots.py::plot_sensors_2d_csv": 12,
-  "meg_qc/plotting/universal_plots.py::plot_sensors_3d_csv": 29,
+  "meg_qc/plotting/universal_plots.py::plot_sensors_2d_csv": 11,
+  "meg_qc/plotting/universal_plots.py::plot_sensors_3d_csv": 28,
   "meg_qc/plotting/universal_plots.py::plot_stim_events_comparison_table": 21,
   "meg_qc/plugins/cli.py::_info": 13,
   "meg_qc/plugins/cli.py::_list": 11,
@@ -218,6 +218,7 @@
   "meg_qc/get_config.py": 66.2,
   "meg_qc/logs.py": 41.68,
   "meg_qc/miscellaneous/GUI/_update_helper.py": 42.78,
+  "meg_qc/miscellaneous/GUI/jobs_spin_box.py": 79.43,
   "meg_qc/miscellaneous/GUI/log_panel.py": 43.0,
   "meg_qc/miscellaneous/GUI/megqcGUI.py": 0.0,
   "meg_qc/miscellaneous/GUI/output_monitoring/__init__.py": 100.0,
@@ -256,6 +257,8 @@
   "meg_qc/outputs/split_reports.py": 69.4,
   "meg_qc/plotting/control_arrays.py": 60.5,
   "meg_qc/plotting/distribution_figures.py": 52.41,
+  "meg_qc/plotting/explanations.py": 50.21,
+  "meg_qc/plotting/figure_help.py": 75.95,
   "meg_qc/plotting/lazy_figures.py": 40.64,
   "meg_qc/plotting/lossy_arrays.py": 43.63,
   "meg_qc/plotting/meg_qc_dataset_plots.py": 0.0,
@@ -431,6 +434,7 @@
    "meg_qc.outputs.kinds"
   ],
   "meg_qc/miscellaneous/GUI/_update_helper.py": [],
+  "meg_qc/miscellaneous/GUI/jobs_spin_box.py": [],
   "meg_qc/miscellaneous/GUI/log_panel.py": [
    "meg_qc.logs",
    "meg_qc.miscellaneous.GUI.typefaces"
@@ -439,6 +443,7 @@
    "meg_qc",
    "meg_qc.calculation.resource_budget",
    "meg_qc.logs",
+   "meg_qc.miscellaneous.GUI.jobs_spin_box",
    "meg_qc.miscellaneous.GUI.log_panel",
    "meg_qc.miscellaneous.GUI.output_monitoring",
    "meg_qc.miscellaneous.GUI.plugins_dialog",
@@ -620,8 +625,14 @@
   "meg_qc/plotting/distribution_figures.py": [
    "meg_qc.plotting.style_controls"
   ],
+  "meg_qc/plotting/explanations.py": [],
+  "meg_qc/plotting/figure_help.py": [
+   "meg_qc.plotting.explanations",
+   "meg_qc.plotting.payload_json"
+  ],
   "meg_qc/plotting/lazy_figures.py": [
    "meg_qc.plotting.control_arrays",
+   "meg_qc.plotting.figure_help",
    "meg_qc.plotting.lossy_arrays",
    "meg_qc.plotting.page_sections",
    "meg_qc.plotting.payload_json",
@@ -640,6 +651,7 @@
    "meg_qc.outputs",
    "meg_qc.outputs.location",
    "meg_qc.plotting.distribution_figures",
+   "meg_qc.plotting.figure_help",
    "meg_qc.plotting.lazy_figures",
    "meg_qc.plotting.meg_qc_plots",
    "meg_qc.plotting.page_sections",
@@ -660,6 +672,7 @@
    "meg_qc.outputs.kinds",
    "meg_qc.outputs.location",
    "meg_qc.plotting.distribution_figures",
+   "meg_qc.plotting.figure_help",
    "meg_qc.plotting.lazy_figures",
    "meg_qc.plotting.meg_qc_plots",
    "meg_qc.plotting.page_sections",
@@ -679,6 +692,7 @@
    "meg_qc.outputs.kinds",
    "meg_qc.outputs.location",
    "meg_qc.plotting.distribution_figures",
+   "meg_qc.plotting.figure_help",
    "meg_qc.plotting.lazy_figures",
    "meg_qc.plotting.meg_qc_dataset_plots",
    "meg_qc.plotting.meg_qc_plots",
@@ -698,6 +712,7 @@
    "meg_qc.outputs",
    "meg_qc.outputs.kinds",
    "meg_qc.outputs.location",
+   "meg_qc.plotting.figure_help",
    "meg_qc.plotting.lazy_figures",
    "meg_qc.plotting.page_sections",
    "meg_qc.plotting.payload_json",
@@ -740,6 +755,7 @@
    "meg_qc.outputs.files",
    "meg_qc.outputs.formats",
    "meg_qc.outputs.split_reports",
+   "meg_qc.plotting.figure_help",
    "meg_qc.plotting.plotly_bundle",
    "meg_qc.plotting.report_page",
    "meg_qc.plotting.split_style"
@@ -756,6 +772,7 @@
   "meg_qc/plotting/split_style.py": [],
   "meg_qc/plotting/style_controls.py": [],
   "meg_qc/plotting/tab_processes.py": [
+   "meg_qc.plotting.figure_help",
    "meg_qc.plotting.lazy_figures",
    "meg_qc.plotting.lossy_arrays",
    "meg_qc.plotting.reference_sources",
@@ -871,6 +888,7 @@
   "meg_qc/get_config.py": 0,
   "meg_qc/logs.py": 53,
   "meg_qc/miscellaneous/GUI/_update_helper.py": 2,
+  "meg_qc/miscellaneous/GUI/jobs_spin_box.py": 1,
   "meg_qc/miscellaneous/GUI/log_panel.py": 1,
   "meg_qc/miscellaneous/GUI/megqcGUI.py": 0,
   "meg_qc/miscellaneous/GUI/output_monitoring/__init__.py": 1,
@@ -910,6 +928,8 @@
   "meg_qc/outputs/split_reports.py": 15,
   "meg_qc/plotting/control_arrays.py": 17,
   "meg_qc/plotting/distribution_figures.py": 9,
+  "meg_qc/plotting/explanations.py": 16,
+  "meg_qc/plotting/figure_help.py": 15,
   "meg_qc/plotting/lazy_figures.py": 13,
   "meg_qc/plotting/lossy_arrays.py": 15,
   "meg_qc/plotting/meg_qc_dataset_plots.py": 6,
@@ -917,7 +937,7 @@
   "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 4,
   "meg_qc/plotting/meg_qc_plots.py": 11,
   "meg_qc/plotting/page_sections.py": 14,
-  "meg_qc/plotting/payload_json.py": 20,
+  "meg_qc/plotting/payload_json.py": 22,
   "meg_qc/plotting/plotly_bundle.py": 13,
   "meg_qc/plotting/reference_sources.py": 32,
   "meg_qc/plotting/report_flags.py": 15,
@@ -933,7 +953,7 @@
   "meg_qc/plotting/style_controls.py": 15,
   "meg_qc/plotting/tab_processes.py": 9,
   "meg_qc/plotting/topomap_2d.py": 29,
-  "meg_qc/plotting/trace_arrays.py": 21,
+  "meg_qc/plotting/trace_arrays.py": 23,
   "meg_qc/plotting/universal_html_report.py": 10,
   "meg_qc/plotting/universal_plots.py": 28,
   "meg_qc/plugins/__init__.py": 0,
@@ -952,9 +972,9 @@
   "meg_qc/timing.py": 53
  },
  "duplication": {
-  "lines": 34084,
-  "duplicated_lines": 619,
-  "ratio": 1.82
+  "lines": 35392,
+  "duplicated_lines": 617,
+  "ratio": 1.74
  },
  "coverage": {
   "line": 67.29,

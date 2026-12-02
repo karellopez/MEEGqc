@@ -103,6 +103,7 @@ from meg_qc.plotting.meg_qc_plots import (
 )
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page, toggle_id
 from meg_qc.plotting.tab_processes import tab_contents, workers_for
+from meg_qc.plotting import figure_help
 from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
@@ -1450,18 +1451,23 @@ def _figure_block(
     *,
     normalized_variant: bool = False,
     norm_mode: str = "y",
+    explanation: Optional[str] = None,
 ) -> str:
     """Build one HTML figure block with interpretation text.
 
     When ``normalized_variant`` is enabled, we emit paired raw/normalized views
     controlled by a lightweight client-side toggle. Each block gets a unique id
     so toggles remain independent even in deeply nested tab layouts.
+    ``explanation``: the id of the figure's explanation, shown under it as its
+    "How to read this" line (:func:`meg_qc.plotting.figure_help.help_html`;
+    none without one).
     """
     auto_details = _auto_figure_details(fig)
     detailed_note = f"{interpretation} {auto_details}".strip()
+    help_line = figure_help.help_html(explanation) if fig is not None else ""
     if (not normalized_variant) or fig is None:
         return (
-            f'<div class="fig">{figure_to_div(fig)}</div>'
+            f'<div class="fig">{figure_to_div(fig)}</div>{help_line}'
             f'<p class="fig-note"><strong>How to interpret:</strong> {detailed_note}</p>'
         )
 
@@ -1474,7 +1480,7 @@ def _figure_block(
         f"<button class='fig-switch-btn' data-target='{switch_id}-norm'>Normalized</button>"
         f"</div>"
         f"<div id='{switch_id}-raw' class='fig-view active'>{raw_div}</div>"
-        f"<div id='{switch_id}-norm' class='fig-view'>{norm_div}</div>"
+        f"<div id='{switch_id}-norm' class='fig-view'>{norm_div}</div>{help_line}"
         f"<p class='fig-note'><strong>How to interpret:</strong> {detailed_note} "
         "The normalized view applies a robust scaling (median/IQR) to improve comparability of shape across tasks without changing rank structure.</p>"
     )
@@ -4943,6 +4949,7 @@ def _build_report_html(
     tab_divs.append(f"<div id='{settings_tab_id}' class='tab-content'>{settings_content}</div>")
 
     lazy_payload_scripts = payload_script_tags_html()
+    help_css, help_js = figure_help.page_css(), figure_help.page_js()
 
     return f"""
 {HTML_HEAD_START}
@@ -4962,7 +4969,7 @@ def _build_report_html(
       padding: 10px;
       background: #fbfdff;
     }}
-{styles_end_and_loading_html(settings_css, _PLOT_SETTINGS_CSS, _PLOT_SETTINGS_HTML)}
+{styles_end_and_loading_html(settings_css, _PLOT_SETTINGS_CSS + help_css, _PLOT_SETTINGS_HTML)}
           <h1>MEEGqc QA dataset report: {dataset_name}</h1>
           <p><strong>Generated:</strong> {generated}</p>
           <p><strong>MEEGqc version:</strong> {version}</p>
@@ -5062,7 +5069,7 @@ def _build_report_html(
         const first = sw.querySelector('.fig-switch-btn');
         if (first) activateFigVariant(toggleId, first.dataset.target);
       }});
-{RESIZE_AND_OPEN_JS}
+{RESIZE_AND_OPEN_JS}{help_js}
     }})();
   </script>
 </body>

@@ -35,6 +35,7 @@ from meg_qc.outputs.location import NON_PROFILE, holding_meegqc_folder, stored_p
 from meg_qc.plotting.reference_sources import contribution_html, describe_source
 from meg_qc.plotting.lazy_figures import figure_to_div, payload_script_tags_html, start_page
 from meg_qc.plotting.tab_processes import tab_contents, workers_for
+from meg_qc.plotting import figure_help
 from meg_qc.plotting.page_sections import PROVENANCE, builds, kept, note_html
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.plotting.report_split import write_report
@@ -1650,6 +1651,7 @@ def _build_multi_dataset_report_html(
     tab_divs.append(f"<div id='{settings_tab_id}' class='tab-content'>{settings_content}</div>")
 
     lazy_payload_scripts = payload_script_tags_html()
+    help_css, help_js = figure_help.page_css(), figure_help.page_js()
 
     return f"""
 {HTML_HEAD_START}
@@ -1659,7 +1661,7 @@ def _build_multi_dataset_report_html(
 {SUMMARY_GRID_CSS}
     ul {{ margin: 6px 0 0 16px; }}
 {TABLE_CSS}
-{styles_end_and_loading_html(settings_css, _PLOT_SETTINGS_CSS, _PLOT_SETTINGS_HTML)}
+{styles_end_and_loading_html(settings_css, _PLOT_SETTINGS_CSS + help_css, _PLOT_SETTINGS_HTML)}
           <h1>MEEGqc QA multi-dataset report{title_suffix}</h1>
           <p><strong>Generated:</strong> {generated}</p>
           <p><strong>MEEGqc version:</strong> {version}</p>
@@ -1744,7 +1746,7 @@ def _build_multi_dataset_report_html(
         if (first) activateFigVariant(toggleId, first.dataset.target);
       }});
 
-{RESIZE_AND_OPEN_JS}
+{RESIZE_AND_OPEN_JS}{help_js}
     }})();
   </script>
 </body>

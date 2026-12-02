@@ -8,6 +8,32 @@ Updates page.
 
 ### Fixed
 
+- A figure drawn again after its tab (or sub-tab) was left keeps the choices made with its buttons, and its buttons
+  are marked as it shows them. The dataset QA and QC and the multi-dataset QA and QC reports let the figures of a tab
+  that is left go and draw them again when it is opened: the figure came back as the reader had left it (its line
+  thickness, axis labels, channel order, variant), but its buttons were marked as the page first had them, so the
+  marked button and the figure disagreed. Each figure now remembers the button last chosen for each of its
+  controls, with its own buttons or with the Plot settings panel, and a choice of the panel made while the figure
+  was not shown is given to it when it is shown again; a choice made on the figure after the panel's is kept. The
+  subject report keeps its figures drawn and was right.
+- The GUI's "Calculation n_jobs", "Plotting n_jobs" and per-dataset "Calc n_jobs" boxes no longer offer 0, which
+  the run refused only once it had started ("n_jobs == 0 in Parallel has no meaning"): one step down from 1 is -1
+  (every core), one step up from -1 is 1, a 0 typed in is not taken, and "All cores" works as before. A 0 saved by
+  an earlier version is read as 1.
+- The descriptions of the simple metrics (desc-SimpleMetrics, shown in the subject report's QC summary) say what
+  MEEGqc computes. PtP's described a standard deviation threshold ("if the std of some channel is lower than
+  -threshold") and neither the peak-to-peak method nor its noisy and flat rule: it now gives the method (peaks
+  standing out by the range divided by `ptp_thresh_lvl`, paired within `max_pair_dist_sec` / 2) and the rules (a
+  channel above the mean of its type plus `std_lvl` standard deviations is noisy, below the mean minus them flat;
+  in an epoch, against its mean over the epochs times `noisy_channel_multiplier` and `flat_multiplier`; an epoch
+  when more than `allow_percent_noisy_flat_epochs` percent of the channels are). STD's said its epochs were
+  "stimulus-based" (they are fixed-length windows when no events are used) and pointed to csv files (the tables
+  are tsv). PSD's called the per-channel noise frequencies "present only on individual channels" (each channel's
+  own peaks are listed, also those of the average) and did not say what an amplitude is (the area under the
+  amplitude spectrum within 1 Hz of the peak). The ECG and EOG ranking said "from the highest to lowest
+  correlation coefficient" (it is by the absolute value) and named neither the channel's smoothed average nor the
+  Pearson correlation. The muscle note said the band's power is compared "to the rest of the signal" (its envelope
+  is a z-score over the recording). Only the texts changed: every key and value is as before.
 - The channel x epoch maps of the dataset QA and multi-dataset QA reports show what their two rows of buttons say.
   A "Heat" button (Median, Mean, Upper tail) gave its variant with the channels sorted whatever the "Channels"
   buttons showed: after "Channels: Natural order", a click on "Heat: Mean" sorted the rows again while the axis
@@ -537,6 +563,18 @@ Updates page.
 
 ### Added
 
+- A line "How to read this" under every figure of the subject QA report (MEG and EEG). It unfolds into four short
+  parts: what the figure shows, how to read it, what a problem looks like, and the settings that change it (named
+  as `[Section] key` of the settings file). Every text was checked against the code that computes what its figure
+  draws. The notes that stood under some figures are these lines now, corrected where they said something else: the
+  muscle figure's note said values over the threshold are marked, while it marks the highest peak above it within
+  the set distance (`min_distance_between_different_muscle_events`), and said MNE's function computes it, while
+  MEEGqc runs its own copy of it. The lines also say what some figures' names do not: the ECG and EOG channels'
+  three figures ("Highest correlation-magnitude channels", ...) split the channels by a similarity score, the
+  correlation times the channel's amplitude ratio. The line is a standard disclosure element (it opens with the
+  keyboard too, and screen readers announce it), collapsed until opened; a page holds each explanation once (each
+  file of a split report those of its own figures), and the texts are kept as plain data the documentation can use.
+  The dataset-level and multi-dataset-level reports get theirs with the report redesign.
 - The GUI's "QA/QC plotting" tab (and Run ALL) has the report options: a row "Report options" with the preset
   "Compact", a checkbox per option (stimulus channels as events, shared values stored once, split into one file per
   tab, long traces as an envelope, heatmaps in 32-bit floats, build tabs side by side) and a checkbox per report

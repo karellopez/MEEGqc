@@ -20,8 +20,9 @@ and its script. :func:`fill_folder` cuts a page built as always into:
   loads by its name instead of holding it.
 
 Each file holds the payloads of the figures in its panels and the plot
-templates those name, in the page's order, and nothing else of the page
-changes (every file is written as the single page is, in the platform's
+templates those name, in the page's order, and the explanations its figures'
+help lines use (:func:`meg_qc.plotting.figure_help.element_for`), and nothing
+else of the page changes (every file is written as the single page is, in the platform's
 line endings, so the folder is its page on every system): the tab buttons of the tabs another file holds become links to
 that file (``a.tab-link``, styled as the page styles its tab buttons), the
 links to the other files are in the page's own colors
@@ -40,6 +41,7 @@ from typing import Dict, List, NamedTuple, Sequence, Tuple
 from meg_qc.outputs.files import os_path
 from meg_qc.outputs.formats import SPLIT_INDEX
 from meg_qc.outputs.split_reports import drop_other_form, write_folder, write_page
+from meg_qc.plotting.figure_help import element_for, lines_in
 from meg_qc.plotting.plotly_bundle import plotly_js_file, plotly_js_html
 from meg_qc.plotting.report_page import BODY_END_HTML
 from meg_qc.plotting.split_style import folder_style
@@ -194,7 +196,8 @@ def _write_file(path: Path, page: str, parts: _Page, *, script_src: str, style: 
                 panel = panel.replace(f"<div id='{tab.target}' class='tab-content'>",
                                       f"<div id='{tab.target}' class='tab-content active'>", 1)
             fh.write(panel)
-        fh.write(page[all_tabs[-1].end:first_script])
+        used = [ident for tab in tabs for ident in lines_in(page, tab.start, tab.end)]
+        fh.write(element_for(page[all_tabs[-1].end:first_script], used))
         for script in scripts:
             fh.write(page[script.start:script.end])
         fh.write(page[last_script:])
