@@ -370,7 +370,7 @@ def test_every_column_of_the_golden_tables_is_described():
     by_kind = {}
     for kind, column in rows:
         by_kind.setdefault(kind, []).append(column)
-    assert len(rows) > 5000 and len(by_kind) == 35, "every kind of table of the golden outputs"
+    assert len(rows) > 5000 and len(by_kind) == 37, "every kind of table of the golden outputs"
     assert {kind: columns.undescribed(kind, names) for kind, names in by_kind.items()
             if columns.undescribed(kind, names)} == {}
     for kind in ("channel_summary", "epoch_summary", "muscle_profile", "psd_profile", "dataset_recordings",

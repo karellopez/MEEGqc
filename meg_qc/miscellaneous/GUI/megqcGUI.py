@@ -706,6 +706,7 @@ class SettingsEditorDialog(QDialog):
         ("Epoching", "event_repeated"): ["merge", "drop", "error"],
         ("ECG", "eeg_typed_channels"): ["off", "suggest", "use"],
         ("EOG", "eeg_typed_channels"): ["off", "suggest", "use"],
+        ("PSD", "slope_method"): ["linear", "specparam"],
         ("EEG", "reference_method"): ["average", "REST", "none"],
         ("EEG", "montage"): [
             "auto", "standard_1020", "standard_1010", "standard_1005",

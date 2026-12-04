@@ -6,11 +6,13 @@ from scipy.integrate import simpson
 from scipy.signal import find_peaks, peak_widths
 import copy
 import re   
-from typing import List, Union
+from typing import Dict, List, Optional, Tuple, Union
 
 from meg_qc.plotting.universal_plots import QC_derivative, get_tit_and_unit
 from meg_qc.calculation.initial_meg_qc import (chs_dict_to_csv,load_data)
+from meg_qc.calculation.metrics import aperiodic
 from meg_qc.plotting.universal_html_report import simple_metric_basic
+from meg_qc.summaries import mains_frequency
 
 
 #%%
@@ -995,8 +997,134 @@ def assign_psds_to_channels(chs_by_lobe: dict, freqs: List, psds: List, ch_order
 
     return chs_by_lobe
 
+#: The columns of the aperiodic slope's table (desc PSDAperiodic), in order.
+SLOPE_COLUMNS = ("name", "type", "exponent", "offset", "r_squared", "method", "fit_low_hz", "fit_high_hz", "bins")
+
+SLOPE_DESCRIPTION = (
+    "The aperiodic (1/f) slope of the power spectrum: power ~ 10^offset / f^exponent between slope_freq_min and "
+    "slope_freq_max ([PSD]), fitted on a Welch power spectrum of its own with bins slope_step_size apart (the data "
+    "the PSD uses), the bins within 2 Hz of the line frequency and its harmonics and those a filter of "
+    "[Filtering] changes by more than 1 percent left out. linear: a straight line through log10 power against "
+    "log10 frequency; specparam or fooof: the aperiodic part of their model, which fits rhythmic peaks apart. Per "
+    "channel type: exponent, offset (log10 power at 1 Hz, in the channels' SI units squared per Hz) and "
+    "r_squared of the fit of the type's average power spectrum (the mean of its channels' power), the "
+    "channels' median and interquartile range of the exponent, and the channels whose fit has an R squared "
+    "below slope_poor_r_squared (poor_fits). Each channel's fit is in the PSDAperiodic table. Never pooled "
+    "across channel types: magnetometers, gradiometers and EEG have slopes of their own.")
+
+
+def _line_frequency(raw, freqs: dict, psds: dict) -> Tuple[Optional[float], str]:
+    """The line frequency whose bins the slope leaves out: the recording's
+    (``info['line_freq']``), else the 50 or 60 Hz the PSD's median spectrum
+    peaks nearer (:func:`meg_qc.summaries.mains_frequency`), with where it
+    came from."""
+    line = raw.info.get('line_freq')
+    if line:
+        return float(line), 'the recording'
+    for m_or_g, matrix in psds.items():
+        found = mains_frequency(freqs[m_or_g], np.median(np.asarray(matrix, dtype=float), axis=0))
+        if found is not None:
+            return float(found), 'the peak of the PSD'
+    return None, ''
+
+
+def _slope_settings(psd_params: dict) -> dict:
+    """The slope's settings of ``[PSD]`` (their defaults where missing)."""
+    return {key: psd_params.get(key, default) for key, default in aperiodic.DEFAULTS.items()}
+
+
+def _slope_block_without(psd_params: dict, note: str) -> dict:
+    """The SimpleMetrics block of a slope with nothing fitted yet: its
+    description, the settings, ``note``."""
+    return {'description': SLOPE_DESCRIPTION, 'settings': _slope_settings(psd_params), 'method': None, 'note': note,
+            'fit_low_hz': None, 'fit_high_hz': None, 'bins': None, 'line_frequency': None,
+            'line_frequency_from': '', 'line_frequencies_left_out': [], 'mag': None, 'grad': None, 'eeg': None}
+
+
+def _not_fittable(raw, settings: dict) -> str:
+    """Why the slope cannot be fitted on ``raw`` ("" when it can): a fit
+    range reaching the Nyquist frequency, or a signal shorter than one window
+    of its spectrum."""
+    sfreq = float(raw.info['sfreq'])
+    high, step = float(settings['slope_freq_max']), float(settings['slope_step_size'])
+    n_fft = int(round(sfreq / step))
+    if high >= sfreq / 2:
+        return (f'not fitted: slope_freq_max ({high:g} Hz) is not below the Nyquist frequency '
+                f'({sfreq / 2:g} Hz) of the data')
+    if n_fft > raw.n_times:
+        return (f'not fitted: the analyzed signal ({raw.n_times / sfreq:g} s) is shorter than one '
+                f'window of the spectrum ({n_fft / sfreq:g} s, for bins {step:g} Hz apart)')
+    return ''
+
+
+def _type_slope(raw, names: List[str], settings: dict, filtering: Optional[dict], line: Optional[float]):
+    """One channel type's slope: its spectrum (Welch's, bins slope_step_size
+    apart from slope_freq_min to slope_freq_max) fitted per channel and for
+    its average, with the sentence on the filter's bins (\"\": none)."""
+    sfreq = float(raw.info['sfreq'])
+    n_fft = int(round(sfreq / float(settings['slope_step_size'])))
+    low, high = float(settings['slope_freq_min']), float(settings['slope_freq_max'])
+    spectrum = raw.compute_psd(method='welch', fmin=low, fmax=high, picks=names, n_fft=n_fft, n_per_seg=n_fft,
+                               verbose=False)
+    power, f = spectrum.get_data(picks=list(spectrum.ch_names), return_freqs=True)
+    keep, filter_note = aperiodic.filter_response(f, sfreq, filtering)
+    slope = aperiodic.type_slope(f, power, list(spectrum.ch_names), low=low, high=high, line_freq=line,
+                                 method=settings['slope_method'], keep=keep,
+                                 poor_r_squared=float(settings['slope_poor_r_squared']))
+    return slope, filter_note
+
+
+def _slope_rows(m_or_g: str, fitted, low_hz, high_hz) -> List[dict]:
+    return [{'name': name, 'type': m_or_g, 'exponent': fitted.exponent[k], 'offset': fitted.offset[k],
+             'r_squared': fitted.r_squared[k], 'method': fitted.method, 'fit_low_hz': low_hz,
+             'fit_high_hz': high_hz, 'bins': fitted.bins} for k, name in enumerate(fitted.names)]
+
+
+def aperiodic_slopes(raw, psd_params: dict, filtering: Optional[dict], names_by_type: Dict[str, List[str]],
+                     freqs: dict, psds: dict) -> Tuple[Optional[pd.DataFrame], dict]:
+    """The aperiodic slope of each channel type the PSD measured
+    (``names_by_type``: its channels, as the PSD has them): a Welch power
+    spectrum of the slope's own on ``raw`` (bins ``slope_step_size`` apart
+    from ``slope_freq_min`` to ``slope_freq_max``), fitted per channel and for
+    the type's average (:func:`meg_qc.calculation.metrics.aperiodic.type_slope`).
+    Returns the per-channel table (None: no type fitted) and the SimpleMetrics
+    block (``PSD_aperiodic``)."""
+    block = _slope_block_without(psd_params, _not_fittable(raw, _slope_settings(psd_params)))
+    if block['note']:
+        return None, block
+    block['line_frequency'], block['line_frequency_from'] = _line_frequency(raw, freqs, psds)
+    rows, notes = [], []
+    for m_or_g, names in ((t, n) for t, n in names_by_type.items() if n):
+        slope, filter_note = _type_slope(raw, names, block['settings'], filtering, block['line_frequency'])
+        fitted = slope.channels
+        fit_range = (float(fitted.freqs[0]), float(fitted.freqs[-1])) if fitted.bins else (None, None)
+        block.update({m_or_g: slope.summary, 'method': fitted.method, 'bins': fitted.bins,
+                      'line_frequencies_left_out': list(fitted.left_out), 'fit_low_hz': fit_range[0],
+                      'fit_high_hz': fit_range[1]})
+        notes += [note for note in (filter_note, fitted.note) if note and note not in notes]
+        rows += _slope_rows(m_or_g, fitted, *fit_range)
+    block['note'] = '; '.join(notes)
+    return (pd.DataFrame(rows, columns=list(SLOPE_COLUMNS)) if rows else None), block
+
+
+def with_slope(raw, psd_params: dict, filtering: Optional[dict], names_by_type: Dict[str, List[str]], freqs: dict,
+               psds: dict, simple_metric: dict, derivs_psd: list) -> None:
+    """The aperiodic slope (:func:`aperiodic_slopes`) added to the PSD's
+    outputs: its block to the SimpleMetrics, its table to the derivatives.
+    A slope that cannot be computed is said in its block; the PSD's own
+    results stand without it."""
+    try:
+        slope_table, slope_block = aperiodic_slopes(raw, psd_params, filtering, names_by_type, freqs, psds)
+    except Exception as exc:  # the slope is an addition: the PSD's results stand without it
+        print(f'___MEGqc___: The aperiodic slope could not be fitted ({type(exc).__name__}: {exc}).')
+        slope_table, slope_block = None, _slope_block_without(psd_params, f'not fitted: {type(exc).__name__}: {exc}')
+    simple_metric['PSD_aperiodic'] = slope_block
+    derivs_psd += [QC_derivative(content=slope_table, name='PSDAperiodic', content_type='df')] \
+        if slope_table is not None else []
+
+
 #%%
-def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_by_lobe: dict, data_path:str, m_or_g_chosen: List, helper_plots: bool):
+def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_by_lobe: dict, data_path:str, m_or_g_chosen: List, helper_plots: bool, filtering: Optional[dict] = None):
     
     """
     Main psd function. Calculates:
@@ -1040,6 +1168,10 @@ def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_b
         list with chosen channel types: 'mag' or/and 'grad'
     helper_plots : bool
         if True, plots with noisy freq bands for average PSD + for 3 different channels will be created (but not added to report).
+    filtering : dict, optional
+        ``[Filtering]`` as MEEGqc reads it: the filter the data were filtered
+        with, whose edges the aperiodic slope's fit leaves out
+        (:func:`meg_qc.calculation.metrics.aperiodic.filter_response`).
 
     Returns
     -------
@@ -1070,6 +1202,7 @@ def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_b
     noise_ampl_local = {k: [] for k in m_or_g_chosen}
     noise_ampl_relative_to_all_signal_local = {k: [] for k in m_or_g_chosen}
     noisy_freqs_local = {k: [] for k in m_or_g_chosen}
+    names_by_type = {}
 
     method = psd_params_internal['method']
     prominence_lvl_pos_avg = psd_params_internal['prominence_lvl_pos_avg']
@@ -1119,10 +1252,15 @@ def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_b
         noise_pie_derivative, noise_ampl_global[m_or_g], noise_ampl_relative_to_all_signal_global[m_or_g], noisy_freqs_global[m_or_g], noise_ampl_local[m_or_g], noise_ampl_relative_to_all_signal_local[m_or_g], noisy_freqs_local[m_or_g] = get_ampl_of_noisy_freqs(psd_ch_names, freqs[m_or_g], avg_psd, psds[m_or_g], m_or_g, helper_plots=helper_plots, cut_noise_from_psd=False, prominence_lvl_pos_avg=prominence_lvl_pos_avg, prominence_lvl_pos_channels=prominence_lvl_pos_channels, simple_or_complex='simple')
         
         derivs_psd += dfs_wave_bands_ampl +[noise_pie_derivative] + bands_pie_df_deriv
+        names_by_type[m_or_g] = psd_ch_names
 
 
     # Make a simple metric for PSD:
     simple_metric=make_simple_metric_psd(mean_brain_waves_dict, noise_ampl_global, noise_ampl_relative_to_all_signal_global, noisy_freqs_global, noise_ampl_local, noise_ampl_relative_to_all_signal_local, noisy_freqs_local, m_or_g_chosen, freqs, channels)
+
+    # The aperiodic slope, from a spectrum of its own (the PSD's above are
+    # not changed by it): per channel, and the fit of each type's average.
+    with_slope(raw, psd_params, filtering, names_by_type, freqs, psds, simple_metric, derivs_psd)
 
     psd_str = '' #blank for now. maybe will need to add notes later.
 

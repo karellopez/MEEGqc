@@ -56,8 +56,39 @@ def _reference(column, events, n, sfreq, source, extra=None):
     return df
 
 
-def tables(recording, *, system="TRIUX", megnet=True, head=True, blinks=True, eeg=False, coil_types=None):
-    """``{kind, params: content}`` of one recording's tables."""
+def digitization_table(eeg=False):
+    """A Digitization table (meg_qc.calculation.positions.COLUMNS): three
+    landmarks, three head coils, four head-shape points, and two sensors
+    and the device of a MEG recording or two electrodes of an EEG one."""
+    from meg_qc.calculation.positions import COLUMNS
+
+    rows = [("landmark", "NAS", 0.0, 0.1, 0.0), ("landmark", "LPA", -0.07, 0.0, 0.0),
+            ("landmark", "RPA", 0.07, 0.0, 0.0)]
+    if not eeg:
+        rows += [("head_coil", f"HPI-{k}", 0.05 * k, 0.05, 0.06) for k in range(1, 4)]
+        rows += [("head_shape", str(k), 0.01 * k, 0.02, 0.09) for k in range(1, 5)]
+        rows += [("sensor", "MEG0111", 0.0, 0.0, 0.12), ("sensor", "MEG0112", 0.01, 0.0, 0.12),
+                 ("device", "device_to_head", 0.0, 0.01, -0.04)]
+    else:
+        rows += [("electrode", "Fp1", -0.03, 0.08, 0.03), ("electrode", "Fp2", 0.03, 0.08, 0.03)]
+    out = []
+    for kind, name, x, y, z in rows:
+        row = {c: None for c in COLUMNS}
+        row.update(kind=kind, name=name, x=x, y=y, z=z, frame="head", source="recording",
+                   source_detail="the recording's digitization")
+        if kind in ("sensor", "device"):
+            row.update(ex_x=1.0, ex_y=0.0, ex_z=0.0, ey_x=0.0, ey_y=1.0, ey_z=0.0, ez_x=0.0, ez_y=0.0, ez_z=1.0)
+        if kind == "sensor":
+            row.update(channel_type="mag" if name.endswith("1") else "grad", coil_type=3022 if name.endswith("1")
+                       else 3012)
+        out.append(row)
+    return pd.DataFrame(out, columns=list(COLUMNS))
+
+
+def tables(recording, *, system="TRIUX", megnet=True, head=True, blinks=True, eeg=False, coil_types=None,
+           digitization=False):
+    """``{kind, params: content}`` of one recording's tables (``digitization``:
+    with its Digitization table)."""
     if eeg:
         names, types = ["Fp1", "Fp2", "Cz", "Pz"], ["eeg"] * 4
     else:
@@ -111,6 +142,8 @@ def tables(recording, *, system="TRIUX", megnet=True, head=True, blinks=True, ee
     muscle["high_scores_muscle"] = list(scores[np.searchsorted(times, peaks)]) + [None] * (times.size - len(peaks))
     muscle["ch_type"] = ["mag"] + [None] * (times.size - 1)
     out[("muscle", ())] = muscle
+    if digitization:
+        out[("digitization", ())] = digitization_table(eeg)
     if head and not eeg:
         t = np.arange(SECONDS) + 0.5
         moves = np.column_stack([np.sin(t / 5), np.cos(t / 7) - 1, t / 100])

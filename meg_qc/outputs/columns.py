@@ -57,8 +57,11 @@ _CHANNEL_HEAD: Dict[str, str] = {
     "Lobe": "Brain area the channel is over, as MEEGqc groups the sensors (for example Left "
             "Frontal); All channels on a MEG system MEEGqc has no grouping for.",
     "Lobe Color": "Color the reports draw the channel's area in (hexadecimal RGB).",
-    "System": "The system MEEGqc recognized: TRIUX (MEGIN with 102 magnetometers and 204 "
-              "gradiometers), CTF, EEG, or OTHER.",
+    "System": "The system the recording was made with, as the recording states it: Vectorview, TRIUX or "
+              "MEGIN 306 (a MEGIN system whose model the recording does not name), Neuromag 122, CTF 275 (or "
+              "151, 64), 4D Magnes 3600 (or 2500), KIT, another MEG system MNE knows, MEG (one it does not), "
+              "or EEG. Outputs of MEEGqc 1.2.0 and earlier hold TRIUX (any MEGIN system with 102 magnetometers "
+              "and 204 gradiometers), CTF, EEG or OTHER.",
     "Sensor_location_0": "Sensor position, x (m), from the recording's channel information (device "
                          "coordinates for MEG, head coordinates for EEG).",
     "Sensor_location_1": "Sensor position, y (m).",
@@ -222,6 +225,43 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "{channel}": "The stimulus channel's value at each sample (the column is named after the channel).",
     },
     "channel_table": dict(_CHANNEL),
+    # Where everything is (meg_qc.calculation.positions.digitization).
+    "digitization": {
+        "kind": "What the row is: landmark (NAS, LPA, RPA), head_coil (a head localization coil), head_shape (a "
+                "digitized point of the head's surface), electrode (an EEG channel), sensor (a MEG channel's "
+                "coil) or device (the device-to-head transform).",
+        "name": "The landmark, the coil's label, the head-shape point's number, the channel's name, or "
+                "device_to_head.",
+        "channel_type": "The channel's type as MEEGqc analyzes it (mag, grad or eeg); n/a for the other rows "
+                        "and for a channel MEEGqc does not analyze.",
+        "coil_type": "The sensor's coil type as the recording's file states it (MNE's FIFF coil numbers: 3012 a "
+                     "MEGIN planar gradiometer, 3022 and 3024 MEGIN magnetometers, 5001 a CTF axial "
+                     "gradiometer, ...); n/a for the other rows.",
+        "x": "Position, x (m), in the frame the frame column names: MNE's head frame (+x through the right "
+             "preauricular point, +y through the nasion, +z up, the origin between the preauricular points). "
+             "For the device row: where the device's origin is.",
+        "y": "Position, y (m).",
+        "z": "Position, z (m).",
+        "ex_x": "A sensor's first coil axis (for a planar gradiometer the direction of its gradient), x; for the "
+                "device row the device's x axis. A unit vector in the row's frame; n/a for the other rows.",
+        "ex_y": "The first axis, y.",
+        "ex_z": "The first axis, z.",
+        "ey_x": "A sensor's second coil axis, x; for the device row the device's y axis.",
+        "ey_y": "The second axis, y.",
+        "ey_z": "The second axis, z.",
+        "ez_x": "A sensor's coil normal (the direction it measures the field along), x; for the device row the "
+                "device's z axis.",
+        "ez_y": "The normal, y.",
+        "ez_z": "The normal, z.",
+        "frame": "head (MNE's head frame), or device for the sensors of a MEG recording without a "
+                 "device-to-head transform.",
+        "source": "Where the position came from: recording (the recording's own file: its digitization, its "
+                  "channel information), dataset (the files of its BIDS dataset beside it: *_electrodes.tsv "
+                  "with its *_coordsystem.json, *_headshape.pos, *_coordsystem.json landmarks) or template (a "
+                  "standard montage placed by the channels' names).",
+        "source_detail": "The source in words: the file and the coordinate system it was turned from, or the "
+                         "montage.",
+    },
     "std_per_channel": dict(_CHANNEL),
     "std_epoch_ratio": _ratio("STD"),
     "std_noisy_epochs": _flagged("STD", "noisy", "above the noisy multiplier"),
@@ -253,6 +293,27 @@ COLUMNS: Dict[str, Dict[str, str]] = {
                              "spectrum.",
         "noise_ampl_relative_to_signal_{type}": "That area over the area of the whole spectrum (0 to 1).",
         "total_amplitude_{type}": "Area under the whole average amplitude spectrum, in the first row.",
+    },
+    # The aperiodic slope (meg_qc.calculation.metrics.aperiodic): one row per channel.
+    "psd_aperiodic": {
+        "name": "Channel name.",
+        "type": "Channel type: mag, grad or eeg.",
+        "exponent": "The aperiodic exponent of the channel's power spectrum: power ~ 10^offset / f^exponent "
+                    "between fit_low_hz and fit_high_hz (minus the slope of log10 power against log10 "
+                    "frequency); larger is steeper, more power at low frequencies against high. n/a: not "
+                    "fitted.",
+        "offset": "log10 of the fitted aperiodic power at 1 Hz, in the channel's SI units squared per Hz "
+                  "(T, T/m or V).",
+        "r_squared": "How well the fit follows the spectrum's logarithm (1: exactly); rhythmic peaks such as "
+                     "alpha lower it for a straight line.",
+        "method": "The fit that ran: linear (a straight line in log-log), specparam or fooof (their model's "
+                  "aperiodic part; [PSD] slope_method).",
+        "fit_low_hz": "The lowest frequency fitted (Hz): [PSD] slope_freq_min, or above it when a filter of "
+                      "[Filtering] changed the power of the bins below.",
+        "fit_high_hz": "The highest frequency fitted (Hz): [PSD] slope_freq_max, or below it when a filter "
+                       "changed the power of the bins above.",
+        "bins": "Frequency bins fitted, [PSD] slope_step_size apart (those within 2 Hz of the line frequency "
+                "and its harmonics left out).",
     },
     "ecg_reference": _reference("ECG", {}),
     "ecg_per_channel": dict(_CHANNEL),
@@ -345,6 +406,9 @@ COLUMNS: Dict[str, Dict[str, str]] = {
                             "median from 1 to 40 Hz (what the recording's PSD topography shows).",
         "ecg_abs_r": "Absolute correlation of the channel with the ECG reference (or its similarity score).",
         "eog_abs_r": "Absolute correlation of the channel with the EOG reference (or its similarity score).",
+        "aperiodic_exponent": "The aperiodic exponent of the channel's power spectrum (the PSDAperiodic table; "
+                              "what the dataset's exponent topography averages).",
+        "aperiodic_r_squared": "R squared of the channel's aperiodic fit.",
     },
     "epoch_summary": {
         "epoch": "Epoch number, as in the metric tables (n/a: the recording was not epoched and the "
@@ -403,9 +467,11 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "{metric}_ep_{type}_{flag}_percentage": "Percent of epochs the {metric} metric found {flag} for the "
                                                 "{type} channels.",
         "{reference}_{type}_high_corr_num": "Number of {type} channels whose absolute correlation with the "
-                                            "{reference} reference is above 0.8.",
+                                            "{reference} reference is above [GlobalQualityIndex] "
+                                            "correlation_threshold (0.8 by default).",
         "{reference}_{type}_high_corr_percentage": "Percent of the {type} channels whose absolute correlation "
-                                                   "with the {reference} reference is above 0.8.",
+                                                   "with the {reference} reference is above "
+                                                   "[GlobalQualityIndex] correlation_threshold.",
         "{reference}_{type}_total_channels": "Number of {type} channels correlated with the {reference} "
                                              "reference.",
         "PSD_noise_{type}_percentage": "Percent of the {type} channels' average spectrum in the noise peaks "
@@ -421,8 +487,10 @@ COLUMNS: Dict[str, Dict[str, str]] = {
                        "threshold.",
         "GQI_std_pct": "GQI measure: mean percent of noisy and flat channels by STD.",
         "GQI_ptp_pct": "GQI measure: mean percent of noisy and flat channels by PtP.",
-        "GQI_ecg_pct": "GQI measure: percent of channels with |r| above 0.8 with the ECG, mean over types.",
-        "GQI_eog_pct": "GQI measure: percent of channels with |r| above 0.8 with the EOG, mean over types.",
+        "GQI_ecg_pct": "GQI measure: percent of channels whose |r| with the ECG is above [GlobalQualityIndex] "
+                       "correlation_threshold (0.8 by default), mean over types.",
+        "GQI_eog_pct": "GQI measure: percent of channels whose |r| with the EOG is above [GlobalQualityIndex] "
+                       "correlation_threshold (0.8 by default), mean over types.",
         "GQI_muscle_pct": "GQI measure: muscle events per scored sample, in percent.",
         "GQI_psd_noise_pct": "GQI measure: percent of the amplitude spectrum in noise frequencies, mean over "
                              "types.",
@@ -447,7 +515,9 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "channel_type": "Channel type of the row's values: mag, grad or eeg.",
         "condition_label": "What the dataset report groups the recording by: its task, or "
                            "\"all recordings\" without one.",
-        "units": "Units of the STD and PtP columns.",
+        "system": "The system the recording was made with, as the recording states it (Vectorview, TRIUX, CTF "
+                  "275, EEG, ...; the System column of its tables).",
+        "units": "Units of the STD and PtP columns (fT, fT/cm for planar gradiometers, fT for axial ones, µV).",
         "n_channels": "Channels of this type.",
         "std_n_epochs": "Epochs of the STD table (columns of its channels x epochs matrix).",
         "ptp_n_epochs": "Epochs of the PtP table.",
@@ -473,6 +543,19 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "muscle_mean": "Mean muscle z-score over the recording's samples.",
         "muscle_median": "Median muscle z-score over the recording's samples.",
         "muscle_p95": "95th percentile muscle z-score over the recording's samples.",
+        "aperiodic_exponent": "The recording's aperiodic exponent for this channel type: the fit of its average "
+                              "power spectrum (the mean of its channels' power) between aperiodic_fit_low_hz and "
+                              "aperiodic_fit_high_hz ([PSD] slope_*); n/a: not fitted.",
+        "aperiodic_offset": "log10 of that fit's aperiodic power at 1 Hz (the channels' SI units squared per Hz).",
+        "aperiodic_r_squared": "R squared of that fit.",
+        "aperiodic_exponent_median": "Median over the type's channels of each channel's own exponent.",
+        "aperiodic_exponent_q25": "25th percentile over the channels of their exponent.",
+        "aperiodic_exponent_q75": "75th percentile over the channels of their exponent.",
+        "aperiodic_poor_fits": "Channels whose own fit has an R squared below [PSD] slope_poor_r_squared.",
+        "aperiodic_channels_fitted": "Channels with an exponent.",
+        "aperiodic_method": "The fit that ran: linear, specparam or fooof.",
+        "aperiodic_fit_low_hz": "The lowest frequency fitted (Hz).",
+        "aperiodic_fit_high_hz": "The highest frequency fitted (Hz).",
         "ecg_signal_source": "Where the ECG reference came from: recorded, mne_reconstructed or a "
                              "plugin's name (n/a: not recorded).",
         "eog_signal_source": "Where the EOG reference came from.",
@@ -497,11 +580,17 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "gqi_bad_pct": "GQI measure: mean of the STD and PtP percent of noisy and flat channels.",
         "gqi_std_pct": "GQI measure: mean percent of noisy and flat channels by STD.",
         "gqi_ptp_pct": "GQI measure: mean percent of noisy and flat channels by PtP.",
-        "gqi_ecg_pct": "GQI measure: percent of channels with |r| above 0.8 with the ECG, mean over types.",
-        "gqi_eog_pct": "GQI measure: percent of channels with |r| above 0.8 with the EOG, mean over types.",
+        "gqi_ecg_pct": "GQI measure: percent of channels whose |r| with the ECG is above gqi_correlation_threshold, "
+                       "mean over types.",
+        "gqi_eog_pct": "GQI measure: percent of channels whose |r| with the EOG is above gqi_correlation_threshold, "
+                       "mean over types.",
         "gqi_muscle_pct": "GQI measure: muscle events per scored sample, in percent.",
         "gqi_psd_noise_pct": "GQI measure: percent of the amplitude spectrum in noise frequencies, mean over "
                              "types.",
+        "gqi_correlation_threshold": "The absolute correlation above which gqi_ecg_pct and gqi_eog_pct count a "
+                                     "channel ([GlobalQualityIndex] correlation_threshold of the settings the "
+                                     "recording was computed with; n/a in summaries made before it was a "
+                                     "setting, when it was 0.8).",
         "meegqc_version": "MEEGqc version that computed the recording's metrics.",
         "settings_sha256": "SHA-256 of the settings snapshot the recording was computed with.",
     },
@@ -514,7 +603,7 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "z": "Sensor position, z (m).",
         "units": "Units of the STD and PtP columns.",
         **{f"{value}_{stat}": text.format(value=value)
-           for value in ("std_median", "ptp_q95", "mains_ratio", "ecg_abs_r", "eog_abs_r")
+           for value in ("std_median", "ptp_q95", "mains_ratio", "ecg_abs_r", "eog_abs_r", "aperiodic_exponent")
            for stat, text in (
                ("mean", "Mean over the task's recordings of the channel's {value} (the dataset "
                         "topography's value)."),

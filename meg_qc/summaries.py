@@ -52,7 +52,7 @@ import hashlib
 import math
 import re
 import warnings
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from statistics import mean
@@ -69,6 +69,7 @@ from meg_qc.outputs.columns import names as column_names
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, MODALITIES, fill
 from meg_qc.outputs.kinds import kind as output_kind
 from meg_qc.outputs.names import recording_from_raw
+from meg_qc.systems import is_axial
 from meg_qc.plotting.reference_sources import (
     first_row, format_plugin_references, plugin_references_in, remember_label, source_key,
 )
@@ -93,16 +94,16 @@ def amplitude_scale_unit(ch_type, system=None):
       x1e13; axial (CTF / 4D-BTi / KIT, stored in T) -> fT, x1e15.
     - EEG / ECG / EOG: Volts -> microvolts (uV), x1e6.
 
-    ``system`` is the acquisition system string (e.g. from ``get_meg_system``)
-    used only to pick planar vs axial gradiometer convention.
+    ``system`` is the acquisition system's name (the ``System`` column of a
+    recording's tables, :mod:`meg_qc.systems`), used only to pick planar vs
+    axial gradiometer convention (:func:`meg_qc.systems.is_axial`); None
+    reads as planar.
     """
     t = str(ch_type or '').lower()
-    sys = str(system or '').upper()
     if t == 'mag':
         return 1e15, 'fT'
     if t == 'grad':
-        axial = any(s in sys for s in ('CTF', '4D', 'BTI', 'MAGNES', 'KIT', 'YOKOGAWA', 'RICOH'))
-        if axial:
+        if is_axial(system):
             return 1e15, 'fT'
         return 1e13, 'fT/cm'
     if t in ('eeg', 'ecg', 'eog'):
@@ -559,33 +560,58 @@ class RecordingTables:
     muscle_seconds: Optional[MuscleSeconds] = None
     ptp_desc: Optional[str] = None
     layout_cache: Dict[str, Dict[str, "SensorLayout"]] = field(default_factory=dict)
+    #: The system the recording was made with, as its tables name it (their
+    #: ``System`` column, meg_qc.systems); None when none names one.
+    system: Optional[str] = None
+    #: Per channel type, each channel's aperiodic fit (the PSDAperiodic
+    #: table): (names, exponents, R squared).
+    aperiodic: Dict[str, Tuple[List[str], np.ndarray, np.ndarray]] = field(default_factory=dict)
+
+
+def system_of(df: Optional[pd.DataFrame]) -> Optional[str]:
+    """The system a recording's table names in its ``System`` column (one
+    name for every channel); None when it names none or several."""
+    if df is None or "System" not in df.columns:
+        return None
+    names = [str(v) for v in df["System"].dropna().unique().tolist() if str(v).strip()]
+    return names[0] if len(names) == 1 else None
 
 
 def read_recording_tables(record: RunRecord) -> RecordingTables:
     """Read a recording's STD, PtP, PSD, ECG, EOG and Muscle tables, each
-    once, into the arrays the reports and the summaries compute from."""
+    once, into the arrays the reports and the summaries compute from, and
+    the system they name (:func:`system_of`, the first that names one)."""
     files = record.found
     tables = RecordingTables()
 
+    def named(df: Optional[pd.DataFrame]) -> None:
+        if tables.system is None:
+            tables.system = system_of(df)
+
     if "STDs" in files:
         df = read_table(files["STDs"])
+        named(df)
         tables.std_data, tables.std_names = epoch_matrix(df, "STD epoch_", "STD all")
         tables.layout_cache["STDs"] = sensor_layout(df)
     if "PtPsManual" in files:
         tables.ptp_desc = "PtPsManual"
         df = read_table(files["PtPsManual"])
+        named(df)
         tables.ptp_data, tables.ptp_names = epoch_matrix(df, "PtP epoch_", "PtP all")
         tables.layout_cache["PtPsManual"] = sensor_layout(df)
     if "PSDs" in files:
         df = read_table(files["PSDs"])
+        named(df)
         tables.psd_data, tables.psd_names = psd_matrix(df)
         tables.layout_cache["PSDs"] = sensor_layout(df)
     if "ECGs" in files:
         df = read_table(files["ECGs"])
+        named(df)
         tables.ecg_raw_data, tables.ecg_names = correlation_values(df, "ecg")
         tables.layout_cache["ECGs"] = sensor_layout(df)
     if "EOGs" in files:
         df = read_table(files["EOGs"])
+        named(df)
         tables.eog_raw_data, tables.eog_names = correlation_values(df, "eog")
         tables.layout_cache["EOGs"] = sensor_layout(df)
     if "Muscle" in files:
@@ -593,7 +619,27 @@ def read_recording_tables(record: RunRecord) -> RecordingTables:
         recording = files["Muscle"].recording
         tables.muscle_data = muscle_scores(df, recording)
         tables.muscle_seconds = muscle_per_second(df, recording)
+    if tables.system is None and "Sensors" in files:
+        named(read_table(files["Sensors"]))
+    if "PSDAperiodic" in files:
+        tables.aperiodic = aperiodic_channels(read_table(files["PSDAperiodic"]))
     return tables
+
+
+def aperiodic_channels(df: Optional[pd.DataFrame]) -> Dict[str, Tuple[List[str], np.ndarray, np.ndarray]]:
+    """Per channel type, each channel's aperiodic exponent and R squared from
+    a PSDAperiodic table: ``(names, exponents, R squared)``."""
+    out: Dict[str, Tuple[List[str], np.ndarray, np.ndarray]] = {}
+    if df is None or not {"name", "type", "exponent", "r_squared"} <= set(df.columns):
+        return out
+    for ch_type in CH_TYPES:
+        part = df[df["type"].astype(str) == ch_type]
+        if part.empty:
+            continue
+        out[ch_type] = (part["name"].astype(str).tolist(),
+                        pd.to_numeric(part["exponent"], errors="coerce").to_numpy(dtype=float),
+                        pd.to_numeric(part["r_squared"], errors="coerce").to_numpy(dtype=float))
+    return out
 
 
 # --------------------------------------------------------------------------- #
@@ -914,10 +960,12 @@ class AmplitudeValues:
     profile: Dict[str, np.ndarray]
 
 
-def amplitude_values(matrix: np.ndarray, names: Sequence[str], metric: str, ch_type: str) -> AmplitudeValues:
+def amplitude_values(matrix: np.ndarray, names: Sequence[str], metric: str, ch_type: str,
+                     system: Optional[str] = None) -> AmplitudeValues:
     """:class:`AmplitudeValues` of an STD (``metric`` "std") or PtP ("ptp")
-    channels x epochs matrix in SI units."""
-    scale, _ = amplitude_scale_unit(ch_type)
+    channels x epochs matrix in SI units, scaled to the display units of
+    ``ch_type`` on ``system`` (:func:`amplitude_scale_unit`)."""
+    scale, _ = amplitude_scale_unit(ch_type, system)
     scaled = np.asarray(matrix, dtype=float) * scale
     if metric == "std":
         per_channel = np.nanmedian(scaled, axis=1)
@@ -1034,13 +1082,13 @@ def type_values(record: RunRecord, tables: RecordingTables, ch_type: str,
     if ch_type in tables.std_data:
         std = amplitude_values(tables.std_data[ch_type], tables.std_names.get(
             ch_type, [f"{ch_type}_{idx}" for idx in range(np.asarray(tables.std_data[ch_type]).shape[0])]),
-            "std", ch_type)
+            "std", ch_type, tables.system)
         row.std_median, row.std_upper_tail, row.std_mean = std.central, std.upper_tail, std.mean_of_means
         row.std_median_norm, row.std_upper_tail_norm = std.median_norm, std.upper_tail_norm
     if ch_type in tables.ptp_data:
         ptp = amplitude_values(tables.ptp_data[ch_type], tables.ptp_names.get(
             ch_type, [f"{ch_type}_{idx}" for idx in range(np.asarray(tables.ptp_data[ch_type]).shape[0])]),
-            "ptp", ch_type)
+            "ptp", ch_type, tables.system)
         row.ptp_median, row.ptp_upper_tail, row.ptp_mean = ptp.central, ptp.upper_tail, ptp.mean_of_means
         row.ptp_median_norm, row.ptp_upper_tail_norm = ptp.median_norm, ptp.upper_tail_norm
     if ch_type in tables.psd_data:
@@ -1342,9 +1390,17 @@ def bad_channel_percent(section: dict) -> Optional[float]:
     return mean(vals) if vals else None
 
 
-def high_correlations(data: dict, section: str, contamination_key: str) -> List[Tuple[str, int, int, float]]:
-    """``(sensor type, channels with |r| above 0.8, channels, percent)`` for
-    each sensor type of an ECG or EOG section of a SimpleMetrics file."""
+#: The absolute correlation above which a channel counts as highly correlated
+#: with the ECG or EOG when the settings give none (``[GlobalQualityIndex]
+#: correlation_threshold``; fixed at it in MEEGqc 1.2.0 and earlier).
+CORRELATION_THRESHOLD = 0.8
+
+
+def high_correlations(data: dict, section: str, contamination_key: str,
+                      threshold: float = CORRELATION_THRESHOLD) -> List[Tuple[str, int, int, float]]:
+    """``(sensor type, channels with |r| above threshold, channels, percent)``
+    for each sensor type of an ECG or EOG section of a SimpleMetrics file
+    (``threshold``: ``[GlobalQualityIndex] correlation_threshold``)."""
     out = []
     for sensor_type in ["mag", "grad", "eeg"]:
         entries = data.get(section)
@@ -1356,7 +1412,7 @@ def high_correlations(data: dict, section: str, contamination_key: str) -> List[
         high_corr = sum(
             1
             for _, pair in entries.items()
-            if isinstance(pair, (list, tuple)) and pair and abs(pair[0]) > 0.8
+            if isinstance(pair, (list, tuple)) and pair and abs(pair[0]) > threshold
         )
         percent = 100 * high_corr / total if total > 0 else 0
         out.append((sensor_type, high_corr, total, percent))
@@ -1400,9 +1456,11 @@ def muscle_percent(muscle: dict) -> Optional[float]:
     return None
 
 
-def gqi_measures(data: dict) -> Dict[str, Optional[float]]:
-    """What the Global Quality Index scores, before any threshold: the GQI's
-    ``GQI_metrics`` of a recording's SimpleMetrics content ``data``."""
+def gqi_measures(data: dict, threshold: float = CORRELATION_THRESHOLD) -> Dict[str, Optional[float]]:
+    """What the Global Quality Index scores, before its grading: the GQI's
+    ``GQI_metrics`` of a recording's SimpleMetrics content ``data``, the
+    ECG and EOG percents with ``threshold`` (``[GlobalQualityIndex]
+    correlation_threshold``)."""
     std_present = bool(data.get("STD"))
     ptp_present = bool(data.get("PTP_MANUAL"))
     psd_global = _safe_dict(_safe_dict(data.get("PSD")).get("PSD_global"))
@@ -1411,10 +1469,10 @@ def gqi_measures(data: dict) -> Dict[str, Optional[float]]:
     std_pct = bad_channel_percent(data["STD"].get("STD_all_time_series")) if std_present else None
     ptp_pct = bad_channel_percent(data["PTP_MANUAL"].get("ptp_manual_all")) if ptp_present else None
     bad = [v for v in (std_pct, ptp_pct) if v is not None]
-    ecg = ([p for _t, _h, _n, p in high_correlations(data, "ECG", "all_channels_ranked_by_ECG_contamination_level")]
-           if data.get("ECG") else [])
-    eog = ([p for _t, _h, _n, p in high_correlations(data, "EOG", "all_channels_ranked_by_EOG_contamination_level")]
-           if data.get("EOG") else [])
+    ecg = ([p for _t, _h, _n, p in high_correlations(
+        data, "ECG", "all_channels_ranked_by_ECG_contamination_level", threshold)] if data.get("ECG") else [])
+    eog = ([p for _t, _h, _n, p in high_correlations(
+        data, "EOG", "all_channels_ranked_by_EOG_contamination_level", threshold)] if data.get("EOG") else [])
     return {
         "bad_pct": mean(bad) if bad else None,
         "std_pct": std_pct,
@@ -1434,6 +1492,9 @@ def gqi_measures(data: dict) -> Dict[str, Optional[float]]:
 SUMMARY_KEYS: Dict[str, str] = {
     "recording": "The recording's name: its entities, as its outputs are named.",
     "modality": "meg or eeg.",
+    "system": "The system the recording was made with, as the recording states it (Vectorview, TRIUX, CTF 275, "
+              "EEG, ...; meg_qc.systems), as its tables name it; null when they name none (outputs of an earlier "
+              "MEEGqc hold its names: TRIUX, CTF, EEG, OTHER). It decides the units of axial gradiometers (fT).",
     "entities": "The recording's BIDS entities, labels as in the raw name.",
     "condition_label": "What the dataset report groups it by: its task, or \"all recordings\".",
     "meegqc_version": "MEEGqc version that computed the metrics (for outputs of earlier versions: "
@@ -1451,14 +1512,21 @@ SUMMARY_KEYS: Dict[str, str] = {
     "ecg": "The ECG reference: channel, source, events found and their rate per minute.",
     "eog": "The EOG reference: channel, source, events found and their rate per minute.",
     "muscle": "The channel type the muscle z-scores were computed on, seconds scored, events found.",
-    "gqi_measures": "What the Global Quality Index scores, before any threshold (GQI_metrics).",
+    "digitization": "What the Digitization table holds, counted: per kind (landmarks, head_coils, head_shape, "
+                    "electrodes, sensors) the rows and how many came from each source (recording, dataset, "
+                    "template), the frames and whether the device-to-head transform is there; null when the "
+                    "recording has no table (computed by an earlier MEEGqc).",
+    "gqi_measures": "What the Global Quality Index scores, before its grading (GQI_metrics), with the "
+                    "correlation_threshold its ECG and EOG percents count channels above.",
 }
 
 #: The form of the summaries this version writes (``summary_format`` of
 #: every Summary and dataset index): summaries of another form are made
 #: again (:func:`dataset_stale`). 2: each channel type's metrics and the PSD
-#: profile; summaries without the key (MEEGqc's first) are of form 1.
-SUMMARY_FORMAT = 2
+#: profile; summaries without the key (MEEGqc's first) are of form 1. 3: the
+#: system, axial gradiometers in fT, the correlation threshold, the aperiodic
+#: fit and the digitization.
+SUMMARY_FORMAT = 3
 #: The metrics a channel type can have values of, as a Summary names them,
 #: in this order (the dataset reports' modules STD, PTP, PSD, ECG, EOG, Muscle).
 METRICS = ("std", "ptp", "psd", "ecg", "eog", "muscle")
@@ -1470,8 +1538,9 @@ PROFILE_FIELDS = ("q05", "q25", "q50", "q75", "q95", "mean", "top5")
 DATASET_MATRICES = ("STDs", "PtPsManual")
 #: The per-channel values a dataset's channel table averages (the dataset
 #: topographies), with the metric each comes from.
-_CHANNEL_MEANS = ("std_median", "ptp_q95", "mains_ratio", "ecg_abs_r", "eog_abs_r")
+_CHANNEL_MEANS = ("std_median", "ptp_q95", "mains_ratio", "ecg_abs_r", "eog_abs_r", "aperiodic_exponent")
 _METRIC_OF = {"std_median": "std", "ptp_q95": "ptp", "mains_ratio": "psd", "ecg_abs_r": "ecg",
+              "aperiodic_exponent": "psd",
               "eog_abs_r": "eog"}
 
 
@@ -1529,11 +1598,14 @@ def numbers(frame: pd.DataFrame, columns: Iterable[str]) -> pd.DataFrame:
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Provenance:
-    """What computed a recording's metrics: the MEEGqc version and the
-    SHA-256 of the settings snapshot (None when not known)."""
+    """What computed a recording's metrics: the MEEGqc version, the SHA-256
+    of the settings snapshot (None when not known) and the correlation
+    threshold the settings give (``[GlobalQualityIndex]
+    correlation_threshold``; the default when not known)."""
 
     meegqc_version: Optional[str]
     settings_sha256: Optional[str]
+    correlation_threshold: float = CORRELATION_THRESHOLD
 
 
 def sha256_of(found: Optional[Found]) -> Optional[str]:
@@ -1646,7 +1718,7 @@ def channel_summary(record: RunRecord, tables: RecordingTables, values: Dict[str
     (``flags``: :func:`_flag_tables` of each type)."""
     rows: List[Dict[str, object]] = []
     for ch_type, v in values.items():
-        _, units = amplitude_scale_unit(ch_type)
+        _, units = amplitude_scale_unit(ch_type, tables.system)
         order: List[str] = []
         cells: Dict[str, Dict[str, object]] = defaultdict(dict)
 
@@ -1669,6 +1741,8 @@ def channel_summary(record: RunRecord, tables: RecordingTables, values: Dict[str
             put(tables.ecg_names.get(ch_type, []), ecg_abs_r=v.ecg)
         if v.eog is not None:
             put(tables.eog_names.get(ch_type, []), eog_abs_r=v.eog)
+        names, exponents, r2 = tables.aperiodic.get(ch_type, ([], None, None))
+        put(names, aperiodic_exponent=exponents, aperiodic_r_squared=r2)
         if not order:
             continue
         for flag, (per_channel, _per_epoch) in flags[ch_type].items():
@@ -1686,14 +1760,15 @@ def channel_summary(record: RunRecord, tables: RecordingTables, values: Dict[str
 
 
 def epoch_summary(record: RunRecord, values: Dict[str, TypeValues],
-                  flags: Dict[str, dict]) -> Optional[pd.DataFrame]:
-    """The EpochSummary table: one row per channel type and epoch."""
+                  flags: Dict[str, dict], system: Optional[str] = None) -> Optional[pd.DataFrame]:
+    """The EpochSummary table: one row per channel type and epoch (amplitudes
+    in the display units of the recording's ``system``)."""
     onsets = _onsets(record)
     rows: List[Dict[str, object]] = []
     for ch_type, v in values.items():
         if v.std is None and v.ptp is None:
             continue
-        _, units = amplitude_scale_unit(ch_type)
+        _, units = amplitude_scale_unit(ch_type, system)
         n_epochs = max((a.matrix.shape[1] for a in (v.std, v.ptp) if a is not None), default=0)
         whole = _not_epoched(record, v)
         for e in range(n_epochs):
@@ -1771,6 +1846,53 @@ def _simple_metrics(record: RunRecord) -> dict:
     return content if isinstance(content, dict) else {}
 
 
+#: The values of a channel type's aperiodic fit a Summary keeps (from the
+#: SimpleMetrics block ``PSD.PSD_aperiodic``), with the Summary's names.
+APERIODIC_VALUES = (("exponent", "aperiodic_exponent"), ("offset", "aperiodic_offset"),
+                    ("r_squared", "aperiodic_r_squared"), ("exponent_median", "aperiodic_exponent_median"),
+                    ("exponent_q25", "aperiodic_exponent_q25"), ("exponent_q75", "aperiodic_exponent_q75"),
+                    ("poor_fits", "aperiodic_poor_fits"), ("channels_fitted", "aperiodic_channels_fitted"))
+
+
+def aperiodic_values(simple: dict, ch_type: str) -> Dict[str, object]:
+    """A channel type's aperiodic fit as a Summary keeps it (``aperiodic_*``),
+    from a recording's SimpleMetrics content; empty when the PSD fitted none
+    for the type (outputs of an earlier MEEGqc: absent)."""
+    block = _safe_dict(_safe_dict(simple.get("PSD")).get("PSD_aperiodic"))
+    values = _safe_dict(block.get(ch_type))
+    if not values:
+        return {}
+    out: Dict[str, object] = {name: _na(values.get(key)) for key, name in APERIODIC_VALUES}
+    out["aperiodic_method"] = block.get("method")
+    out["aperiodic_fit_low_hz"] = _na(block.get("fit_low_hz"))
+    out["aperiodic_fit_high_hz"] = _na(block.get("fit_high_hz"))
+    return out
+
+
+#: The kinds of row of a Digitization table a Summary counts, by their names there.
+_DIGITIZATION_PARTS = (("landmark", "landmarks"), ("head_coil", "head_coils"), ("head_shape", "head_shape"),
+                       ("electrode", "electrodes"), ("sensor", "sensors"))
+
+
+def digitization_counts(found: Optional[Found]) -> Optional[Dict[str, object]]:
+    """What a recording's Digitization table holds, counted: per kind of row
+    its count and how many came from each source (recording, dataset,
+    template), the frames, and whether it has the device-to-head transform;
+    None without the table (outputs of an earlier MEEGqc)."""
+    if found is None:
+        return None
+    df = read_table(found)
+    if df is None or "kind" not in df.columns:
+        return None
+    out: Dict[str, object] = {"frames": sorted(set(df["frame"].dropna().astype(str))) if "frame" in df else []}
+    for kind, name in _DIGITIZATION_PARTS:
+        part = df[df["kind"].astype(str) == kind]
+        sources = part["source"].astype(str).value_counts() if "source" in part else pd.Series(dtype=int)
+        out[name] = {"count": int(len(part)), **{str(k): int(v) for k, v in sorted(sources.items())}}
+    out["device_to_head"] = bool((df["kind"].astype(str) == "device").any())
+    return out
+
+
 def recording_summary(record: RunRecord, tables: RecordingTables, values: Dict[str, TypeValues],
                       shared: Dict[str, object], provenance: Provenance) -> dict:
     """The Summary (JSON) of a recording: its scalars (:data:`SUMMARY_KEYS`);
@@ -1780,7 +1902,7 @@ def recording_summary(record: RunRecord, tables: RecordingTables, values: Dict[s
     muscle = _safe_dict(simple.get("MUSCLE"))
     per_type = {}
     for ch_type, v in values.items():
-        _, units = amplitude_scale_unit(ch_type)
+        _, units = amplitude_scale_unit(ch_type, tables.system)
         n_channels = max((len(names) for names in (
             v.std.names if v.std is not None else [], v.ptp.names if v.ptp is not None else [],
             v.psd.names if v.psd is not None else [], tables.ecg_names.get(ch_type, []),
@@ -1792,11 +1914,13 @@ def recording_summary(record: RunRecord, tables: RecordingTables, values: Dict[s
             "ptp_n_epochs": int(v.ptp.matrix.shape[1]) if v.ptp is not None else None,
             "metrics": metrics_of(v),
             **{name: _na(getattr(v.row, name)) for name in TYPE_SCALARS},
+            **aperiodic_values(simple, ch_type),
         }
     seconds = tables.muscle_seconds
     return {
         "recording": recording.stem,
         "modality": recording.modality,
+        "system": tables.system,
         "entities": dict(recording.entities),
         "condition_label": condition_of(record.meta),
         "meegqc_version": provenance.meegqc_version,
@@ -1814,7 +1938,10 @@ def recording_summary(record: RunRecord, tables: RecordingTables, values: Dict[s
             "seconds": int(seconds.maxima.size) if seconds is not None else None,
             "n_events": _na(_safe_dict(muscle.get("zscore_thresholds")).get("number_muscle_events")),
         },
-        "gqi_measures": {name: _na(value) for name, value in gqi_measures(simple).items()} if simple else {},
+        "digitization": digitization_counts(record.found.get("Digitization")),
+        "gqi_measures": ({**{name: _na(value) for name, value in
+                             gqi_measures(simple, provenance.correlation_threshold).items()},
+                          "correlation_threshold": provenance.correlation_threshold} if simple else {}),
     }
 
 
@@ -1828,7 +1955,7 @@ def recording_summaries(record: RunRecord, provenance: Provenance,
     flags = {t: _flag_tables(record, t) for t in values}
     out: Dict[str, object] = {}
     for kind, content in (("channel_summary", channel_summary(record, tables, values, flags)),
-                          ("epoch_summary", epoch_summary(record, values, flags)),
+                          ("epoch_summary", epoch_summary(record, values, flags, tables.system)),
                           ("muscle_profile", muscle_profile(tables)),
                           ("psd_profile", psd_profile(values))):
         if content is not None:
@@ -1912,6 +2039,7 @@ def dataset_recordings(summaries: List[dict]) -> pd.DataFrame:
             "condition": condition, "acquisition": entities.get("acq") or "n/a",
             "recording": entities.get("recording") or "n/a", "processing": entities.get("proc") or "n/a",
             "condition_label": summary.get("condition_label"),
+            "system": summary.get("system"),
             "duration_s": summary.get("duration_s"),
             "meegqc_version": summary.get("meegqc_version"),
             "settings_sha256": summary.get("settings_sha256"),
@@ -1932,6 +2060,21 @@ def dataset_recordings(summaries: List[dict]) -> pd.DataFrame:
     return _table(rows, column_names("dataset_recordings"))
 
 
+def _note_units(units_of: Dict[Tuple[str, str, str], str], part: pd.DataFrame, condition: str,
+                ch_type: str) -> None:
+    """Each channel's units, as the first recording that has it gives them."""
+    units = part["units"].astype(str) if "units" in part.columns else []
+    for name, unit in zip(part["name"].astype(str), units):
+        units_of.setdefault((condition, ch_type, name), unit)
+
+
+def _means_of(part: pd.DataFrame, has) -> List[str]:
+    """The values of :data:`_CHANNEL_MEANS` a recording's channel table
+    adds to the dataset's means: those of a metric it has values of, and a
+    column it holds (summaries of an earlier form lack the newer ones)."""
+    return [value for value in _CHANNEL_MEANS if _METRIC_OF[value] in has and value in part.columns]
+
+
 def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame],
                      metrics: Dict[str, Dict[str, Sequence[str]]]) -> Optional[pd.DataFrame]:
     """The DatasetChannels table: per task, channel type and channel, the
@@ -1950,6 +2093,7 @@ def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame],
     payloads: Dict[Tuple[str, str, str], Dict[str, TopomapPayload]] = defaultdict(dict)
     counts: Dict[Tuple[str, str, str], Dict[str, np.ndarray]] = defaultdict(dict)
     pooled: Dict[Tuple[str, str, str, str], List[float]] = defaultdict(list)
+    units_of: Dict[Tuple[str, str, str], str] = {}
     tasks: Dict[str, str] = {}
     for record in records:
         key = record_key(record.recording)
@@ -1963,12 +2107,11 @@ def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame],
             if part.empty:
                 continue
             has = set(metrics.get(key, {}).get(ch_type, ()))
+            _note_units(units_of, part, condition, ch_type)
             layout = SensorLayout(x=part["x"].to_numpy(dtype=float), y=part["y"].to_numpy(dtype=float),
                                   names=part["name"].astype(str).tolist(), z=part["z"].to_numpy(dtype=float))
-            for value in _CHANNEL_MEANS:
+            for value in _means_of(part, has):
                 column = part[value].to_numpy(dtype=float)
-                if _METRIC_OF[value] not in has:
-                    continue
                 add_to_topomap_mean(payloads[(condition, ch_type, value)], counts[(condition, ch_type, value)],
                                     condition, layout, column)
                 for name, number in zip(layout.names, column):
@@ -1994,8 +2137,10 @@ def dataset_channels(records: List[RunRecord], tables: Dict[str, pd.DataFrame],
             _, units = amplitude_scale_unit(ch_type)
             for name in order:
                 x, y, z = where[name]
+                # The units of the recordings that have the channel (their
+                # system's: fT for axial gradiometers), else the type's.
                 row = {"task": tasks[condition] or None, "type": ch_type, "name": name, "x": x, "y": y,
-                       "z": z, "units": units}
+                       "z": z, "units": units_of.get((condition, ch_type, name), units)}
                 for value in _CHANNEL_MEANS:
                     payload = payloads.get((condition, ch_type, value), {}).get(condition)
                     if payload is None or name not in payload.layout.names:
@@ -2052,6 +2197,22 @@ def dataset_muscle_profile(records: List[RunRecord],
     return _table(rows, column_names("dataset_muscle_profile"))
 
 
+def _matrices_of(record: RunRecord) -> RecordingTables:
+    """A recording's STD and PtP channels x epochs matrices and the system
+    their tables name (:func:`system_of`)."""
+    tables = RecordingTables()
+    for desc, prefix, whole, data, names in (("STDs", "STD epoch_", "STD all", "std_data", "std_names"),
+                                             ("PtPsManual", "PtP epoch_", "PtP all", "ptp_data", "ptp_names")):
+        if desc not in record.found:
+            continue
+        df = read_table(record.found[desc])
+        tables.system = tables.system or system_of(df)
+        matrix, channel_names_ = epoch_matrix(df, prefix, whole)
+        setattr(tables, data, matrix)
+        setattr(tables, names, channel_names_)
+    return tables
+
+
 def dataset_matrices(records: List[RunRecord]) -> Dict[Tuple[str, str], pd.DataFrame]:
     """The task-level matrices: per task and matrix (STDs, PtPsManual), the
     median, mean and 95th percentile over the task's recordings of their
@@ -2059,16 +2220,12 @@ def dataset_matrices(records: List[RunRecord]) -> Dict[Tuple[str, str], pd.DataF
     the dataset report's heatmaps)."""
     aligned: Dict[Tuple[str, str, str], List[np.ndarray]] = defaultdict(list)
     index: Dict[Tuple[str, str, str], List[str]] = {}
+    units_of: Dict[Tuple[str, str, str], str] = {}
     tasks: Dict[str, str] = {}
     for record in records:
         if not any(desc in record.found for desc in DATASET_MATRICES):
             continue
-        tables = RecordingTables()
-        if "STDs" in record.found:
-            tables.std_data, tables.std_names = epoch_matrix(read_table(record.found["STDs"]), "STD epoch_", "STD all")
-        if "PtPsManual" in record.found:
-            tables.ptp_data, tables.ptp_names = epoch_matrix(read_table(record.found["PtPsManual"]),
-                                                             "PtP epoch_", "PtP all")
+        tables = _matrices_of(record)
         condition = condition_of(record.meta)
         tasks[condition] = _task_of(record)
         for ch_type in recording_types(record, tables):
@@ -2079,8 +2236,11 @@ def dataset_matrices(records: List[RunRecord]) -> Dict[Tuple[str, str], pd.DataF
                     continue
                 a = amplitude_values(data[ch_type], names.get(
                     ch_type, [f"{ch_type}_{idx}" for idx in range(np.asarray(data[ch_type]).shape[0])]),
-                    metric, ch_type)
+                    metric, ch_type, tables.system)
                 key = (condition, matrix_name, ch_type)
+                units_of.update(dict.fromkeys(((condition, matrix_name, name) for name in a.names
+                                               if (condition, matrix_name, name) not in units_of),
+                                              amplitude_scale_unit(ch_type, tables.system)[1]))
                 channels = index.setdefault(key, [])
                 rows = channel_rows(channels, a.names)
                 aligned[key].append(rows_at(a.matrix, rows, len(channels)))
@@ -2096,11 +2256,13 @@ def dataset_matrices(records: List[RunRecord]) -> Dict[Tuple[str, str], pd.DataF
                 variants = matrix_variants({condition: aligned[key]}).get(condition)
                 if variants is None:
                     continue
-                _, units = amplitude_scale_unit(ch_type)
                 for statistic, variant in (("median", "Median"), ("mean", "Mean"), ("q95", "Upper tail")):
                     matrix = variants[variant]
                     n_cols = max(n_cols, matrix.shape[1])
                     for name, values in zip(index[key], matrix):
+                        # The units of the recordings the channel is of (fT
+                        # for an axial gradiometer, fT/cm for a planar one).
+                        units = units_of[(condition, matrix_name, name)]
                         rows.append({"type": ch_type, "name": name, "statistic": statistic, "units": units,
                                      **{f"epoch_{e}": v for e, v in enumerate(values)}})
             if rows:
@@ -2229,7 +2391,25 @@ def provenance_of(inventory: Inventory, recording: Recording) -> Provenance:
         except Exception:
             version = None
     snapshot = settings_of(inventory, recording)
-    return Provenance(version, sha256_of(snapshot) if snapshot is not None else None)
+    if snapshot is None:
+        return Provenance(version, None)
+    return Provenance(version, sha256_of(snapshot), correlation_threshold_in(snapshot))
+
+
+def correlation_threshold_in(snapshot: Found) -> float:
+    """``[GlobalQualityIndex] correlation_threshold`` of a settings snapshot;
+    :data:`CORRELATION_THRESHOLD` when it has none (snapshots of MEEGqc 1.2.0
+    and earlier: the threshold was fixed at it) or it cannot be read."""
+    import configparser
+
+    try:
+        config = configparser.ConfigParser()
+        config.read_string(read(snapshot))
+        text = config.get("GlobalQualityIndex", "correlation_threshold", fallback="")
+        value = float(text) if str(text).strip() else CORRELATION_THRESHOLD
+    except Exception:
+        return CORRELATION_THRESHOLD
+    return value if 0.0 <= value <= 1.0 else CORRELATION_THRESHOLD
 
 
 def settings_of(inventory: Inventory, recording: Recording) -> Optional[Found]:
@@ -2293,6 +2473,45 @@ class Summarized:
     datasets: Tuple[Tuple[str, str], ...] = ()
     #: Every file written.
     files: Tuple[Path, ...] = ()
+    #: Recordings summarized without a part their outputs lack, computed by
+    #: an earlier MEEGqc (:func:`absent_parts`): (name, the parts).
+    absent: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+
+
+def _absent_in(records: Dict[str, RunRecord], done: List[str]) -> Tuple[Tuple[str, Tuple[str, ...]], ...]:
+    """The recordings summarized (``done``, their names) with the parts their
+    outputs lack (:func:`absent_parts`)."""
+    by_name = {record.recording.stem: record for record in records.values()}
+    pairs = ((name, absent_parts(by_name[name])) for name in done)
+    return tuple((name, parts) for name, parts in pairs if parts)
+
+
+def absent_counts(absent) -> Dict[str, int]:
+    """How many recordings of :attr:`Summarized.absent` lack each part, in
+    the order :func:`absent_parts` names them (parts no recording lacks left
+    out)."""
+    counts = Counter(part for _name, parts in absent for part in parts)
+    return {part: counts[part] for part in ("digitization", "aperiodic slope") if counts[part]}
+
+
+def absent_said(absent) -> List[str]:
+    """:func:`absent_counts` in words, one phrase per part ("2 of them with
+    no digitization (computed by an earlier MEEGqc)"), for a message about
+    the recordings just summarized."""
+    return [f"{n} of them with no {part} (computed by an earlier MEEGqc)"
+            for part, n in absent_counts(absent).items()]
+
+
+def absent_parts(record: RunRecord) -> Tuple[str, ...]:
+    """The parts a recording's outputs lack because an earlier MEEGqc computed
+    them: its digitization table, its aperiodic slope (when its PSD is
+    there). Its summaries say so (null, or no ``aperiodic_*`` values)."""
+    out = []
+    if "Digitization" not in record.found:
+        out.append("digitization")
+    if "PSDs" in record.found and "PSDAperiodic" not in record.found:
+        out.append("aperiodic slope")
+    return tuple(out)
 
 
 def _fresh(record: RunRecord) -> bool:
@@ -2381,7 +2600,8 @@ def summarize(analysis: Analysis, *, rebuild: bool = False,
             continue
         files += write_dataset_summaries(analysis, inventory, modality)
         datasets.append((modality, reason))
-    return Summarized(analysis, tuple(done), tuple(failed), tuple(datasets), tuple(files))
+    return Summarized(analysis, tuple(done), tuple(failed), tuple(datasets), tuple(files),
+                      _absent_in(records, done))
 
 
 def prepare(analysis: Analysis, *, n_jobs: int = 1, log: Callable[[str], None] = print,
@@ -2414,7 +2634,8 @@ def calculation_inventory(analysis: Analysis) -> Inventory:
 # --------------------------------------------------------------------------- #
 #: The text columns of DatasetRecordings (every other column is a number).
 _RECORDING_TEXTS = ("run_key", "subject", "session", "task", "run", "condition", "acquisition", "recording",
-                    "processing", "channel_type", "condition_label", "units", "metrics", "ecg_signal_source",
+                    "processing", "channel_type", "condition_label", "system", "units", "metrics",
+                    "aperiodic_method", "ecg_signal_source",
                     "eog_signal_source", "ecg_signal_source_label", "eog_signal_source_label",
                     "plugin_references", "plugin_agreement", "meegqc_version", "settings_sha256")
 

@@ -158,6 +158,9 @@ _ENVIRONMENTAL = ("STD", "PtP", "PSD")
 class ChTypeAccumulator:
     subjects: set = field(default_factory=set)
     run_count: int = 0
+    #: The units of the recordings' STD and PtP values (DatasetRecordings'
+    #: ``units``: fT/cm for planar gradiometers, fT for axial ones).
+    amplitude_units: set = field(default_factory=set)
     runs_by_condition: Counter = field(default_factory=Counter)
     module_present: Counter = field(default_factory=Counter)
     module_missing: Counter = field(default_factory=Counter)
@@ -3238,6 +3241,8 @@ def _combine_accumulators(acc_by_type: Dict[str, ChTypeAccumulator]) -> ChTypeAc
         _stack_maps(combined, types, prefix)
     _add_muscle_profiles(combined, [acc for _, acc in types])
     _count_runs(combined, acc_by_type)
+    for _ch_type, acc in types:
+        combined.amplitude_units |= acc.amplitude_units
     return combined
 
 
@@ -4835,6 +4840,19 @@ def _build_statistical_appendix_section(acc: ChTypeAccumulator, amplitude_unit: 
     )
 
 
+def gradiometer_unit(units: set) -> str:
+    """How the reports name the units of gradiometer values whose recordings
+    hold ``units`` (DatasetRecordings' ``units``): fT/cm for planar
+    gradiometers (MEGIN), fT for axial ones (CTF, 4D, KIT), both said when a
+    report holds both."""
+    found = {str(u) for u in units}
+    if found == {"fT"}:
+        return "femtoTesla (fT)"
+    if "fT" in found:
+        return "fT/cm for planar and fT for axial gradiometers"
+    return "femtoTesla/cm (fT/cm)"
+
+
 def _build_tab_content(tab_name: str, acc: ChTypeAccumulator, is_combined: bool) -> str:
     tab_token = re.sub(r"[^a-z0-9]+", "-", tab_name.lower())
     if is_combined:
@@ -4844,7 +4862,7 @@ def _build_tab_content(tab_name: str, acc: ChTypeAccumulator, is_combined: bool)
     elif tab_name.upper() == "EEG":
         amplitude_unit = "microVolts (µV)"
     else:
-        amplitude_unit = "femtoTesla/cm (fT/cm)"
+        amplitude_unit = gradiometer_unit(acc.amplitude_units)
 
     combined_notice = ""
     if is_combined:
@@ -5281,6 +5299,7 @@ def accumulators_from_summaries(view: DatasetView) -> Dict[str, ChTypeAccumulato
         acc.run_count += 1
         if subject != "n/a":
             acc.subjects.add(subject)
+        acc.amplitude_units |= {str(row.get("units", "n/a"))} - {"n/a"}
         acc.runs_by_condition[condition] += 1
         table = recording.channels
         channels = table[table["type"] == ch_type] if table is not None else pd.DataFrame(

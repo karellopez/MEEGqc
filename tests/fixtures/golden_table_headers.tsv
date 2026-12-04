@@ -23,6 +23,8 @@ channel_summary	mains_harmonics_ratio
 channel_summary	mains_peak_ratio
 channel_summary	ecg_abs_r
 channel_summary	eog_abs_r
+channel_summary	aperiodic_exponent
+channel_summary	aperiodic_r_squared
 channel_table	
 channel_table	Name
 channel_table	Type
@@ -95,6 +97,13 @@ dataset_channels	eog_abs_r_q25
 dataset_channels	eog_abs_r_q50
 dataset_channels	eog_abs_r_q75
 dataset_channels	eog_abs_r_q95
+dataset_channels	aperiodic_exponent_mean
+dataset_channels	aperiodic_exponent_recordings
+dataset_channels	aperiodic_exponent_q05
+dataset_channels	aperiodic_exponent_q25
+dataset_channels	aperiodic_exponent_q50
+dataset_channels	aperiodic_exponent_q75
+dataset_channels	aperiodic_exponent_q95
 dataset_matrix	type
 dataset_matrix	name
 dataset_matrix	statistic
@@ -488,6 +497,7 @@ dataset_recordings	recording
 dataset_recordings	processing
 dataset_recordings	channel_type
 dataset_recordings	condition_label
+dataset_recordings	system
 dataset_recordings	units
 dataset_recordings	n_channels
 dataset_recordings	std_n_epochs
@@ -512,6 +522,17 @@ dataset_recordings	eog_p95_abs_corr
 dataset_recordings	muscle_mean
 dataset_recordings	muscle_median
 dataset_recordings	muscle_p95
+dataset_recordings	aperiodic_exponent
+dataset_recordings	aperiodic_offset
+dataset_recordings	aperiodic_r_squared
+dataset_recordings	aperiodic_exponent_median
+dataset_recordings	aperiodic_exponent_q25
+dataset_recordings	aperiodic_exponent_q75
+dataset_recordings	aperiodic_poor_fits
+dataset_recordings	aperiodic_channels_fitted
+dataset_recordings	aperiodic_method
+dataset_recordings	aperiodic_fit_low_hz
+dataset_recordings	aperiodic_fit_high_hz
 dataset_recordings	ecg_signal_source
 dataset_recordings	eog_signal_source
 dataset_recordings	ecg_signal_source_label
@@ -538,8 +559,28 @@ dataset_recordings	gqi_ecg_pct
 dataset_recordings	gqi_eog_pct
 dataset_recordings	gqi_muscle_pct
 dataset_recordings	gqi_psd_noise_pct
+dataset_recordings	gqi_correlation_threshold
 dataset_recordings	meegqc_version
 dataset_recordings	settings_sha256
+digitization	kind
+digitization	name
+digitization	channel_type
+digitization	coil_type
+digitization	x
+digitization	y
+digitization	z
+digitization	ex_x
+digitization	ex_y
+digitization	ex_z
+digitization	ey_x
+digitization	ey_y
+digitization	ey_z
+digitization	ez_x
+digitization	ez_y
+digitization	ez_z
+digitization	frame
+digitization	source
+digitization	source_detail
 ecg_per_channel	
 ecg_per_channel	Name
 ecg_per_channel	Type
@@ -2329,6 +2370,15 @@ psd_amplitude_by_nfreq	theta (4-8 Hz)
 psd_amplitude_by_nfreq	alpha (8-12 Hz)
 psd_amplitude_by_nfreq	beta (12-30 Hz)
 psd_amplitude_by_nfreq	gamma (30-100 Hz)
+psd_aperiodic	name
+psd_aperiodic	type
+psd_aperiodic	exponent
+psd_aperiodic	offset
+psd_aperiodic	r_squared
+psd_aperiodic	method
+psd_aperiodic	fit_low_hz
+psd_aperiodic	fit_high_hz
+psd_aperiodic	bins
 psd_noise	noisy_freqs_grad
 psd_noise	noise_ampl_grad
 psd_noise	noise_ampl_relative_to_signal_grad

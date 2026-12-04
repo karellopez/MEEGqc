@@ -17,6 +17,8 @@ from meg_qc.outputs import Analysis, Recording, analysis_for, find, newest_first
 from meg_qc.outputs.kinds import OLD_TEMPORARY, TEMPORARY
 from meg_qc.outputs.location import OUTPUT_FORMAT, output_format_named, stored_path
 from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
+from meg_qc.systems import recording_system
+from meg_qc.calculation.positions import digitization, place_eeg
 
 # Canonical set of channel types the package can process.
 SUPPORTED_CH_TYPES = {'mag', 'grad', 'eeg'}
@@ -286,6 +288,58 @@ def _eeg_typed_mode(section, kind: str) -> str:
     return mode
 
 
+def _slope_value(section, key: str, default):
+    """One of the slope's settings of ``[PSD]``: its default when missing or
+    blank, the method in lower case and one MEEGqc knows, a number positive
+    (the poor-fit limit from 0 to 1)."""
+    from meg_qc.calculation.metrics.aperiodic import METHODS
+    text = str(section.get(key, '') or '').strip()
+    if key == 'slope_method':
+        if (text.lower() or default) not in METHODS:
+            raise _setting_error('PSD', key, text, f"it must be one of {', '.join(METHODS)}")
+        return text.lower() or default
+    value = _number('PSD', key, text) if text else float(default)
+    limits = (0.0, 1.0) if key == 'slope_poor_r_squared' else (1e-12, float('inf'))
+    if not limits[0] <= value <= limits[1]:
+        raise _setting_error('PSD', key, text, "it must be a number from 0 to 1" if key == 'slope_poor_r_squared'
+                             else "it must be a positive number")
+    return value
+
+
+def slope_settings(section) -> dict:
+    """The aperiodic slope's settings of ``[PSD]`` (``slope_freq_min``,
+    ``slope_freq_max``, ``slope_method``, ``slope_step_size``,
+    ``slope_poor_r_squared``), each its default when missing or blank (files
+    of MEEGqc 1.2.0 and earlier have none of them); a value MEEGqc cannot use is a
+    SettingError."""
+    from meg_qc.calculation.metrics.aperiodic import DEFAULTS
+    out = {key: _slope_value(section, key, default) for key, default in DEFAULTS.items()}
+    if out['slope_freq_max'] <= out['slope_freq_min']:
+        raise _setting_error('PSD', 'slope_freq_max', str(out['slope_freq_max']),
+                             f"it must be above slope_freq_min ({out['slope_freq_min']:g} Hz)")
+    return out
+
+
+#: ``[GlobalQualityIndex] correlation_threshold`` when a settings file has none
+#: (files of MEEGqc 1.2.0 and earlier: the threshold was fixed at it).
+DEFAULT_CORRELATION_THRESHOLD = 0.8
+
+
+def correlation_threshold(section) -> float:
+    """``[GlobalQualityIndex] correlation_threshold``: the absolute correlation
+    with the ECG or EOG above which a channel counts as highly correlated, a
+    number from 0 to 1; :data:`DEFAULT_CORRELATION_THRESHOLD` when the key is
+    missing or blank. Anything else is a SettingError."""
+    text = section.get('correlation_threshold', '')
+    if not str(text).strip():
+        return DEFAULT_CORRELATION_THRESHOLD
+    value = _number('GlobalQualityIndex', 'correlation_threshold', text)
+    if not 0.0 <= value <= 1.0:
+        raise _setting_error('GlobalQualityIndex', 'correlation_threshold', text,
+                             "it must be a number from 0 to 1 (an absolute correlation)")
+    return value
+
+
 def get_all_config_params(config_file_path: str):
     """
     Parse all the parameters from config and put into a python dictionary
@@ -422,7 +476,8 @@ def get_all_config_params(config_file_path: str):
     all_qc_params['PSD'] = dict({
         'freq_min': freq_min,
         'freq_max': freq_max,
-        'psd_step_size': psd_section.getfloat('psd_step_size')})
+        'psd_step_size': psd_section.getfloat('psd_step_size'),
+        **slope_settings(psd_section)})
 
     ptp_manual_section = config['PTP_manual']
     all_qc_params['PTP_manual'] = dict({
@@ -512,6 +567,7 @@ def get_all_config_params(config_file_path: str):
         'compute_gqi': compute_gqi,
         'include_ecg_eog': include_corr,
         'exclude_synthetic_references': gqi_section.getboolean('exclude_synthetic_references', fallback=False),
+        'correlation_threshold': correlation_threshold(gqi_section),
         'ch':   {
             'start': gqi_section.getfloat('bad_ch_start'),
             'end': gqi_section.getfloat('bad_ch_end'),
@@ -1188,12 +1244,23 @@ def reference_needs_data(eeg_settings: Optional[dict]) -> bool:
 
 def prepare_header(raw, file_path: str, meg_system: str, eeg_settings: Optional[dict] = None):
     """The header steps every reading of a recording gets, in this order:
-    channel types from channels.tsv, the CTF channel types, the EEG montage
-    and the EEG average reference (REST, which needs the data, is the
-    caller's: see :func:`reference_needs_data`).
+    channel types from channels.tsv, the CTF channel types, the EEG
+    electrodes' positions (:func:`meg_qc.calculation.positions.place_eeg`:
+    the recording's own, else its dataset's, else a standard montage by the
+    channels' names) and the EEG average reference (REST, which needs the
+    data, is the caller's: see :func:`reference_needs_data`).
 
     Returns ``(raw, channels, notes)``: the recording, its channels by type
     and the texts the report shows for an EEG recording."""
+    raw, channels, notes, _placement = prepare_header_placed(raw, file_path, meg_system, eeg_settings)
+    return raw, channels, notes
+
+
+def prepare_header_placed(raw, file_path: str, meg_system: str, eeg_settings: Optional[dict] = None):
+    """:func:`prepare_header` and where an EEG recording's electrodes came
+    from: ``(raw, channels, notes, placement)``, the placement a
+    :class:`meg_qc.calculation.positions.Placement` (None for a MEG
+    recording, whose sensors are placed by its own file)."""
     # This must happen before choose_channels() so that non-EEG channels
     # (EOG, EMG, ECG, MISC) are not misclassified as EEG by MNE.
     raw, bids_correction_str = _apply_bids_channel_types(raw, file_path)
@@ -1201,9 +1268,10 @@ def prepare_header(raw, file_path: str, meg_system: str, eeg_settings: Optional[
     if meg_system == 'CTF':  # ONLY FOR CTF: axial gradiometers typed as such.
         channels, raw = change_ch_type_CTF(raw, channels)
     notes = []
+    placement = None
     if meg_system == 'EEG' and eeg_settings:
-        raw, montage_str = apply_eeg_montage(raw, eeg_settings)
-        notes.append(montage_str)
+        raw, placement = place_eeg(raw, file_path, eeg_settings, apply_eeg_montage)
+        notes.append(placement.sentence)
         if not reference_needs_data(eeg_settings):
             raw, ref_str = apply_eeg_reference(raw, eeg_settings)
             notes.append(ref_str)
@@ -1211,7 +1279,7 @@ def prepare_header(raw, file_path: str, meg_system: str, eeg_settings: Optional[
             notes.append(bids_correction_str)
         # Again: the montage may have renamed channels.
         channels = choose_channels(raw)
-    return raw, channels, notes
+    return raw, channels, notes, placement
 
 
 def _load_prepared(source: PreparedRecording, preload: bool):
@@ -2133,7 +2201,7 @@ def add_EEG_lobes(channels_objs):
     return channels_objs, lobes_color_coding_str
 
 
-def assign_channels_properties(channels_short: dict, meg_system: str):
+def assign_channels_properties(channels_short: dict, meg_system: str, system: str):
     """
     Assign lobe area to each channel according to the lobe area dictionary + the color for plotting + channel location.
 
@@ -2145,7 +2213,12 @@ def assign_channels_properties(channels_short: dict, meg_system: str):
     channels : dict
         dict with channels names like: {'mag': [...], 'grad': [...]}
     meg_system: str
-        CTF, Triux, None...
+        CTF, Triux, None...: the family whose brain areas the channels are
+        grouped by.
+    system: str
+        The system's name as the recording states it
+        (:func:`meg_qc.systems.recording_system`), stored with every channel
+        in its ``System`` column.
 
     Returns
     -------
@@ -2157,6 +2230,7 @@ def assign_channels_properties(channels_short: dict, meg_system: str):
     """
 
     channels_full = copy.deepcopy(channels_short)
+    label = system
 
     # for understanding how the locations are obtained. They can be extracted as:
     # mag_locs = raw.copy().pick('mag').info['chs']
@@ -2172,7 +2246,7 @@ def assign_channels_properties(channels_short: dict, meg_system: str):
         # assign 'TRIUX' to all channels:
         for key, value in channels_full.items():
             for ch in value:
-                ch.system = 'TRIUX'
+                ch.system = label
 
     elif meg_system.upper() == 'CTF':
         channels_full, lobes_color_coding_str = add_CTF_lobes(channels_full)
@@ -2180,7 +2254,7 @@ def assign_channels_properties(channels_short: dict, meg_system: str):
         # assign 'CTF' to all channels:
         for key, value in channels_full.items():
             for ch in value:
-                ch.system = 'CTF'
+                ch.system = label
 
     elif meg_system.upper() == 'EEG':
         channels_full, lobes_color_coding_str = add_EEG_lobes(channels_full)
@@ -2188,7 +2262,7 @@ def assign_channels_properties(channels_short: dict, meg_system: str):
         # assign 'EEG' to all channels:
         for key, value in channels_full.items():
             for ch in value:
-                ch.system = 'EEG'
+                ch.system = label
 
     else:
         lobes_color_coding_str = 'For MEG systems other than MEGIN Triux or CTF color coding by lobe is not applied.'
@@ -2203,7 +2277,7 @@ def assign_channels_properties(channels_short: dict, meg_system: str):
                 # every run (an unseeded random choice wrote another color
                 # into the tables each time).
                 ch.lobe_color = lobe_colors[zlib.crc32(ch.name.encode('utf-8')) % len(lobe_colors)]
-                ch.system = 'OTHER'
+                ch.system = label
 
     # sort channels by name:
     for key, value in channels_full.items():
@@ -2512,6 +2586,19 @@ def filter_and_resample(raw, filtering_settings: dict, meg_system: str, save) ->
     return filtered_path, resampled_path, resample_str
 
 
+def _digitization_derivs(info_file, info, file_path, placement, channels: dict) -> list:
+    """The recording's Digitization table as a derivative
+    (:func:`meg_qc.calculation.positions.digitization`); none, said, when it
+    cannot be made (the metrics stand without it)."""
+    channel_types = {name: ch_type for ch_type, names in channels.items() for name in names}
+    try:
+        table = digitization(info_file, info, file_path, placement, channel_types)
+    except Exception as exc:  # the digitization is an addition: the metrics stand without it
+        print(f'___MEGqc___: The digitization table could not be made ({type(exc).__name__}: {exc}).')
+        return []
+    return [QC_derivative(content=table, name='Digitization', content_type='df')]
+
+
 def initial_processing(default_settings: dict, filtering_settings: dict, epoching_params: dict, file_path: str,
                        analysis: Analysis, recording: Recording, eeg_settings: dict = None):
     """
@@ -2558,15 +2645,21 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
 
     # Only the header is read here: the data are read once, after the crop.
     raw, shielding_str, meg_system, modality = load_data(file_path)
+    # The system, named as the recording itself states it: decided here,
+    # from the recording's own file, before any copy is made of it.
+    system = recording_system(raw.info, modality)
+    # The recording's information as its file reads: its digitization, its
+    # sensors and their coil types before any is retyped (CTF).
+    info_file = raw.info.copy()
 
-    # Channel types (channels.tsv, CTF), EEG montage and average reference.
-    raw, channels, eeg_notes = prepare_header(raw, file_path, meg_system, eeg_settings)
+    # Channel types (channels.tsv, CTF), EEG positions and average reference.
+    raw, channels, eeg_notes, placement = prepare_header_placed(raw, file_path, meg_system, eeg_settings)
 
     # Turn channel names into objects:
     channels_objs = {key: [QC_channel(name=ch_name, type=key) for ch_name in value] for key, value in channels.items()}
 
     # Assign channels properties:
-    channels_objs, lobes_color_coding_str = assign_channels_properties(channels_objs, meg_system)
+    channels_objs, lobes_color_coding_str = assign_channels_properties(channels_objs, meg_system, system)
 
     # Add channel locations:
     channels_objs = add_3d_ch_locations(raw, channels_objs)
@@ -2583,6 +2676,10 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # change this recording's own info, and RawInfo describes the recording.
     info = raw.info.copy()
     info_derivs = [QC_derivative(content=info, name='RawInfo', content_type='info', fig_order=-1)]
+    # Where everything is: landmarks, head coils, head shape, electrodes,
+    # sensors and the device, each with where it came from.
+    digitization_derivs = _digitization_derivs(info_file, raw.info, file_path, placement, channels)
+    del info_file
 
     # Crop the data to calculate faster. The recording is read lazily, so
     # the copy is of the header only; with no crop there is no copy at all.
@@ -2627,8 +2724,10 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     del raw_cropped, raw
     gc.collect()
 
-    # Load data
-    raw_cropped_filtered, shielding_str, meg_system, _modality = load_data(raw_cropped_filtered_path)
+    # Load data. The copy is a FIF file whatever the recording was, so what
+    # load_data says of its system describes the copy, not the recording:
+    # the recording's own (read above, from its file) is kept.
+    raw_cropped_filtered, shielding_str, _copy_system, _modality = load_data(raw_cropped_filtered_path)
 
     # Apply epoching: USE NON RESAMPLED DATA. Or should we resample after epoching?
     # Since sampling freq is 1kHz and resampling is 500Hz, it s not that much of a win...
@@ -2681,7 +2780,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     resample_str = '<p>' + resample_str + '</p>'
 
     # Extract chs_by_lobe into a data frame
-    sensors_derivs = chs_dict_to_csv(chs_by_lobe, file_name_prefix='Sensors')
+    sensors_derivs = chs_dict_to_csv(chs_by_lobe, file_name_prefix='Sensors') + digitization_derivs
 
     raw_path = file_path
 

@@ -50,7 +50,7 @@ ENTITY_ORDER = ("sub", "tpl", "ses", "cohort", "sample", "task", "tracksys", "ac
 #: The datatypes MEEGqc's BIDS layout writes.
 DATATYPES = ("meg", "eeg", "motion")
 #: The suffixes a BIDS rule defines in those datatypes (validated, not ignored).
-BIDS_SUFFIXES = ("motion", "channels", "events", "physio")
+BIDS_SUFFIXES = ("motion", "channels", "events", "physio", "coordsystem", "headshape")
 _MOTION = ("sub", "ses", "task", "tracksys", "acq", "run")
 #: Each BIDS rule of a file MEEGqc writes, by (datatype folder, suffix): the
 #: entities it allows, those it requires, its extensions (schema 1.11.1,
@@ -70,6 +70,12 @@ RULES = {
     ("meg", "physio"): (("sub", "ses", "task", "acq", "run", "proc", "recording"), ("sub", "task"),
                         (".tsv.gz", ".json")),
     ("eeg", "physio"): (("sub", "ses", "task", "acq", "run", "recording"), ("sub", "task"), (".tsv.gz", ".json")),
+    # The derivative rules channels_coordsystem_common (MEG) and
+    # channels_coordsystem__eeg_common (EEG, which also allows space), and
+    # meg_headshape_common (no task: a recording's head shape is outside it).
+    ("meg", "coordsystem"): (("sub", "ses", "task", "acq", "desc"), (), (".json",)),
+    ("eeg", "coordsystem"): (("sub", "ses", "task", "acq", "space", "desc"), (), (".json",)),
+    ("meg", "headshape"): (("sub", "ses", "acq", "space", "desc"), (), (".pos",)),
 }
 #: The channel types BIDS defines (``objects.columns.type__channels``).
 CHANNEL_TYPES = ("ACCEL", "ADC", "ANGACCEL", "AUDIO", "DAC", "DBS", "ECG", "ECOG", "EEG", "EMG", "EOG", "EYEGAZE",
@@ -261,6 +267,13 @@ def bids_file_problems(folder: Path, rel: str, key: Tuple[str, str]) -> List[str
     if rel.endswith(".json"):
         data, problems = _sidecar(path.with_suffix(""))
         return problems
+    if key[1] == "headshape":
+        # A head shape file has no form BIDS defines: MEEGqc writes a .pos
+        # text, its number of points on the first line.
+        lines = path.read_text(encoding="utf-8").splitlines()
+        count = int(lines[0]) if lines and lines[0].strip().isdigit() else -1
+        numbered = sum(1 for line in lines[1:] if line.split() and line.split()[0].isdigit())
+        return [] if count == numbered > 0 else [f"{rel}: its first line does not count its points"]
     rows = _rows(path)
     sidecar, problems = _sidecar(path)
     sidecar = sidecar or {}

@@ -57,13 +57,14 @@ def _table(analysis, kind, recording=REC, **params):
 
 
 def test_every_file_of_a_recording_is_written_where_the_bids_layout_puts_it_and_follows_its_rule(tmp_path):
-    analysis, _founds, written = _written(tmp_path)
+    analysis, _founds, written = _written(tmp_path, digitization=True)
     calculation = analysis.root / "calculation"
     names = sorted(Path(p).relative_to(calculation).as_posix() for p in written)
     stem = REC.stem
     assert names == sorted([
         f"sub-009/ses-1/meg/{stem}_desc-meegqc_channels.tsv", f"sub-009/ses-1/meg/{stem}_desc-meegqc_channels.json",
         f"sub-009/ses-1/meg/{stem}_desc-meegqc_events.tsv", f"sub-009/ses-1/meg/{stem}_desc-meegqc_events.json",
+        f"sub-009/ses-1/meg/{stem}_desc-meegqc_coordsystem.json", f"sub-009/ses-1/meg/{stem}_desc-meegqc_headshape.pos",
         f"sub-009/ses-1/meg/{stem}_recording-megnet_physio.tsv.gz",
         f"sub-009/ses-1/meg/{stem}_recording-megnet_physio.json",
         "sub-009/ses-1/motion/sub-009_ses-1_task-deduction_tracksys-chpi_run-1_motion.tsv",
@@ -72,6 +73,12 @@ def test_every_file_of_a_recording_is_written_where_the_bids_layout_puts_it_and_
         "sub-009/ses-1/motion/sub-009_ses-1_task-deduction_tracksys-chpi_run-1_channels.json"])
     for rel in names:
         rule = rules._rule_of(rel)
+        if rel.endswith(("_headshape.pos", "_coordsystem.json")):
+            # BIDS's head shape rule allows no task and its coordinate system
+            # rule no run: this recording's are outside them (.bidsignore
+            # lists them), and hold what MEEGqc writes.
+            assert rule is None
+            rule = ("meg", rel.rsplit("_", 1)[1].split(".", 1)[0])
         assert rule is not None, rel
         assert rules.bids_file_problems(calculation, rel, rule) == [], rel
     # Every one read back as its kind.

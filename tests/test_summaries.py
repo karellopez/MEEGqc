@@ -784,7 +784,8 @@ def test_summaries_of_an_earlier_form_are_made_again(calculated):
     done = S.summarize(calculated)
     # The EEG Summary made again is the same file as before, so the EEG
     # dataset summaries are up to date; the MEG index was of form 1.
-    assert len(done.recordings) == 4 and done.datasets == (("meg", "of form 1, this version writes form 2"),)
+    assert len(done.recordings) == 4 and done.datasets == (
+        ("meg", f"of form 1, this version writes form {S.SUMMARY_FORMAT}"),)
     for found in select(scan(calculated), "recording_summary") + select(scan(calculated), "dataset_summary_index"):
         assert json.loads(found.path.read_text())["summary_format"] == S.SUMMARY_FORMAT
     # An index of an earlier form alone.

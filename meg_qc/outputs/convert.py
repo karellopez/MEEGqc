@@ -194,6 +194,7 @@ def _summarize(part: Part, note: Callable[[str], None]) -> Tuple[Tuple[Path, ...
     done = summaries.summarize(part.target, log=note)
     said = [f"the summaries of {len(done.recordings)} recording(s) that lacked them"] if done.recordings else []
     said += [f"the {modality.upper()} dataset summaries ({why})" for modality, why in done.datasets]
+    said += summaries.absent_said(done.absent)
     return tuple(Path(p) for p in done.files), "; ".join(said)
 
 

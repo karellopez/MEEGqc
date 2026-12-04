@@ -37,6 +37,14 @@ tables' (the tests read both back and compare them):
   channels are Euler angles), and the head's position in the device (POS).
   The displacement, rotation and framewise displacement stay in the MEEGqc
   table ``desc-HeadMotion``.
+* ``<stem>_desc-meegqc_coordsystem.json`` (:func:`coordsystem`) and a MEG
+  recording's ``<stem>_desc-meegqc_headshape.pos`` (:func:`headshape`): the
+  coordinate system the recording's Digitization table is in (MNE's head
+  frame, the Neuromag head coordinates, in meters), its anatomical landmarks
+  and head coils, and its digitized head shape (BIDS's head shape rule allows
+  no task and its coordinate system rule no run, so ``.bidsignore`` lists
+  those of recordings that have them). Each sensor's position and orientation
+  and the device-to-head transform stay in the MEEGqc table.
 
 Times are seconds from the recording's first sample, as BIDS defines an
 event's onset: MEEGqc counts from the start of the signal it analyzed, which
@@ -67,6 +75,8 @@ from meg_qc.outputs import LAYOUTS, Analysis, Found, header, path_for, read, rea
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs.columns import COLUMNS
 from meg_qc.outputs.kinds import NotInLayout
+from meg_qc.bids_digitization import coordsystem, headshape, say_without_digitization
+from meg_qc.systems import is_axial
 
 #: A missing value, as BIDS writes it.
 NA = "n/a"
@@ -283,7 +293,7 @@ def bids_channel_type(meegqc_type: str, system: str, coil_type: Optional[int]) -
     if found is not None:
         return found
     if meegqc_type == "grad":
-        return "MEGGRADAXIAL" if str(system).upper() == "CTF" else "MEGGRADPLANAR"
+        return "MEGGRADAXIAL" if is_axial(system) else "MEGGRADPLANAR"
     return "MEGMAG" if meegqc_type == "mag" else "MEGOTHER"
 
 
@@ -622,12 +632,15 @@ def write_files(analysis: Analysis, founds: Iterable[Found], computed: Computed,
         return []
     sfreq = _sfreq(files)
     start = analyzed_start(sfreq, computed) if sfreq else 0.0
+    say_without_digitization(files, recording, log)
     planned: List[Tuple[str, dict, object]] = []
     parts = (
         ("channels", lambda: channels(files), ("bids_channels", "bids_channels_sidecar")),
         ("events", lambda: events(files, start, computed), ("bids_events", "bids_events_sidecar")),
         ("motion", lambda: motion(files, recording, start),
          ("bids_motion", "bids_motion_sidecar", "bids_motion_channels", "bids_motion_channels_sidecar")),
+        ("coordinate system", lambda: coordsystem(files, recording), ("bids_coordsystem",)),
+        ("head shape", lambda: headshape(files, recording), ("bids_headshape",)),
     )
     gone: List[str] = []
     for what, build, kinds in parts:

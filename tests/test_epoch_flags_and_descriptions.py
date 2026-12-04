@@ -164,8 +164,13 @@ def test_no_report_label_calls_the_amplitude_spectrum_power():
             for sentence in getattr(e, field).split(". "):
                 if "power spectral density" in sentence.lower():
                     assert "amplitude" in sentence.lower() and "relative power" not in sentence.lower(), (e.id, field)
+    # The aperiodic slope (M3.4) is fitted on a power spectrum of its own
+    # (Welch's power spectral density, not the PSDs table's amplitude), so
+    # its columns say power and are left out here.
+    aperiodic = {"psd_aperiodic"}
     described = [f"{kind}.{column}" for kind, table in columns.COLUMNS.items() for column, text in table.items()
-                 if "power" in text and column != "PSD_Hz_{frequency}"]
+                 if "power" in text and column != "PSD_Hz_{frequency}" and kind not in aperiodic
+                 and not column.startswith("aperiodic_")]
     assert described == []
 
 

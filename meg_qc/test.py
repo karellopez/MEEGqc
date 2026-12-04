@@ -1645,6 +1645,17 @@ def run_gqi():
         return exc.exit_status  # the lines that say why and how to convert were printed
 
 
+def _say_absent(absent) -> None:
+    """Say which summarized recordings lack the digitization or the aperiodic
+    slope (computed by an earlier MEEGqc): ``Summarized.absent``."""
+    for part in ("digitization", "aperiodic slope"):
+        lacking = [name for name, parts in absent if part in parts]
+        if lacking:
+            print(f"___MEGqc___:   {len(lacking)} recording(s) have no {part}, e.g. {lacking[0]}: "
+                  "computed by an earlier MEEGqc, so their summaries hold none (compute them again "
+                  "to have it).")
+
+
 def run_summarize(argv: Optional[Sequence[str]] = None) -> int:
     """``meegqc-summarize``: write the summaries an analysis folder lacks
     (outputs of earlier versions, or a run that stopped before its end),
@@ -1696,6 +1707,7 @@ def run_summarize(argv: Optional[Sequence[str]] = None) -> int:
                 print(f"___MEGqc___:   dataset summaries ({modality}) written: {reason}.")
             if not done.recordings and not done.datasets:
                 print("___MEGqc___:   every summary was up to date.")
+            _say_absent(done.absent)
             if done.failed:
                 status = 1
                 for name, why in done.failed:

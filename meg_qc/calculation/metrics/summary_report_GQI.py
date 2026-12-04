@@ -13,8 +13,36 @@ from meg_qc.outputs import (
 )
 from meg_qc.outputs.kinds import MODALITIES
 from meg_qc.summaries import (
-    bad_channel_percent, channel_types_of, high_correlations, mean_or_none, muscle_percent, noise_power_percent,
+    CORRELATION_THRESHOLD, bad_channel_percent, channel_types_of, high_correlations, mean_or_none, muscle_percent,
+    noise_power_percent,
 )
+
+
+def high_correlation_column(threshold: float) -> str:
+    """The name of the column of a GQI summary's ECG and EOG tables that
+    counts the channels above ``threshold`` (``# |High Correlations| > 0.8``
+    at the default, the name it has always had)."""
+    return f"{HIGH_CORRELATIONS_PREFIX}{threshold:g}"
+
+
+#: How that column's name starts, whatever the threshold.
+HIGH_CORRELATIONS_PREFIX = "# |High Correlations| > "
+
+
+def correlation_threshold_of(gqi_settings: Optional[dict]) -> float:
+    """``[GlobalQualityIndex] correlation_threshold`` of the GQI's settings as
+    MEEGqc reads them (the default when none are given)."""
+    return float((gqi_settings or {}).get("correlation_threshold", CORRELATION_THRESHOLD))
+
+
+def high_correlations_cell(item: dict) -> str:
+    """The count of highly correlated channels of a GQI summary's ECG or EOG
+    row: its column is named after the threshold it was counted with
+    (``# |High Correlations| > 0.8`` at the default)."""
+    for key, value in item.items():
+        if str(key).startswith(HIGH_CORRELATIONS_PREFIX):
+            return value
+    return ""
 
 
 def _safe_dict(val):
@@ -190,6 +218,9 @@ def create_summary_report(
 
     compute_gqi = True
     include_corr = True
+    # The absolute correlation above which a channel counts as highly
+    # correlated ([GlobalQualityIndex] correlation_threshold).
+    threshold = correlation_threshold_of(gqi_settings)
     if gqi_settings is not None:
         # Override default behavior when configuration is provided
         compute_gqi = gqi_settings.get("compute_gqi", True)
@@ -339,21 +370,23 @@ def create_summary_report(
         return 1.0 - f
 
     def count_high_correlations_from_details(section, contamination_key):
-        """Return a table with channels having |corr| > 0.8 for ECG/EOG: no
-        count ("NA") for a channel type the recording lacks, of which it has
-        0 channels. The percentages the GQI averages are every type's, as
-        GQI 1 has always averaged them (0 for a type the recording lacks)."""
+        """Return a table with channels having |corr| above the threshold for
+        ECG/EOG (its column named after it): no count ("NA") for a channel
+        type the recording lacks, of which it has 0 channels. The percentages
+        the GQI averages are every type's, as GQI 1 has always averaged them
+        (0 for a type the recording lacks)."""
         results = []
         percentages = []
         sensor_map = {"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}
         has = channel_types_of(data)
-        for sensor_type, high_corr, total, percent in high_correlations(data, section, contamination_key):
+        for sensor_type, high_corr, total, percent in high_correlations(data, section, contamination_key,
+                                                                         threshold):
             percentages.append(percent)
             results.append(
                 {
                     "Sensor Type": sensor_map.get(sensor_type, sensor_type.upper()),
-                    "# |High Correlations| > 0.8": (f"{high_corr} ({percent:.1f}%)"
-                                                    if has is None or sensor_type in has else "NA"),
+                    high_correlation_column(threshold): (f"{high_corr} ({percent:.1f}%)"
+                                                         if has is None or sensor_type in has else "NA"),
                     "Total Channels": total,
                 }
             )

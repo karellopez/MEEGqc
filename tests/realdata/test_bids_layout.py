@@ -53,6 +53,9 @@ BEYOND_MEEGQC = {"readme", "bidsignore", "holder_description", "holder_readme", 
 #: The files a BIDS rule defines each variant has: two recordings, each a
 #: channels and an events file with their sidecars.
 BIDS_DEFINED = {"bids_channels": 2, "bids_channels_sidecar": 2, "bids_events": 2, "bids_events_sidecar": 2}
+#: And each recording's coordinate system file, with a MEG recording's head
+#: shape (G1's two MEG recordings; G4's two EEG recordings have none).
+WITH_DIGITIZATION = {"G1": {"bids_coordsystem": 2, "bids_headshape": 2}, "G4": {"bids_coordsystem": 2}}
 
 
 def _load(name: str, path: Path):
@@ -107,8 +110,9 @@ def test_a_whole_run_in_the_bids_layout_equals_the_meegqc_layout_s_and_follows_b
     # the column descriptions complete in both layouts.
     from meg_qc.outputs.kinds import BIDS_FILES
     assert {f.kind for f in beyond if f.kind not in BIDS_FILES} == BEYOND_MEEGQC, sorted({f.kind for f in beyond})
-    assert round_trip.counts(bids) == BIDS_DEFINED
-    assert sum(f.kind in BIDS_FILES for f in beyond) == sum(BIDS_DEFINED.values())
+    defined = {**BIDS_DEFINED, **WITH_DIGITIZATION[variant]}
+    assert round_trip.counts(bids) == defined
+    assert sum(f.kind in BIDS_FILES for f in beyond) == sum(defined.values())
     assert round_trip.problems(bids) == []
     assert [runs.column_descriptions_problems(scan(a)) for a in (meegqc, bids)] == [[], []]
     # (c) MEEGqc's own BIDS rules.

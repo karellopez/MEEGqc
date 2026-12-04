@@ -30,7 +30,8 @@ class QC_channel:
         lobe_color : str
             The color code for plotting with plotly according to the lobe area of the channel.
         system : str
-            The system of the channel: 'CTF', 'TRIUX', 'OTHER'
+            The system the recording was made with, as the recording states it
+            (meg_qc.systems.recording_system): 'Vectorview', 'TRIUX', 'CTF 275', 'KIT', 'EEG', ...
         loc : List
             The location of the channel on the helmet.
         time_series : array

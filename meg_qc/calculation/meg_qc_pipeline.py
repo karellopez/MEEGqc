@@ -51,7 +51,9 @@ from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
 
 from typing import Optional
 
-from meg_qc.calculation.metrics.summary_report_GQI import generate_gqi_summary
+from meg_qc.calculation.metrics.summary_report_GQI import (
+    correlation_threshold_of, generate_gqi_summary, high_correlations_cell,
+)
 from meg_qc.outputs import (
     Analysis,
     Recording,
@@ -870,6 +872,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 n_outputs=4,
                 empty_outputs=[[], [], '⚠ PSD metric failed (see excluded_subjects_errors.json for details).', None],
                 helper_plots=False,
+                filtering=all_qc_params['Filtering'],
             )
         if _err:
             metric_errors.append(_err)
@@ -1149,7 +1152,8 @@ def _write_recording(result, analysis: Analysis, recording: Recording) -> list:
     return [found_for(analysis, out_kind, rec, **params) for out_kind, params, _content in planned]
 
 
-def _write_summaries(written: list, settings_sha256: Optional[str]) -> None:
+def _write_summaries(written: list, settings_sha256: Optional[str],
+                     correlation_threshold: float = summaries.CORRELATION_THRESHOLD) -> None:
     """Write the summaries of the recording whose results ``written`` are
     (:mod:`meg_qc.summaries`), computed from those files. A failure is said
     and leaves the recording's results as they are; the run's end makes the
@@ -1157,7 +1161,7 @@ def _write_summaries(written: list, settings_sha256: Optional[str]) -> None:
     try:
         record = summaries.record_of(written)
         summaries.write_recording_summaries(
-            record, summaries.Provenance(meg_qc.__version__, settings_sha256))
+            record, summaries.Provenance(meg_qc.__version__, settings_sha256, correlation_threshold))
     except Exception as exc:
         print(f'___MEGqc___: The summaries of this recording could not be written '
               f'({type(exc).__name__}: {exc}); the end of the run tries again.')
@@ -1243,7 +1247,7 @@ def process_one_recording(
                 'status': 'failed', 'errors': errors}
 
     with timer.stage('summaries'):
-        _write_summaries(written, settings_sha256)
+        _write_summaries(written, settings_sha256, correlation_threshold_of(all_qc_params.get('GlobalQualityIndex')))
     if bids_files.defined(analysis):
         with timer.stage('bids_files'):
             _write_bids_files(written, analysis, all_qc_params)
@@ -1420,7 +1424,7 @@ def flatten_summary_metrics(js: dict) -> dict:
 
     for item in js.get("ECG_correlation_summary", []):
         sensor = _sensor_key(item.get("Sensor Type", ""))
-        num, pct = _parse_count_percent(item.get("# |High Correlations| > 0.8", ""))
+        num, pct = _parse_count_percent(high_correlations_cell(item))
         total = item.get("Total Channels")
         row[f"ECG_{sensor}_high_corr_num"] = num
         row[f"ECG_{sensor}_high_corr_percentage"] = pct
@@ -1428,7 +1432,7 @@ def flatten_summary_metrics(js: dict) -> dict:
 
     for item in js.get("EOG_correlation_summary", []):
         sensor = _sensor_key(item.get("Sensor Type", ""))
-        num, pct = _parse_count_percent(item.get("# |High Correlations| > 0.8", ""))
+        num, pct = _parse_count_percent(high_correlations_cell(item))
         total = item.get("Total Channels")
         row[f"EOG_{sensor}_high_corr_num"] = num
         row[f"EOG_{sensor}_high_corr_percentage"] = pct
@@ -1723,7 +1727,8 @@ def _take_in_recording_logs(state: _DatasetRun) -> None:
         if r and r.get('log') and r.get('log_pid') != os.getpid()])
 
 
-def _computed_here(results, settings_digest: str) -> Dict[str, summaries.Provenance]:
+def _computed_here(results, settings_digest: str,
+                   correlation_threshold: float = summaries.CORRELATION_THRESHOLD) -> Dict[str, summaries.Provenance]:
     """What computed each recording this run wrote (this version, these
     settings), by the recording's name."""
     computed_here = {}
@@ -1731,7 +1736,7 @@ def _computed_here(results, settings_digest: str) -> Dict[str, summaries.Provena
         if r and r.get('status') in ('ok', 'partial'):
             try:
                 computed_here[recording_from_raw(r['file']).stem] = summaries.Provenance(
-                    meg_qc.__version__, settings_digest)
+                    meg_qc.__version__, settings_digest, correlation_threshold)
             except (UnknownEntity, ValueError):
                 pass
     return computed_here
@@ -1744,7 +1749,7 @@ def _write_dataset_summaries(analysis: Analysis, results, settings: _Settings) -
     column descriptions; a failure is said, not raised. Before the run's
     settings snapshot and manifest are written: an earlier run's recordings
     are attributed to what computed them."""
-    computed_here = _computed_here(results, settings.digest)
+    computed_here = _computed_here(results, settings.digest, correlation_threshold_of(settings.params.get('GlobalQualityIndex')))
     try:
         summarized = summaries.summarize(analysis, known=computed_here)
         for modality, reason in summarized.datasets:

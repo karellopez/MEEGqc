@@ -8,6 +8,30 @@ Updates page.
 
 ### Fixed
 
+- The gradiometers of CTF, 4D and KIT systems are stored in femtotesla (fT), 100 times the values stored before, and
+  labeled fT. They are axial gradiometers, measured in tesla like magnetometers, but the summaries scaled every
+  gradiometer as a MEGIN planar one (by 10^13, in fT/cm): a CTF recording's STD and peak-to-peak values in the
+  channel, epoch and recording summaries and in the dataset summaries (DatasetRecordings, DatasetChannels,
+  Dataset{STDs,PtPsManual}) were 100 times too small and named in the wrong unit, so the dataset and multi-dataset
+  reports drew them beside MEGIN's gradiometers as if they were alike. The subject report already drew them in fT.
+  The dataset and multi-dataset reports' GRAD tab now names the unit its values are in (fT for a CTF dataset, both
+  when a report holds both kinds). Magnetometers, MEGIN gradiometers, EEG and the Global Quality Index are
+  unchanged. Outputs of an earlier version get corrected summaries when their reports are built or with
+  `meegqc-summarize`.
+- The acquisition system is named as the recording states it: Vectorview, TRIUX (or MEGIN 306 when a MEGIN
+  recording does not say which), CTF 275, KIT, 4D Magnes, EEG, ... (the `System` column of the channel tables, and
+  the recording's summary). Every MEGIN system with 102 magnetometers and 204 gradiometers was called TRIUX (CamCAN's
+  Vectorview too), and while a recording was computed its system was read again from the temporary FIF copy, so
+  every CTF recording was taken for a TRIUX one (no output changed by that, but the system now comes from the
+  recording itself).
+- An EEG recording's electrodes are placed from its BIDS dataset when the recording holds no positions: the
+  `*_electrodes.tsv` beside it with its `*_coordsystem.json` (CapTrak, CTF, EEGLAB, or no system stated), turned into
+  the head frame. Face13's BioSemi cap (A1 to D32) and EEGEyeNet's EGI cap (E1 to E129) had no positions at all (their
+  names are not 10-20 names, so the standard montage placed none), and their topographic maps could not be drawn:
+  128 of 128 and 129 of 129 are placed now. A recording's own positions come first (an EEGLAB file's are used as they
+  are, no longer replaced by the standard montage), then the dataset's, then the standard montage by the channels'
+  names as before, never for a cap numbered by banks; where each came from is stored (the Digitization table).
+
 - A figure drawn again after its tab (or sub-tab) was left keeps the choices made with its buttons, and its buttons
   are marked as it shows them. The dataset QA and QC and the multi-dataset QA and QC reports let the figures of a tab
   that is left go and draw them again when it is opened: the figure came back as the reader had left it (its line
@@ -563,6 +587,28 @@ Updates page.
 
 ### Added
 
+- The aperiodic (1/f) slope of the power spectrum, computed with the PSD: per channel, and per recording and channel
+  type as the fit of that type's average spectrum (the global value), with the channels' median and interquartile
+  range and the number of poor fits; never pooled across channel types. A straight line through log power against
+  log frequency from 0.5 to 40 Hz, the line frequency's bins left out (as BIDS Manager fits it), on a power spectrum
+  of its own with 0.25 Hz bins, so the PSD's own outputs do not change; specparam's model (fooof's when specparam is
+  missing) when `[PSD] slope_method = specparam` and either is installed, said when neither is. Settings `[PSD]
+  slope_freq_min`, `slope_freq_max`, `slope_method`, `slope_step_size`, `slope_poor_r_squared`; a filter of
+  `[Filtering]` that changes the spectrum's power near the fit's edges has those bins left out, said. Stored as the
+  `desc-PSDAperiodic` table (one row per channel), the SimpleMetrics block `PSD_aperiodic`, the channel summary's
+  `aperiodic_exponent` and `aperiodic_r_squared`, the recording summary's and DatasetRecordings' `aperiodic_*`
+  values and DatasetChannels' exponent means, for the reports.
+- The digitization of every recording, stored as the `desc-Digitization` table: the landmarks (NAS, LPA, RPA),
+  the head-position coils, the head-shape points, the EEG electrodes, each MEG sensor's position, orientation and coil
+  type, and the device-to-head transform, in the head frame, in meters, each with where it came from (the
+  recording, its BIDS dataset's files such as a CTF `headshape.pos`, or a standard montage). A CTF recording's coils
+  are coils, never taken for its landmarks. The BIDS layout also writes each recording's coordinate system file
+  (`desc-meegqc_coordsystem.json`, with its landmarks and head coils) and a MEG recording's head shape
+  (`desc-meegqc_headshape.pos`). `meegqc-summarize` and `meegqc-convert-layout` say which recordings of an earlier
+  version have none.
+- `[GlobalQualityIndex] correlation_threshold` (0.8 by default, the value it always had): a channel counts as highly
+  correlated with the ECG or EOG above it, for the GQI's correlation measure and the summaries. It was fixed in the
+  code. The GQI tables name the threshold they counted with.
 - A line "How to read this" under every figure of the subject QA report (MEG and EEG). It unfolds into four short
   parts: what the figure shows, how to read it, what a problem looks like, and the settings that change it (named
   as `[Section] key` of the settings file). Every text was checked against the code that computes what its figure

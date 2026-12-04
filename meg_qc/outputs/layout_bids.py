@@ -14,6 +14,9 @@ the MEEGqc folder's without profiles):
   results: ``<stem>_desc-meegqc_channels.tsv`` and ``_events.tsv``, a
   plugin's synthetic ECG and EOG ``<stem with recording-<plugin>>_physio.tsv.gz``
   (``desc`` is not allowed on physio, ``recording`` is), each with its JSON;
+* the recording's coordinate system and a MEG recording's head shape, from its
+  Digitization table: ``<stem>_desc-meegqc_coordsystem.json`` and
+  ``_headshape.pos`` (step M3.4);
 * a MEG recording's head motion in the motion datatype (14c):
   ``calculation/sub-X/[ses-Y/]motion/<stem with tracksys-chpi>_motion.tsv``
   (no header row), ``_motion.json``, ``_channels.tsv`` and ``_channels.json``,
@@ -72,6 +75,13 @@ _CHANNELS_EEG = ("sub", "ses", "task", "acq", "run", "desc")
 _EVENTS = ("sub", "ses", "task", "acq", "run", "desc")
 _PHYSIO_MEG = ("sub", "ses", "task", "acq", "run", "proc", "recording")
 _PHYSIO_EEG = ("sub", "ses", "task", "acq", "run", "recording")
+#: The derivative rules ``channels_coordsystem_common`` (MEG; EEG's
+#: ``channels_coordsystem__eeg_common`` also allows ``space``) and
+#: ``meg_headshape_common`` (no ``task``: a recording's head shape file is
+#: outside it, and ``.bidsignore`` lists it).
+_COORDSYSTEM_MEG = ("sub", "ses", "task", "acq", "desc")
+_COORDSYSTEM_EEG = ("sub", "ses", "task", "acq", "space", "desc")
+_HEADSHAPE = ("sub", "ses", "acq", "space", "desc")
 
 #: Kinds whose names follow a rule of BIDS, which a validator checks: for
 #: each modality whose recordings have them, the entities that rule allows.
@@ -89,6 +99,8 @@ BIDS_DEFINED: Mapping[str, Mapping[str, Tuple[str, ...]]] = {
     "bids_motion_sidecar": {"meg": MOTION_ENTITIES},
     "bids_motion_channels": {"meg": MOTION_ENTITIES},
     "bids_motion_channels_sidecar": {"meg": MOTION_ENTITIES},
+    "bids_coordsystem": {"meg": _COORDSYSTEM_MEG, "eeg": _COORDSYSTEM_EEG},
+    "bids_headshape": {"meg": _HEADSHAPE},
 }
 
 #: The suffix of each BIDS-defined file; those of :data:`_IN_MOTION` are in
@@ -96,7 +108,8 @@ BIDS_DEFINED: Mapping[str, Mapping[str, Tuple[str, ...]]] = {
 _SUFFIX = {"bids_channels": "channels", "bids_channels_sidecar": "channels", "bids_events": "events",
            "bids_events_sidecar": "events", "bids_physio": "physio", "bids_physio_sidecar": "physio",
            "bids_motion": MOTION, "bids_motion_sidecar": MOTION, "bids_motion_channels": "channels",
-           "bids_motion_channels_sidecar": "channels"}
+           "bids_motion_channels_sidecar": "channels", "bids_coordsystem": "coordsystem",
+           "bids_headshape": "headshape"}
 _IN_MOTION = frozenset({"bids_motion", "bids_motion_sidecar", "bids_motion_channels",
                         "bids_motion_channels_sidecar"})
 #: The BIDS-defined kinds by (folder, suffix, extension), the folder "" for
@@ -201,6 +214,8 @@ def _bids_file(k: K.Kind, recording: Recording, values: Mapping[str, str]) -> st
     so a recording without it has none (a ``ValueError``)."""
     if recording.entity("task") is None:
         raise ValueError(f"{recording.stem} has no task, which every rule of BIDS for {k.name} requires")
+    if k.name not in _IN_MOTION and recording.modality not in BIDS_DEFINED[k.name]:
+        raise ValueError(f"BIDS defines no {k.name} for a {recording.modality} recording")
     suffix = _SUFFIX[k.name]
     if k.name in _IN_MOTION:
         return _join(*_subject_folders(recording), MOTION, f"{_motion_stem(recording)}_{suffix}{k.extension}")

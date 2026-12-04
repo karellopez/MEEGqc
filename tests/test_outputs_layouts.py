@@ -48,8 +48,10 @@ def test_the_fixture_lists_every_golden_file():
     # the column descriptions of 2.4a+ (G1 +41, G2 +46, G3 +52, G4 +27,
     # G5 +92), the timings of every run log of the timing step (G1 +3, G2 +3,
     # G3 +8, G4 +3, G5 +2) and the stages file of each calculation of step A
-    # (G1 +1, G2 +1, G3 +2, G4 +1, G5 +2).
-    assert per_variant == {"G1": 164, "G2": 128, "G3": 250, "G4": 121, "G5": 344}
+    # (G1 +1, G2 +1, G3 +2, G4 +1, G5 +2), and each recording's Digitization and
+    # PSDAperiodic tables of M3.4 with their two column descriptions (G1 +6, G2
+    # +4, G3 +12, G4 +6, G5 +12).
+    assert per_variant == {"G1": 170, "G2": 132, "G3": 262, "G4": 127, "G5": 356}
     assert {r[1] for r in rows} == {"in-dataset", "external", "literal"}
     assert not any(r[4].startswith("/") or ":" in r[4] for r in rows)
     # Subject first, no split in any name (14e): G5's split recording too.
@@ -78,7 +80,8 @@ def test_every_golden_file_is_a_kind_and_its_path_is_built_back(tmp_path):
         rebuilt = path_for(analysis, found.kind, found.recording, **dict(found.params))
         assert rebuilt == analysis.root.joinpath(*rel.split("/")), rel
         kinds_seen.add(found.kind)
-    assert len(kinds_seen) == 60  # 48, the ten summary kinds, the column descriptions, the stage timings
+    assert len(kinds_seen) == 62  # 48, the ten summary kinds, the column descriptions, the stage timings,
+    #                                 the Digitization and PSDAperiodic tables (M3.4)
 
 
 def test_a_scan_of_the_golden_trees_finds_every_file_and_nothing_unknown(tmp_path):
@@ -550,7 +553,7 @@ def _every_bids_name():
             continue
         recordings = _BIDS_RECORDINGS if k.level == "recording" else [None]
         for recording in recordings:
-            if k.name.startswith("bids_motion") and recording.modality != "meg":
+            if k.name.startswith(("bids_motion", "bids_headshape")) and recording.modality != "meg":
                 continue
             if k.name.startswith("bids_physio") and recording.entity("recording") is not None:
                 continue
@@ -660,9 +663,14 @@ def test_the_bids_layout_s_bidsignore_lists_every_meegqc_file_and_no_bids_one():
     assert "*_ce-*" in lines and "**/motion/*_proc-*_motion.*" in lines and "**/eeg/*_proc-*_channels.*" in lines
     assert "**/meg/*_proc-*_channels.*" not in lines and "**/meg/*_proc-*_events.*" in lines
     rule_lines = [line for line in lines if line.startswith(("*_", "**/"))]
-    assert len(rule_lines) == 40
+    assert len(rule_lines) == 61
+    # A recording's coordinate system file is outside its rule with a run
+    # (BIDS allows none on it), its head shape file always (no task).
+    assert "**/meg/*_run-*_coordsystem.*" in lines and "**/meg/*_task-*_headshape.*" in lines
     assert not any(f"_{key}-" in line for line in rule_lines for key in ("sub", "ses", "task", "acq", "run", "desc",
-                                                                        "split"))
+                                                                        "split")
+                   if not line.endswith(("_coordsystem.*", "_headshape.*")))
+    assert not any(f"_{key}-" in line for line in rule_lines for key in ("sub", "ses", "acq", "desc", "split"))
     holder = dataset_files.bidsignore_lines("bids", "holder_bidsignore")
     assert holder[0] == "profiles/" and "calculation/" in holder and "reports/" in holder
     assert holder[-1] == f"{K.RETIRED}/", "where a conversion keeps what only earlier versions wrote"

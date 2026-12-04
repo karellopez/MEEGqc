@@ -119,6 +119,28 @@ def test_a_tiny_value_is_edited_as_written(settings_dialog):
     assert settings_dialog.to_config()["PTP_manual"]["ptp_top_limit"] == "1e-12"
 
 
+def test_the_slope_and_correlation_settings_are_edited_with_their_descriptions(settings_dialog):
+    """M3.4's settings: the aperiodic slope's method chosen from a list, its
+    range, resolution and poor-fit limit and the correlation threshold as
+    decimals, each with its settings.ini description on hover."""
+    dlg = settings_dialog
+    widget, kind = dlg.widgets[("PSD", "slope_method")]
+    assert kind == "enum" and [widget.itemText(i) for i in range(widget.count())] == ["linear", "specparam"]
+    assert widget.currentText() == "linear"
+    for section, key, value in (("PSD", "slope_freq_min", 0.5), ("PSD", "slope_freq_max", 40.0),
+                                ("PSD", "slope_step_size", 0.25), ("PSD", "slope_poor_r_squared", 0.5),
+                                ("GlobalQualityIndex", "correlation_threshold", 0.8)):
+        box, box_kind = dlg.widgets[(section, key)]
+        assert box_kind == "float" and box.value() == value, key
+        assert box.toolTip().startswith(f"{key} (float) - "), key
+        assert dlg.labels[(section, key)].toolTip() == box.toolTip()
+    widget.setCurrentText("specparam")
+    dlg.widgets[("GlobalQualityIndex", "correlation_threshold")][0].setValue(0.7)
+    saved = dlg.to_config()
+    assert saved["PSD"]["slope_method"] == "specparam"
+    assert saved["GlobalQualityIndex"]["correlation_threshold"] == "0.7"
+
+
 def test_metric_switch_grays_whole_section(settings_dialog, qapp):
     """Turning a [GENERAL] metric off grays that metric's whole section box."""
     dlg = settings_dialog

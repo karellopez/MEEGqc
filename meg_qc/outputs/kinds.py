@@ -322,6 +322,9 @@ KINDS: Tuple[Kind, ...] = (
     _recording("report_texts", "ReportStrings", ".json", "json", always=True),
     _recording("simple_metrics", "SimpleMetrics", ".json", "json", always=True),
     _recording("channel_table", "Sensors", always=True),
+    # Where everything is (landmarks, head coils, head shape, EEG electrodes,
+    # MEG sensors, the device), in the head frame (meg_qc.calculation.positions).
+    _recording("digitization", "Digitization", since="M3.4"),
     _recording("std_per_channel", "STDs"),
     _recording("std_epoch_ratio", "STDPerEpochVsMeanRatio{ch}", params=("ch",), since="1.0.8",
                aliases=("std_per_epoch_vs_mean_ratio_{ch_low}",)),
@@ -345,6 +348,8 @@ KINDS: Tuple[Kind, ...] = (
     _recording("psd_amplitude_by_nfreq", "AmplByNfreq{ch}", params=("ch",), since="1.0.8",
                aliases=("ampl_by_Nfreq_{ch_low}",)),
     _recording("psd_noise", "PSDnoise{ch}", params=("ch",)),
+    # Each channel's aperiodic (1/f) slope (meg_qc.calculation.metrics.aperiodic).
+    _recording("psd_aperiodic", "PSDAperiodic", since="M3.4"),
     _recording("ecg_reference", "ECGchannel[{source}]", params=("source",)),
     _recording("ecg_per_channel", "ECGs[{source}]", params=("source",)),
     _recording("eog_reference", "EOGchannel[{source}]", params=("source",)),
@@ -382,6 +387,10 @@ KINDS: Tuple[Kind, ...] = (
     _recording("bids_motion_sidecar", None, ".json", "json", since="M2.4"),
     _recording("bids_motion_channels", None, ".tsv", "table", since="M2.4"),
     _recording("bids_motion_channels_sidecar", None, ".json", "json", since="M2.4"),
+    # The recording's landmarks, head coils and coordinate system, and its
+    # digitized head shape (a MEG recording's), from its Digitization table.
+    _recording("bids_coordsystem", "meegqc", ".json", "json", since="M3.4"),
+    _recording("bids_headshape", "meegqc", ".pos", "text", since="M3.4"),
     # --- per subject -------------------------------------------------------
     Kind("subject_report", "subject", "subjectQaReport", ".html", "html", ("subject", "modality"),
          since="1.0.8", aliases=("subject_qa_report",)),

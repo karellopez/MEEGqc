@@ -316,7 +316,7 @@ def test_other_systems_color_each_channel_the_same_way_every_time():
     def colors(seed):
         random.seed(seed)
         chans = {"mag": [QC_channel(name=f"CH{i:03d}", type="mag") for i in range(12)]}
-        out, _ = imq.assign_channels_properties(chans, "KIT")
+        out, _ = imq.assign_channels_properties(chans, "KIT", "KIT")
         return [(ch.name, ch.lobe_color) for ch in out["mag"]]
     first = colors(1)
     assert first == colors(2)

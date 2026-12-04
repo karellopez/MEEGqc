@@ -90,6 +90,7 @@ from meg_qc.plotting.meg_qc_dataset_plots import (
     _pooled_topomap_payload,
     _run_rows_dataframe,
     accumulators_of,
+    gradiometer_unit,
     muscle_second_profiles,
     plot_density_distribution,
     plot_box_with_subject_jitter,
@@ -1512,7 +1513,9 @@ def _build_tab_content(
         amplitude_unit = "microVolts (µV)"
         tab_token = "eeg"
     else:
-        amplitude_unit = "femtoTesla/cm (fT/cm)"
+        amplitude_unit = gradiometer_unit(set().union(*[
+            bundle.tab_accumulators[tab_name].amplitude_units for bundle in bundles
+            if tab_name in bundle.tab_accumulators]))
         tab_token = "grad"
 
     cohort_section = _build_dataset_subtab_section(
