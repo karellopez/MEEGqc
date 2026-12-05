@@ -12,8 +12,12 @@ CLI ``--memory-guard off``). How permissive it is comes from three numbers:
 
 * the share of the currently AVAILABLE RAM a run may use (``mem_fraction``);
 * the RAM always left free (``mem_reserve_gb``);
-* the RAM one recording needs, as a multiple of its size on disk
-  (``expansion``).
+* the RAM one recording needs, as a multiple of its data in memory
+  (``expansion``), above what every worker holds (:data:`WORKER_GB`).
+
+A recording's data in memory is what MNE holds when it reads it: 8 bytes a
+sample of every channel, computed from all of its files whatever the format
+(:mod:`meg_qc.calculation.recording_size`).
 
 Named levels (``GUARD_LEVELS``: cautious, balanced, permissive) fill in all
 three; the GUI and the CLI offer the same levels and let any number be set by
@@ -29,12 +33,29 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Dict, Optional, Sequence, Tuple
 
-# Measured on MEG FIF: a 1.92 GB recording produced a 7.7 GB resident worker,
-# i.e. int32 on disk becomes float64 in memory plus filtered/resampled copies.
-DEFAULT_EXPANSION = 4.0
+from meg_qc.calculation.recording_size import memory_bytes
+
+# Measured (step 3.4b, macOS, MNE 1.13): the peak memory footprint (resident
+# and compressed) of 21 recordings each computed alone with the default
+# settings, the largest of every MEG and EEG dataset MEEGqc is tested on (FIF
+# MEGIN and CTF, CTF .ds, EDF, BrainVision, EEGLAB), 0.03 to 12.2 GB of data in
+# memory. A worker holds 0.5 GB whatever its recording (0.52 GB for one of
+# 0.03 GB); above that the peak was 2.9 to 10.6 times the data in memory, by
+# recording, not by format (FIF 2.9 to 10.6, CTF .ds 4.4 to 5.5, EDF 4.3 to
+# 7.5, BrainVision up to 8.6, EEGLAB 4.8 to 9.4): a recording whose epochs
+# overlap needs most (ds004837, 1,500 events of 1.2 s in 8.7 minutes: its
+# epochs hold 3.4 times its data). Before, 4 times the size on disk, which was
+# 0.4 times what ds_007181's EDF needs (one 1024 Hz signal among 256 Hz ones:
+# read at 1024 Hz, 14 times its size on disk) and nothing for a BrainVision
+# recording (its .vhdr alone).
+#: What every worker holds whatever its recording (Python, NumPy, SciPy, MNE,
+#: MEEGqc), in GB.
+WORKER_GB = 0.5
+#: A recording's need above :data:`WORKER_GB`, as a multiple of its data in
+#: memory: 11, above every recording measured.
+DEFAULT_EXPANSION = 11.0
 DEFAULT_MEM_FRACTION = 0.5
 
 _GB = 1024 ** 3
@@ -57,16 +78,16 @@ class GuardLevel:
 
 
 #: The levels offered by the GUI and by ``--memory-guard``. "balanced" is the
-#: default and is the guard as it always was on a machine with 256 GB or more
-#: (half the available RAM, 32 GB kept free, 4x the file size). Cautious
-#: assumes 6x because small recordings were measured at 7-8x (the fixed cost of
-#: Python and MNE in every worker weighs more on a small file).
+#: default: half the available RAM, 12.5 % of the total kept free (at most
+#: 32 GB), 11 times a recording's data in memory, above every recording
+#: measured. Cautious assumes 13 (a fifth more, for data unlike any measured);
+#: Permissive 6, which 14 of the 21 recordings measured stayed under (a
+#: recording with many overlapping epochs needs more).
 GUARD_LEVELS: Dict[str, GuardLevel] = {
-    "cautious": GuardLevel("Cautious", 0.35, 0.25, 64.0, 6.0),
+    "cautious": GuardLevel("Cautious", 0.35, 0.25, 64.0, 13.0),
     "balanced": GuardLevel("Balanced", DEFAULT_MEM_FRACTION, 0.125, 32.0,
                            DEFAULT_EXPANSION),
-    "permissive": GuardLevel("Permissive", 0.80, 0.0625, 16.0,
-                             DEFAULT_EXPANSION),
+    "permissive": GuardLevel("Permissive", 0.80, 0.0625, 16.0, 6.0),
 }
 DEFAULT_GUARD_LEVEL = "balanced"
 
@@ -90,56 +111,6 @@ def level_values(level: str, total_bytes: Optional[int] = None
 def default_reserve_gb(total_bytes: Optional[int] = None) -> float:
     """The default level's reserve on this machine, in GB."""
     return level_values(DEFAULT_GUARD_LEVEL, total_bytes)[1]
-
-
-# ── size measurement ────────────────────────────────────────────────────────
-def recording_size_bytes(path) -> int:
-    """On-disk bytes MNE will actually read for one recording.
-
-    ``Path.stat().st_size`` is wrong for most of what MEEGqc reads:
-
-    * a CTF recording is a **directory** - ``st_size`` reports the directory
-      inode (a few hundred bytes) for a multi-GB recording;
-    * in a datalad/git-annex dataset the data files are symlinks, so the size
-      must be taken after dereferencing (``stat`` does this, ``lstat`` does not);
-    * a FIF recording may be split across ``_meg.fif``, ``_meg-1.fif``, ... and
-      MNE loads the whole chain;
-    * an EEGLAB ``.set`` keeps its samples in a sibling ``.fdt``.
-
-    Returns 0 when the path cannot be measured; callers treat that as "unknown"
-    rather than "free", so an unmeasurable file never inflates the budget.
-    """
-    p = Path(path)
-    try:
-        if p.is_dir():
-            total = 0
-            for child in p.rglob("*"):
-                try:
-                    if child.is_file():
-                        total += child.stat().st_size
-                except OSError:
-                    continue
-            return total
-
-        total = p.stat().st_size
-        name = p.name
-        if name.endswith(".fif"):
-            stem = name[:-4]
-            for sibling in p.parent.glob(f"{stem}-[0-9]*.fif"):
-                try:
-                    total += sibling.stat().st_size
-                except OSError:
-                    continue
-        elif name.endswith(".set"):
-            fdt = p.with_suffix(".fdt")
-            try:
-                if fdt.exists():
-                    total += fdt.stat().st_size
-            except OSError:
-                pass
-        return total
-    except OSError:
-        return 0
 
 
 # ── memory probe ────────────────────────────────────────────────────────────
@@ -197,14 +168,18 @@ def memory_budget(
 ) -> Tuple[int, str]:
     """How many of ``candidates`` can be held in RAM at once, right now.
 
-    Packs greedily from the largest recording down, rather than assuming the
-    mean: a single subject can mix a 517 MB and a 1 MB recording, and a
-    mean-based estimate is optimistic exactly when it matters.
+    Each recording needs :func:`need_bytes` of its data in memory
+    (:func:`memory_bytes`; ``sizes`` gives them instead). Packs greedily from
+    the largest recording down, rather than assuming the mean: a single
+    subject can mix a 517 MB and a 1 MB recording, and a mean-based estimate
+    is optimistic exactly when it matters.
 
     ``mem_reserve_gb=None`` means the default level's reserve on this machine.
 
     Returns ``(count, explanation)``. ``count`` is never below 1 - the guard
-    limits concurrency, it never refuses to make progress.
+    limits concurrency, it never refuses to make progress; the explanation
+    says what the largest recording needs and, when that alone is more than
+    the memory for recordings, that they run one at a time.
     """
     n = len(candidates)
     if n == 0:
@@ -218,7 +193,7 @@ def memory_budget(
         return n, "memory unknown (psutil unavailable) - not limiting"
 
     if sizes is None:
-        sizes = [recording_size_bytes(c) for c in candidates]
+        sizes = [memory_bytes(c) for c in candidates]
     known = sorted((s for s in sizes if s > 0), reverse=True)
     if not known:
         return n, "sizes unknown - not limiting"
@@ -230,18 +205,39 @@ def memory_budget(
     total = 0.0
     take = 0
     for s in full:
-        cost = s * float(expansion)
+        cost = need_bytes(s, expansion)
         if take >= 1 and total + cost > usable:
             break
         total += cost
         take += 1
 
     take = max(1, min(take, n))
-    return take, (
-        f"{avail / _GB:.1f} GB available, reserve {mem_reserve_gb:.1f} GB, "
-        f"fraction {mem_fraction:.2f}, largest {full[0] / _GB:.2f} GB "
-        f"x{expansion:.1f} -> {take} of {n}"
+    return take, _explained(avail, mem_reserve_gb, mem_fraction, usable, full[0], expansion, take, n)
+
+
+def _explained(avail: int, reserve_gb: float, fraction: float, usable: float, largest: int, expansion: float,
+               take: int, n: int) -> str:
+    """What the guard decided, as the log says it: the memory it may give,
+    what the ``largest`` recording (its data in memory) needs, how many of
+    ``n`` it takes, and that they run one at a time when the largest alone
+    needs more than ``usable``."""
+    need = need_bytes(largest, expansion)
+    why = (
+        f"{avail / _GB:.1f} GB available, reserve {reserve_gb:.1f} GB, "
+        f"fraction {fraction:.2f}: {usable / _GB:.1f} GB for recordings; "
+        f"the largest, {largest / _GB:.2f} GB in memory, needs {need / _GB:.1f} GB "
+        f"({WORKER_GB:g} GB + {expansion:g} x its data) -> {take} of {n}"
     )
+    if need > usable:
+        why += f"; it alone needs more than the {usable / _GB:.1f} GB, so one at a time"
+    return why
+
+
+def need_bytes(memory: int, expansion: float = DEFAULT_EXPANSION) -> float:
+    """What a worker is assumed to need for a recording whose data take
+    ``memory`` bytes in memory (:func:`memory_bytes`): what every worker
+    holds (:data:`WORKER_GB`) and ``expansion`` times the data."""
+    return WORKER_GB * _GB + float(expansion) * memory
 
 
 def effective_jobs(

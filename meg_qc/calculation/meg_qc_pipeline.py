@@ -2016,7 +2016,8 @@ def make_derivative_meg_qc(
     mem_fraction, mem_reserve_gb, assume_expansion
         How permissive the guard is: the share of available RAM a run may use,
         the RAM always left free (``None``: the default level's reserve on this
-        machine) and the RAM per recording as a multiple of its file size.
+        machine) and the RAM per recording as a multiple of its data in memory
+        (above what every worker holds; ``resource_budget.need_bytes``).
     output_format
         The file layout to write (``meegqc`` or ``bids``) over the settings
         file's ``output_format`` (``run-meegqc --output_format``, the GUI's

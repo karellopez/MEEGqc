@@ -17,8 +17,9 @@ from meg_qc.outputs import Analysis, Recording, analysis_for, find, newest_first
 from meg_qc.outputs.kinds import OLD_TEMPORARY, TEMPORARY
 from meg_qc.outputs.location import OUTPUT_FORMAT, output_format_named, stored_path
 from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
-from meg_qc.systems import recording_system
-from meg_qc.calculation.positions import digitization, place_eeg
+from meg_qc.systems import family, recording_system
+from meg_qc.calculation.brain_areas import areas_by_position
+from meg_qc.calculation.positions import bank_named, digitization, has_position, place_eeg
 
 # Canonical set of channel types the package can process.
 SUPPORTED_CH_TYPES = {'mag', 'grad', 'eeg'}
@@ -1291,6 +1292,14 @@ def _load_prepared(source: PreparedRecording, preload: bool):
     return raw, shielding_str, meg_system, modality
 
 
+#: What the report says of a FIF recording made with MEGIN's internal active
+#: shielding (MNE reads it only with ``allow_maxshield``).
+MAXSHIELD_NOTE = ('<p>This FIF file contains Internal Active Shielding data. Quality measurements calculated on this '
+                  'data should not be compared to the measurements calculated on the data without active shielding, '
+                  'since in the current case environmental noise reduction was already partially performed by '
+                  'shielding, which normally should not be done before assessing the quality.</p>')
+
+
 def load_data(file_path, preload: bool = False):
     """
     Load MEG or EEG data from a file.
@@ -1314,16 +1323,18 @@ def load_data(file_path, preload: bool = False):
     shielding_str : str
         String with information about active shielding (empty for EEG).
     meg_system : str
-        Identifier: 'Triux', 'CTF', 'EEG', or 'OTHER'.
+        The system's family (:func:`meg_qc.systems.family`): 'Triux' (MEGIN),
+        'CTF', 'EEG' or 'OTHER', decided from the recording's coils, never
+        from its file's format (a CTF recording stored as FIF is 'CTF').
     modality : str
-        'meg' or 'eeg'.
+        'meg' or 'eeg', from the BIDS suffix (a ``_meg`` file without MEG
+        channels is EEG).
 
     """
     if isinstance(file_path, PreparedRecording):
         return _load_prepared(file_path, preload)
 
     shielding_str = ''
-    meg_system = None
     modality = 'meg'
 
     def _resolve_split_fif_path(path: str) -> str:
@@ -1372,12 +1383,7 @@ def load_data(file_path, preload: bool = False):
         # BIDS suffix is the primary modality classifier (same logic as FIF):
         # files named *_eeg.ds are independent EEG recordings; *_meg.ds are MEG.
         _bids_suffix_is_eeg_ctf = '_eeg.' in os.path.basename(file_path).lower()
-        if _bids_suffix_is_eeg_ctf:
-            meg_system = 'EEG'
-            modality = 'eeg'
-        else:
-            meg_system = 'CTF'
-            modality = 'meg'
+        modality = 'eeg' if _bids_suffix_is_eeg_ctf else 'meg'
 
         print("___MEGqc___: ", "Loading CTF data...")
         try:
@@ -1404,7 +1410,6 @@ def load_data(file_path, preload: bool = False):
                 for idx in range(len(raw.info['ch_names']))
             )
             if not _has_any_meg_ch:
-                meg_system = 'EEG'
                 modality = 'eeg'
                 print('___MEGqc___: CTF .ds file has suffix _meg but contains no MEG channels: '
                       'reclassifying as independent EEG recording (safeguard).')
@@ -1418,12 +1423,7 @@ def load_data(file_path, preload: bool = False):
         # (even if they contain a few EEG electrodes), while files named
         # ``*_eeg.fif`` are independent EEG recordings stored in FIF format.
         _bids_suffix_is_eeg = '_eeg.' in os.path.basename(file_path).lower()
-        if _bids_suffix_is_eeg:
-            meg_system = 'EEG'
-            modality = 'eeg'
-        else:
-            meg_system = 'Triux'
-            modality = 'meg'
+        modality = 'eeg' if _bids_suffix_is_eeg else 'meg'
 
         print("___MEGqc___: ", "Loading FIF data...")
         try:
@@ -1452,7 +1452,7 @@ def load_data(file_path, preload: bool = False):
                 print(f"___MEGqc___: Recording duration: {recording_duration_min:.2f} min")
             else:
                 print(f"___MEGqc___: Recording duration: {recording_duration_min:.2f} min")
-            shielding_str = ''' <p>This fif file contains Internal Active Shielding data. Quality measurements calculated on this data should not be compared to the measuremnts calculated on the data without active shileding, since in the current case environmental noise reduction was already partially performed by shileding, which normally should not be done before assesing the quality.</p>'''
+            shielding_str = MAXSHIELD_NOTE
 
         # ── Safeguard: reclassify FIF with BIDS suffix _meg but no MEG chs ─
         # Extremely rare edge case: a file named *_meg.fif that has zero
@@ -1465,7 +1465,6 @@ def load_data(file_path, preload: bool = False):
                 for idx in range(len(raw.info['ch_names']))
             )
             if not _has_any_meg_ch:
-                meg_system = 'EEG'
                 modality = 'eeg'
                 print('___MEGqc___: FIF file has suffix _meg but contains no MEG channels: '
                       'reclassifying as independent EEG recording (safeguard).')
@@ -1477,37 +1476,31 @@ def load_data(file_path, preload: bool = False):
     elif fp_lower.endswith('.edf'):
         print("___MEGqc___: Loading EDF data...")
         raw = mne.io.read_raw_edf(file_path, preload=preload, verbose='ERROR')
-        meg_system = 'EEG'
         modality = 'eeg'
 
     elif fp_lower.endswith('.bdf'):
         print("___MEGqc___: Loading BDF data...")
         raw = mne.io.read_raw_bdf(file_path, preload=preload, verbose='ERROR')
-        meg_system = 'EEG'
         modality = 'eeg'
 
     elif fp_lower.endswith('.vhdr'):
         print("___MEGqc___: Loading BrainVision data...")
         raw = mne.io.read_raw_brainvision(file_path, preload=preload, verbose='ERROR')
-        meg_system = 'EEG'
         modality = 'eeg'
 
     elif fp_lower.endswith('.set'):
         print("___MEGqc___: Loading EEGLAB data...")
         raw = mne.io.read_raw_eeglab(file_path, preload=preload, verbose='ERROR')
-        meg_system = 'EEG'
         modality = 'eeg'
 
     elif os.path.isdir(file_path) and fp_lower.endswith('.mff'):
         print("___MEGqc___: Loading EGI/MFF data...")
         raw = mne.io.read_raw_egi(file_path, preload=preload, verbose='ERROR')
-        meg_system = 'EEG'
         modality = 'eeg'
 
     elif fp_lower.endswith('.cnt'):
         print("___MEGqc___: Loading Neuroscan CNT data...")
         raw = mne.io.read_raw_cnt(file_path, preload=preload, verbose='ERROR')
-        meg_system = 'EEG'
         modality = 'eeg'
     # ──── END EEG FORMATS ──────────────────────────────────────────────────
 
@@ -1519,7 +1512,8 @@ def load_data(file_path, preload: bool = False):
     if modality == 'eeg':
         print(f"___MEGqc___: Recording duration: {raw.times[-1] / 60:.2f} min")
 
-    return raw, shielding_str, meg_system, modality
+    # The family from the recording's coils, whatever its format.
+    return raw, shielding_str, family(recording_system(raw.info, modality)), modality
 
 
 def add_3d_ch_locations(raw, channels_objs):
@@ -1920,6 +1914,18 @@ def _strip_eeg_reference_suffix(name):
 _AUTO_MONTAGES = ('colin27_1005', 'colin27_1020')
 
 
+def _standard_montage(name: str):
+    """MNE's standard montage ``name`` and what MNE said of the name, as a
+    sentence to add (empty when it said nothing): a name MNE renamed
+    (standard_1020 is colin27_1020 since MNE 1.13) is read as MNE reads it,
+    and its warning is said, not lost."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        montage = mne.channels.make_standard_montage(name)
+    said = ' '.join(str(w.message) for w in caught if issubclass(w.category, (FutureWarning, DeprecationWarning)))
+    return montage, (f' (MNE: "{said}")' if said else '')
+
+
 def apply_eeg_montage(raw, eeg_settings):
     """
     Detect and apply a standard EEG montage for topomap plotting.
@@ -2009,11 +2015,11 @@ def apply_eeg_montage(raw, eeg_settings):
         print(f'___MEGqc___: WARNING: {montage_str}')
     else:
         try:
-            montage = mne.channels.make_standard_montage(montage_name)
+            montage, mne_said = _standard_montage(montage_name)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 raw.set_montage(montage, on_missing='warn')
-            montage_str = f'Applied montage: {montage_name}'
+            montage_str = f'Applied montage: {montage_name}' + mne_said
             print(f'___MEGqc___: {montage_str}')
         except Exception as e:
             # If explicit montage fails, try stripping reference suffixes
@@ -2089,10 +2095,55 @@ def apply_eeg_reference(raw, eeg_settings):
     return raw, ref_str
 
 
+#: The colors of the EEG electrodes' brain areas.
+EEG_LOBE_COLORS = {
+    'Left Frontal': '#1f77b4',
+    'Right Frontal': '#ff7f0e',
+    'Left Temporal': '#2ca02c',
+    'Right Temporal': '#9467bd',
+    'Left Parietal': '#e377c2',
+    'Right Parietal': '#d62728',
+    'Left Occipital': '#bcbd22',
+    'Right Occipital': '#17becf',
+    'Central': '#8c564b',
+    'Frontal': '#1f77b4',
+    'Temporal': '#2ca02c',
+    'Parietal': '#e377c2',
+    'Occipital': '#bcbd22',
+    'Reference': '#7f7f7f',
+    'Extra': '#d3d3d3',
+}
+
+
+def _eeg_lobes_by_position(channels_objs):
+    """The brain areas of a cap numbered by banks, from where each electrode
+    is (:func:`meg_qc.calculation.brain_areas.areas_by_position`); an
+    electrode without a position is Extra. Its channels' ``loc`` must be set
+    (:func:`add_3d_ch_locations`)."""
+    channels = [ch for value in channels_objs.values() for ch in value]
+    placed = {ch.name: np.asarray(ch.loc[:3], dtype=float) for ch in channels
+              if ch.loc is not None and has_position(ch.loc)}
+    areas = areas_by_position(placed)
+    for ch in channels:
+        ch.lobe = areas.get(ch.name, 'Extra')
+        ch.lobe_color = EEG_LOBE_COLORS[ch.lobe]
+    unplaced = len(channels) - len(placed)
+    lobes_color_coding_str = ('Color coding by brain region from where each electrode is: the cap numbers its '
+                              'electrodes by banks, so its names do not say where they are.')
+    if unplaced:
+        lobes_color_coding_str += (f' {unplaced} of its {len(channels)} electrodes have no position and are '
+                                   'colored as Extra.')
+    return channels_objs, lobes_color_coding_str
+
+
 def add_EEG_lobes(channels_objs):
     """
     Assign brain region (lobe) labels to EEG channels based on standard
-    10-20 / 10-10 / 10-05 naming conventions.
+    10-20 / 10-10 / 10-05 naming conventions; a cap numbered by banks
+    (BioSemi's A1..D32, EGI's E1..E129:
+    :func:`meg_qc.calculation.positions.bank_named`) by where each electrode
+    is instead (:func:`_eeg_lobes_by_position`), never by its accidental
+    10-20 names (its A1 is not the left mastoid).
 
     Electrode naming rules:
     - First 1-3 letters = region prefix (Fp, AF, F, FC, FT, C, CP, T, TP, P, PO, O, I)
@@ -2102,7 +2153,8 @@ def add_EEG_lobes(channels_objs):
     Parameters
     ----------
     channels_objs : dict
-        Dictionary with channel objects for each channel type.
+        Dictionary with channel objects for each channel type (with their
+        locations, for a cap numbered by banks).
 
     Returns
     -------
@@ -2111,6 +2163,9 @@ def add_EEG_lobes(channels_objs):
     lobes_color_coding_str : str
         Description string.
     """
+    if bank_named([ch.name for value in channels_objs.values() for ch in value]):
+        return _eeg_lobes_by_position(channels_objs)
+
     # Prefix → sub-region mapping (longest prefixes first for matching)
     _prefix_to_region = [
         ('Fp', 'Frontal'),
@@ -2140,24 +2195,6 @@ def add_EEG_lobes(channels_objs):
         'T3': ('Temporal', 'Left'), 'T4': ('Temporal', 'Right'),
         'T5': ('Temporal', 'Left'), 'T6': ('Temporal', 'Right'),
         'T7': ('Temporal', 'Left'), 'T8': ('Temporal', 'Right'),
-    }
-
-    lobe_colors = {
-        'Left Frontal': '#1f77b4',
-        'Right Frontal': '#ff7f0e',
-        'Left Temporal': '#2ca02c',
-        'Right Temporal': '#9467bd',
-        'Left Parietal': '#e377c2',
-        'Right Parietal': '#d62728',
-        'Left Occipital': '#bcbd22',
-        'Right Occipital': '#17becf',
-        'Central': '#8c564b',
-        'Frontal': '#1f77b4',
-        'Temporal': '#2ca02c',
-        'Parietal': '#e377c2',
-        'Occipital': '#bcbd22',
-        'Reference': '#7f7f7f',
-        'Extra': '#d3d3d3',
     }
 
     def _classify(name):
@@ -2194,7 +2231,7 @@ def add_EEG_lobes(channels_objs):
             else:
                 full_lobe = region
             ch.lobe = full_lobe
-            ch.lobe_color = lobe_colors.get(full_lobe, lobe_colors.get(region, '#d3d3d3'))
+            ch.lobe_color = EEG_LOBE_COLORS.get(full_lobe, EEG_LOBE_COLORS.get(region, '#d3d3d3'))
 
     lobes_color_coding_str = ('Color coding by brain region based on standard '
                               '10-20/10-10 EEG electrode nomenclature.')
@@ -2213,8 +2250,8 @@ def assign_channels_properties(channels_short: dict, meg_system: str, system: st
     channels : dict
         dict with channels names like: {'mag': [...], 'grad': [...]}
     meg_system: str
-        CTF, Triux, None...: the family whose brain areas the channels are
-        grouped by.
+        The system's family (:func:`meg_qc.systems.family`: Triux, CTF,
+        EEG, OTHER), whose brain areas the channels are grouped by.
     system: str
         The system's name as the recording states it
         (:func:`meg_qc.systems.recording_system`), stored with every channel
@@ -2658,11 +2695,10 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # Turn channel names into objects:
     channels_objs = {key: [QC_channel(name=ch_name, type=key) for ch_name in value] for key, value in channels.items()}
 
-    # Assign channels properties:
-    channels_objs, lobes_color_coding_str = assign_channels_properties(channels_objs, meg_system, system)
-
-    # Add channel locations:
+    # Channel locations, then the brain areas (a cap numbered by banks has
+    # its areas by where its electrodes are):
     channels_objs = add_3d_ch_locations(raw, channels_objs)
+    channels_objs, lobes_color_coding_str = assign_channels_properties(channels_objs, meg_system, system)
 
     # Check if there are channels to analyze according to info in config file:
     m_or_g_chosen, m_or_g_skipped_str = check_chosen_ch_types(m_or_g_chosen=default_settings['m_or_g_chosen'],
@@ -2725,9 +2761,10 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     gc.collect()
 
     # Load data. The copy is a FIF file whatever the recording was, so what
-    # load_data says of its system describes the copy, not the recording:
-    # the recording's own (read above, from its file) is kept.
-    raw_cropped_filtered, shielding_str, _copy_system, _modality = load_data(raw_cropped_filtered_path)
+    # load_data says of it describes the copy, not the recording: the
+    # recording's own family and notes (read above, from its file: active
+    # shielding, the EEG positions and reference) are kept.
+    raw_cropped_filtered, _copy_notes, _copy_system, _modality = load_data(raw_cropped_filtered_path)
 
     # Apply epoching: USE NON RESAMPLED DATA. Or should we resample after epoching?
     # Since sampling freq is 1kHz and resampling is 500Hz, it s not that much of a win...

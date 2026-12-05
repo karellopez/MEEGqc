@@ -34,7 +34,7 @@ def test_slot_machinery_is_gone():
 def test_memory_guard_survives():
     """The guard is still there -- it just asks one question now."""
     import meg_qc.calculation.resource_budget as rb
-    for name in ("effective_jobs", "memory_budget", "recording_size_bytes",
+    for name in ("effective_jobs", "memory_budget", "memory_bytes",
                  "memory_available_bytes"):
         assert hasattr(rb, name), f"{name} must stay"
 

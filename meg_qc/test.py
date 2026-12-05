@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 from meg_qc.calculation.resource_budget import (
     DEFAULT_EXPANSION, DEFAULT_GUARD_LEVEL, DEFAULT_MEM_FRACTION, GUARD_LEVELS,
-    level_values,
+    WORKER_GB, level_values,
 )
 
 
@@ -972,9 +972,11 @@ def run_megqc():
         type=float,
         default=None,
         help=(
-            "Assumed RAM per recording divided by its on-disk size (balanced: "
-            "4.0, measured on MEG FIF: int32 becomes float64 plus filtered "
-            "copies). Raise it if the guard is letting runs grow too large "
+            "Assumed RAM per recording, as a multiple of its data in memory "
+            "(8 bytes per sample of every channel, as MNE holds it), above "
+            f"the {WORKER_GB:g} GB every worker holds (balanced: "
+            f"{DEFAULT_EXPANSION:g}, measured on MEG and EEG recordings of every "
+            "format). Raise it if the guard is letting runs grow too large "
             "for your data."
         ),
     )

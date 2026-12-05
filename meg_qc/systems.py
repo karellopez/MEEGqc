@@ -127,4 +127,13 @@ def recording_system(info, modality: str) -> str:
                        description=info.get("description"))
 
 
-__all__ = ["EEG", "UNKNOWN_MEG", "is_axial", "recording_system", "system_name"]
+FAMILIES = {**dict.fromkeys(("Vectorview", "TRIUX", "MEGIN 306", "Neuromag 122"), "Triux"), EEG: "EEG"}
+
+
+def family(system: Optional[str]) -> str:
+    """How the calculation types and groups the channels of ``system`` (a
+    name :func:`system_name` gives from the coils, never the file's format)."""
+    return "CTF" if str(system).startswith("CTF") else FAMILIES.get(system, "OTHER")
+
+
+__all__ = ["EEG", "FAMILIES", "UNKNOWN_MEG", "family", "is_axial", "recording_system", "system_name"]

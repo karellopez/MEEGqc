@@ -266,8 +266,8 @@ from meg_qc.outputs.location import OUTPUT_FORMAT, dataset_derivatives_output, l
 from meg_qc.plugins.api import USES as REFERENCE_USES
 from meg_qc.plugins.registry import plugins as registry_plugins, reference_providers
 from meg_qc.calculation.resource_budget import (
-    DEFAULT_GUARD_LEVEL, GUARD_LEVELS, level_values, memory_total_bytes,
-    usable_bytes,
+    DEFAULT_EXPANSION, DEFAULT_GUARD_LEVEL, GUARD_LEVELS, WORKER_GB, level_values,
+    memory_total_bytes, usable_bytes,
 )
 from meg_qc import __version__ as MEGQC_VERSION
 from meg_qc.timing import (
@@ -690,6 +690,21 @@ _FILE_LAYOUTS = (
 )
 
 
+#: The standard EEG montages the settings editor offers for ``[EEG] montage``,
+#: named as MNE names them (MNE 1.13 renamed standard_1020 and standard_1005;
+#: ``mne.channels.get_builtin_montages()`` lists them all).
+_MONTAGES = ("colin27_1020", "colin27_1005", "biosemi64", "biosemi128", "biosemi256",
+             "GSN-HydroCel-129", "GSN-HydroCel-256", "mgh60", "mgh70")
+#: The montage names MNE renamed, and the names it reads them as (MNE 1.13
+#: reads the old name as the new one and warns; MNE 1.14 removes it): a
+#: settings file holding one is shown with the name MNE reads it as.
+_RENAMED_MONTAGES = {
+    "standard_1005": "colin27_1005", "standard_1020": "colin27_1020",
+    "standard_alphabetic": "colin27_alphabetic", "standard_postfixed": "colin27_postfixed",
+    "standard_prefixed": "colin27_prefixed", "standard_primed": "colin27_primed",
+}
+
+
 class SettingsEditorDialog(QDialog):
     """
     Typed INI editor used by GUI config manager buttons.
@@ -708,13 +723,15 @@ class SettingsEditorDialog(QDialog):
         ("EOG", "eeg_typed_channels"): ["off", "suggest", "use"],
         ("PSD", "slope_method"): ["linear", "specparam"],
         ("EEG", "reference_method"): ["average", "REST", "none"],
-        ("EEG", "montage"): [
-            "auto", "standard_1020", "standard_1010", "standard_1005",
-            "biosemi64", "biosemi128", "biosemi256",
-            "GSN-HydroCel-129", "GSN-HydroCel-256",
-            "mgh60", "mgh70",
-        ],
+        ("EEG", "montage"): ["auto", *_MONTAGES],
     }
+    # A value an older name stands for, shown (and saved) as that value.
+    _ENUM_ALIASES: Dict[Tuple[str, str], Dict[str, str]] = {
+        ("EEG", "montage"): _RENAMED_MONTAGES,
+    }
+    # Keys whose value may be one the list does not offer (any montage MNE
+    # knows): such a value is kept, shown after the offered ones.
+    _ENUM_OPEN = {("EEG", "montage")}
     # These fields intentionally allow blank values in settings.ini.
     # Using text widgets here avoids forcing a numeric value during resets.
     _OPTIONAL_NUMERIC_KEYS = {
@@ -1048,6 +1065,23 @@ class SettingsEditorDialog(QDialog):
                 pending = []
         return mapping
 
+    def _enum_combo(self, sec_key: Tuple[str, str], val: str) -> QComboBox:
+        """A list of the values ``sec_key`` takes, showing ``val``: a value an
+        older name stands for as that value (a montage MNE renamed), a value
+        the list does not offer kept after the others where the key allows any
+        (a montage MNE knows)."""
+        combo = QComboBox()
+        options = self._enum_options[sec_key]
+        val = self._ENUM_ALIASES.get(sec_key, {}).get(val, val)
+        if val and val not in options and sec_key in self._ENUM_OPEN:
+            options = [*options, val]
+        combo.addItems(options)
+        if val in options:
+            combo.setCurrentText(val)
+        combo.setMinimumWidth(135)
+        combo.setMaximumWidth(205)
+        return combo
+
     def _build_widget(self, section: str, key: str, raw: str) -> Tuple[QWidget, str]:
         val = raw.strip()
         key_lower = key.lower()
@@ -1076,14 +1110,7 @@ class SettingsEditorDialog(QDialog):
             return container, "ch_types"
 
         if sec_key in self._enum_options:
-            combo = QComboBox()
-            options = self._enum_options[sec_key]
-            combo.addItems(options)
-            if val in options:
-                combo.setCurrentText(val)
-            combo.setMinimumWidth(135)
-            combo.setMaximumWidth(205)
-            return combo, "enum"
+            return self._enum_combo(sec_key, val), "enum"
 
         if val.lower() in {"true", "false"} and sec_key not in self._INT_OR_FALSE_KEYS:
             chk = QCheckBox()
@@ -2502,8 +2529,8 @@ class MainWindow(QMainWindow):
             levels = "\n".join(
                 f"- {lv.label}: up to {lv.mem_fraction:.0%} of the available "
                 f"RAM, keeps {lv.reserve_share * 100:g}% of total RAM free (at most "
-                f"{lv.reserve_cap_gb:g} GB), {lv.expansion:g}x the file size "
-                f"per recording"
+                f"{lv.reserve_cap_gb:g} GB), {WORKER_GB:g} GB and {lv.expansion:g}x "
+                f"its data in memory per recording"
                 for lv in GUARD_LEVELS.values())
             info = (
                 "Number of recordings processed at the same time. Default is 1 "
@@ -3232,12 +3259,15 @@ class MainWindow(QMainWindow):
         self.mem_expansion.setRange(1.0, 20.0)
         self.mem_expansion.setDecimals(1)
         self.mem_expansion.setSingleStep(0.5)
-        self.mem_expansion.setSuffix(" × its file size")
+        self.mem_expansion.setSuffix(" × its data in memory")
         self.mem_expansion.setToolTip(
             "How much memory one recording is assumed to need while it is "
-            "processed, as a multiple of its size on disk (MEG FIF was "
-            "measured at about 4x; small recordings need relatively more). "
-            "Lower runs more at once.")
+            f"processed: {WORKER_GB:g} GB every worker needs, and this many "
+            "times the recording's data as MNE holds it in memory (8 bytes "
+            "per sample of every channel: from its file, whatever its format; "
+            "an EDF file with one fast channel among slow ones is all read at "
+            "the fast rate). Measured on every MEG and EEG dataset MEEGqc is "
+            "tested on. Lower runs more at once.")
 
         # A decimal point whatever the system's region, as in the run's log
         # ("reserve 4.0 GB"), so the two never read differently.
@@ -3412,7 +3442,7 @@ class MainWindow(QMainWindow):
                 try:
                     self.mem_fraction.setValue(int(s.value("run/mem_fraction_pct", 50, type=int)))
                     self.mem_reserve.setValue(float(s.value("run/mem_reserve_gb", 4.0, type=float)))
-                    self.mem_expansion.setValue(float(s.value("run/mem_expansion", 4.0, type=float)))
+                    self.mem_expansion.setValue(float(s.value("run/mem_expansion", DEFAULT_EXPANSION, type=float)))
                 finally:
                     self._mem_filling = False
                 self._apply_mem_level(self._GUARD_CUSTOM)

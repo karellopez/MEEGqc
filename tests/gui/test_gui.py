@@ -141,6 +141,57 @@ def test_the_slope_and_correlation_settings_are_edited_with_their_descriptions(s
     assert saved["GlobalQualityIndex"]["correlation_threshold"] == "0.7"
 
 
+def test_the_montage_list_offers_the_names_mne_recommends(settings_dialog):
+    """[EEG] montage: auto and MNE's names, none MNE renamed (standard_1020,
+    standard_1005; standard_1010 was never one of MNE's montages), each one
+    MNE builds without a warning."""
+    import warnings
+    import mne
+    from mne.channels import montage as mne_montage
+    from meg_qc.miscellaneous.GUI import megqcGUI as G
+
+    widget, kind = settings_dialog.widgets[("EEG", "montage")]
+    offered = [widget.itemText(i) for i in range(widget.count())]
+    assert kind == "enum" and offered == ["auto", *G._MONTAGES] and widget.currentText() == "auto"
+    assert not {"standard_1020", "standard_1010", "standard_1005"} & set(offered)
+    assert set(G._MONTAGES) <= set(mne.channels.get_builtin_montages())
+    for name in G._MONTAGES:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mne.channels.make_standard_montage(name)
+    # The names MNE renamed are MNE's own list.
+    assert G._RENAMED_MONTAGES == mne_montage._DEPRECATED_STANDARD_MONTAGES
+
+
+@pytest.mark.parametrize("stored, shown", [
+    ("standard_1020", "colin27_1020"), ("standard_1005", "colin27_1005"),   # renamed: as MNE reads them
+    ("biosemi128", "biosemi128"),
+    ("easycap-M1", "easycap-M1"),          # one MNE knows and the list does not offer: kept
+    ("standard_1010", "standard_1010"),    # never one of MNE's: kept as written (the calculation says it fails)
+])
+def test_a_stored_montage_is_shown_and_saved_as_mne_reads_it(qapp, tmp_path, stored, shown):
+    import configparser
+    import os.path as p
+    import meg_qc
+    from meg_qc.miscellaneous.GUI.megqcGUI import SettingsEditorDialog
+    defaults = p.join(p.dirname(meg_qc.__file__), "settings", "settings.ini")
+    cfg = configparser.ConfigParser()
+    cfg.optionxform = str
+    cfg.read(defaults)
+    cfg["EEG"]["montage"] = stored
+    source = tmp_path / "settings.ini"
+    with open(source, "w") as fh:
+        cfg.write(fh)
+    dlg = SettingsEditorDialog(str(source), defaults, "test")
+    try:
+        widget, _kind = dlg.widgets[("EEG", "montage")]
+        assert widget.currentText() == shown
+        assert [widget.itemText(i) for i in range(widget.count())].count(shown) == 1
+        assert dlg.to_config()["EEG"]["montage"] == shown
+    finally:
+        dlg.close()
+
+
 def test_metric_switch_grays_whole_section(settings_dialog, qapp):
     """Turning a [GENERAL] metric off grays that metric's whole section box."""
     dlg = settings_dialog
@@ -312,6 +363,16 @@ def test_memory_guard_defaults_to_on_and_balanced(main_window):
     assert w.mem_reserve.value() == pytest.approx(reserve)
     assert w.mem_expansion.value() == pytest.approx(expansion)
     assert w.mem_status.text().startswith("Now:")
+
+
+def test_each_recording_needs_a_multiple_of_its_data_in_memory(main_window):
+    """The expansion is a multiple of a recording's data in memory, above what
+    every worker holds, as the guard computes it (3.4b; it was the file's size)."""
+    from meg_qc.calculation.resource_budget import WORKER_GB
+    w = main_window
+    assert w.mem_expansion.suffix() == " × its data in memory"
+    tip = w.mem_expansion.toolTip()
+    assert f"{WORKER_GB:g} GB every worker needs" in tip and "8 bytes per sample" in tip and "file size" not in tip
 
 
 def test_choosing_a_level_fills_in_its_numbers(main_window, qapp):

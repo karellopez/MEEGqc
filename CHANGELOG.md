@@ -8,6 +8,43 @@ Updates page.
 
 ### Fixed
 
+- A CTF recording stored as FIF (ds_007353's MEG recordings) is computed as a CTF recording: its axial gradiometers
+  are gradiometers (GRAD, in fT) with the CTF brain areas, as in a CTF `.ds` recording of the same system. MEEGqc
+  decided the system's family by the file's format, so they stayed magnetometers (MAG) with no brain area ("All
+  channels"). The family now comes from the recording's coils; MEGIN, CTF `.ds` and EEG recordings are computed as
+  before.
+- The electrodes of a cap numbered by banks (BioSemi's A1 to D32, EGI's E1 to E129) get their brain areas from where
+  they are on the head, as BIDS Manager's sensor maps give them: Face13's and EEGEyeNet's electrodes are colored by
+  frontal, central, temporal, parietal and occipital areas, left, right and on the midline. They were sorted by
+  10-20 names they only share by accident: a BioSemi cap's A1 and A2 were "Reference", its whole C bank "Central"
+  and most electrodes "Extra". An electrode without a position is Extra, said. A cap named by the 10-20 system keeps
+  the areas its names give, as before.
+- An EEG recording's notes reach its report again: where its electrodes came from, how it was referenced and which
+  channel types its channels.tsv corrected. Reading MEEGqc's temporary copy of the recording replaced them with the
+  copy's, which says none. The note that a MEGIN recording was made with internal active shielding (MaxShield) is
+  taken from the recording itself (it was kept only because the copy of such a recording said it again) and is
+  spelled correctly.
+- The memory guard sizes a recording by what it takes in memory, so it no longer lets workers outgrow the memory it
+  gives them. It counted a recording's size on disk 4 times: a BrainVision recording counted as its header alone
+  (about 0 GB, its `.eeg` data left out), a BIDS split FIF as its first part, and a recording read at a faster rate
+  than it is stored (ds_007181's sleep EDF files, one 1024 Hz signal among 256 Hz ones, 14 times their size on disk in
+  memory) as a fraction of it: ds_007181's three workers reached 20 GB each on a 32 GB computer. A recording's data
+  in memory is now computed from all of its files (a CTF folder, a BrainVision header with its data, an EEGLAB `.set`
+  with its `.fdt`, every part of a split FIF), at 8 bytes a sample of every channel whatever the format stores (2, 3
+  or 4 bytes; read from the header of a FIF, BrainVision, EDF or BDF file), and a recording is assumed to need 0.5
+  GB and 11 times that (measured on the largest recording of every MEG and EEG dataset MEEGqc is tested on: up to
+  10.6 times, for a recording whose epochs overlap). The levels: Cautious 13 times, Balanced 11, Permissive 6. The
+  `--assume-expansion` number and the GUI's "Each recording needs" are now a multiple of the data in memory, not of
+  the file size. The log says what the largest recording needs and, when it alone needs more than the memory the run
+  may use, that the recordings run one at a time.
+- `settings.ini`: the `psd_step_size` comment says its default is 1 Hz, the value it has (it said 0.5 Hz).
+- The channel summary's column description says the sensor positions are in device coordinates for MEG and in head
+  coordinates for EEG (it said device coordinates for both).
+- The settings editor's list of EEG montages offers the names MNE uses: colin27_1020 and colin27_1005 instead of
+  standard_1020 and standard_1005, which MNE renamed and will remove, and no longer standard_1010, which was never
+  one of MNE's montages and could not be applied. A settings file holding standard_1020 or standard_1005 is shown
+  and saved with the name MNE reads it as, and a calculation given one says what MNE says of it in its log and
+  report; a montage the list does not offer is kept as it is.
 - The gradiometers of CTF, 4D and KIT systems are stored in femtotesla (fT), 100 times the values stored before, and
   labeled fT. They are axial gradiometers, measured in tesla like magnetometers, but the summaries scaled every
   gradiometer as a MEGIN planar one (by 10^13, in fT/cm): a CTF recording's STD and peak-to-peak values in the

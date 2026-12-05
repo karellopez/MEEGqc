@@ -264,7 +264,7 @@ def system_to_head(system: str, info=None, landmarks: Optional[Mapping] = None
     return None, f"no way to place the {system or 'unstated'} coordinate system"
 
 
-def _sphere_center(p: np.ndarray) -> np.ndarray:
+def sphere_center(p: np.ndarray) -> np.ndarray:
     """Least-squares center of a sphere through ``p`` (the mean for fewer
     than four points or a degenerate fit)."""
     if len(p) < 4:
@@ -342,7 +342,7 @@ def orient_unstated(positions: Mapping[str, np.ndarray]) -> Tuple[np.ndarray, st
     named = _turned_by_names(names, p)
     if named is not None:
         return named
-    center = _sphere_center(p)
+    center = sphere_center(p)
     up = p.mean(axis=0) - center
     up = up / (np.linalg.norm(up) or 1.0)
     front = _front_of(up, (p - center) - np.outer((p - center) @ up, up))
@@ -842,4 +842,4 @@ __all__ = ["ALS_SYSTEMS", "COLUMNS", "DATASET", "DatasetPositions", "HEAD_FRAME_
            "LANDMARK_NAMES", "MIN_NAMED", "NAMED_MISFIT", "OWN_SHARE", "Placement", "PosFile", "RECORDING",
            "SCALES", "TEMPLATE", "apply", "bank_named", "beside", "coordsystem_of", "dataset_positions",
            "digitization", "guess_scale", "has_position", "is_ctf", "landmark_frame", "orient_unstated",
-           "place_eeg", "read_electrodes", "read_pos", "system_to_head"]
+           "place_eeg", "read_electrodes", "read_pos", "sphere_center", "system_to_head"]

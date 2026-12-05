@@ -380,7 +380,8 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "name": "Channel name.",
         "type": "Channel type: mag, grad or eeg.",
         "lobe": "Brain area the channel is over, as the metric tables name it.",
-        "x": "Sensor position, x (m, device coordinates), from the metric tables.",
+        "x": "Sensor position, x (m), from the metric tables: device coordinates for MEG, head coordinates "
+             "(MNE's head frame) for EEG.",
         "y": "Sensor position, y (m).",
         "z": "Sensor position, z (m).",
         "units": "Units of the STD and PtP columns.",
