@@ -546,13 +546,16 @@ def test_the_subject_report_and_the_gqi_read_a_recording_without_a_stimulus_file
     """Their inputs come through the package, where absence is normal: the
     subject report gets no stimulus file to draw, the GQI never reads one."""
     from meg_qc.calculation.metrics import summary_report_GQI as gqi
-    from meg_qc.plotting.meg_qc_plots import report_inputs, report_metrics
+    from meg_qc.report.reading import subject_data, subject_modalities
 
     inventory = scan(calculated)
     assert not select(inventory, "stimulus")
-    inputs = report_inputs(inventory, report_metrics(inventory))
-    assert set(inputs) == {"01", "02", "03", "04"}
-    assert not any(d.found.kind == "stimulus" for derivs in inputs.values() for d in derivs)
+    by_subject = subject_modalities(inventory)
+    assert set(by_subject) == {"01", "02", "03", "04"}
+    for subject, modalities in by_subject.items():
+        for modality in modalities:
+            data = subject_data(calculated, inventory, subject, modality, "ds")
+            assert data.recordings and all(r.stimulus is None and not r.all("stimulus") for r in data.recordings)
     gqi.generate_gqi_summary(calculated, str(SETTINGS))
     assert len(select(scan(calculated), "gqi_recording")) == 4
 

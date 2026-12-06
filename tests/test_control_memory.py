@@ -46,7 +46,6 @@ from meg_qc.plotting.report_page import (
     PLOTLY_CONTROL_RUN_JS,
     ROW_LABELS_JS,
 )
-from meg_qc.plotting.universal_plots import plot_3d_topomap_std_ptp_csv  # noqa: F401 (a figure kind of the pages)
 
 _NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(_NODE is None, reason="needs Node.js to run the page's script")
@@ -313,10 +312,11 @@ def test_a_control_run_on_a_figure_not_drawn_does_nothing():
 
 
 def test_every_page_kind_runs_its_controls_through_the_memory():
-    """The pieces carrying the memory are in what every page draws and runs
-    its controls with: the subject report's own renderExternalControls, the
-    dataset QA page's, the dataset QC and multi-dataset QA pages' (with the
-    summary bars), and the multi-dataset page's own runner."""
+    """The pieces carrying the memory are in what every dataset-level page draws
+    and runs its controls with: the dataset QA page's renderExternalControls,
+    the dataset QC and multi-dataset QA pages' (with the summary bars), and
+    the multi-dataset page's own runner. (The subject report of M3.3 draws its
+    figures with its own page script, meg_qc/report/assets.)"""
     assert "plotEl.__controls = groups;" in CONTROLS_PANEL_JS
     assert "shownButton(plotEl, groups.indexOf(group), group)" in CONTROL_ROW_JS
     assert PLOTLY_CONTROL_RUN_JS.lstrip().startswith("if (!plotEl.data) {")
@@ -326,8 +326,6 @@ def test_every_page_kind_runs_its_controls_through_the_memory():
     assert CONTROL_FORMS_JS in PLOTLY_CONTROL_ACTION_JS
     assert CONTROLS_PANEL_JS in EXTERNAL_CONTROLS_JS and CONTROL_ROW_JS in EXTERNAL_CONTROLS_JS
     assert EXTERNAL_CONTROLS_JS in CONTROLS_AND_SUMMARY_BARS_JS
-    subject = Path(meg_qc_plots.__file__).read_text(encoding="utf-8")
-    assert "{CONTROLS_PANEL_JS}" in subject and "{CONTROL_ROW_JS}" in subject and "{PLOTLY_CONTROL_ACTION_JS}" in subject
     multi = Path(meg_qc_multi_dataset_plots.__file__).read_text(encoding="utf-8")
     assert "{CONTROL_FORMS_JS}" in multi and "{PLOTLY_CONTROL_RUN_JS}" in multi
     assert "ranSince(entry.plotEl, i, __psMadeAt(entry.kind, title))" in meg_qc_plots._PLOT_SETTINGS_JS

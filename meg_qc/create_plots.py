@@ -2,7 +2,7 @@
 
 import argparse
 
-from meg_qc.plotting.meg_qc_plots import make_plots_meg_qc
+from meg_qc.report.build import make_subject_reports
 from meg_qc.plotting.report_flags import add_report_options, report_options_from
 
 
@@ -33,8 +33,8 @@ def get_plots() -> None:
     # The report says which analysis it reads (the dataset's own when the
     # output folder holds no calculation). The report options as the
     # commands read them (their defaults unless given).
-    make_plots_meg_qc(args.inputdata, derivatives_base=args.derivatives_output,
-                      report_options=report_options_from(args))
+    make_subject_reports(args.inputdata, derivatives_base=args.derivatives_output,
+                         report_options=report_options_from(args))
 
 
 if __name__ == "__main__":

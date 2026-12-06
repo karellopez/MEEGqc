@@ -58,25 +58,26 @@ def group(qapp, widgets, store):
 
 def _on_off():
     from meg_qc.plotting.report_options import OPTIONS, ReportOptions
-    return [o for o in OPTIONS if not isinstance(getattr(ReportOptions(), o.name), frozenset)]
+    return [o for o in OPTIONS if isinstance(getattr(ReportOptions(), o.name), bool)]
 
 
 def test_every_switch_is_made_from_the_definition(group):
     from meg_qc.miscellaneous.GUI.report_options_group import LOSSY_MARK, shown_label
-    from meg_qc.plotting.report_options import OPTIONS, PRESETS, SECTIONS
+    from meg_qc.plotting.report_options import OPTIONS, PRESETS
+    from meg_qc.report.parts import FAMILIES
     assert list(group.switches) == [o.name for o in _on_off()]
     for option in _on_off():
         box = group.switches[option.name]
         assert box.text() == shown_label(option) and box.toolTip() == option.tooltip
-    assert [(k, b.text(), b.toolTip()) for k, b in group.sections.items()] == list(SECTIONS)
-    assert group.sections_option is next(o for o in OPTIONS if o.name == "sections")
+    assert [(k, b.text(), b.toolTip()) for k, b in group.families.items()] == list(FAMILIES)
+    assert group.parts_option is next(o for o in OPTIONS if o.name == "parts")
     assert [(b.text(), b.toolTip()) for b in group.presets.values()] == [(p.label, p.tooltip) for p in PRESETS]
-    # The lossy mark from ``lossless``, the same for every one, the sections' label too.
+    # The lossy mark from ``lossless``, the same for every one, the parts' label too.
     for option in _on_off():
         assert group.switches[option.name].text().endswith(LOSSY_MARK) == (not option.lossless)
     from PyQt6.QtWidgets import QLabel
     labels = [label.text() for label in group.findChildren(QLabel)]
-    assert f"{group.sections_option.label}{LOSSY_MARK}:" in labels
+    assert f"{group.parts_option.label}{LOSSY_MARK}:" in labels
     assert any(LOSSY_MARK.strip() in text and "hover" in text for text in labels), "what the mark means"
 
 
@@ -104,16 +105,17 @@ def test_an_option_added_to_the_definition_gets_its_switch(qapp, widgets, store,
     assert store.value("report_options/added", type=bool) is True
 
 
-def test_the_sections_are_ticked_by_default_and_none_ticked_refuses_the_run(group):
-    from meg_qc.plotting.report_options import SECTION_KEYS, ReportOptions
+def test_the_families_are_ticked_by_default_and_none_ticked_refuses_the_run(group):
+    from meg_qc.plotting.report_options import ReportOptions
+    from meg_qc.report.parts import FAMILY_KEYS
     assert group.options() == ReportOptions() and group.refusal() is None
-    for box in group.sections.values():
+    for box in group.families.values():
         box.setChecked(False)
     sentence = group.refusal()
-    assert sentence and sentence.endswith(".") and "STD" in sentence and "Stimulus" in sentence
-    group.sections["psd"].setChecked(True)
-    assert group.refusal() is None and group.options().sections == frozenset({"psd"})
-    assert set(group.sections) == set(SECTION_KEYS)
+    assert sentence and sentence.endswith(".") and "STD" in sentence and "Events" in sentence
+    group.families["psd"].setChecked(True)
+    assert group.refusal() is None and group.options().parts == ("psd",)
+    assert list(group.families) == list(FAMILY_KEYS)
 
 
 def test_the_preset_ticks_its_options_and_shows_whether_they_are(group, qapp):
@@ -179,20 +181,24 @@ def test_the_choices_are_kept_under_new_keys_and_an_unknown_one_is_ignored(qapp,
     from meg_qc.plotting.report_options import ReportOptions
     store.setValue("run/plot_jobs", 3)
     store.setValue("report_options/an_option_no_longer_there", True)
-    store.setValue("report_options/sections/a_section_no_longer_there", False)
+    store.setValue("report_options/parts/a_family_no_longer_there", False)
     first = ReportOptionsGroup(store)
     widgets(first)
     assert first.options() == ReportOptions(), "nothing read but the definition's options"
     first.switches["trace_envelope"].setChecked(True)
-    first.sections["head"].setChecked(False)
+    first.families["head"].setChecked(False)
     second = ReportOptionsGroup(store)
     widgets(second)
-    assert second.options() == first.options() == ReportOptions(
-        trace_envelope=True, sections=ReportOptions().sections - {"head"})
+    assert second.options() == first.options() == ReportOptions(trace_envelope=True, parts=_all_but("head"))
     keys = set(store.allKeys())
-    assert {"report_options/trace_envelope", "report_options/sections/head"} <= keys
+    assert {"report_options/trace_envelope", "report_options/parts/head"} <= keys
     assert {k for k in keys if not k.startswith("report_options/")} == {"run/plot_jobs"}
     assert store.value("run/plot_jobs", type=int) == 3
+
+
+def _all_but(*keys):
+    from meg_qc.report.parts import FAMILY_KEYS
+    return tuple(k for k in FAMILY_KEYS if k not in keys)
 
 
 def _cli_options(flags):
@@ -203,24 +209,25 @@ def _cli_options(flags):
 
 
 def test_the_switches_and_the_command_line_give_the_same_options(group):
-    """Every combination of the on/off switches, with every section, with a
+    """Every combination of the on/off switches, with every family, with a
     few, and through the preset: the ReportOptions the GUI gives is what the
     command line's flags give for the same choices."""
-    from meg_qc.plotting.report_options import PRESETS, SECTION_KEYS
+    from meg_qc.plotting.report_options import PRESETS
+    from meg_qc.report.parts import FAMILY_KEYS
     options = _on_off()
     for ticked in itertools.product((False, True), repeat=len(options)):
-        for sections in (SECTION_KEYS, ("psd",), ("std", "ecg", "stimulus")):
+        for families in (FAMILY_KEYS, ("psd",), ("std", "ecg", "events")):
             for option, on in zip(options, ticked):
                 group.switches[option.name].setChecked(on)
-            for key, box in group.sections.items():
-                box.setChecked(key in sections)
+            for key, box in group.families.items():
+                box.setChecked(key in families)
             flags = [o.flag for o, on in zip(options, ticked) if on]
-            if set(sections) != set(SECTION_KEYS):
-                flags += ["--sections", ",".join(sections)]
+            if set(families) != set(FAMILY_KEYS):
+                flags += ["--parts", ",".join(families)]
             assert group.options() == _cli_options(flags), flags
     for option in options:
         group.switches[option.name].setChecked(False)
-    for box in group.sections.values():
+    for box in group.families.values():
         box.setChecked(True)
     for preset in PRESETS:
         group.presets[preset.name].click()
@@ -239,9 +246,10 @@ def test_each_switch_shows_the_definition_s_text_as_the_command_line_does(group,
         assert " ".join(option.help.split()) in shown, option.name
     source = Path(__file__).resolve().parents[2] / "meg_qc" / "miscellaneous" / "GUI" / "report_options_group.py"
     text = source.read_text(encoding="utf-8")
-    from meg_qc.plotting.report_options import OPTIONS, PRESETS, SECTIONS
-    named = [o.label for o in OPTIONS] + [p.label for p in PRESETS] + [label for _k, label, _t in SECTIONS]
-    assert not [name for name in named if f'"{name}"' in text], "no option, section or preset named by hand"
+    from meg_qc.plotting.report_options import OPTIONS, PRESETS
+    from meg_qc.report.parts import FAMILIES
+    named = [o.label for o in OPTIONS] + [p.label for p in PRESETS] + [label for _k, label, _t in FAMILIES]
+    assert not [name for name in named if f'"{name}"' in text], "no option, family or preset named by hand"
 
 
 # --------------------------------------------------------------------------- #
@@ -286,22 +294,22 @@ def test_both_runs_send_the_options_which_the_worker_reads_back(window, monkeypa
     group = window.report_options_group
     assert group.parentWidget() is not None and group in window.findChildren(type(group))
     group.presets["compact"].click()
-    group.sections["head"].setChecked(False)
+    group.families["head"].setChecked(False)
     window.plot_jobs.setValue(-1 if window.plot_jobs.minimum() < 0 else 2)
     group.switches["tabs_side_by_side"].setChecked(True)
     sent, said = _sent(window, monkeypatch, tmp_path, button)
     assert said == [] and len(sent) == 1
-    expected = ReportOptions(stimulus_events=True, values_once=True, trace_envelope=True, heatmap_float32=True,
-                             tabs_side_by_side=True, sections=ReportOptions().sections - {"head"})
+    expected = ReportOptions(values_once=True, trace_envelope=True, trace_float32=True, heatmap_float32=True,
+                             tabs_side_by_side=True, parts=_all_but("head"))
     assert sent[0]["kwargs"]["report_options"] == report_options_json.to_json(expected)
     _args, kwargs = _decode_args(json.dumps(sent[0]))
     assert kwargs["report_options"] == expected
 
 
 @pytest.mark.parametrize("button", ["start_plot", "start_all"])
-def test_a_run_with_no_section_ticked_is_refused(window, monkeypatch, tmp_path, button):
+def test_a_run_with_no_family_ticked_is_refused(window, monkeypatch, tmp_path, button):
     group = window.report_options_group
-    for box in group.sections.values():
+    for box in group.families.values():
         box.setChecked(False)
     sent, said = _sent(window, monkeypatch, tmp_path, button)
     assert sent == [] and len(said) == 1 and said[0][1] == group.refusal()

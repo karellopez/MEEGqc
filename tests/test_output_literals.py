@@ -30,6 +30,8 @@ ALLOWED = {
     # value, as "gqi" and "plotting-subject" are) and the step the
     # description records ("Written by this version: calculation.").
     ("meg_qc/calculation/meg_qc_pipeline.py", "calculation"): 3,
+    # The same word: the kind of run whose log the subject report reads its calculation's header from (M3.3).
+    ("meg_qc/report/pages_about.py", "calculation"): 1,
 }
 
 

@@ -5,7 +5,7 @@ its sections cost the time and the bytes (roadmap M3.1).
     python scripts/report_timing.py measure --inputdata DS [DS ...]
         --outputs DIR --work DIR --label NAME [--tree DIR]
         [--scopes qa_subject,qa_dataset,qc_dataset,qa_multi_dataset,qc_multi_dataset]
-        [--options "--stimulus-as-events --sections psd --split-output"]
+        [--options "--parts psd --float32-traces --split-output"]
     python scripts/report_timing.py table RESULT.json [--out table.md]
     python scripts/report_timing.py compare BEFORE.json AFTER.json [--out diff.md]
 
@@ -27,8 +27,9 @@ Nothing is added to MEEGqc to measure it. The child process wraps MEEGqc's
 functions from outside (every module attribute holding the function is
 replaced by a timer around it) and records, per report:
 
-* its wall time (the function that makes it: ``process_subject`` for a
-  subject report, the scope's ``make_*`` function for the others), its peak
+* its wall time (the function that makes it: ``subject_reports`` for a
+  subject's reports, meg_qc.report.build, the scope's ``make_*`` function for
+  the others), its peak
   resident memory (the process's peak, ``getrusage``'s ``ru_maxrss``, when
   the process built that report alone; a subject report's sampled every
   5 ms while it is built, beside the subjects built before it in the same
@@ -190,6 +191,51 @@ def _top_level(page: bytes, start: int, end: int, tag: bytes) -> List[tuple]:
         pos = stop
 
 
+#: The subject report since M3.3 (meg_qc.report.page): its pages, the headings of their subsections, its specs
+#: and the figures that name them.
+_REPORT_GENERATOR = b'<meta name="generator" content="MEEGqc">'
+_REPORT_PAGE = re.compile(rb'<section class="page" id="page-[^"]+"[^>]*data-title="([^"]*)"')
+_REPORT_HEAD = re.compile(rb'<div class="section-head" id="[^"]+"><h2>(.*?)</h2>')
+_REPORT_SPEC = re.compile(rb'<script type="application/json" id="s-(\d+)">')
+_REPORT_REF = re.compile(rb'data-spec="(\d+)"')
+
+
+def _report_sizes(page: bytes) -> dict:
+    """:func:`section_sizes` of a subject report of M3.3: its pages as the tabs (each page's markup and the specs
+    of its figures), their subsections as the sections; the frame (the menu, the style, the scripts, plotly.js,
+    the shared values) the rest."""
+    specs: Dict[bytes, int] = {}
+    for match in _REPORT_SPEC.finditer(page):
+        end = page.find(b"</script>", match.end())
+        end = len(page) if end < 0 else end + len(b"</script>")
+        specs[match.group(1)] = end - match.start()
+    taken: set = set()
+
+    def weight(start: int, end: int) -> int:
+        total = end - start
+        for ref in _REPORT_REF.finditer(page, start, end):
+            if ref.group(1) in specs and ref.group(1) not in taken:
+                taken.add(ref.group(1))
+                total += specs[ref.group(1)]
+        return total
+
+    starts = list(_REPORT_PAGE.finditer(page))
+    tabs = []
+    for k, m in enumerate(starts):
+        end = starts[k + 1].start() if k + 1 < len(starts) else page.find(b"</main>", m.start())
+        heads = list(_REPORT_HEAD.finditer(page, m.start(), end))
+        sections = []
+        for j, h in enumerate(heads):
+            s_end = heads[j + 1].start() if j + 1 < len(heads) else end
+            sections.append({"section": _text(h.group(1)), "bytes": weight(h.start(), s_end)})
+        rest = weight(m.start(), heads[0].start() if heads else end)
+        if sections:
+            sections.append({"section": TAB_REST, "bytes": rest})
+        tabs.append({"tab": _text(m.group(1)), "bytes": sum(x["bytes"] for x in sections) if sections else rest,
+                     "sections": sections})
+    return {"bytes": len(page), "tabs": tabs, "frame": len(page) - sum(t["bytes"] for t in tabs)}
+
+
 def section_sizes(page: bytes) -> dict:
     """What each part of a report page weighs, as the reader sees the parts.
 
@@ -200,7 +246,10 @@ def section_sizes(page: bytes) -> dict:
     styles, scripts, the Plotly bundle and payloads no tab refers to. A
     section's bytes are its markup plus the figure payloads it refers to;
     the tab's rest (markup outside its sections) is the section
-    ``(rest of the tab)``. The parts add up to the page."""
+    ``(rest of the tab)``. The parts add up to the page. A subject report
+    since M3.3: :func:`_report_sizes`."""
+    if _REPORT_GENERATOR in page[:4000]:
+        return _report_sizes(page)
     payloads = _payload_sizes(page)
     taken: set = set()
     tabs = []
@@ -335,12 +384,11 @@ INTO_PAGE = {"figure_to_div", "register_lazy_figure", "_register_lazy_plotly_fig
 #: Functions that build figures.
 FIGURES_PATTERN = re.compile(r"^_?(plot|boxplot)|^_?make_\w*figure|^build_metric_derivatives_from_tsv$")
 #: Functions that write a report or a log of it.
-WRITING = {"write", "_write_dataset_report", "_write_qc_report", "_write_combined_report",
-           "_write_subject_metric_log"}
+WRITING = {"write", "_write_dataset_report", "_write_qc_report", "_write_combined_report", "write_metric_log"}
 
 #: The function that builds one report of each scope: its call is the report.
 UNIT_FUNCTIONS = {
-    "qa_subject": "process_subject",
+    "qa_subject": "subject_reports",
     "qa_dataset": "make_dataset_plots_meg_qc",
     "qc_dataset": "make_dataset_qc_plots_meg_qc",
     "qa_multi_dataset": "make_multi_dataset_plots_meg_qc",
@@ -349,18 +397,13 @@ UNIT_FUNCTIONS = {
 #: Functions that build one page (its tabs, then the page around them): each
 #: call's seconds are listed per report (a report may build a page it does
 #: not write).
-PAGE_BUILDERS = {"_build_report_html", "_build_multi_dataset_report_html", "_build_subject_report_html"}
+PAGE_BUILDERS = {"_build_report_html", "_build_multi_dataset_report_html", "one_file", "folder_pages"}
 #: Functions that build a top tab, and how its label is found: the argument
 #: of that name, or a fixed label.
 TAB_BUILDERS = {
     "_build_tab_content": ("arg", "tab_name"),
     "_tab_content": ("arg", "top_tab"),
     "build_settings_tab_html": ("label", "Settings"),
-    "_build_subject_overview_section": ("label", "Overview"),
-    "_build_subject_summary_section": ("label", "QC summary"),
-    "_build_settings_snapshot_section": ("label", "Settings"),
-    "_build_metric_run_panel": ("metric", "metric_key"),
-    "_metric_panel": ("metric", "metric"),
 }
 #: Functions that build a section inside a tab (a name like
 #: ``_build_..._section``), with the section's name when its HTML has no
@@ -479,15 +522,7 @@ def _tab_label(func, how, args, kwargs) -> str:
     kind, what = how
     if kind == "label":
         return what
-    value = _bound(func, args, kwargs).get(what, "")
-    if kind == "metric":
-        try:
-            from meg_qc.plotting import meg_qc_plots as plots
-            key = "stimulus" if value == "EventSummary" else value
-            return plots._human_metric_label(key)
-        except Exception:
-            return str(value)
-    return str(value)
+    return str(_bound(func, args, kwargs).get(what, ""))
 
 
 def _heading(result) -> Optional[str]:
@@ -513,7 +548,7 @@ def _wrap(func, recorder: Recorder, scope: str):
         if name == unit_function:
             label = name
             if scope == "qa_subject":
-                label = f"sub-{_bound(func, args, kwargs).get('sub', '')}"
+                label = f"sub-{_bound(func, args, kwargs).get('subject', '')}"
             unit = recorder.start_unit(label)
         own_tab = tab_how is not None and recorder.tab is None
         if own_tab:
@@ -560,7 +595,7 @@ def instrument(recorder: Recorder, scope: str) -> int:
     many functions are timed."""
     import importlib
     import types
-    for module in ("meg_qc.test", "meg_qc.outputs", "meg_qc.summaries", "meg_qc.plotting.meg_qc_plots",
+    for module in ("meg_qc.test", "meg_qc.outputs", "meg_qc.summaries", "meg_qc.report.build", "meg_qc.report.page",
                    "meg_qc.plotting.meg_qc_dataset_plots", "meg_qc.plotting.meg_qc_dataset_qc_plots",
                    "meg_qc.plotting.meg_qc_multi_dataset_plots", "meg_qc.plotting.universal_plots"):
         importlib.import_module(module)

@@ -167,10 +167,10 @@ def test_a_worker_writes_its_durations_as_the_run_that_started_it(monkeypatch, t
 
 
 def test_a_subject_reports_worker_writes_its_durations_as_the_run_that_started_it(monkeypatch, capsys):
-    from meg_qc.plotting import meg_qc_plots
+    from meg_qc.report import build
 
-    monkeypatch.setattr(meg_qc_plots, "process_subject", lambda **kw: None)
-    out = meg_qc_plots._timed_subject_report("01", duration_format="fixed")
+    monkeypatch.setattr(build, "subject_reports", lambda **kw: None)
+    out = build._timed("01", duration_format="fixed")
     assert "Report for sub-01 took 0 d 00 h 00 min 00.0 s." in capsys.readouterr().out
     assert out["span"]["started"] <= out["span"]["ended"] and out["timings"][0]["stage"] == "report"
 
@@ -740,7 +740,7 @@ def test_a_report_run_records_every_step_and_the_whole_run_in_its_last_log(tmp_p
                                            "span": {"started": 0.0, "ended": 2.0},
                                            "timings": [{"stage": "report", "started": 0.0, "seconds": 2.0}]}])
 
-    monkeypatch.setattr("meg_qc.plotting.meg_qc_plots.make_plots_meg_qc", subject_reports)
+    monkeypatch.setattr("meg_qc.report.build.make_subject_reports", subject_reports)
     for name in ("meg_qc_dataset_plots.make_dataset_plots_meg_qc",
                  "meg_qc_multi_dataset_plots.make_multi_dataset_plots_meg_qc",
                  "meg_qc_dataset_qc_plots.make_dataset_qc_plots_meg_qc",

@@ -7,15 +7,14 @@ report and, for an option that loses nothing, that nothing is lost), and
 what the GUI shows for it (a short label and a tooltip; data only, the GUI
 makes its own widgets).
 
-The sections a report can leave out (the option ``sections``) are the metric
-families the reports draw, defined once in :data:`SECTIONS`: each a key, the
-GUI's label and its tooltip. Each report kind maps its own tabs and sections
-to these keys in one place (``SECTION_OF`` in each page module), and its
-page's frame (its header, overview, summary tables and settings) is always
-built.
+Which parts a report holds is chosen with ``parts``, ``skip_parts`` and
+``add_parts``: selectors of the one definition of the reports' parts
+(:mod:`meg_qc.report.parts`), each a part's id or the start of one
+(``subject.std.map``, ``std``, ``flags``). The report's frame (its header,
+menu and report information) is always built.
 
-An option that loses something (``lossless`` False: the sections a report
-leaves out, the envelope of long traces, heatmaps in 32-bit floats) says so
+An option that loses something (``lossless`` False: the parts a report
+leaves out, the envelope of long traces, 32-bit floats) says so
 in its help and tooltip, and a page built with one says what it changed
 (``note``, a sentence of the page's; :mod:`meg_qc.plotting.page_sections`).
 An option that changes how a report is built and not the report (``on_page``
@@ -24,7 +23,7 @@ takes effect only when the plotting runs more than one job at a time
 (``parallel``) is grayed in the GUI with one job.
 A preset (:data:`PRESETS`) is a flag that turns several options on at once:
 "compact" turns on every option that makes a report smaller without leaving
-a section out; each of them stays a flag of its own.
+a part out; each of them stays a flag of its own.
 
 Both commands that build reports, ``run-meegqc-plotting`` and the
 calculation's ``run-meegqc --run-all``, add every option to their parser and
@@ -38,22 +37,7 @@ options to the process that builds the reports as JSON
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import FrozenSet, Tuple
-
-#: The metric families the reports draw, in the reports' order: (key, the
-#: GUI's label, the GUI's tooltip). The key is what ``--sections`` takes.
-SECTIONS: Tuple[Tuple[str, str, str], ...] = (
-    ("std", "STD", "The standard deviation of each channel, over the recording and per epoch."),
-    ("ptp", "PtP", "The peak-to-peak amplitude of each channel, over the recording and per epoch."),
-    ("psd", "PSD", "The spectra: amplitude spectral density, mains and its harmonics, frequency bands."),
-    ("ecg", "ECG", "Cardiac artifacts: the ECG reference, the heartbeats and the channels correlated with them."),
-    ("eog", "EOG", "Ocular artifacts: the EOG reference, the blinks and the channels correlated with them."),
-    ("muscle", "Muscle", "Muscle artifacts: the high-frequency z-score and its events."),
-    ("head", "Head", "Head motion from continuous head localization (MEG)."),
-    ("stimulus", "Stimulus", "The stimulus channels and the events they hold."),
-)
-#: Their keys, in that order.
-SECTION_KEYS: Tuple[str, ...] = tuple(key for key, _label, _tooltip in SECTIONS)
+from typing import Tuple
 
 #: The option ``trace_envelope``: a line over time of more than twice this many
 #: samples is drawn through the lowest and the highest sample of each of this
@@ -68,21 +52,20 @@ class ReportOptions:
     """How the reports are built. Every default is the report as it is
     built without the option: ``ReportOptions()`` builds today's reports."""
 
-    #: The subject reports draw each event of a stimulus channel (a run of
-    #: consecutive samples holding one ID) as one line from its first sample
-    #: to its last, with one hover text, instead of one marker per sample;
-    #: a channel drawn as a line, as a step line through its changes.
-    stimulus_events: bool = False
     #: Every report stores once the values that several traces of one
     #: figure hold (a violin, its box and its dots; the frequencies of every
     #: channel's spectrum), and the page puts them back into each trace
     #: before the figure is drawn.
     values_once: bool = False
-    #: The sections (:data:`SECTION_KEYS`) the reports build, a frozenset;
-    #: the others are left out, and each page says so.
-    sections: FrozenSet[str] = frozenset(SECTION_KEYS)
+    #: The parts the reports hold (selectors of :mod:`meg_qc.report.parts`); none: every default part.
+    parts: Tuple[str, ...] = ()
+    #: The parts left out of what ``parts`` gives.
+    skip_parts: Tuple[str, ...] = ()
+    #: The parts added, among them those built only when asked for.
+    add_parts: Tuple[str, ...] = ()
     #: Every report is a folder named like its file: ``index.html`` and one
-    #: HTML file per other top tab, plotly.js once beside them.
+    #: HTML file per other top tab (per other menu entry of a subject report),
+    #: plotly.js once beside them.
     split_output: bool = False
     #: Every line over time of more than 2 x :data:`ENVELOPE_BINS` samples is
     #: drawn through the lowest and the highest sample of each of
@@ -90,6 +73,9 @@ class ReportOptions:
     #: its first and last sample: each point drawn is a real sample at its
     #: real time, but zooming in shows the envelope, not every sample.
     trace_envelope: bool = False
+    #: Every long trace of the subject reports (the ECG and EOG references, the muscle z score) is stored as
+    #: 32-bit floats in plotly's binary form: about 7 significant digits instead of 16.
+    trace_float32: bool = False
     #: The values of every heatmap (and the values its controls give it) are
     #: stored as 32-bit floats in plotly's binary form: about 7 significant
     #: digits instead of 16.
@@ -123,7 +109,7 @@ class ReportOption:
     #: The form of its value on the command line; "" for an on/off flag.
     metavar: str = ""
     #: What a page built with the option says it changed, for an option that
-    #: loses something (the sections say it their own way): one sentence,
+    #: loses something (the parts say it their own way): one sentence,
     #: ``{count}`` the number of things it changed on the page; "" for none.
     note: str = ""
     #: True when a page built with the option lists it (its line of options:
@@ -156,18 +142,6 @@ class ReportPreset:
 
 OPTIONS: Tuple[ReportOption, ...] = (
     ReportOption(
-        name="stimulus_events",
-        flag="--stimulus-as-events",
-        help=("Draw each event of a stimulus channel in the subject reports as one line from its first sample "
-              "to its last instead of one marker per sample, and a channel drawn as a line as a step line "
-              "through the samples where its value changes, so the reports are smaller and nothing is lost."),
-        label="Stimulus channels as events",
-        tooltip=("Each event of a stimulus channel is one line from its first sample to its last, with one hover "
-                 "text (ID, onset, duration, samples), instead of one marker per sample; a channel drawn as a "
-                 "line is a step line through the samples where its value changes. The report is smaller and "
-                 "nothing is lost."),
-    ),
-    ReportOption(
         name="values_once",
         flag="--store-values-once",
         help=("Store once in each page the values that several traces of a figure draw (a violin, its box and "
@@ -179,16 +153,35 @@ OPTIONS: Tuple[ReportOption, ...] = (
                  "the figure is drawn. The report is smaller and nothing is lost: every figure is drawn the same."),
     ),
     ReportOption(
-        name="sections",
-        flag="--sections",
-        help=("Build only these sections of each report, their keys separated by commas (std, ptp, psd, ecg, "
-              "eog, muscle, head, stimulus; all of them by default), so the reports are smaller and built "
-              "faster, and each page names the sections it leaves out."),
-        label="Sections",
-        tooltip=("The metric families each report builds. A report leaves the others out and says so near its "
-                 "top; its header, overview, summary tables and settings are always there."),
+        name="parts",
+        flag="--parts",
+        help=("Build only these parts of each report, their selectors separated by commas (a part's id or the "
+              "start of one, such as subject.std.map, subject.std, std, flags or channel_epoch_map; every part by "
+              "default; --list-parts lists them), and each page names the parts it leaves out."),
+        label="Parts",
+        tooltip=("The parts each report builds. A report leaves the others out and says so near its top; its "
+                 "header, menu and report information are always there."),
         lossless=False,
-        metavar="KEY[,KEY...]",
+        metavar="SELECTOR[,SELECTOR...]",
+    ),
+    ReportOption(
+        name="skip_parts",
+        flag="--skip-parts",
+        help="Leave out these parts (selectors separated by commas, as for --parts).",
+        label="Parts left out",
+        tooltip="The parts each report leaves out of those --parts gives.",
+        lossless=False,
+        metavar="SELECTOR[,SELECTOR...]",
+    ),
+    ReportOption(
+        name="add_parts",
+        flag="--add-parts",
+        help=("Add these parts, among them those built only when asked for (selectors separated by commas, as for "
+              "--parts), so the reports hold more and nothing is lost."),
+        label="Parts added",
+        tooltip=("The parts each report adds, among them those built only when asked for: the reports hold more "
+                 "and nothing is lost."),
+        metavar="SELECTOR[,SELECTOR...]",
     ),
     ReportOption(
         name="split_output",
@@ -219,6 +212,17 @@ OPTIONS: Tuple[ReportOption, ...] = (
               "the lowest and the highest sample of each of 2,000 equal spans of its samples and its first and "
               "last sample, so a value read from such a line is a sample of its envelope and zooming in does not "
               "show every sample."),
+    ),
+    ReportOption(
+        name="trace_float32",
+        flag="--float32-traces",
+        help=("Store every long trace of the subject reports (the ECG and EOG references, the muscle z score) as "
+              "32-bit floats instead of 64-bit, so the reports are smaller, but a value read from such a trace has "
+              "about 7 significant digits instead of 16."),
+        label="Long traces in 32-bit floats",
+        tooltip=("The ECG and EOG references and the muscle z score are stored as 32-bit floats instead of 64-bit. "
+                 "The report is smaller, but a value read from such a trace has about 7 significant digits."),
+        lossless=False,
     ),
     ReportOption(
         name="heatmap_float32",
@@ -256,15 +260,15 @@ PRESETS: Tuple[ReportPreset, ...] = (
     ReportPreset(
         name="compact",
         flag="--compact",
-        help=("Turn on every option that makes the reports smaller without leaving a section out "
-              "(--stimulus-as-events, --store-values-once, --trace-envelope and --float32-heatmaps), so the "
-              "reports are smaller, but long traces are drawn as their envelope and heatmap values have about "
-              "7 significant digits."),
+        help=("Turn on every option that makes the reports smaller without leaving a part out "
+              "(--store-values-once, --trace-envelope, --float32-traces and --float32-heatmaps), so the "
+              "reports are smaller, but long traces are drawn as their envelope and long traces and heatmap "
+              "values have about 7 significant digits."),
         label="Compact",
-        tooltip=("Every option that makes the reports smaller without leaving a section out: stimulus channels "
-                 "as events, shared values stored once, long traces as an envelope and heatmaps in 32-bit "
-                 "floats. Long traces then show their envelope when zoomed in and heatmap values have about 7 "
-                 "significant digits."),
-        fields=("stimulus_events", "values_once", "trace_envelope", "heatmap_float32"),
+        tooltip=("Every option that makes the reports smaller without leaving a part out: shared values stored "
+                 "once, long traces as an envelope, long traces and heatmaps in 32-bit floats. Long traces then "
+                 "show their envelope when zoomed in, and long traces and heatmap values have about 7 significant "
+                 "digits."),
+        fields=("values_once", "trace_envelope", "trace_float32", "heatmap_float32"),
     ),
 )

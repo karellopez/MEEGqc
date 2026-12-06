@@ -6,6 +6,7 @@ MEGnet. The testbench installs it in every environment
 """
 from __future__ import annotations
 
+import html
 from pathlib import Path
 
 import pytest
@@ -85,8 +86,9 @@ def test_megnet_writes_its_references_and_the_report_shows_them(
     assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
     reports = list((ds / "derivatives" / "MEEGqc" / "reports").rglob("*.html"))
     assert reports
-    assert any("MEGnet reference info" in p.read_text(encoding="utf-8", errors="replace")
-               for p in reports)
+    # the subject report's reference card names the plugin's reference and the ICA components it was made of
+    assert any("MEGnet's reference" in html.unescape(p.read_text(encoding="utf-8", errors="replace"))
+               and "ICA components used" in p.read_text(encoding="utf-8", errors="replace") for p in reports)
     assert _explained([p for p in reports if "subjectQaReport" in p.name]) > 0
 
 

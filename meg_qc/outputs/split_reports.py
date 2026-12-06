@@ -35,9 +35,11 @@ from typing import Callable, Dict
 
 from .formats import SPLIT_INDEX
 
-#: The other files a split report's folder holds: a page per tab, plotly.js.
+#: The other files a split report's folder holds: a page per tab (per menu entry), plotly.js, and the style
+#: sheet (with the typefaces) and the script the pages of a subject report share (meg_qc.report.page).
 _TAB_PAGE = re.compile(r"\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.html")
 _PLOTLY = re.compile(r"plotly-[0-9A-Za-z.+-]+\.min\.js")
+_ASSET = re.compile(r"meegqc-report-[0-9A-Za-z.+-]+\.(?:css|js)")
 
 
 def folder_of(path) -> Path:
@@ -56,7 +58,7 @@ def is_split_folder(folder) -> bool:
     except (FileNotFoundError, NotADirectoryError):
         return False
     return SPLIT_INDEX in names and all(name == SPLIT_INDEX or _TAB_PAGE.fullmatch(name) or _PLOTLY.fullmatch(name)
-                                  for name in names)
+                                        or _ASSET.fullmatch(name) for name in names)
 
 
 def is_split(found) -> bool:

@@ -9,7 +9,9 @@ tests/test_lazy_figures.py compares the two.
 Since step 3.1c every report gives the axis-label size control to a figure
 whose layout names no axis but draws cartesian traces; before, only the
 subject report did (``axes_from_traces``). The record keeps both ways: the
-dataset-level page matches today's with ``axes_from_traces=True``.
+dataset-level page matches today's with ``axes_from_traces=True``. The
+subject report's own way went with that report in step 3.3 (its pages are
+built by meg_qc.report since).
 
 Since step 3.1d a payload names its plot template, which the page holds
 once, and holds its numbers in plotly's binary form where they were lists:
@@ -107,27 +109,3 @@ def figure_to_div(fig, include_axis_size_control=True, include_plot_controls=Tru
         attach_axis_label_size_controller(fig_out, axes_from_traces=axes_from_traces)
     controls = extract_figure_controls(fig_out) if include_plot_controls else []
     return title_html + placeholder(1, lf._height_px(fig_out)), payload(fig_out, controls)
-
-
-def subject_figure(fig, min_height_px=520):
-    """The subject report's ``_register_lazy_plotly_figure``: the page's first
-    figure's div and its payload."""
-    fig_out = go.Figure(fig)
-    title = getattr(fig_out.layout, "title", None)
-    if title is not None and getattr(title, "text", None):
-        title_json = title.to_plotly_json()
-        title_json.setdefault("y", 0.99)
-        title_json.setdefault("yanchor", "top")
-        pad = dict(title_json.get("pad", {}))
-        pad["b"] = max(int(pad.get("b", 0)), 30)
-        pad["t"] = max(int(pad.get("t", 0)), 8)
-        title_json["pad"] = pad
-        fig_out.update_layout(title=title_json)
-        margin = fig_out.layout.margin.to_plotly_json() if fig_out.layout.margin else {}
-        margin["t"] = max(int(margin.get("t", 80)), 132)
-        fig_out.update_layout(margin=margin)
-    attach_distribution_style_controls(fig_out)
-    attach_axis_label_size_controller(fig_out, axes_from_traces=True)
-    controls = extract_figure_controls(fig_out)
-    height = fig_out.layout.height if isinstance(fig_out.layout.height, (int, float)) else 640
-    return placeholder(1, f"{max(int(height), min_height_px)}px"), payload(fig_out, controls)

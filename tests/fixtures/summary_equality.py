@@ -6,8 +6,9 @@ quantities the way the reports computed them from the metric files until
 2.3b, through that code, kept as the oracle ``report_reference.py``: the
 dataset report's accumulation of one recording
 (``_update_accumulator_for_loaded_run``) and of the whole dataset (its
-heatmap variants and its recording rows), the subject report's PSD
-topography value (``_psd_mains_ratio_df``) and the GQI's measures
+heatmap variants and its recording rows), the subject report's mains map
+value (``meg_qc.report.measures.mains_ratio``, the subject report's own
+reading since M3.3) and the GQI's measures
 (``create_summary_report``). What no report computes is checked against a
 direct computation from the metric table it comes from (the flagged epochs
 of a channel, the highest muscle z-score of each second, the duration).
@@ -40,7 +41,7 @@ from meg_qc.outputs.columns import names as column_names
 from meg_qc.calculation.metrics.summary_report_GQI import create_summary_report
 from meg_qc.outputs import Analysis, read, scan, select
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
-from meg_qc.plotting import universal_plots as up
+from meg_qc.report.measures import mains_ratio
 
 
 def _oracle():
@@ -194,14 +195,13 @@ def _recording(tally: Tally, inventory, record) -> None:
             tally.same("recording_summary.muscle", [mine["muscle_mean"], mine["muscle_p95"]],
                        [acc.muscle_mean_by_condition[condition][0], acc.muscle_scalar_by_condition[condition][0]],
                        where)
-        # The subject report's PSD topography value.
-        if "PSDs" in record.found and not part.empty:
-            df_ch, _ = up._psd_mains_ratio_df(record.found["PSDs"], ch_type)
-            if df_ch is not None:
-                names_psd = df_ch["Name"].astype(str).tolist()
+        # The subject report's mains map value.
+        if "PSDs" in record.found and not part.empty and record.found["PSDs"].kind == "psd_per_channel":
+            got = mains_ratio(read(record.found["PSDs"]), ch_type)
+            if got is not None:
+                names_psd, ratio = got
                 tally.same("channel_summary.mains_peak_ratio",
-                           part.set_index("name").loc[names_psd, "mains_peak_ratio"],
-                           df_ch["__psd_mains_ratio__"], where)
+                           part.set_index("name").loc[names_psd, "mains_peak_ratio"], ratio, where)
         # Flagged epochs: computed from the metric's tables directly.
         for prefix, metric in (("std", "STD"), ("ptp", "PtP")):
             for flag, word in (("noisy", "Noisy"), ("flat", "Flat")):

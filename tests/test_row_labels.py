@@ -21,15 +21,12 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
 import pytest
 
-from meg_qc.outputs import Found
 from meg_qc.plotting import lazy_figures as lf
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import row_labels
-from meg_qc.plotting import universal_plots as up
 from meg_qc.plotting.control_arrays import data_updates
 from meg_qc.plotting.payload_json import payload_text
 from meg_qc.plotting.report_options import ReportOptions
@@ -56,18 +53,6 @@ def _dataset_map() -> go.Figure:
     return dsp.plot_heatmap_sorted_channels_windows(variants, "STD map", "STD (fT)", channel_names=NAMES)
 
 
-def _subject_map(tmp_path) -> go.Figure:
-    """The subject report's channel x epoch map (STD of magnetometers)."""
-    rng = np.random.default_rng(6)
-    frame = pd.DataFrame({"Name": NAMES, "Type": "mag", **{f"STD epoch_{e}": rng.normal(size=12) * 1e-13
-                                                          for e in range(25)}})
-    path = tmp_path / "sub-01_task-rest_desc-STDs_meg.tsv"
-    frame.to_csv(path, sep="\t", index=False)
-    (derivative,) = up.boxplot_epoched_xaxis_channels_csv(Found("std_per_channel", path, path.name, None, (), "meegqc",
-                                                      "unreleased"), "mag", "stds")
-    return derivative.content
-
-
 def _payloads(fig: go.Figure, monkeypatch) -> tuple:
     """The figure's payload as the page writes it now, and as it was written
     before 3.1h (no names stored once), with the page's templates."""
@@ -84,10 +69,10 @@ def _payloads(fig: go.Figure, monkeypatch) -> tuple:
 
 
 def _maps(tmp_path):
-    return {"dataset QA": _dataset_map(), "subject": _subject_map(tmp_path)}
+    return {"dataset QA": _dataset_map()}
 
 
-@pytest.mark.parametrize("which", ["dataset QA", "subject"])
+@pytest.mark.parametrize("which", ["dataset QA"])
 def test_a_channel_by_epoch_map_holds_its_channel_names_once(which, tmp_path, monkeypatch):
     (now, templates), (before, _templates) = _payloads(_maps(tmp_path)[which], monkeypatch)
     payload = json.loads(now)
@@ -107,7 +92,7 @@ def test_a_channel_by_epoch_map_holds_its_channel_names_once(which, tmp_path, mo
     assert "MEG0001" not in json.dumps(payload["controls"]) and now.count('"MEG0001"') == 2
 
 
-@pytest.mark.parametrize("which", ["dataset QA", "subject"])
+@pytest.mark.parametrize("which", ["dataset QA"])
 def test_read_as_the_page_draws_it_the_payload_is_the_one_before(which, tmp_path, monkeypatch):
     """Every trace and every control (so every hover text, in every state the
     controls give) value by value and key by key as written before."""

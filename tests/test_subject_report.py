@@ -1,0 +1,521 @@
+"""The subject report (M3.3: meg_qc.report), built from a synthetic analysis
+holding a file of every kind it draws (tests/fixtures/subject_analysis.py):
+what it writes and where, its pages and switches, every figure explained, the
+values it draws read back from the page and compared with the files they come
+from, the QC marks tagged so the QC switch hides them, the parts a selection
+builds, its two forms (one file, a folder of pages) and its detail options."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from meg_qc.outputs import path_for, read, scan, select
+from meg_qc.plotting.explanations import EXPLANATIONS
+from meg_qc.plotting.report_options import ReportOptions
+from meg_qc.report import parts as PARTS
+from meg_qc.report.build import make_subject_reports, subject_reports
+from meg_qc.report.figures.common import decoded
+from meg_qc.summaries import amplitude_scale_unit
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, FIXTURES / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+SA = _load("subject_analysis")
+EP = _load("explained_pages")
+REST1 = "sub-01_task-rest_run-1"
+
+
+@pytest.fixture(scope="module")
+def made(tmp_path_factory):
+    """The analysis, the timing units the build returned, and both reports as their pages hold them."""
+    dataset = tmp_path_factory.mktemp("subject") / "ds"
+    analysis = SA.analysis(dataset)
+    units = make_subject_reports(str(dataset))
+    paths = {m: path_for(analysis, "subject_report", subject="01", modality=m) for m in ("meg", "eeg")}
+    return analysis, units, paths, {m: EP.read_report(p) for m, p in paths.items()}
+
+
+@pytest.fixture(scope="module")
+def meg(made):
+    return made[3]["meg"]
+
+
+def _built(tmp_path, options: ReportOptions, modality: str = "meg"):
+    """A report of a fresh analysis built with ``options``, as its pages hold it."""
+    analysis = SA.analysis(tmp_path / "ds", gqi_attempts=1)
+    subject_reports("01", analysis, "ds", options, [modality])
+    path = path_for(analysis, "subject_report", subject="01", modality=modality)
+    folder = path.with_suffix("")
+    return analysis, EP.read_report(folder if options.split_output else path), path
+
+
+# --------------------------------------------------------------------------- #
+# What it writes, its pages and switches
+# --------------------------------------------------------------------------- #
+def test_one_report_per_subject_and_modality_at_the_name_it_always_had(made):
+    analysis, units, paths, _reports = made
+    for modality, path in paths.items():
+        assert path.name == f"sub-01_desc-subjectQaReport_{modality}.html" and path.is_file()
+    inventory = scan(analysis)
+    assert sorted(f.recording.modality if f.recording else f.param("modality") or ""
+                  for f in select(inventory, "subject_report")) in (["eeg", "meg"], ["", ""])
+    log = [f for f in select(inventory, "metric_log")]
+    assert log, "the metric log beside the reports"
+    entries = json.loads(log[0].path.read_text())
+    assert entries["summary"]["errors"] == 0 and entries["summary"]["total"] == len(entries["metrics"]) > 0
+    assert [u["name"] for u in units] == ["sub-01"]
+
+
+def test_the_pages_are_in_the_menu_s_order_about_first(made):
+    for report in made[3].values():
+        assert report.pages == ["about", "overview", "findings", "std", "ptp", "psd", "ecg", "eog", "muscle", "head",
+                                "events", "gqi"]
+        page = next(iter(report.texts.values()))
+        menu = page[page.index('<nav class="menu"'):page.index("</nav>", page.index('<nav class="menu"'))]
+        assert menu.index("About this report") < menu.index("Overview") < menu.index("What to look at")
+        depth = deepest = 0
+        for tag in re.findall(r"</?ul\b", menu):
+            depth += -1 if tag.startswith("</") else 1
+            deepest = max(deepest, depth)
+        assert deepest == 2, "two levels at most"
+        assert "MEEGqc" in page and "data:image/png;base64," in page, "the logo and the name in the top bar"
+
+
+def test_the_switches_hold_what_the_recordings_have(made):
+    meg, eeg = made[3]["meg"].meta, made[3]["eeg"].meta
+    by_id = {s["id"]: s for s in meg["switches"]}
+    assert [o[0] for o in by_id["task"]["options"]] == ["rest", "smt"]
+    assert [o[0] for o in by_id["run"]["options"]] == ["1", "2"]
+    assert by_id["type"]["options"] == [["mag", "MAG"], ["grad", "GRAD"], ["both", "MAG and GRAD"]]
+    assert [o[0] for o in by_id["attempt"]["options"]] == ["1", "2"] and meg["default_attempt"] == "2"
+    eeg_types = {s["id"]: s for s in eeg["switches"]}["type"]["options"]
+    assert eeg_types == [["eeg", "EEG"]], "MAG and GRAD only where both are"
+    assert [r["key"] for r in meg["recordings"]] == [REST1, "sub-01_task-rest_run-2", "sub-01_task-smt"]
+    assert meg["about"] == "sub-01 · ds (MEG, TRIUX)" and eeg["about"] == "sub-01 · ds (EEG)"
+
+
+def test_every_figure_has_its_explanation_and_every_explanation_a_figure(made):
+    _analysis, _units, paths, reports = made
+    assert EP.assert_explained(paths.values()) > 300
+    drawn = {c.help for r in reports.values() for c in r.cards if c.help}
+    subject_level = {e.id for e in EXPLANATIONS.values() if "subject" in e.levels}
+    assert drawn <= subject_level
+    assert subject_level - drawn == set(), sorted(subject_level - drawn)
+
+
+def test_every_part_of_the_subject_level_is_drawn_by_a_card(meg):
+    built = {c.part for c in meg.cards}
+    subject_parts = {p.id for p in PARTS.PARTS if p.level == "subject" and p.default}
+    assert subject_parts - built == set(), sorted(subject_parts - built)
+
+
+def test_no_text_is_cut_and_no_placeholder_label_is_shown(made):
+    for report in made[3].values():
+        for text in report.texts.values():
+            visible = re.sub(r"<[^>]+>", " ", re.sub(r"<script\b.*?</script>|<style\b.*?</style>", "", text, flags=re.S))
+            assert "…" not in visible and "..." not in visible.replace("[,SELECTOR...]", "")
+            for word in ("TODO", "Lorem", "placeholder", "Coming soon", "Loading"):
+                assert word not in visible, word
+            assert "—" not in visible and "–" not in visible, "no em or en dash"
+
+
+def test_every_page_is_ascii_and_holds_the_settings_as_the_calculation_saved_them(made):
+    """Markup beyond ASCII as character references, JSON with its escapes (a page of hundreds of megabytes is
+    held at one byte a character); the .ini a reader copies or downloads read back as the snapshot's text,
+    quotes, ampersands and all."""
+    analysis = made[0]
+    (snapshot,) = select(scan(analysis), "used_settings")
+    for report in made[3].values():
+        for text in report.texts.values():
+            assert text.isascii()
+        page = next(iter(report.texts.values()))
+        held = re.search(r'<script type="application/json" id="settings-ini">(.*?)</script>', page, re.S).group(1)
+        assert json.loads(held.replace("<\\/", "</")) == snapshot.path.read_text(encoding="utf-8")
+    assert "&#183;" in made[3]["meg"].texts[made[2]["meg"].name]
+
+
+def test_the_page_names_no_path_of_this_machine(made, tmp_path_factory):
+    analysis = made[0]
+    for report in made[3].values():
+        for text in report.texts.values():
+            assert str(analysis.root) not in text and str(Path.home()) not in text
+
+
+# --------------------------------------------------------------------------- #
+# The values it draws, read back from the page
+# --------------------------------------------------------------------------- #
+def _key_spec(report, card_id: str, view: str = None, **attrs) -> dict:
+    card = report.card(card_id)
+    block = card.html
+    for m in re.finditer(r'<div class="key"([^>]*)>(.*?)(?=<div class="key"|<details|<div class="resize-grip")', block,
+                         re.S):
+        got = dict(re.findall(r'data-([a-z]+)="([^"]*)"', m.group(1)))
+        if all(got.get(k) == v for k, v in attrs.items()):
+            cells = re.findall(r'data-v="([^"]+)"[^>]*>(.*?)(?=<div class="vplot|$)', m.group(2), re.S)
+            for v, cell in cells:
+                if view is None or v == view:
+                    return report.resolved(re.search(r'data-spec="(\d+)"', cell).group(1))
+    raise AssertionError(f"no figure of {card_id} for {attrs} {view}")
+
+
+def _table(analysis, kind, rec, **params):
+    (found,) = [f for f in select(scan(analysis), kind) if f.recording and f.recording.stem == rec
+                and all(f.param(k) == v for k, v in params.items())]
+    return read(found)
+
+
+def test_the_channel_x_epoch_map_holds_every_value_and_every_flag_of_the_tables(made, meg):
+    analysis = made[0]
+    table = _table(analysis, "std_per_channel", REST1)
+    mags = table[table["Type"] == "mag"]
+    factor, unit = amplitude_scale_unit("mag", "TRIUX")
+    s = _key_spec(meg, "std-cem", rec=REST1, type="mag")
+    assert s["names"] == mags["Name"].tolist() and s["unit"] == unit
+    epochs = [f"STD epoch_{e}" for e in decoded(s["epochs"])]
+    z = decoded(s["variants"][0]["z"]).reshape(len(s["names"]), len(epochs))
+    assert np.array_equal(z, mags[epochs].to_numpy(float) * factor)
+    flags = read([f for f in select(scan(analysis), "std_noisy_epochs") if f.recording.stem == REST1
+                  and f.param("ch") == "Mag"][0], verbatim=True)
+    flags = flags.set_index(flags.columns[0]).loc[s["names"], [str(e) for e in decoded(s["epochs"])]]
+    noisy = {tuple(p) for p in decoded(s["flags"]["noisy"]).reshape(-1, 2)}
+    assert noisy == {(i, j) for i, row in enumerate(flags.to_numpy()) for j, v in enumerate(row) if str(v) == "True"}
+    assert noisy, "the fixture's noisy cell is flagged"
+
+
+def test_the_distribution_draws_every_channel_s_value(made, meg):
+    table = _table(made[0], "ptp_per_channel", REST1)
+    grads = table[table["Type"] == "grad"]
+    factor, _unit = amplitude_scale_unit("grad", "TRIUX")
+    s = _key_spec(meg, "ptp-dist", rec=REST1, type="grad")
+    (box,) = [t for t in s["data"] if t["type"] == "box"]
+    assert np.array_equal(np.sort(decoded(box["x"])), np.sort(grads["PtP all"].to_numpy(float) * factor))
+    dots = np.concatenate([decoded(t["x"]) for t in s["data"] if t["type"] == "scatter" and t.get("meta") != "qc"])
+    assert np.array_equal(np.sort(dots), np.sort(grads["PtP all"].to_numpy(float) * factor))
+
+
+def test_the_mains_map_is_the_value_the_recording_s_summary_holds_bit_for_bit(made, meg):
+    summary = _table(made[0], "channel_summary", REST1).set_index("name")
+    s = _key_spec(meg, "psd-mains", view="boxes", rec=REST1, type="mag")
+    (layer,) = s["layers"]
+    values = decoded(layer["values"])
+    assert np.array_equal(values, summary.loc[layer["names"], "mains_peak_ratio"].to_numpy(float))
+    flat = _key_spec(meg, "psd-mains", view="2d", rec=REST1, type="mag")
+    (dots,) = [t for t in flat["data"] if t.get("name") == "sensors"]
+    assert len(dots["customdata"]) == len(layer["names"])
+
+
+def test_both_types_on_one_map_hold_each_type_with_its_own_scale(meg):
+    s = _key_spec(meg, "std-map", view="boxes", rec=REST1, type="both")
+    assert [layer["label"] for layer in s["layers"]] == ["GRAD", "MAG"]
+    assert s["layers"][0]["range"] != s["layers"][1]["range"]
+
+
+def test_the_ecg_numbers_count_the_channels_above_the_threshold(made, meg):
+    table = _table(made[0], "ecg_per_channel", REST1, source="")
+    mags = table[table["Type"] == "mag"]
+    threshold = float(re.search(r"correlation_threshold = ([0-9.]+)", meg.card("ecg-numbers").html).group(1))
+    above = int((mags["ecg_corr_coeff"].abs() > threshold).sum())
+    card = meg.card("ecg-numbers").html
+    key = re.search(rf'<div class="key" data-rec="{REST1}" data-type="mag">(.*?)</div></div>', card, re.S).group(1)
+    assert f"Channels above |r| {threshold:g}" in key and f"<td>{above} (" in key
+
+
+def test_a_type_a_recording_lacks_gives_no_value_for_it(meg):
+    """The task smt recording has no gradiometer ECG table: no ECG number, map or channel figure of its
+    gradiometers (and no "0 of 0")."""
+    for card in ("ecg-numbers", "ecg-map", "ecg-aff"):
+        keys = meg.card(card).keys
+        assert {"rec": "sub-01_task-smt", "type": "mag"} in keys
+        assert {"rec": "sub-01_task-smt", "type": "grad"} not in keys, card
+        assert {"rec": REST1, "type": "grad"} in keys
+
+
+def test_the_digitization_draws_the_table_s_points(made, meg):
+    table = _table(made[0], "digitization", REST1)
+    s = _key_spec(meg, "about-digit", rec=REST1)
+    landmarks = [t for t in s["data"] if t.get("name", "").startswith("landmarks")]
+    assert landmarks, [t.get("name") for t in s["data"]]
+    xs = decoded(landmarks[0]["x"]) if isinstance(landmarks[0]["x"], dict) else np.asarray(landmarks[0]["x"])
+    expected = table[table["kind"] == "landmark"]["x"].to_numpy(float)
+    assert np.allclose(np.sort(xs), np.sort(expected * 1000)) or np.allclose(np.sort(xs), np.sort(expected))
+    assert not [t for t in s["data"] if "head" in str(t.get("name", "")).lower() and t["type"] == "mesh3d"
+                and "surface" in str(t.get("name", "")).lower()], "no head surface"
+
+
+def test_the_aperiodic_fit_line_is_the_calculation_s(made, meg):
+    s = _key_spec(meg, "psd-apfit", rec=REST1, type="mag")
+    simple = _table(made[0], "simple_metrics", REST1)
+    block = simple["PSD"]["PSD_aperiodic"]["mag"]
+    (fit,) = [t for t in s["data"] if "fit" in t.get("name", "").lower() and t.get("line", {}).get("dash")]
+    x, y = decoded(fit["x"]), decoded(fit["y"])
+    factor, _unit = amplitude_scale_unit("mag", "TRIUX")
+    expected = 10 ** (block["offset"] + 2 * np.log10(factor) - block["exponent"] * np.log10(x))
+    assert np.allclose(y, expected, rtol=1e-9)
+
+
+# --------------------------------------------------------------------------- #
+# QC marks
+# --------------------------------------------------------------------------- #
+def test_every_qc_mark_is_tagged_and_listed_so_the_switch_hides_it(meg):
+    marked = 0
+    for sid, spec in meg.specs.items():
+        qc = spec.get("qc", {"traces": [], "shapes": [], "annotations": []})
+        tagged = [i for i, t in enumerate(spec.get("data", [])) if t.get("meta") == "qc"]
+        assert tagged == qc["traces"], sid
+        for what in ("shapes", "annotations"):
+            named = [i for i, x in enumerate(spec.get("layout", {}).get(what, [])) if x.get("name") == "qc"]
+            assert named == qc[what], (sid, what)
+        marked += len(tagged)
+    assert marked > 50
+
+
+def test_the_noisy_channel_is_ringed_on_every_view_of_its_measure(meg):
+    noisy = SA.NOISY["mag"]
+    for view in ("2d", "3d"):
+        s = _key_spec(meg, "std-map", view=view, rec=REST1, type="mag")
+        rings = [t for t in s["data"] if t.get("meta") == "qc" and t.get("text")]
+        assert rings and any(noisy in str(t["text"]) for t in rings), view
+    boxes = _key_spec(meg, "std-map", view="boxes", rec=REST1, type="mag")
+    assert any(noisy in json.dumps(m) for m in boxes["marks"])
+
+
+def test_the_gqi_cards_name_no_layout_s_path(meg):
+    """What the GQI cards say is the same in every layout: no folder or file name of the GQI's tables (a
+    conversion between layouts changes those, never a report's text but its settings row)."""
+    from meg_qc.outputs import kinds as K
+
+    for card in ("ov-gqi", "gqi-bar", "gqi-table"):
+        text = re.sub(r"<[^>]+>", " ", meg.card(card).html)
+        for marker in (K.SUMMARY_REPORTS, K.GROUP_METRICS, "desc-", "{meg,eeg}", ".tsv"):
+            assert marker not in text, (card, marker)
+
+
+def test_the_qc_cards_are_the_flag_parts(meg):
+    for card in meg.cards:
+        assert card.qc == PARTS.BY_ID[card.part].qc, card.id
+    assert {c.id for c in meg.cards if c.qc} >= {"std-numbers", "fd-ranked", "gqi-bar"}
+
+
+# --------------------------------------------------------------------------- #
+# The parts a selection builds
+# --------------------------------------------------------------------------- #
+def test_parts_build_only_what_they_select_and_the_page_says_so(tmp_path):
+    _analysis, report, _path = _built(tmp_path, ReportOptions(parts=("std",)))
+    assert report.pages == ["about", "std"]
+    assert {c.part for c in report.cards} <= {p.id for p in PARTS.PARTS if p.id.startswith("subject.std.")} | {
+        "subject.about.information"}
+    text = next(iter(report.texts.values()))
+    assert "This report holds only the parts --parts std gives" in text and "--parts std" in text
+
+
+def test_a_skipped_part_is_not_built(tmp_path):
+    _analysis, report, _path = _built(tmp_path, ReportOptions(skip_parts=("subject.std.map", "flags")))
+    built = {c.part for c in report.cards}
+    assert "subject.std.map" not in built and "subject.std.distribution" in built
+    assert "subject.findings.flags" not in built, "a part's name selects it"
+    assert "findings" in report.pages and "subject.findings.outliers" in built
+
+
+def test_a_selection_that_leaves_the_subject_report_nothing_is_refused(tmp_path):
+    SA.analysis(tmp_path / "ds", gqi_attempts=0, summaries=False)
+    with pytest.raises(ValueError, match="--list-parts"):
+        make_subject_reports(str(tmp_path / "ds"), report_options=ReportOptions(parts=("dataset.std",)))
+
+
+def test_the_selected_parts_are_the_definition_s():
+    assert PARTS.selected("subject") == frozenset(p.id for p in PARTS.PARTS if p.level == "subject" and p.default)
+    only = PARTS.selected("subject", PARTS.Selection(("psd.spectra",)))
+    assert only == {"subject.psd.spectra"} | {p.id for p in PARTS.PARTS if p.level == "subject" and p.required}
+
+
+# --------------------------------------------------------------------------- #
+# Its forms and its detail
+# --------------------------------------------------------------------------- #
+def test_the_folder_form_holds_the_same_report_one_page_per_file(tmp_path, meg):
+    from meg_qc.outputs.split_reports import is_split_folder
+    from meg_qc.report.page import asset_names
+
+    _analysis, report, path = _built(tmp_path, ReportOptions(split_output=True))
+    folder = path.with_suffix("")
+    assert is_split_folder(folder) and not path.exists()
+    names = {p.name for p in folder.iterdir()}
+    css, js = asset_names()
+    pages = {"index.html"} | {f"{k:02d}-{p}.html" for k, p in enumerate([p for p in meg.pages if p != "overview"], 1)}
+    assert {n for n in names if n.endswith(".html")} == pages and {css, js} <= names
+    assert re.findall(r'id="page-([^"]+)"', report.texts["index.html"]) == ["overview"]
+    assert set(report.pages) == set(meg.pages)
+    assert {c.id for c in report.cards} == {c.id for c in meg.cards}
+    for name, text in report.texts.items():
+        own = set(re.findall(r'data-spec="(\d+)"', text))
+        held = set(re.findall(r'<script type="application/json" id="s-(\d+)">', text))
+        assert own == held, name
+        assert 'src="https://' not in text and "http://" not in text.split("<body")[0]
+
+
+def test_the_detail_options_store_what_they_say(tmp_path):
+    _a, full, _p = _built(tmp_path / "full", ReportOptions())
+    _a, small, _p = _built(tmp_path / "small", ReportOptions(trace_float32=True, heatmap_float32=True,
+                                                             trace_envelope=True))
+    traces = [s for s in full.specs.values() if s.get("t") == "longtrace"]
+    assert traces and all(s["y"]["dtype"] == "f8" and "envelope" not in s for s in traces)
+    small_traces = [s for s in small.specs.values() if s.get("t") == "longtrace"]
+    assert small_traces and all(s["y"]["dtype"] == "f4" for s in small_traces)
+    long_ones = [s for s in small_traces if s.get("envelope")]
+    assert long_ones, "the fixture's traces are longer than 4,000 samples"
+    for s in long_ones:
+        assert len(decoded(s["y"])) <= 4002 and len(decoded(s["x"])) == len(decoded(s["y"]))
+    cems = [s for s in small.specs.values() if s.get("t") == "cem"]
+    assert cems and all(v["z"]["dtype"] == "f4" for s in cems for v in s["variants"])
+    text = next(iter(small.texts.values()))
+    assert "Built with --trace-envelope" in text
+
+
+def test_a_conversion_between_layouts_changes_the_settings_row_of_the_layout(made):
+    """The settings viewer writes output_format as the settings row a conversion changes
+    (meg_qc.outputs.report_row); the copied and downloaded .ini follow the row (page.js iniText). Nothing else
+    of the page follows from that value: the page marks the changed settings and counts them from each row's
+    value and default (page.js markChanged), and the run log's file layout is not repeated."""
+    from meg_qc.outputs import report_row as R
+
+    path = made[2]["meg"]
+    row = R.SETTINGS_ROW.format(key="output_format", value="meegqc")
+    text = path.read_text(encoding="utf-8")
+    assert text.count(row) == 1
+    converted = b"".join(R.converted_blocks(path, "bids")).decode("utf-8")
+    assert converted.count(R.SETTINGS_ROW.format(key="output_format", value="bids")) == 1 and row not in converted
+    script = (Path(__file__).resolve().parents[1] / "meg_qc" / "report" / "assets" / "page.js").read_text()
+    assert 'k.textContent === "output_format"' in script and "function markChanged(host)" in script
+    assert "set-row changed" not in text and "data-text=" not in text
+    assert f"<tr class='set-row' data-default='meegqc'>{row}" in text
+    assert text.count("<span class='set-changed-total'></span>") == 2 and "File layout" not in text
+
+
+def test_the_settings_viewer_follows_output_format_in_its_row_alone():
+    """The settings of a run in another file layout are the same viewer but the output_format row's value, so a
+    conversion between layouts (which rewrites that row alone) gives the page the other layout's run gives."""
+    from meg_qc.outputs import report_row as R
+    from meg_qc.report.info import PACKAGE_INI, settings_viewer
+
+    text = PACKAGE_INI.read_text(encoding="utf-8")
+    bids = re.sub(r"(?m)^(output_format[ \t]*=[ \t]*)\S+", r"\1bids", text)
+    assert bids != text
+    (a, _raw_a), (b, _raw_b) = (settings_viewer(t, "settings.ini", "settings-ini") for t in (text, bids))
+    row = R.SETTINGS_ROW.format
+    assert b.count(row(key="output_format", value="bids")) == 1
+    assert b.replace(row(key="output_format", value="bids"), row(key="output_format", value="meegqc")) == a
+
+
+def test_the_sources_are_the_files_the_built_parts_read(meg):
+    """The About page lists the files the report read: those of the kinds its parts read (meg_qc.report.parts),
+    never another file the recording has (here its epoch summary and profiles; in the BIDS layout the files BIDS
+    defines), so the page is the same in every file layout but its settings row."""
+    html = meg.card("about-sources").html
+    for kind in ("std_per_channel", "psd_per_channel", "ecg_reference", "simple_metrics"):
+        assert f"<td>{kind}</td>" in html, kind
+    for kind in ("epoch_summary", "psd_profile", "muscle_profile"):
+        assert kind not in html, kind
+
+
+def test_the_report_information_says_how_it_was_built(meg):
+    info = meg.card("about-info").html
+    for words in ("Built", "by MEEGqc", "GQI attempt 2", "Report command", "--qa-subject"):
+        assert words in info, words
+    assert "the defaults: every part, full detail, one file" in info
+    options = meg.card("about-options").html
+    assert "full: every stored sample of the long traces" in options and "every part" in options
+
+
+# --------------------------------------------------------------------------- #
+# The figures of heartbeats, blinks, events and head motion
+# --------------------------------------------------------------------------- #
+def test_the_mean_wave_draws_the_reference_s_waveform_rows_only(made, meg):
+    """A reference table has one row per sample and its mean wave in its first rows (3.1h item 1, kept)."""
+    ref = _table(made[0], "ecg_reference", REST1, source="")
+    s = _key_spec(meg, "ecg-mean", rec=REST1)
+    (wave,) = [t for t in s["data"] if t["name"].startswith("Mean heartbeat")]
+    assert len(decoded(wave["x"])) == 41 < len(ref)
+
+
+def test_the_stimulus_counts_are_events_not_samples():
+    """An event is a run of consecutive samples holding one ID (3.1e's fix 5, kept)."""
+    from meg_qc.report.figures.events import id_events, stimulus_channel
+
+    values = np.array([0, 0, 3, 3, 3, 0, 3, 0, 5, 5], float)
+    first, last = id_events(values == 3)
+    assert list(first) == [2, 6] and list(last) == [4, 6]
+    s = stimulus_channel(np.arange(10) / 10, values, "STI101")
+    assert [t["name"] for t in s["data"]] == ["ID-3 (n=2)", "ID-5 (n=1)"]
+    assert s["note"] == "STI101: 3 events; ID 3: 2, ID 5: 1."
+
+
+@pytest.mark.parametrize("values, rows", [
+    ([0, 0, 0], [0, 2]), ([0, 1, 1, 0], [0, 1, 3]), ([5], [0]), ([1, 1, 2, 2, 2, 3], [0, 2, 5]),
+    ([np.nan, np.nan, 1.0], [0, 2]), ([], []),
+])
+def test_a_channel_drawn_as_a_line_keeps_its_first_its_changes_and_its_last(values, rows):
+    from meg_qc.report.figures.events import change_points
+
+    assert list(change_points(np.asarray(values, float))) == rows
+
+
+def test_the_muscle_score_names_the_band_the_calculation_used(made):
+    """[Muscle] muscle_freqs for MEG (its high end below the Nyquist frequency, as the calculation clamps it: the
+    fixture's 250 Hz data score 110 to 124 Hz), muscle_freqs_eeg for EEG: the axis and the numbers say the band."""
+    for modality, band, setting in (("meg", "110 to 124 Hz", "muscle_freqs"), ("eeg", "20 to 100 Hz", "muscle_freqs_eeg")):
+        report = made[3][modality]
+        (card,) = [c for c in report.cards if c.id == "muscle-z"]
+        title = report.resolved(card.specs[0])["layout"]["yaxis"]["title"]["text"]
+        assert band in title, (modality, title)
+        (numbers,) = [c for c in report.cards if c.id == "muscle-num"]
+        assert f"{band} ([Muscle] {setting})" in numbers.html
+
+
+def test_the_head_motion_draws_its_thresholds_as_qc(meg):
+    s = _key_spec(meg, "head-disp", rec=REST1)
+    texts = " ".join(a.get("text", "") for a in s["layout"].get("annotations", []) if a.get("name") == "qc")
+    assert "5" in texts and s["qc"]["shapes"]
+
+
+def test_the_components_figure_marks_the_components_used(meg):
+    s = _key_spec(meg, "ecg-ica", rec=REST1)
+    assert s["kind"] == "Heatmap"
+    assert "ECG" in json.dumps(s["layout"].get("annotations", [])) or "ECG" in json.dumps(s["data"])
+
+
+# --------------------------------------------------------------------------- #
+# CTF midline sensors (the calculation's areas)
+# --------------------------------------------------------------------------- #
+def test_ctf_midline_sensors_are_in_their_brain_area_not_reference():
+    from types import SimpleNamespace
+
+    from meg_qc.calculation.initial_meg_qc import add_CTF_lobes
+    from meg_qc.report.palette import area_color
+
+    names = ["MZF01-4408", "MZC02-4408", "MZP01-4408", "MZO02-4408", "MLF11-4408", "MRT21-4408", "BG1-4408"]
+    channels = {"mag": [SimpleNamespace(name=n) for n in names]}
+    add_CTF_lobes(channels)
+    areas = {ch.name: ch.lobe for ch in channels["mag"]}
+    assert areas == {"MZF01-4408": "Frontal", "MZC02-4408": "Central", "MZP01-4408": "Parietal",
+                     "MZO02-4408": "Occipital", "MLF11-4408": "Left Frontal", "MRT21-4408": "Right Temporal",
+                     "BG1-4408": "Extra"}
+    colors = {ch.lobe: ch.lobe_color for ch in channels["mag"]}
+    assert len({colors[a] for a in ("Frontal", "Central", "Parietal", "Occipital")}) == 4
+    for area in ("Frontal", "Central", "Parietal", "Occipital"):
+        assert area_color(area) not in {area_color(a) for a in ("Frontal", "Central", "Parietal", "Occipital")
+                                        if a != area}
+
+

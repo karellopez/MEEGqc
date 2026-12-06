@@ -69,7 +69,7 @@ def test_plotting_skips_only_the_dataset_without_results(tmp_path, monkeypatch):
     (calc / "sub-01_desc-STDs_meg.tsv").write_text("x\n1\n")
 
     plotted = []
-    monkeypatch.setattr("meg_qc.plotting.meg_qc_plots.make_plots_meg_qc",
+    monkeypatch.setattr("meg_qc.report.build.make_subject_reports",
                         lambda ds, **kw: plotted.append(Path(ds).name))
     log: list[str] = []
     modes = run_plotting_dispatch([str(good), str(bad)], qa_subject=True,
@@ -118,7 +118,7 @@ def test_reports_go_to_an_output_folder_the_calculation_is_not_in(tmp_path, monk
     _calculated(ds, *(["profiles", "p1"] if mode != "non-profile" else []))
     out = tmp_path / "reports_here"
     seen = []
-    monkeypatch.setattr("meg_qc.plotting.meg_qc_plots.make_plots_meg_qc",
+    monkeypatch.setattr("meg_qc.report.build.make_subject_reports",
                         lambda ds_, **kw: seen.append(kw["derivatives_base"]))
     log: list[str] = []
     run_plotting_dispatch([str(ds)], derivatives_output=str(out), qa_subject=True, logger=log.append,

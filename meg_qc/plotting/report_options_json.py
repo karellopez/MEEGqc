@@ -12,24 +12,23 @@ from __future__ import annotations
 from dataclasses import fields
 from typing import Mapping
 
-from meg_qc.plotting.report_options import SECTION_KEYS, ReportOptions
+from meg_qc.plotting.report_options import ReportOptions
 
 
 def to_json(options: ReportOptions) -> dict:
-    """``options`` as JSON: each field by its name, the sections as a list in
-    their order (:data:`meg_qc.plotting.report_options.SECTION_KEYS`)."""
+    """``options`` as JSON: each field by its name, the part selectors as lists."""
     return {field.name: _json_value(getattr(options, field.name)) for field in fields(ReportOptions)}
 
 
 def _json_value(value):
-    return [key for key in SECTION_KEYS if key in value] if isinstance(value, frozenset) else value
+    return list(value) if isinstance(value, tuple) else value
 
 
 def from_json(data: Mapping) -> ReportOptions:
     """The report options ``data`` holds (:func:`to_json`), a field it lacks
     at its default; a ValueError naming what is wrong for a name that is no
-    option, an on/off option that is not true or false, or sections that
-    name none or a key that is no section."""
+    option, an on/off option that is not true or false, or part selectors
+    that are not a list of selectors naming parts."""
     defaults = ReportOptions()
     unknown = sorted(set(data) - {field.name for field in fields(ReportOptions)})
     if unknown:
@@ -39,12 +38,15 @@ def from_json(data: Mapping) -> ReportOptions:
 
 def _read(name: str, value, default):
     """An option's value read from JSON, of the kind its default is."""
-    if isinstance(default, frozenset):
-        keys = frozenset(value) if isinstance(value, list) else frozenset()
-        if not keys or not keys <= frozenset(SECTION_KEYS):
-            raise ValueError(f"report option {name} names no section or one that is none of "
-                             f"{', '.join(SECTION_KEYS)}: {value!r}")
-        return keys
+    if isinstance(default, tuple):
+        from meg_qc.report.parts import UnknownSelector, check
+
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ValueError(f"report option {name} is a list of part selectors, not {value!r}")
+        try:
+            return check(value)
+        except UnknownSelector as exc:
+            raise ValueError(f"report option {name}: {exc}")
     if not isinstance(value, bool):
         raise ValueError(f"report option {name} is true or false, not {value!r}")
     return value

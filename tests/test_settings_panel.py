@@ -8,7 +8,8 @@ figure's payload, so opening it parsed every payload of the page (MOUS's
 dataset QA page: the JavaScript heap from 21 to 1,116 MB). The page now
 holds them once in an element of its own, and the panel reads that element,
 never a payload: on a page of each kind it is given what it read before,
-lists what it listed, and parses no payload."""
+lists what it listed, and parses no payload. (The subject report of M3.3 has
+a Plot settings drawer of its own, meg_qc/report/assets/page.js.)"""
 from __future__ import annotations
 
 import importlib.util
@@ -99,12 +100,6 @@ def pages(tmp_path_factory):
     return sections._built_pages(datasets, ReportOptions())
 
 
-@pytest.fixture
-def subject_page(tmp_path, monkeypatch):
-    page, _built, _sensors = sections._subject_report(tmp_path, monkeypatch, ReportOptions())
-    return page
-
-
 def _expected(page: str) -> dict:
     """What the panel read before 3.1h of each figure of the page with
     controls (its payload's kind and its controls' titles and labels)."""
@@ -135,11 +130,6 @@ def test_a_dataset_level_page_of_each_kind_gives_the_panel_what_it_read(pages):
         assert page.count("class='plot-settings'") == 1, name
         assert _expected(page), f"{name}: figures with controls"
         _check(page)
-
-
-def test_the_subject_page_gives_the_panel_what_it_read(subject_page):
-    assert subject_page.count("class='plot-settings'") == 1
-    _check(subject_page)
 
 
 def test_the_panel_reads_no_payload():

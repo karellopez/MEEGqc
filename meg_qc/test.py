@@ -502,7 +502,7 @@ def run_plotting_dispatch(
 
     Returns the normalized mode dictionary used for execution.
     """
-    from meg_qc.plotting.meg_qc_plots import make_plots_meg_qc
+    from meg_qc.report.build import make_subject_reports
     from meg_qc.plotting.meg_qc_dataset_plots import make_dataset_plots_meg_qc
     from meg_qc.plotting.meg_qc_multi_dataset_plots import make_multi_dataset_plots_meg_qc
     from meg_qc.plotting.meg_qc_dataset_qc_plots import (
@@ -655,7 +655,7 @@ def run_plotting_dispatch(
         for ds in ds_list:
             logger(f"Running QA subject plotting for dataset: {ds}")
             with logged(ds, "plotting-subject") as (log_file, timed):
-                timed["units"] = make_plots_meg_qc(
+                timed["units"] = make_subject_reports(
                     ds,
                     n_jobs=njobs,
                     derivatives_base=dataset_outputs[ds],

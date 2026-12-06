@@ -233,16 +233,33 @@ def test_the_timers_attribute_time_to_report_tab_section_and_category():
     assert sum(spent.values()) == pytest.approx(measured.end - measured.start, abs=1e-6)
 
 
-def test_a_subject_report_s_tabs_follow_the_metric(monkeypatch):
+def test_a_subject_s_reports_are_one_unit_named_by_the_subject(monkeypatch):
     recorder = rt.Recorder()
     wrap = lambda func: rt._wrap(func, recorder, "qa_subject")  # noqa: E731
-    panel = wrap(_named("_metric_panel", lambda sub, run_label, metric: time.sleep(0.01)))
-    unit = wrap(_named("process_subject", lambda sub: (panel(sub, "run-1", "STDs"),
-                                                      panel(sub, "run-1", "EventSummary"))))
-    unit(sub="009")
+    page = wrap(_named("one_file", lambda report: time.sleep(0.01) or "<html>"))
+    unit = wrap(_named("subject_reports", lambda subject, analysis, dataset_name, options, modalities: page(None)))
+    unit(subject="009", analysis=None, dataset_name="ds", options=None, modalities=["meg"])
     measured = recorder.units[0]
-    assert measured.name == "sub-009"
-    assert [(s["tab"], s["section"]) for s in measured.sections] == [("STD", ""), ("Stimulus", "")]
+    assert measured.name == "sub-009" and len(measured.pages) == 1 and measured.pages[0] >= 0.01
+
+
+def test_section_sizes_of_a_subject_report_are_its_pages_and_their_subsections():
+    """M3.3: a subject report's pages are its tabs, each one's markup with the specs of its figures (a spec named
+    twice counted once), its subsections its sections; the parts add up to the page."""
+    spec = b'<script type="application/json" id="s-1">' + b"x" * 1000 + b"</script>"
+    other = b'<script type="application/json" id="s-2">' + b"y" * 500 + b"</script>"
+    page = (b'<!doctype html><html><head><meta name="generator" content="MEEGqc"></head><body><main>'
+            b'<section class="page" id="page-std" data-title="STD" data-no="1" hidden><header>h</header>'
+            b'<div class="section-head" id="a"><h2>Maps</h2></div><div class="plot" data-spec="1"></div>'
+            b'<div class="section-head" id="b"><h2>Numbers</h2></div><div class="plot" data-spec="1"></div>'
+            b'</section><section class="page" id="page-psd" data-title="PSD" data-no="2" hidden>'
+            b'<div class="plot" data-spec="2"></div></section></main>' + spec + other + b"</body></html>")
+    parts = rt.section_sizes(page)
+    (std, psd) = parts["tabs"]
+    assert std["tab"] == "STD" and [s["section"] for s in std["sections"]] == ["Maps", "Numbers", rt.TAB_REST]
+    assert std["sections"][0]["bytes"] > len(spec) and std["sections"][1]["bytes"] < len(spec)
+    assert psd["tab"] == "PSD" and psd["sections"] == [] and psd["bytes"] > len(other)
+    assert parts["frame"] + std["bytes"] + psd["bytes"] == len(page)
 
 
 def test_the_table_and_compare_commands_write_their_files(tmp_path, capsys):

@@ -5,9 +5,11 @@ figure block: a native ``<details>`` with its ``<summary>``, collapsed. A page
 holds each explanation its figures use once, in a JSON element, and its script
 puts the four parts into each line as text (a heading and a paragraph each).
 Checked: the element and its texts (escaped for the page, read back as text),
-the same element at the three levels, a page without explanations as it was,
-the page's script filling every line in Node (with a stand-in for the DOM),
-and the files of a split report each holding what their lines need.
+the same element at both dataset levels, a page without explanations as it
+was, the page's script filling every line in Node (with a stand-in for the
+DOM), and the files of a split report each holding what their lines need.
+The subject report (M3.3) holds its explanations in its own element
+(meg_qc.report.page, tests/test_subject_report.py).
 """
 from __future__ import annotations
 
@@ -21,15 +23,12 @@ from pathlib import Path
 import plotly.graph_objects as go
 import pytest
 
-from meg_qc.calculation.objects import QC_derivative
 from meg_qc.plotting import explanations, figure_help
 from meg_qc.plotting import lazy_figures as lf
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import meg_qc_dataset_qc_plots as qcp
-from meg_qc.plotting import meg_qc_plots as plots
 from meg_qc.plotting import report_split
 from meg_qc.plotting.explanations import PARTS, Explanation
-from meg_qc.plotting.report_options import ReportOptions
 
 REPO = Path(__file__).resolve().parents[1]
 _NODE = shutil.which("node")
@@ -62,11 +61,11 @@ def test_a_figure_without_an_explanation_gets_nothing():
 
 def test_the_line_is_a_collapsed_native_details_with_its_summary():
     figure_help.start()
-    line = figure_help.help_html("std_topomap_3d")
-    assert line == ("<details class='figure-help' data-explanation='std_topomap_3d'>"
+    line = figure_help.help_html("std_map")
+    assert line == ("<details class='figure-help' data-explanation='std_map'>"
                     "<summary>How to read this</summary></details>")
     assert " open" not in line, "collapsed until the reader opens it"
-    assert figure_help.used() == ["std_topomap_3d"]
+    assert figure_help.used() == ["std_map"]
 
 
 def test_an_id_the_module_does_not_hold_is_refused():
@@ -76,12 +75,12 @@ def test_an_id_the_module_does_not_hold_is_refused():
 
 def test_the_page_holds_each_explanation_once_with_its_four_parts_in_order():
     figure_help.start()
-    for ident in ("psd_spectra", "std_topomap_3d", "psd_spectra"):
+    for ident in ("psd_spectra", "std_map", "psd_spectra"):
         figure_help.help_html(ident)
     (prefix, body), = _ELEMENT.findall(figure_help.element_html("lazy"))
     assert prefix == "lazy-figure-help"
     texts = json.loads(body)
-    assert list(texts) == ["psd_spectra", "std_topomap_3d"]
+    assert list(texts) == ["psd_spectra", "std_map"]
     for ident, parts in texts.items():
         e = explanations.explanation(ident)
         assert parts == [[heading, getattr(e, field)] for field, heading in PARTS]
@@ -102,18 +101,16 @@ def test_the_texts_are_escaped_for_the_page_and_read_back_as_they_are(tricky):
     assert "innerHTML" not in figure_help.FIGURE_HELP_JS and "textContent = text" in figure_help.FIGURE_HELP_JS
 
 
-def test_the_same_line_at_the_three_levels():
-    """The subject report's figure block, the dataset QA one (shared by the
-    multi-dataset QA report) and the dataset QC one (shared by the
-    multi-dataset QC report) give a figure the same line, under it."""
+def test_the_same_line_at_both_dataset_levels():
+    """The dataset QA figure block (shared by the multi-dataset QA report)
+    and the dataset QC one (shared by the multi-dataset QC report) give a
+    figure the same line, under it."""
     lf.start_page()
-    expected = figure_help.help_html("std_topomap_3d")
-    subject = plots._plot_block_from_derivative(
-        QC_derivative(_fig(), "n", "plotly", explanation="std_topomap_3d"), display_title="t")
-    dataset = dsp._figure_block(_fig(), "Read it so.", explanation="std_topomap_3d")
-    switched = dsp._figure_block(_fig(), "Read it so.", normalized_variant=True, explanation="std_topomap_3d")
-    quality = qcp._figure_block(_fig(), "Read it so.", explanation="std_topomap_3d")
-    for block in (subject, dataset, switched, quality):
+    expected = figure_help.help_html("std_map")
+    dataset = dsp._figure_block(_fig(), "Read it so.", explanation="std_map")
+    switched = dsp._figure_block(_fig(), "Read it so.", normalized_variant=True, explanation="std_map")
+    quality = qcp._figure_block(_fig(), "Read it so.", explanation="std_map")
+    for block in (dataset, switched, quality):
         assert block.count(expected) == 1
         assert block.index("class='plot-controls'></div></div>") < block.index(expected), "under the figure"
     assert dataset.index(expected) < dataset.index("How to interpret")
@@ -141,43 +138,39 @@ def test_a_figure_block_without_an_explanation_is_as_it_was():
 
 
 def test_every_page_builder_puts_the_style_and_the_script_with_its_help_lines():
-    for module in (plots, dsp, qcp, importlib.import_module("meg_qc.plotting.meg_qc_multi_dataset_plots")):
+    for module in (dsp, qcp, importlib.import_module("meg_qc.plotting.meg_qc_multi_dataset_plots")):
         source = Path(module.__file__).read_text(encoding="utf-8")
         assert "help_css, help_js = figure_help.page_css(), figure_help.page_js()" in source, module.__name__
         assert "{help_js}" in source and "help_css" in source.split("help_css, help_js", 1)[1], module.__name__
 
 
-def _subject_page(options: ReportOptions = ReportOptions()) -> str:
-    def figure(title, ident):
-        return QC_derivative(content=_fig(title), name=title, content_type="plotly", explanation=ident)
-    entries = {"STDs": [{"run_label": "rest", "derivatives": [figure("STD 3D", "std_topomap_3d"),
-                                                              figure("STD map", "std_channel_epoch_map")],
-                         "metric_note": "", "sources": []}],
-               "PSDs": [{"run_label": "rest", "derivatives": [figure("PSD", "psd_spectra"),
-                                                              figure("STD again", "std_topomap_3d")],
-                         "metric_note": "", "sources": []}]}
-    return plots._build_subject_report_html(subject="01", dataset_name="ds", metrics_payload=entries,
-                                            overview_payload=[], summary_payload=[], report_options=options)
+@pytest.fixture(scope="module")
+def dataset_page(tmp_path_factory):
+    """A dataset QA page built from synthetic outputs as a run builds it, its figures given explanations (two
+    ids, in turn: the dataset-level figures have none of their own yet), so its tabs hold help lines."""
+    spec = importlib.util.spec_from_file_location("dataset_reports_for_help",
+                                                  REPO / "tests" / "test_dataset_reports_outputs.py")
+    reports = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reports)
+    first = reports._calculated_dataset(tmp_path_factory.mktemp("help") / "ds1", 0)
+    block, ids = dsp._figure_block, iter(["std_map", "psd_spectra"] * 10_000)
+
+    def explained(fig, *args, **kwargs):
+        if fig is not None:
+            kwargs.setdefault("explanation", next(ids))
+        return block(fig, *args, **kwargs)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(dsp, "_figure_block", explained)
+        return Path(dsp.make_dataset_plots_meg_qc(str(first))["report"]).read_text(encoding="utf-8")
 
 
-def test_a_subject_page_has_the_style_the_element_and_the_script_once():
-    page = _subject_page()
-    assert _HELP.findall(page) == ["std_topomap_3d", "std_channel_epoch_map", "psd_spectra", "std_topomap_3d"]
-    (_prefix, body), = _ELEMENT.findall(page)
-    assert list(json.loads(body)) == ["std_topomap_3d", "std_channel_epoch_map", "psd_spectra"]
-    assert page.count(figure_help.FIGURE_HELP_CSS) == 1 and page.count(figure_help.FIGURE_HELP_JS) == 1
-    style = page[page.index("<style>"):page.index("</style>")]
-    assert figure_help.FIGURE_HELP_CSS in style
-    assert page.index(figure_help.FIGURE_HELP_JS) > page.index("<script>\n    (function() {")
-
-
-def test_every_file_of_a_split_report_holds_what_its_lines_need(tmp_path):
-    page = _subject_page(ReportOptions(split_output=True))
+def test_every_file_of_a_split_report_holds_what_its_lines_need(dataset_page, tmp_path):
+    page = dataset_page
     folder = tmp_path / "split"
     folder.mkdir()
     report_split.fill_folder(page, folder)
     files = sorted(folder.glob("*.html"))
-    assert [p.name for p in files] == ["01-std.html", "02-psd.html", "03-qc-summary.html", "index.html"]
+    assert len(files) >= 2 and sum(bool(_HELP.findall(p.read_text(encoding="utf-8"))) for p in files) >= 2
     (page_id, page_body), = _ELEMENT.findall(page)
     page_texts = json.loads(page_body)
     seen = []
@@ -198,9 +191,9 @@ def test_every_file_of_a_split_report_holds_what_its_lines_need(tmp_path):
 
 def test_the_element_for_some_lines_is_the_one_the_page_would_write_for_them(tricky):
     figure_help.start()
-    lines = "".join(figure_help.help_html(i) for i in ("std_topomap_3d", "tricky", "psd_spectra"))
+    lines = "".join(figure_help.help_html(i) for i in ("std_map", "tricky", "psd_spectra"))
     part = "<p>before</p>" + figure_help.element_html("lazy") + "<p>after</p>"
-    assert figure_help.lines_in(lines, 0, len(lines)) == ["std_topomap_3d", "tricky", "psd_spectra"]
+    assert figure_help.lines_in(lines, 0, len(lines)) == ["std_map", "tricky", "psd_spectra"]
     assert figure_help.element_for(part, figure_help.used()) == part
     figure_help.start()
     figure_help.help_html("tricky")
@@ -234,7 +227,7 @@ const document = {
 @pytest.mark.skipif(_NODE is None, reason="needs Node.js to run the page's script")
 def test_the_page_s_script_fills_every_line_with_its_four_parts_as_text(tricky):
     figure_help.start()
-    ids = ["std_topomap_3d", "tricky", "std_topomap_3d"]
+    ids = ["std_map", "tricky", "std_map"]
     for ident in ids:
         figure_help.help_html(ident)
     (_prefix, body), = _ELEMENT.findall(figure_help.element_html("p"))

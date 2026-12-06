@@ -2288,19 +2288,20 @@ def _build_report_html(
     provenance: Sequence[str] = (),
     report_options: ReportOptions = ReportOptions(),
     n_jobs: int = 1,
+    level: str = "dataset",
 ) -> str:
     """``provenance``: the sentences saying a dataset's recordings were
     computed by different MEEGqc versions or settings
     (:func:`meg_qc.summaries.provenance_note`), shown near the top;
     ``report_options``: how the page is built (:mod:`meg_qc.plotting.report_options`:
-    ``values_once``, :mod:`meg_qc.plotting.shared_values`; ``sections``,
-    :data:`SECTION_OF`; a page built with any option not its default says so
+    ``values_once``, :mod:`meg_qc.plotting.shared_values`; ``parts`` at
+    ``level`` ("dataset" or "multi"), :data:`SECTION_OF`; a page built with any option not its default says so
     under its header; ``tabs_side_by_side``, its top tabs built side by side,
     at most ``n_jobs`` at a time: :mod:`meg_qc.plotting.tab_processes`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     values_once = report_options.values_once
     start_page(id_prefix="lazy-qc", empty_text="No data available for this panel.", default_height=620,
-               options=report_options)
+               options=report_options, level=level)
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
 
@@ -2936,7 +2937,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=meg_gen, gqi_settings_snapshots=meg_gqi,
             allowed_tabs=["Combined (mag+grad)", "MAG", "GRAD"],
             provenance=[provenance_note(b.recordings.get("meg"), b.dataset_name) for b in bundles],
-            report_options=report_options, n_jobs=n_jobs,
+            report_options=report_options, n_jobs=n_jobs, level="multi",
         )
         meg_path = _write_multi(meg_html, "meg")
         print(f"___MEGqc___:   MEG QC multi report: {meg_path}")
@@ -2953,7 +2954,7 @@ def make_dataset_qc_plots_multi_meg_qc(
             general_settings_snapshots=eeg_gen, gqi_settings_snapshots=eeg_gqi,
             allowed_tabs=["EEG"],
             provenance=[provenance_note(b.recordings.get("eeg"), b.dataset_name) for b in bundles],
-            report_options=report_options, n_jobs=n_jobs,
+            report_options=report_options, n_jobs=n_jobs, level="multi",
         )
         eeg_path = _write_multi(eeg_html, "eeg")
         print(f"___MEGqc___:   EEG QC multi report: {eeg_path}")

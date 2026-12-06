@@ -3,7 +3,10 @@ option ``split_output``; meg_qc.plotting.report_split, meg_qc.outputs.split_repo
 nothing lost, links between the files, plotly.js once, both forms replacing
 each other as a report replaces an earlier report, one rule for an explicit
 report path, found by the outputs package, converted by
-``meegqc-convert-layout``, and compared by scripts/compare_outputs.py."""
+``meegqc-convert-layout``, and compared by scripts/compare_outputs.py. The
+dataset-level reports are cut by meg_qc.plotting.report_split; the subject
+report (M3.3) writes its pages itself (tests/test_subject_report.py), and its
+folder is found, replaced and compared by the same rules here."""
 from __future__ import annotations
 
 import html
@@ -15,17 +18,14 @@ import shutil
 import sys
 from pathlib import Path
 
-import plotly.graph_objects as go
 import pytest
 
-from meg_qc.calculation.objects import QC_derivative
 from meg_qc.outputs import split_reports as S
 from meg_qc.outputs.formats import single_form
 from meg_qc.outputs.formats import SPLIT_KINDS
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import meg_qc_dataset_qc_plots as qcp
 from meg_qc.plotting import meg_qc_multi_dataset_plots as multi
-from meg_qc.plotting import meg_qc_plots as plots
 from meg_qc.plotting import report_split
 from meg_qc.plotting.plotly_bundle import plotly_js_file, plotly_js_html
 from meg_qc.plotting.report_options import ReportOptions
@@ -44,26 +44,12 @@ def _load(name: str, path: Path):
 compare = _load("compare_outputs_for_split", REPO / "scripts" / "compare_outputs.py")
 reports = _load("dataset_reports_for_split", REPO / "tests" / "test_dataset_reports_outputs.py")
 trees = _load("convert_trees_for_split", REPO / "tests" / "fixtures" / "convert_trees.py")
-subject_inputs = _load("subject_inputs_for_split", REPO / "tests" / "test_subject_report_inputs.py")
+subject_analysis = _load("subject_analysis_for_split", REPO / "tests" / "fixtures" / "subject_analysis.py")
 SPLIT = ReportOptions(split_output=True)
 _PAYLOAD = re.compile(r"<script id='([^']+)' type='application/json'>")
 _TEMPLATE = re.compile(r"<script id='([^']+)' class='plot-template' type='application/json'>")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
 _SAID = "<p><strong>Report options:</strong> --split-output</p>"
-
-
-def _figure(title: str, n: int = 5) -> QC_derivative:
-    fig = go.Figure(go.Scatter(x=list(range(n)), y=[k * 0.5 for k in range(n)], name=title))
-    fig.update_layout(title=title)
-    return QC_derivative(content=fig, name=title, content_type="plotly")
-
-
-def _subject_page(options: ReportOptions = ReportOptions()) -> str:
-    """A subject report of three metric tabs with figures, as the report builds it."""
-    entries = {metric: [{"run_label": "rest", "derivatives": [_figure(f"{metric} mag"), _figure(f"{metric} grad")],
-                         "metric_note": f"{metric} note.", "sources": []}] for metric in ("STDs", "PSDs", "ECGs")}
-    return plots._build_subject_report_html(subject="01", dataset_name="ds", metrics_payload=entries,
-                                            overview_payload=[], summary_payload=[], report_options=options)
 
 
 @pytest.fixture(scope="module")
@@ -73,8 +59,7 @@ def pages(tmp_path_factory):
     first = reports._calculated_dataset(root / "ds1", 0)
     second = reports._calculated_dataset(root / "ds2", 7)
     both = root / "both.html"
-    made = {"subject": _subject_page(),
-            "dataset QA": dsp.make_dataset_plots_meg_qc(str(first))["report"],
+    made = {"dataset QA": dsp.make_dataset_plots_meg_qc(str(first))["report"],
             "dataset QC": qcp.make_dataset_qc_plots_meg_qc(str(first), output_html=str(both)),
             "dataset QC of one modality": both.with_name("both_meg.html"),
             "multi-dataset QC": qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)]),
@@ -99,8 +84,8 @@ def _uses(text: str):
     return re.findall(r"data-payload-id='([^']+)'", text)
 
 
-@pytest.mark.parametrize("kind", ["subject", "dataset QA", "dataset QC", "dataset QC of one modality",
-                                  "multi-dataset QC", "multi-dataset QA"])
+@pytest.mark.parametrize("kind", ["dataset QA", "dataset QC", "dataset QC of one modality", "multi-dataset QC",
+                                  "multi-dataset QA"])
 def test_a_split_report_is_its_page_cut_into_one_file_per_tab(pages, tmp_path, kind):
     page = pages[kind]
     folder = _split(page, tmp_path / "report")
@@ -187,23 +172,19 @@ def test_the_links_to_the_other_pages_are_in_the_page_s_own_colors(pages, tmp_pa
             assert "class='split-nav'" in text
 
 
-def test_the_subject_report_says_what_is_true_in_both_forms(tmp_path):
-    """M3.1g item 3: "consolidates all metrics into one HTML file" was untrue in a split folder."""
-    page = _subject_page()
-    sentence = ("<p>This report consolidates all metrics of the subject. Figures are drawn when their tab becomes "
-                "visible.</p>")
-    assert page.count(sentence) == 1 and "into one HTML file" not in page and "lazily rendered when" not in page
-    folder = _split(page, tmp_path / "subject")
-    for path in folder.glob("*.html"):
-        assert sentence in path.read_text(encoding="utf-8"), path.name
+def _first_tab_and_settings(page: str) -> str:
+    """``page`` without the tabs between its first and its Settings (their buttons and panels)."""
+    tabs = _tabs(page)
+    panels = compare._panels(page)
+    for target, label in tabs[1:-1]:
+        page = page.replace(f"<button class='tab-btn' data-target='{target}'>{label}</button>", "")
+        page = page.replace(panels[target], "", 1)
+    return page
 
 
-def test_a_page_with_only_its_first_tab_and_settings_is_one_index(tmp_path):
-    page = plots._build_subject_report_html(subject="01", dataset_name="ds", metrics_payload={},
-                                            overview_payload=[], summary_payload=[])
-    page = page.replace("<button class='tab-btn' data-target='subject-tab-1'>QC summary</button>", "")
-    start = page.index("<div id='subject-tab-1' class='tab-content'>")
-    page = page[:start] + page[page.index("<div id='subject-tab-2'", start):]
+def test_a_page_with_only_its_first_tab_and_settings_is_one_index(pages, tmp_path):
+    page = _first_tab_and_settings(pages["dataset QA"])
+    assert len(_tabs(page)) == 2
     folder = _split(page, tmp_path / "r")
     assert sorted(os.listdir(folder)) == sorted(["index.html", plotly_js_file()[0]])
     assert "it has no tab beyond those below" in (folder / "index.html").read_text(encoding="utf-8")
@@ -212,17 +193,18 @@ def test_a_page_with_only_its_first_tab_and_settings_is_one_index(tmp_path):
 # --------------------------------------------------------------------------- #
 # Writing either form
 # --------------------------------------------------------------------------- #
-def test_each_form_replaces_the_other_an_earlier_run_left_at_its_name(tmp_path):
-    page = _subject_page()
-    path = tmp_path / "reports" / "sub-01_desc-subjectQaReport_meg.html"
+def test_each_form_replaces_the_other_an_earlier_run_left_at_its_name(pages, tmp_path):
+    page = pages["dataset QA"]
+    path = tmp_path / "reports" / "desc-datasetQaReport_meg.html"
     assert report_split.write_report(page, path, False) == path and path.read_text(encoding="utf-8") == page
     index = report_split.write_report(page, path, True)
-    folder = tmp_path / "reports" / "sub-01_desc-subjectQaReport_meg"
+    folder = tmp_path / "reports" / "desc-datasetQaReport_meg"
     assert index == folder / "index.html" and not path.exists() and S.is_split_folder(folder)
     # Again split: the earlier folder replaced, nothing left aside.
-    (folder / "01-std.html").write_text("an earlier run's page")
+    first = sorted(folder.glob("01-*.html"))[0]
+    first.write_text("an earlier run's page")
     report_split.write_report(page, path, True)
-    assert "an earlier run" not in (folder / "01-std.html").read_text(encoding="utf-8")
+    assert "an earlier run" not in first.read_text(encoding="utf-8")
     assert sorted(p.name for p in folder.parent.iterdir()) == [folder.name]
     # A single file again: the folder goes.
     assert report_split.write_report(page, path, False) == path and not folder.exists()
@@ -232,43 +214,27 @@ def test_each_form_replaces_the_other_an_earlier_run_left_at_its_name(tmp_path):
     assert written == path and not folder.exists()
 
 
-def _subject_reports(root: Path, monkeypatch, options: ReportOptions) -> Path:
-    """A subject's reports written by the analysis (``process_subject``) with
-    ``options``, each metric drawn as one small figure. Returns the folder of
-    its MEG report."""
-    analysis = subject_inputs._analysis_folder(root / "ds")
-    metrics, by_subject = subject_inputs._inputs(analysis)
+def test_the_subject_report_s_folder_replaces_its_file_and_its_file_the_folder(tmp_path):
+    """--split-output reaches the subject report's writer (meg_qc.report.build): the folder named like its file,
+    found by the outputs package as the report, and a run without the option writes the file and removes the
+    folder, as a report replaces an earlier report of its name."""
+    from meg_qc.outputs import analysis_for, path_for, scan
+    from meg_qc.report.build import subject_reports
 
-    def build(metric, sources, report_texts, plot_settings, include_sensor_plots=True, stimulus_events=False):
-        return {plots._metric_to_report_section(metric): [_figure(f"{metric} mag")]}, {}
-
-    monkeypatch.setattr(plots, "_build_metric_derivatives", build)
-    monkeypatch.setattr(plots, "_collect_run_sensor_derivatives", lambda derivs: ([], []))
-    plots.process_subject(sub="01", derivs_to_plot=by_subject["01"], metrics=metrics,
-                          plot_settings={"m_or_g": ["mag", "grad"]}, analysis=analysis, dataset_name="ds",
-                          report_options=options)
-    return analysis.root / "reports" / "sub-01" / "meg"
-
-
-def test_the_analysis_writes_a_subject_report_split_when_asked(tmp_path, monkeypatch):
-    """--split-output reaches the subject report's writer: the report is the
-    folder of its page, named like its file, read back as the page built
-    without the option."""
-    single = _subject_reports(tmp_path / "single", monkeypatch, ReportOptions())
-    split = _subject_reports(tmp_path / "split", monkeypatch, SPLIT)
-    (page,) = single.glob("*.html")
-    assert not list(split.glob("*.html"))
-    folder = split / page.stem
-    assert S.is_split_folder(folder) and len(list(folder.glob("*.html"))) > 2
-    assert (folder / "index.html").read_text(encoding="utf-8").count(_SAID) == 1
-    single_text = page.read_text(encoding="utf-8")
-    back = compare.split_page(folder)
-    assert _tabs(back) == _tabs(single_text)
-    assert compare.payloads_as_drawn(back) == compare.payloads_as_drawn(single_text)
+    analysis = subject_analysis.analysis(tmp_path / "ds", gqi_attempts=1)
+    analysis = analysis_for(str(tmp_path / "ds"))
+    subject_reports("01", analysis, "ds", SPLIT, ["meg"])
+    path = path_for(analysis, "subject_report", subject="01", modality="meg")
+    folder = S.folder_of(path)
+    assert not path.exists() and S.is_split_folder(folder)
+    (found,) = [f for f in scan(analysis).found if f.kind == "subject_report"]
+    assert S.is_split(found) and Path(found.path) == folder / "index.html"
+    subject_reports("01", analysis, "ds", ReportOptions(), ["meg"])
+    assert path.is_file() and not folder.exists()
 
 
-def test_a_folder_of_the_user_s_is_never_removed_or_written_into(tmp_path):
-    page = _subject_page()
+def test_a_folder_of_the_user_s_is_never_removed_or_written_into(pages, tmp_path):
+    page = pages["dataset QA"]
     path = tmp_path / "results.html"
     mine = tmp_path / "results"
     mine.mkdir()
@@ -280,8 +246,8 @@ def test_a_folder_of_the_user_s_is_never_removed_or_written_into(tmp_path):
     assert not [p for p in tmp_path.iterdir() if p.name.startswith(".")], "no temporary folder left"
 
 
-def test_a_failed_split_leaves_no_folder_and_the_earlier_report_as_it_was(tmp_path, monkeypatch):
-    page = _subject_page()
+def test_a_failed_split_leaves_no_folder_and_the_earlier_report_as_it_was(pages, tmp_path, monkeypatch):
+    page = pages["dataset QA"]
     path = tmp_path / "r.html"
     report_split.write_report(page, path, False)
     monkeypatch.setattr(report_split, "_write_file", lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
@@ -501,9 +467,9 @@ def test_changed_never_reads_a_report():
 # --------------------------------------------------------------------------- #
 def _changed_value(folder: Path) -> None:
     """One number of one figure of a tab page changed."""
-    page = folder / "01-std.html"
+    page = sorted(folder.glob("0*.html"))[0]
     text = page.read_text(encoding="utf-8")
-    match = re.search(r'("y":\{"dtype":"f8","bdata":")([A-Za-z0-9+/]{4})', text)
+    match = re.search(r'("(?:x|y)":\{"dtype":"f8","bdata":")([A-Za-z0-9+/]{4})', text)
     replacement = "AAAA" if match.group(2) != "AAAA" else "BBBB"
     page.write_text(text[:match.start(2)] + replacement + text[match.end(2):], encoding="utf-8")
 
@@ -511,7 +477,7 @@ def _changed_value(folder: Path) -> None:
 def _trees(tmp_path: Path, page: str, a_split: bool, b_split: bool):
     out = []
     for side, split in (("a", a_split), ("b", b_split)):
-        path = tmp_path / side / "reports" / "sub-01_desc-subjectQaReport_meg.html"
+        path = tmp_path / side / "reports" / "desc-datasetQaReport_meg.html"
         report_split.write_report(page, path, split)
         out.append(tmp_path / side)
     return out
@@ -519,34 +485,64 @@ def _trees(tmp_path: Path, page: str, a_split: bool, b_split: bool):
 
 @pytest.mark.parametrize("a_split, b_split", [(False, True), (True, False), (True, True)],
                          ids=["single and split", "split and single", "two split"])
-def test_compare_outputs_reads_a_split_folder_as_its_page(tmp_path, capsys, a_split, b_split):
-    page = _subject_page()
+def test_compare_outputs_reads_a_split_folder_as_its_page(pages, tmp_path, capsys, a_split, b_split):
+    page = pages["dataset QA"]
     a, b = _trees(tmp_path, page, a_split, b_split)
     assert compare.main([str(a), str(b), "--strict-order"]) == 0
     assert "compared: equal 1" in capsys.readouterr().out
-    _changed_value(next((b if b_split else a).rglob("sub-01_desc-subjectQaReport_meg")))
+    _changed_value(next((b if b_split else a).rglob("desc-datasetQaReport_meg")))
     assert compare.main([str(a), str(b), "--strict-order"]) == 1
     out = capsys.readouterr().out
-    assert "1 differ at their position" in out and "STDs mag" in out
+    assert "1 differ at their position" in out
+
+
+def _subject_trees(tmp_path: Path):
+    """The subject reports of one analysis, built as one file (a) and as folders (b)."""
+    from meg_qc.outputs import analysis_for
+    from meg_qc.report.build import subject_reports
+
+    out = []
+    for side, options in (("a", ReportOptions()), ("b", SPLIT)):
+        subject_analysis.analysis(tmp_path / side / "ds", gqi_attempts=1)
+        analysis = analysis_for(str(tmp_path / side / "ds"))
+        subject_reports("01", analysis, "ds", options, ["meg"])
+        out.append(Path(analysis.root) / "reports")
+    return out
+
+
+def test_compare_outputs_reads_the_subject_report_s_folder_as_its_file(tmp_path, capsys):
+    """A subject report (M3.3) is compared figure by figure at its place and by the text of its pages: its
+    folder against its file differs in its options line alone (--split-output); a number changed is found."""
+    a, b = _subject_trees(tmp_path)
+    capsys.readouterr()
+    compare.main([str(a), str(b)])
+    out = capsys.readouterr().out
+    line = next(x for x in out.splitlines() if "subjectQaReport_meg.html" in x)
+    assert "figures" in line and "differ (" not in line and "--split-output" in line, line
+    figures, _text = compare.report_figures(next(a.rglob("sub-01_desc-subjectQaReport_meg.html")))
+    same, _ = compare.report_figures(next(b.rglob("sub-01_desc-subjectQaReport_meg")))
+    assert figures.keys() == same.keys() and len(figures) > 100
+    _changed_value(next(b.rglob("sub-01_desc-subjectQaReport_meg")))
+    capsys.readouterr()
+    compare.main([str(a), str(b)])
+    line = next(x for x in capsys.readouterr().out.splitlines() if "subjectQaReport_meg.html" in x)
+    assert "1 differ (" in line, line
 
 
 def test_compare_outputs_reads_a_page_built_split_as_the_page_built_without(tmp_path, capsys):
     """The page a run built with --split-output says so in its options line;
     read back, the folder is the page built without the option."""
+    made = {}
     for name, options in (("a", ReportOptions()), ("b", SPLIT)):
-        path = tmp_path / name / "sub-01_desc-subjectQaReport_meg.html"
-        report_split.write_report(_subject_page(options), path, options.split_output)
-    folder = tmp_path / "b" / "sub-01_desc-subjectQaReport_meg"
-    assert (folder / "index.html").read_text(encoding="utf-8").count(_SAID) == 1
-    assert compare.main([str(tmp_path / "a"), str(tmp_path / "b"), "--strict-order"]) == 0
-    both = ReportOptions(values_once=True, split_output=True)
-    text = compare.split_page(_split(_subject_page(both), tmp_path / "c"))
-    assert "<p><strong>Report options:</strong> --store-values-once</p>" in text and "--split-output" not in text
+        first = reports._calculated_dataset(tmp_path / name / "ds", 0)
+        made[name] = Path(dsp.make_dataset_plots_meg_qc(str(first), report_options=options)["report"])
+    assert made["b"].name == "index.html" and made["b"].read_text(encoding="utf-8").count(_SAID) == 1
+    assert compare.main([str(made["a"].parent), str(made["b"].parent.parent)]) == 0, capsys.readouterr().out
 
 
-def test_the_report_timing_counts_a_split_report_s_folder(tmp_path):
+def test_the_report_timing_counts_a_split_report_s_folder(pages, tmp_path):
     timing = _load("report_timing_for_split", REPO / "scripts" / "report_timing.py")
-    folder = _split(_subject_page(), tmp_path / "r")
+    folder = _split(pages["dataset QA"], tmp_path / "r")
     files = sorted(folder.glob("*.html"))
     total = sum(p.stat().st_size for p in folder.iterdir())
     assert sum(p.stat().st_size for p in files) + timing.split_folder_extra(files) == total

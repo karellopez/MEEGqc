@@ -21,7 +21,7 @@ import plotly.graph_objects as go
 import pytest
 
 from meg_qc.plotting import (lazy_figures as lf, meg_qc_dataset_plots, meg_qc_dataset_qc_plots,
-                             meg_qc_multi_dataset_plots, meg_qc_plots)
+                             meg_qc_multi_dataset_plots)
 from meg_qc.plotting.distribution_figures import add_pooled_violin_and_box
 from meg_qc.plotting.payload_json import payload_text
 from meg_qc.plotting.report_page import (SCRIPT_START_JS, SCRIPT_START_VALUES_ONCE_JS, SHARED_ARRAYS_JS,
@@ -146,18 +146,8 @@ def test_a_page_without_the_option_writes_its_payloads_as_before():
     assert script_start_js() == script_start_js(False) == SCRIPT_START_JS
 
 
-def test_the_subject_report_s_figures_store_their_arrays_once_too():
-    (plain, templates), (once, templates_once) = _both_pages(
-        _spectra(), register=meg_qc_plots._register_lazy_plotly_figure)
-    assert PAYLOAD_KEY in json.loads(once) and PAYLOAD_KEY not in json.loads(plain)
-    assert drawn.drawn_text(once, templates_once) == drawn.drawn_text(plain, templates)
-
-
 def _pages(values_once: bool) -> dict:
     return {
-        "subject": meg_qc_plots._build_subject_report_html(subject="sub-01", dataset_name="ds", metrics_payload={},
-                                                           overview_payload=[], summary_payload=[],
-                                                           report_options=ReportOptions(values_once=values_once)),
         "dataset QA": meg_qc_dataset_plots._build_report_html(
             "ds", {}, {}, report_options=ReportOptions(values_once=values_once)),
         "dataset QC": meg_qc_dataset_qc_plots._build_report_html(

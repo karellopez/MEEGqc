@@ -1615,7 +1615,7 @@ def _build_multi_dataset_report_html(
     accumulators: :mod:`meg_qc.plotting.tab_processes`)."""
     from meg_qc.plotting.universal_plots import build_settings_tab_html, SETTINGS_TAB_CSS as settings_css
     values_once = report_options.values_once
-    start_page(options=report_options)
+    start_page(options=report_options, level="multi")
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     version = getattr(meg_qc, "__version__", "unknown")
     # Title/"Datasets" line list only the datasets actually compared in THIS

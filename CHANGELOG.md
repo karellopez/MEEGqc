@@ -8,6 +8,10 @@ Updates page.
 
 ### Fixed
 
+- A CTF recording's midline sensors (MZF, MZC, MZP and MZO) are in their brain areas, Frontal, Central, Parietal and
+  Occipital, in the channel tables (Lobe, and Lobe Color as an EEG recording's midline areas have it), the channel
+  summaries and everything drawn by area; they were in "Reference", the area of the reference sensors (ds000246,
+  ds000247 and MOUS: 11 sensors each).
 - A CTF recording stored as FIF (ds_007353's MEG recordings) is computed as a CTF recording: its axial gradiometers
   are gradiometers (GRAD, in fT) with the CTF brain areas, as in a CTF `.ds` recording of the same system. MEEGqc
   decided the system's family by the file's format, so they stayed magnetometers (MAG) with no brain area ("All
@@ -126,9 +130,9 @@ Updates page.
   56 to 58 s, now 5.8 to 6.8 s: the time it takes to read the page. With a GPU they were fast
   before (MOUS: 3.9 s). The loading screen no longer blurs the page behind it, which showed through
   it at 5 % only.
-- `--sections` without `ecg` and `eog` leaves out the "ECG/EOG signal provenance" sub-tab of the
+- `--parts` without `ecg` and `eog` leaves out the "ECG/EOG signal provenance" sub-tab of the
   dataset QA, QC and multi-dataset reports, which belongs to them: it was kept as part of the page's
-  frame. With either section it is there as before.
+  frame. With either family it is there as before.
 - The subject report's stimulus figures count events, as their legend says: a run of consecutive
   samples holding one ID is one event, as `mne.find_events` counts them. "Total events", each ID's
   "(n=...)" and the hover text's "count" gave the number of samples holding the ID: CamCAN
@@ -398,6 +402,28 @@ Updates page.
 
 ### Changed
 
+- The subject report is new: one page per subject and modality holding what the subject QA report and its QC
+  summary held, built by `--qa-subject` and the app's "QA subject reports", its file named as before
+  (`sub-<label>_desc-subjectQaReport_<meg|eeg>.html`). A menu on the left: About this report (the recording, its
+  digitization in 3-D, the settings the calculation used beside their defaults and descriptions, the files the
+  report read and how it was built), Overview, What to look at, a page per measure (STD, PtP, PSD with the
+  aperiodic slope, ECG, EOG, Muscle, Head motion, Events) and the Quality index. A bar on top switches the task
+  and the run, the channel type (MAG and GRAD together where a recording has both), the GQI attempt and the QC
+  marks (thresholds, flagged channels and epochs, noise peaks: hidden at once, nothing drawn again), and offers
+  Dashboard or Read, light or dark, the Plot settings (a palette for color vision deficiencies among them),
+  grids, the layout and printing. Every figure is in a card that can be resized, moved, hidden or opened large,
+  with a Style menu and its "How to read this"; the layout is remembered and can be saved as a file. Each map
+  shows a measure on the head three ways: the sensors in 3-D on MNE's helmet with an average head inside (or a
+  head fitted to the EEG electrodes), the field interpolated in 2-D with contour lines, and boxes by brain area;
+  every brain area has a color of its own, the midline areas too (the channel tables give a midline area its left
+  neighbor's color).
+  The channel x epoch maps, the long traces and the boxes are drawn by the page from their values, which the page
+  holds once. A report is the same in either file layout but for the settings' output_format, the row
+  `meegqc-convert-layout` rewrites. Measured on the 21 datasets of the test data (69 reports, every one built): 6.6 GB instead of 22.2
+  (from 0.11 to 1.10 of today's per dataset: CamCAN 106 MB instead of 825, ds_meg_example_1 192 instead of 620,
+  MOUS 560 instead of 1,960, ds_eeg_example_1 172 instead of 437), built in 14 s instead of 25 (CamCAN), 19
+  instead of 30 (ds_meg_example_1), 41 instead of 104 (MOUS) and 18 instead of 27 (ds_eeg_example_1), with
+  less memory (MOUS 3.5 GB instead of 5.7).
 - The reports, measured before and after the report work of this release (the reports of three full datasets,
   CamCAN, ds_meg_example_1 and MOUS, built with the default options: every figure drawn the same and nothing left out;
   section 11 of the development plan has the table): subject reports 14 to 43 % smaller (MOUS's three 1,960 MB
@@ -679,16 +705,14 @@ Updates page.
   GB instead of 0.18 to 0.24); the multi-dataset QA report across the three in 49.3 s instead of 95.3 (4.95 GB
   instead of 4.03), the multi-dataset QC report in 7.6 s instead of 18.4 (0.70 GB instead of 0.30). Off by
   default.
-- `--trace-envelope` (`run-meegqc-plotting`, and `run-meegqc --run-all`) draws each line over time
-  of more than 4,000 samples in the subject reports (the ECG and EOG reference channels, the muscle
-  z-scores, the stimulus channels drawn as a line) through the lowest and the highest sample of each
-  of 2,000 equal spans of its samples and its first and last sample: every point drawn is a real
-  sample at its real time, so every peak and dip stays and a hover shows a true value, but zooming
-  in shows this envelope, not every sample. Marker and event traces are drawn as before. A page
-  built with it says so and how many lines it drew this way. Measured on full datasets: subject
-  reports 34 to 66 % smaller (CamCAN 107 MB instead of 314, ds_meg_example_1 213 to 263 instead of
-  398 to 510, MOUS 417 to 886 instead of 829 to 1,339), built in the same time with 0.9 to 2.4 GB
-  less memory; the other reports hold no such line. Off by default.
+- `--trace-envelope` (`run-meegqc-plotting`, and `run-meegqc --run-all`) keeps of each long trace of
+  more than 4,000 samples in the subject reports (the ECG and EOG references, the muscle z score) its
+  first and last sample and the lowest and the highest sample of each of 2,000 equal spans of its
+  samples: every point drawn is a real sample at its real time, so every peak and dip stays and a
+  hover shows a true value, but zooming in shows this envelope, not every sample. The card of such a
+  trace says so. Measured on subject reports: CamCAN sub-CC320904 18 MB instead of 35, MOUS sub-A2004
+  34 instead of 149, ds_007181's eight-hour sleep recording 9 instead of 686; the other reports hold
+  no such line. Off by default.
 - `--float32-heatmaps` (the same two commands) stores the values of every heatmap (the channel x
   epoch maps, the cohort overviews), and the values their controls switch them to, as 32-bit floats
   instead of 64-bit: a value read from a heatmap has about 7 significant digits instead of 16 (every
@@ -700,50 +724,43 @@ Updates page.
   multi-dataset QA report 17 % (1,002 MB instead of 1,213), subject reports 1 to 5 %, in the same
   time and with up to 0.9 GB less memory; the QC reports hold no heatmap. Off by default.
 - `--compact` (the same two commands) turns on every option that makes the reports smaller without
-  leaving a section out: `--stimulus-as-events`, `--store-values-once`, `--trace-envelope` and
+  leaving a part out: `--store-values-once`, `--trace-envelope`, `--float32-traces` and
   `--float32-heatmaps` (each stays a flag of its own; a page lists those four). What is lost is what
-  the last two lose: long traces show their envelope when zoomed in, heatmap values have about 7
-  significant digits. Combine it with `--split-output` or `--sections` by giving both. Measured on
-  full datasets: subject reports 45 to 82 % smaller (CamCAN 56 to 61 MB instead of 314 to 316,
-  MOUS 385 to 740 instead of 829 to 1,339), dataset QA reports 18 to 20 %, dataset QC reports 7 to
-  11 %, the multi-dataset QA report 19 % (984 MB instead of 1,213) and the multi-dataset QC report
-  16 %, built in the same time or faster (CamCAN's subject reports in 6.2 to 6.8 s instead of 8.3
-  to 8.5) with less memory (a MOUS subject report 4.8 to 6.3 GB instead of 7.7 to 9.8).
-- `--stimulus-as-events` (`run-meegqc-plotting`, and `run-meegqc --run-all`) draws each event of
-  a stimulus channel in the subject reports as one line from its first sample to its last, with
-  one hover text (ID, onset, duration, samples), instead of one marker and one hover text per
-  sample, and a stimulus channel drawn as a line (one value above 0, or more than 30) as a step
-  line through the samples where its value changes, instead of every sample. Nothing is lost:
-  every sample of every event, and every sample of a line, can be read from the page. Measured on
-  full datasets, CamCAN's subject reports are 62 % smaller with it (119 MB instead of 314; its
-  STI201 figure 6 kB instead of 32 MB) and built 22 to 28 % faster, ds_meg_example_1's 11 %
-  smaller, MOUS's 3 to 9 %. Off by default.
-- `--sections KEY[,KEY...]` (the same two commands) builds only the sections of the metric
-  families named: std, ptp, psd, ecg, eog, muscle, head and stimulus (all of them by default).
-  The other families' tabs, sub-tabs, summary cards, maps and figures are not built and their
-  files are not read; each page names the sections it leaves out under its header, so that a
-  missing tab is never read as missing data. The page's header, overview, summary tables, the
-  Global Quality Index and the settings are always there. Measured on full datasets with
-  `--sections psd`: a subject report of 7 to 9 MB instead of 314 to 1,339, built in 0.7 to 2.6 s
-  instead of 8 to 57; a dataset QA report of 13 to 17 MB instead of 146 to 736, in 3 to 12 s
-  instead of 20 to 55; the multi-dataset QA report across CamCAN, ds_meg_example_1 and MOUS 35 MB
-  instead of 1,213, in 17 s instead of 98; a dataset QC report a quarter smaller in half the time.
-  An unknown key stops the command with an error that lists the keys.
+  the last three lose: long traces show their envelope when zoomed in, long traces and heatmap values
+  have about 7 significant digits. Combine it with `--split-output` or `--parts` by giving both.
+  Measured: subject reports 51 to 99 % smaller (CamCAN sub-CC320904 17 MB instead of 35, MOUS
+  sub-A2004 27 instead of 149, ds_007181's sleep recording 8 instead of 686), dataset QA reports 18
+  to 20 %, dataset QC reports 7 to 11 %, the multi-dataset QA report 19 % (984 MB instead of 1,213)
+  and the multi-dataset QC report 16 %.
+- `--parts`, `--skip-parts` and `--add-parts` (`run-meegqc-plotting`, `run-meegqc --run-all` and the plotting's
+  Python functions) choose the parts of every report from one list of them, which `--list-parts` prints: a part
+  by its id (`subject.std.map`), the start of one (`subject.std`, `std`) or its name (`channel_epoch_map`),
+  separated by commas. `--parts` builds only the parts given (every part by default), `--skip-parts` leaves some
+  out, `--add-parts` adds some (among them those built only when asked for). A part left out is not read or
+  drawn, and each page names what it leaves out, so that a missing part is never read as missing data; a
+  report's header, menu and report information are always there. A selector that names no part stops the
+  command with the closest ids; one that leaves a report nothing stops it with a sentence. The app's report
+  options choose the measures. With `--parts psd`, MOUS sub-A2004's subject report is built in 1.7 s instead
+  of 11.5 and is 11 MB instead of 149 (CamCAN sub-CC320904 0.9 s instead of 4.5, 9.5 MB instead of 35).
+- `--float32-traces` (the same commands) stores the long traces of the subject reports (the ECG and EOG
+  references, the muscle z score) as 32-bit floats instead of 64-bit: a value read from such a trace has about 7
+  significant digits instead of 16, the reports smaller (CamCAN sub-CC320904 27 MB instead of 35, MOUS sub-A2004
+  91 instead of 149, ds_007181's eight-hour sleep recording 347 instead of 686). Off by default.
 - `--split-output` (the same two commands) writes each report as a folder named like its file:
   `index.html` (the header, the first tab, the settings and links to the other pages, with their
   sizes), one page per other top tab (`01-std.html`, `02-ptp-manual.html`, ...) and plotly.js once
   (`plotly-<version>.min.js`), which every page of the folder loads by its name: keep the folder
   whole. Each page has the report's header and links to the index and to the tabs before and after
-  it, in the page's own colors (its open tab's blue); every figure is the single page's. A page
-  opens on what it holds: on the 64-minute MOUS recording, the subject report's index shows its
-  first figure in Chrome after 2.1 s and its largest page (EOG, 441 MB) after 3.4 to 4.1 s, against
-  5.7 to 7.0 s for the single page of 1,339 MB; a dataset QA report's index holds its first tab, its
-  heaviest, and opens as the single page does. The folders are the size of the single pages (each
-  page repeats the styles: +0.1 %), built 2 to 10 % slower, with 0.1 to 1.6 GB less memory.
+  it, in the page's own colors (its open tab's blue); every figure is the single page's. A dataset QA
+  report's index holds its first tab, its heaviest, and opens as the single page does. The folders
+  are the size of the single pages (each page repeats the styles: +0.1 %), built 2 to 10 % slower,
+  with 0.1 to 1.6 GB less memory. A subject report's folder holds `index.html` (its Overview), one
+  page per entry of its menu (`01-about.html`, `02-findings.html`, ...), plotly.js and the report's
+  style sheet and script once; each page holds only its own figures.
   `meegqc-convert-layout` converts a split report, and a report written in one form replaces an
   earlier one of the same name in the other.
 - A report built with any report option says so under its header, in one line listing the
-  options (made from their definition): "Report options: --sections psd --split-output".
+  options (made from their definition): "Report options: --parts psd --split-output".
 - `--store-values-once` (the same two commands) stores once in each page the values that several
   traces of a figure draw (a violin, its box and its dots; the frequencies of every channel's
   spectrum), and the page puts them back before drawing: every figure is drawn as without the

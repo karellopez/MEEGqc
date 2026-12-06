@@ -1546,6 +1546,11 @@ def add_3d_ch_locations(raw, channels_objs):
     return channels_objs
 
 
+#: A CTF midline sensor's area by the start of its name (MZF frontal, MZC central, MZP parietal, MZO occipital):
+#: they are axial gradiometers on the midline, not reference sensors.
+_CTF_MIDLINE = {'MZF': 'Frontal', 'MZC': 'Central', 'MZP': 'Parietal', 'MZO': 'Occipital'}
+
+
 def add_CTF_lobes(channels_objs):
     # Initialize dictionary to store channels by lobe and side
     lobes_ctf = {
@@ -1558,6 +1563,10 @@ def add_CTF_lobes(channels_objs):
         'Left Occipital': [],
         'Right Occipital': [],
         'Central': [],
+        # The midline sensors (MZF, MZC, MZP, MZO), in the areas their names give.
+        'Frontal': [],
+        'Parietal': [],
+        'Occipital': [],
         'Reference': [],
         'EEG/EOG/ECG': [],
         'Extra': []  # Add 'Extra' lobe
@@ -1596,8 +1605,8 @@ def add_CTF_lobes(channels_objs):
             elif ch.name.startswith('MLC') or ch.name.startswith('MRC'):  # Central (Midline)
                 lobes_ctf['Central'].append(ch.name)
                 categorized = True
-            elif ch.name.startswith('MZ'):  # Reference Sensors
-                lobes_ctf['Reference'].append(ch.name)
+            elif ch.name[:3] in _CTF_MIDLINE:  # midline axial gradiometers
+                lobes_ctf[_CTF_MIDLINE[ch.name[:3]]].append(ch.name)
                 categorized = True
             elif ch.name in ['Cz', 'Pz', 'ECG', 'VEOG', 'HEOG']:  # EEG/EOG/ECG channels
                 lobes_ctf['EEG/EOG/ECG'].append(ch.name)
@@ -1646,6 +1655,9 @@ def add_CTF_lobes(channels_objs):
         'Left Occipital': '#bcbd22',
         'Right Occipital': '#17becf',
         'Central': '#8c564b',
+        'Frontal': EEG_LOBE_COLORS['Frontal'],
+        'Parietal': EEG_LOBE_COLORS['Parietal'],
+        'Occipital': EEG_LOBE_COLORS['Occipital'],
         'Reference': '#7f7f7f',
         'EEG/EOG/ECG': '#bcbd22',
         'Extra': '#d3d3d3'

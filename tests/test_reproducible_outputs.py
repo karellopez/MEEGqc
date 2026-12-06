@@ -24,8 +24,6 @@ from meg_qc.outputs import Analysis, scan
 from meg_qc.outputs.location import stored_path
 from meg_qc.plotting import lazy_figures
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
-from meg_qc.plotting import universal_plots as up
-from meg_qc.plotting.meg_qc_plots import METRIC_ORDER, in_report_order
 from meg_qc.summaries import amplitude_scale_unit, run_records
 
 SETTINGS = Path(__file__).resolve().parents[1] / "meg_qc" / "settings" / "settings.ini"
@@ -323,98 +321,55 @@ def test_other_systems_color_each_channel_the_same_way_every_time():
     assert len({color for _, color in first}) > 1, "channels still get different colors"
 
 
-def test_the_report_lists_its_metrics_in_its_own_order():
-    shuffled = ["SimpleMetrics", "EOGs", "STDs", "RawInfo", "PSDs", "STDs", "Head", "ReportStrings"]
-    assert in_report_order(shuffled) == ["STDs", "PSDs", "EOGs", "Head",
-                                         "RawInfo", "ReportStrings", "SimpleMetrics"]
-    assert in_report_order(reversed(METRIC_ORDER)) == list(METRIC_ORDER)
+def test_the_same_figure_is_drawn_the_same_way_twice():
+    """The subject report's dots spread around a distribution's box and the order of the channels' spectra come
+    from the channels' names (meg_qc.report), never from a generator: the same on every build, in every
+    process, and still spread and mixed."""
+    import subprocess
+
+    from meg_qc.report.figures import amplitude, spectra
+
+    names = [f"MEG{i:04d}" for i in range(30)]
+    code = ("from meg_qc.report.figures import amplitude, spectra; names = [f'MEG{i:04d}' for i in range(30)]; "
+            "print([amplitude._jitter(n) for n in names], spectra._order(names))")
+    here = f"{[amplitude._jitter(n) for n in names]} {spectra._order(names)}"
+    for seed in ("1", "2"):
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                              env={**os.environ, "PYTHONHASHSEED": seed})
+        assert done.returncode == 0 and done.stdout.strip() == here, done.stderr
+    jitter = [amplitude._jitter(n) for n in names]
+    assert len(set(jitter)) > 20 and max(abs(j) for j in jitter) <= 0.2 * amplitude.BOX_WIDTH
+    assert spectra._order(names) != sorted(range(30)), "the traces are still mixed"
 
 
-def _channel_table(tmp_path: Path) -> Path:
-    rows = []
-    for i in range(30):
-        lobe = ["Left Frontal", "Right Frontal", "Left Temporal"][i % 3]
-        row = {"Name": f"MEG{i:04d}", "Type": "mag", "Lobe": lobe, "Lobe Color": f"#{i:02d}{i:02d}aa",
-               "STD all": 1e-12 * (i + 1)}
-        row.update({f"STD epoch_{e}": 1e-12 * (i + 1 + e) for e in range(3)})
-        row.update({f"PSD_Hz_{f}": 1e-24 * (i + f) for f in (1.0, 2.0, 3.0)})
-        rows.append(row)
-    path = tmp_path / "sub-01_task-rest_desc-STDs_meg.tsv"
-    pd.DataFrame(rows).to_csv(path, sep="\t", index=False)
-    return path
-
-
-def test_the_same_figure_is_drawn_the_same_way_twice(tmp_path, found_file):
-    """The dots' jitter and the traces' shuffle come from a generator seeded
-    by the figure, not from the global one."""
-    path = found_file(_channel_table(tmp_path))
-
-    def dots(seed):
-        random.seed(seed)
-        (deriv,) = up.boxplot_all_time_csv(path, ch_type="mag", what_data="stds")
-        return [(t.name, tuple(t.y)) for t in deriv.content.data if t.type == "scatter"]
-
-    def traces(seed):
-        random.seed(seed)
-        fig = up.plot_ch_df_as_lines_by_lobe_csv(path, "psd", [1.0, 2.0, 3.0], "mag")
-        return [t.name for t in fig.data]
-
-    assert dots(1) == dots(2)
-    assert len({y for _, y in dots(1)}) > 1, "the dots are still spread around the box"
-    assert traces(1) == traces(2)
-    assert traces(1) != sorted(traces(1)), "the traces are still mixed"
-
-
-def test_lines_by_lobe_of_a_metric_it_does_not_know_name_it_and_draw_nothing(tmp_path, found_file, capsys):
-    """M3.1c item 6: an unknown metric printed "No proper column in df! Check
-    the metric!" and went on with no column prefix (an UnboundLocalError on
-    the first channel of the type). It says which metric, and gives what it
-    gives when it has nothing to draw: None, which its callers handle."""
-    path = found_file(_channel_table(tmp_path))
-    assert up.plot_ch_df_as_lines_by_lobe_csv(path, "std", [1.0, 2.0, 3.0], "mag") is None
-    assert capsys.readouterr().out == ("___MEGqc___: No lines by lobe of the metric 'std': it knows psd, ecg, eog, "
-                                       "smoothed_ecg and smoothed_eog.\n")
-    assert up.plot_ch_df_as_lines_by_lobe_csv(path, "psd", [1.0, 2.0, 3.0], "grad") is None  # nothing to draw
-
-
-def test_the_noise_pie_has_no_slice_for_a_rounding_remainder(tmp_path, found_file, monkeypatch):
+def test_the_noise_pie_has_no_slice_for_a_rounding_remainder():
     """The noise pie's parts add up to 100 % by construction (the main signal
     is the rest), but in their last digits the sum can land just above: from
     Python 3.12 on, sum() adds floats with compensation, and these numbers of
     ds_meg_example_2's sub-CC321025 (magnetometers, as pandas 3.1 reads them)
-    left 1.4e-14 %, drawn as a slice "other frequencies: 0 fT/√Hz". Given in
-    memory, whatever a parser makes of them; before 3.12 the rest is 0."""
-    table = pd.DataFrame({
-        "noisy_freqs_mag": [15.0, 20.0, 50.0, 100.0],
-        "noise_ampl_mag": [6.557651272715852e-13, 3.0785838329846617e-13, 4.054644487448699e-12,
-                           4.329374679628363e-13],
-        "noise_ampl_relative_to_signal_mag": [0.05447617567144697, 0.025574625232471702,
-                                              0.33683024027601466, 0.03596528174290561],
-        "total_amplitude_mag": [1.2037649838465012e-11, None, None, None]})
-    rel = table["noise_ampl_relative_to_signal_mag"].tolist()
+    left 1.4e-14 %, drawn as a slice "other frequencies: 0 fT/√Hz" before M3.3.
+    The subject report's pie (meg_qc.report.figures.spectra.shares): the noise
+    peaks and the main signal; the bands' pie names other frequencies only for
+    a share above 1e-9."""
+    from meg_qc.report.figures.spectra import shares
+    from meg_qc.report.measures import Spectra
+
+    noise = pd.DataFrame({"frequency": [15.0, 20.0, 50.0, 100.0],
+                          "amplitude": [6.557651272715852e-13, 3.0785838329846617e-13, 4.054644487448699e-12,
+                                        4.329374679628363e-13],
+                          "share": [0.05447617567144697, 0.025574625232471702, 0.33683024027601466,
+                                    0.03596528174290561],
+                          "total": [1.2037649838465012e-11, np.nan, np.nan, np.nan]})
+    rel = noise["share"].tolist()
     if sys.version_info >= (3, 12):
         assert 100 - sum(rel + [1 - sum(rel)]) * 100 > 0, "the numbers no longer leave a remainder"
-    path = tmp_path / "sub-01_task-rest_desc-PSDnoiseMag_meg.tsv"
-    path.write_text("")
-    monkeypatch.setattr(up, "read", lambda found: table.copy())
-    (derivative,) = up.plot_pie_chart_freq_csv(found_file(path), "mag", "noise")
-    names = [label.split(":")[0] for label in derivative.content.data[0].labels]
-    assert names == ["15.0 Hz noise", "20.0 Hz noise", "50.0 Hz noise", "100.0 Hz noise", "Main signal"]
-
-
-def test_the_recordings_info_table_is_the_same_html_every_time(tmp_path, found_file):
-    """MNE gives the sections of its Info table random ids; the subject report
-    replaces them by ids derived from the recording, the same in every run."""
-    from meg_qc.plotting import meg_qc_plots
-    info = mne.create_info(["MEG0111", "MEG0112"], 1000.0, ["mag", "grad"])
-    path = tmp_path / "sub-01_task-rest_desc-RawInfo_meg.fif"
-    mne.io.write_info(path, info)
-    first = meg_qc_plots._safe_load_raw_info_html(found_file(path))
-    assert first and first == meg_qc_plots._safe_load_raw_info_html(found_file(path))
-    ids = set(meg_qc_plots._UUID.findall(first))
-    assert ids, "MNE's table still names its sections"
-    other = meg_qc_plots.stable_element_ids(info._repr_html_(), "sub-02_task-rest_desc-RawInfo_meg.fif")
-    assert not ids & set(meg_qc_plots._UUID.findall(other)), "two recordings on one page keep apart"
+    bands = {"bands": ["delta", "theta"], "absolute": [1.0, 2.0], "relative": [0.4, 0.6 + 1e-15], "total": 3.0}
+    sp = Spectra("mag", "fT", ["MEG0111"], np.arange(3.0), np.ones((1, 3)), noise, bands)
+    pie, _bar = shares(sp, "noise")
+    names = [label.split(":")[0] for label in pie["data"][0]["labels"]]
+    assert names == ["15 Hz noise", "20 Hz noise", "50 Hz noise", "100 Hz noise", "Main signal"]
+    pie, _bar = shares(sp, "bands")
+    assert [label.split(":")[0] for label in pie["data"][0]["labels"]] == ["delta", "theta"]
 
 
 # --------------------------------------------------------------------------- #
@@ -501,8 +456,10 @@ def test_every_reader_of_the_event_summary_reads_both_forms(tmp_path, tsv_path, 
     path = _event_summary(tmp_path / "calc", tsv_path)
     found = AnnotationManager().load([found_file(path)])
     assert found.bids_event_onsets == [1.0, 2.5] and found.bids_event_ids == [2, 3]
-    derivs = up.plot_stim_events_comparison_table(found_file(path))
-    assert any("BIDS events.tsv summary" in str(d.content.layout.title.text) for d in derivs)
+    from meg_qc.outputs import read
+    from meg_qc.report.figures.events import tables
+    bids = tables(read(found_file(path)))["bids"]
+    assert bids["rows"] == [["2", "standard", "1"], ["3", "deviant", "1"], ["Total", "", "2"]]
 
 
 def test_the_manifest_names_the_settings_snapshot_and_the_given_file(tmp_path):

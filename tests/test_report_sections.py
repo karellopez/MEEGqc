@@ -1,7 +1,9 @@
-"""M3.1f: choosing the sections a report builds (the report option
-``sections``; meg_qc.plotting.page_sections): a left-out section is not read
-or drawn, the sections built are the full page's figure for figure, the
-page's frame is always there, and the page names what it leaves out."""
+"""M3.1f, M3.3: choosing the parts a dataset-level report builds (the report
+options ``parts``, ``skip_parts`` and ``add_parts``; meg_qc.plotting.page_sections
+over meg_qc.report.parts): a left-out family is not read or drawn, the
+families built are the full page's figure for figure, the page's frame is
+always there, and the page names what it leaves out. (The subject report's
+parts: tests/test_subject_report.py.)"""
 from __future__ import annotations
 
 import importlib.util
@@ -10,14 +12,11 @@ import re
 import sys
 from pathlib import Path
 
-import plotly.graph_objects as go
 import pytest
 
-from meg_qc.calculation.objects import QC_derivative
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import meg_qc_dataset_qc_plots as qcp
 from meg_qc.plotting import meg_qc_multi_dataset_plots as multi
-from meg_qc.plotting import meg_qc_plots as plots
 from meg_qc.plotting.report_options import ReportOptions
 
 REPO = Path(__file__).resolve().parents[1]
@@ -33,63 +32,9 @@ def _load(name: str, path: Path):
 
 compare = _load("compare_outputs_for_sections", REPO / "scripts" / "compare_outputs.py")
 reports = _load("dataset_reports_for_sections", REPO / "tests" / "test_dataset_reports_outputs.py")
-inputs = _load("subject_inputs_for_sections", REPO / "tests" / "test_subject_report_inputs.py")
-PSD = ReportOptions(sections=frozenset({"psd"}))
+PSD = ReportOptions(parts=("psd",))
 #: Words a figure title of a left-out family holds (psd built).
 LEFT_OUT = re.compile(r"\b(STD|PtP|ECG|EOG|Muscle|muscle|Head|head)\b")
-
-
-# --------------------------------------------------------------------------- #
-# The subject report
-# --------------------------------------------------------------------------- #
-def _subject_report(tmp_path, monkeypatch, options):
-    dataset = tmp_path / "ds"
-    analysis = inputs._analysis_folder(dataset)
-    metrics, by_subject = inputs._inputs(analysis)
-    built, sensors = [], []
-
-    def build(metric, sources, report_texts, plot_settings, include_sensor_plots=True, stimulus_events=False):
-        built.append(metric)
-        section = plots._metric_to_report_section(metric)
-        fig = go.Figure(go.Scatter(x=[0, 1], y=[1, 2]))
-        fig.update_layout(title=f"{metric} figure")
-        return {section: [QC_derivative(content=fig, name=f"{metric} figure", content_type="plotly")]}, {}
-
-    def sensor_figures(derivs):
-        sensors.append(sorted(d.found.path.name for d in derivs))
-        return [], []
-
-    monkeypatch.setattr(plots, "_build_metric_derivatives", build)
-    monkeypatch.setattr(plots, "_collect_run_sensor_derivatives", sensor_figures)
-    plots.process_subject(sub="01", derivs_to_plot=by_subject["01"], metrics=metrics,
-                          plot_settings={"m_or_g": ["mag", "grad"]}, analysis=analysis, dataset_name="ds",
-                          report_options=options)
-    page = next(analysis.root.glob("reports/sub-01/meg/*.html")).read_text(encoding="utf-8")
-    return page, built, sensors
-
-
-def _tab_labels(page: str):
-    row = page.index('<div class="tab-row">')
-    return re.findall(r"<button class='tab-btn[^']*' data-target='[^']+'>([^<]*)</button>",
-                      page[row:page.index("</div>", row)])
-
-
-def test_a_subject_report_builds_and_reads_only_its_sections_and_names_the_others(tmp_path, monkeypatch):
-    full, built_all, sensors_all = _subject_report(tmp_path / "all", monkeypatch, ReportOptions())
-    page, built, sensors = _subject_report(tmp_path / "psd", monkeypatch, PSD)
-    assert set(built_all) >= {"STDs", "PtPsManual", "PSDs", "ECGs", "EOGs", "Muscle", "stimulus", "EventSummary"}
-    assert set(built) == {"PSDs"}, "no other metric's files read or drawn"
-    assert sensors == sensors_all, "the overview's sensors from the same files"
-    assert _tab_labels(full)[0] == "Overview" and "STD" in _tab_labels(full)
-    assert _tab_labels(page) == ["Overview", "PSD", "QC summary", "Settings"]
-    assert ("<p><strong>Sections left out:</strong> this report leaves out STD, PtP, ECG, EOG, Muscle, Head and "
-            "Stimulus because it was built with --sections psd; what it leaves out says nothing about the data.</p>"
-            "<p><strong>Report options:</strong> --sections psd</p>") in page
-    assert "Sections left out" not in full and "Report options:" not in full
-    # The PSD tab and the frame are the full page's, figure for figure.
-    figures = [p["figure"]["layout"]["title"]["text"] for p in compare.payloads_as_drawn(page)]
-    assert figures == [t for t in (p["figure"]["layout"]["title"]["text"]
-                                   for p in compare.payloads_as_drawn(full)) if t.startswith("PSDs")]
 
 
 # --------------------------------------------------------------------------- #
@@ -186,9 +131,9 @@ def test_a_dataset_level_report_builds_its_sections_as_the_full_page_does(datase
     # The synthetic outputs draw STD figures and the frame: STD's are left out, the frame kept.
     assert sum("PSD" in t or "Mains" in t for t in where_b) == sum("PSD" in t or "Mains" in t for t in where_a)
     assert len(b) < len(a)
-    families = "STD, PtP, ECG, EOG and Muscle" if "QC" in kind else "STD, PtP, ECG, EOG, Muscle and Head"
-    assert f"Sections left out:</strong> this report leaves out {families} because" in page
-    assert "--sections psd" in page and "Report options" not in full
+    families = "STD, PtP, ECG, EOG and Muscle" if "QC" in kind else "STD, PtP, ECG, EOG, Muscle and Head motion"
+    assert f"Parts left out:</strong> this report leaves out {families} because" in page
+    assert "--parts psd" in page and "Report options" not in full
     if "QC" in kind:  # the GQI is the page's frame
         assert sum("GQI" in t for t in where_b) == sum("GQI" in t for t in where_a) > 0
 
@@ -201,7 +146,7 @@ def test_the_ecg_eog_provenance_belongs_to_ecg_and_eog(datasets, kind):
     assert label in _pages(datasets, ReportOptions())[kind]
     assert label not in _pages(datasets, PSD)[kind]
     for keys in ({"ecg"}, {"eog"}, {"psd", "ecg"}):
-        assert label in _pages(datasets, ReportOptions(sections=frozenset(keys)))[kind], keys
+        assert label in _pages(datasets, ReportOptions(parts=tuple(sorted(keys))))[kind], keys
 
 
 def test_the_provenance_left_out_costs_nothing(datasets, monkeypatch):
@@ -214,7 +159,7 @@ def test_the_provenance_left_out_costs_nothing(datasets, monkeypatch):
     qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=PSD)
     multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], report_options=PSD)
     assert calls == []
-    dsp.make_dataset_plots_meg_qc(str(first), report_options=ReportOptions(sections=frozenset({"eog"})))
+    dsp.make_dataset_plots_meg_qc(str(first), report_options=ReportOptions(parts=("eog",)))
     assert "QA" in calls
 
 
@@ -240,12 +185,12 @@ def test_a_left_out_section_costs_nothing(datasets, monkeypatch):
 
 def test_a_report_without_sections_of_a_kind_builds_its_frame_only(datasets):
     """A page left with no section of its own families (the subject's Head and
-    Stimulus in a dataset report) keeps its frame: header, overview tables,
+    Events in a dataset QC report) keeps its frame: header, overview tables,
     the GQI, settings; and says what it leaves out."""
-    page = _pages(datasets, ReportOptions(sections=frozenset({"stimulus"})))["dataset QC"]
+    page = _pages(datasets, ReportOptions(parts=("events",)))["dataset QC"]
     places = _contexts(page)
     assert places and all("GQI" in t for t in places), [t for t in places if "GQI" not in t][:5]
-    assert "leaves out STD, PtP, PSD, ECG, EOG and Muscle because it was built with --sections stimulus" in page
+    assert "leaves out STD, PtP, PSD, ECG, EOG and Muscle because it was built with --parts events" in page
     assert "Cohort QC overview" in page and ">Settings</button>" in page
 
 

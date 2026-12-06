@@ -86,6 +86,20 @@ What is compared, per file (paths relative to A and B):
   script element) taken out. It is listed under the single file's name, so
   a split folder compares with a single page and with another split folder,
   by the rules above.
+* The subject report since M3.3 (meg_qc.report: a page whose figures are
+  specs, ``<script type="application/json" id="s-<n>">``, with the values
+  several of them draw held once, ``id="r-<name>"``, and named
+  ``{"$ref": name}``) is read by :func:`report_figures`: every figure by
+  where the page shows it (its card, the recording, channel type and GQI
+  attempt of the switch state, its view, its place in that view), its shared
+  values put back as the page does and its binary arrays decoded; and the
+  text of its pages (each page's cards and headers, the pages in their
+  order, dates, durations and versions masked, and what its report
+  information quotes of the calculation's run log, the command and the
+  machine, masked as the run logs are read: presence only). Its folder form (one
+  ``index.html``, ``NN-<page>.html`` files, plotly.js, the report's style
+  sheet and script) is read as the one file. A report of this form against
+  one of the form before is a difference ("the form of the report").
 
 ``--strict-order`` (added for M1 1.14, the reproducibility proof and the M2.2
 refactoring steps, which must change no output at all): the same rules, except
@@ -595,7 +609,8 @@ def _decode(obj):
 #: A split report's folder (meg_qc.outputs.split_reports): its first page,
 #: and the names of the files it holds.
 _SPLIT_INDEX = "index.html"
-_SPLIT_FILE = re.compile(r"index\.html|\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.html|plotly-[0-9A-Za-z.+-]+\.min\.js")
+_SPLIT_FILE = re.compile(r"index\.html|\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.html|plotly-[0-9A-Za-z.+-]+\.min\.js"
+                         r"|meegqc-report-[0-9A-Za-z.+-]+\.(?:css|js)")
 _SPLIT_STYLE = re.compile(r"  <style>\n    a\.tab-link \{ display: inline-block;.*?  </style>\n", re.S)
 _SPLIT_NAV = re.compile(r"      <nav class='split-nav'>.*?</nav>\n", re.S)
 _ROW_ITEM = re.compile(r"<a class='tab-link' href='([^']+)'>(.*?)</a>|"
@@ -859,7 +874,127 @@ def _signature(d: dict) -> str:
     return norm_text(json.dumps(parts, sort_keys=True, default=str))
 
 
+#: The subject report since M3.3 (meg_qc.report.page): its generator line, its specs and shared values, and
+#: where it shows each figure.
+_REPORT_GENERATOR = '<meta name="generator" content="MEEGqc">'
+_REPORT_JSON = re.compile(r'<script type="application/json" id="([^"]+)">(.*?)</script>', re.S)
+_REPORT_PAGE = re.compile(r'<section class="page" id="page-([^"]+)"[^>]*data-no="(\d+)"')
+#: What a subject report's information quotes of the calculation's run log (the command as typed, the machine),
+#: which the comparison reads as it reads run logs: presence only.
+_RUN_LOG_FACTS = re.compile(r"(<dt>(?:Calculation command|Software and machine)</dt><dd>).*?(</dd>)", re.S)
+_REPORT_PLACE = re.compile(r'<article class="card" id="card-([^"]+)"|<div class="key"([^>]*)>|'
+                           r'<div class="vplot[^"]*" data-v="([^"]+)"|data-spec="(\d+)"')
+
+
+def _report_texts(path: Path) -> list:
+    if path.is_dir():
+        return [p.read_text(encoding="utf-8", errors="replace") for p in sorted(path.glob("*.html"))]
+    return [path.read_text(encoding="utf-8", errors="replace")]
+
+
+def is_report(path: Path) -> bool:
+    """True for a subject report of the form since M3.3 (its file, or its folder)."""
+    first = (path / _SPLIT_INDEX) if path.is_dir() else path
+    with open(first, encoding="utf-8", errors="replace") as fh:
+        return _REPORT_GENERATOR in fh.read(4000)
+
+
+def _resolved(node, shared: dict):
+    if isinstance(node, dict):
+        if isinstance(node.get("$ref"), str) and node["$ref"] in shared:
+            value = shared[node["$ref"]]
+            rest = {k: _resolved(v, shared) for k, v in node.items() if k != "$ref"}
+            return {**value, **rest} if isinstance(value, dict) else value
+        return {k: _resolved(v, shared) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_resolved(v, shared) for v in node]
+    return node
+
+
+def report_figures(path: Path):
+    """A subject report (M3.3) as ({place: figure}, page text lines): see the module's text."""
+    texts = _report_texts(path)
+    specs, shared = {}, {}
+    for text in texts:
+        for ident, body in _REPORT_JSON.findall(text):
+            if ident.startswith("s-"):
+                specs[ident[2:]] = json.loads(body.replace("<\\/", "</"))
+            elif ident.startswith("r-"):
+                shared[ident[2:]] = json.loads(body.replace("<\\/", "</"))
+    pages = []
+    for text in texts:
+        found = list(_REPORT_PAGE.finditer(text))
+        for k, m in enumerate(found):
+            end = found[k + 1].start() if k + 1 < len(found) else text.index("</main>", m.start())
+            pages.append((int(m.group(2)), text[m.start():end]))
+    figures, lines = {}, []
+    for _number, body in sorted(pages):
+        card = key = view = ""
+        n = 0
+        for m in _REPORT_PLACE.finditer(body):
+            if m.group(1) is not None:
+                card, key, view = m.group(1), "", ""
+            elif m.group(2) is not None:
+                key, view = " ".join(re.findall(r'data-[a-z]+="[^"]*"', m.group(2))), ""
+            elif m.group(3) is not None:
+                view, n = m.group(3), 0
+            else:
+                figures[f"{card} [{key}] {view} {n}"] = _decode(_resolved(specs[m.group(4)], shared))
+                n += 1
+        visible = re.sub(r"<[^>]+>", "\n", _RUN_LOG_FACTS.sub(r"\1(the run log's)\2", body))
+        visible = _VERSION.sub(lambda v: v.group(1) + "<version>", norm_text(visible))
+        visible = _DURATION.sub("<duration>", _DATE.sub("<date>", visible))
+        lines += [line.strip() for line in visible.splitlines() if line.strip()]
+    return figures, lines
+
+
+def _compare_reports(pa: Path, pb: Path, tally: Tally):
+    """Two subject reports of the M3.3 form: every figure at its place, then the text of the pages."""
+    fa, ta = report_figures(pa)
+    fb, tb = report_figures(pb)
+    if set(fa) != set(fb):
+        only_a, only_b = sorted(set(fa) - set(fb)), sorted(set(fb) - set(fa))
+        return "diff", (f"figures at {len(only_a)} places only in A, {len(only_b)} only in B, e.g. "
+                        f"{(only_a[:1] or [''])[0]!r} vs {(only_b[:1] or [''])[0]!r}")
+    differing, order, first_bad = Counter(), 0, None
+    for place in sorted(fa):
+        out = []
+        compare_json_values(fa[place], fb[place], "", tally, out)
+        if not out:
+            continue
+        if not STRICT and same_items(fa[place], fb[place], tally):
+            order += 1
+            continue
+        differing[place.split(" ")[0]] += 1
+        first_bad = first_bad or f"{place}: {out[0][:120]}"
+    notes = [f"{len(fa)} figures"]
+    status = "equal"
+    if order:
+        notes.append(f"{order} hold the same values in another order")
+        status = "order-only"
+    if differing:
+        notes.append(f"{sum(differing.values())} differ (first {first_bad}); by card {dict(differing.most_common(15))}")
+        status = "diff"
+    if ta != tb:
+        if not STRICT and sorted(ta) == sorted(tb):
+            notes.append("page text: the same lines in another order")
+            status = "order-only" if status == "equal" else status
+        else:
+            ca, cb = Counter(ta), Counter(tb)
+            only_a, only_b = list((ca - cb).elements()), list((cb - ca).elements())
+            status = "diff"
+            notes.append(f"page text: {len(only_a)} line(s) only in A, {len(only_b)} only in B, e.g. "
+                         f"{(only_a[0][:90] if only_a else '')!r} vs {(only_b[0][:90] if only_b else '')!r}")
+    return status, "; ".join(notes)
+
+
 def compare_html(pa: Path, pb: Path, rel: str, tally: Tally):
+    new_a, new_b = is_report(pa), is_report(pb)
+    if new_a or new_b:
+        if new_a and new_b:
+            return _compare_reports(pa, pb, tally)
+        return "diff", (f"the form of the report: A {'the subject report of M3.3' if new_a else 'the form before'}, "
+                        f"B {'the subject report of M3.3' if new_b else 'the form before'}")
     sa, sb = read_page(pa), read_page(pb)
     keep = (lambda d: d) if STRICT else _mask_random
     da = [keep(_decode(p)) for p in payloads_as_drawn(sa)]

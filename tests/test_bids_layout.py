@@ -378,16 +378,6 @@ def test_every_column_of_the_golden_tables_is_described():
         assert by_kind[kind] == columns.names(kind), kind
 
 
-def test_the_subject_report_s_gqi_card_names_no_layout_s_path():
-    from meg_qc.plotting.meg_qc_plots import _build_subject_gqi_metric_panel
-    html = _build_subject_gqi_metric_panel([{"attempt": 1, "modality": "meg", "task": "rest", "GQI": 80,
-                                             "tsv_path": "x/table.tsv", "tsv_listed": "x/table.tsv"}])
-    text = re.sub(r"<li>.*?</li>|<td>.*?</td>", "", html)
-    for marker in (K.SUMMARY_REPORTS, K.GROUP_METRICS, "desc-", "{meg,eeg}", ".tsv"):
-        assert marker not in text, marker
-    assert "Global Quality Index tables" in text
-
-
 def test_the_viewer_climbs_as_deep_as_the_layouts_nest(tmp_path, monkeypatch):
     from meg_qc.outputs import analyses_near, location
     assert location.results_depth() == 3

@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import copy
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import pytest
@@ -144,48 +143,6 @@ def test_a_trace_at_index_zero_still_gets_a_control():
 
 # ── the real figure: STD channel x epoch heatmap ───────────────────────────
 
-def _std_table(path, n_channels=6, n_epochs=12):
-    rng = np.random.default_rng(0)
-    rows = []
-    for c in range(n_channels):
-        row = {"Name": f"MEG{c:04d}", "Type": "mag", "Lobe": "Left Frontal",
-               "Lobe Color": "#1f77b4", "System": "TRIUX", "Sensor_location_0": 0.0,
-               "Sensor_location_1": 0.0, "Sensor_location_2": 0.0, "Time series": np.nan,
-               "STD all": 4e-13}
-        row.update({f"STD epoch_{e}": float(rng.uniform(2e-13, 6e-13)) for e in range(n_epochs)})
-        rows.append(row)
-    pd.DataFrame(rows).to_csv(path, sep="\t")
-    return path
-
-
-def test_heatmap_band_edges_stay_hidden_through_every_button(tmp_path, found_file):
-    from meg_qc.plotting.universal_plots import boxplot_epoched_xaxis_channels_csv
-    table = found_file(_std_table(tmp_path / "std.tsv"), "std_per_channel")
-    derivs = boxplot_epoched_xaxis_channels_csv(table, "mag", "stds")
-    fig = derivs[0].content
-    edges = [i for i, tr in enumerate(fig.data)
-             if getattr(tr, "line", None) is not None and tr.line.width == 0]
-    assert len(edges) == 8, edges
-    for i in edges:
-        assert fig.data[i].line.color == "rgba(0,0,0,0)"
-    attach_distribution_style_controls(fig)
-    for args in _buttons(fig, "Line thickness level"):
-        after = _apply(fig, args)
-        assert all(after.data[i].line.width == 0 for i in edges)
-
-
-def test_heatmap_legend_shows_the_bands_themselves(tmp_path, found_file):
-    """The band entries belong to the filled traces, grouped with their edge."""
-    from meg_qc.plotting.universal_plots import boxplot_epoched_xaxis_channels_csv
-    table = found_file(_std_table(tmp_path / "std.tsv"), "std_per_channel")
-    fig = boxplot_epoched_xaxis_channels_csv(table, "mag", "stds")[0].content
-    entries = {tr.name: tr for tr in fig.data
-               if tr.showlegend is not False and str(tr.name).startswith("Middle")}
-    assert set(entries) == {"Middle 90% of channels", "Middle 50% of channels"}
-    for tr in entries.values():
-        assert tr.fill == "tonexty" and tr.legendgroup in {"band90", "band50"}
-
-
 def test_plot_settings_matches_buttons_whatever_their_padding():
     """The dataset heatmap pads its thickness labels ("   3   ") to widen the
     buttons; a choice saved as "3" must still find them, and the panel must
@@ -281,16 +238,3 @@ def test_every_shared_bar_takes_part_in_the_plot_settings():
         bind = page[page.index("function bindSummarySharedControls"):]
         bind = bind[:bind.index("function renderLazyInScope")]
         assert "__psRegisterSharedBar(panel)" in bind, name
-
-
-def test_figures_are_asked_only_for_the_channel_types_a_table_holds(tmp_path, found_file):
-    from meg_qc.plotting.universal_plots import channel_types_in
-    table = tmp_path / "sub-01_desc-EOGs_meg.tsv"
-    table.write_text("\tName\tType\tLobe\n0\tMEG0111\tmag\tLeft\n1\tMEG0112\tgrad\tLeft\n")
-    assert channel_types_in(found_file(table), ["mag", "grad", "eeg"]) == ["mag", "grad"]
-    # A reference channel's table has no Type column: nothing is left out.
-    reference = tmp_path / "sub-01_desc-EOGchannel_meg.tsv"
-    reference.write_text("EOG062\tevent_indexes\n0.1\t5\n")
-    assert channel_types_in(found_file(reference), ["mag", "grad", "eeg"]) == ["mag", "grad", "eeg"]
-    missing = found_file(tmp_path / "sub-01_desc-EOGs_eeg.tsv")
-    assert channel_types_in(missing, ["mag"]) == ["mag"]

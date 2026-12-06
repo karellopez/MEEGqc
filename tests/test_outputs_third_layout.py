@@ -360,7 +360,7 @@ def test_descriptions_and_logs_are_written_the_same_in_every_layout(tmp_path, re
 def test_report_inputs_and_dataset_records_are_listed_alike_in_every_layout(tmp_path, registered):
     from meg_qc.plotting.meg_qc_dataset_plots import _machine_readable_rows, ChTypeAccumulator
     from meg_qc.summaries import run_records
-    from meg_qc.plotting.meg_qc_plots import report_inputs, report_metrics
+    from meg_qc.report.reading import subject_data, subject_modalities
     listed = []
     for analysis in _analyses(tmp_path):
         for recording in (REC, FLAT, recording_from_raw("sub-009_ses-1_task-deduction_acq-x_run-1_meg.fif")):
@@ -371,43 +371,39 @@ def test_report_inputs_and_dataset_records_are_listed_alike_in_every_layout(tmp_
                   source="megnet")
         inventory = scan(analysis)
         by_relpath = {f.relpath: f for f in inventory.found}
-        inputs = report_inputs(inventory, report_metrics(inventory))
+        inputs = {sub: [(r.key, sorted((kind, f.param("source") or "", f.param("ch") or "")
+                                       for kind, founds in r.files.items() for f in founds))
+                        for m in mods for r in subject_data(analysis, inventory, sub, m, "ds").recordings]
+                  for sub, mods in subject_modalities(inventory).items()}
         records = run_records(inventory)
         accumulator = ChTypeAccumulator()
         accumulator.sources.update(f for record in records.values() for f in record.found.values())
         listed.append((
-            {sub: [(d.metric, d.found.kind, d.found.recording, d.found.params) for d in derivs]
-             for sub, derivs in inputs.items()},
+            inputs,
             [(key, list(record.found)) for key, record in records.items()],
             # The rows shown, as the MEEGqc layout names their files.
             [listed_as(by_relpath[row]) for row in _machine_readable_rows({"x": accumulator})],
         ))
     (inputs_a, records_a, rows_a), (inputs_b, records_b, rows_b) = listed
     assert inputs_a == inputs_b and records_a == records_b
+    assert sorted(inputs_a) == ["009", "012"] and len(inputs_a["009"]) == 2
     assert rows_a == rows_b and len(rows_a) > 20
 
 
-def test_the_subject_report_s_gqi_card_and_info_are_drawn_alike_in_every_layout(tmp_path, registered):
-    """The card listed its source tables sorted by their paths, and the
-    recording's Info table took its element ids from its file's name."""
-    from meg_qc.plotting.meg_qc_plots import (
-        _build_subject_gqi_metric_panel, _collect_subject_gqi_task_rows, _safe_load_raw_info_html)
+def test_the_subject_report_s_gqi_and_info_are_read_alike_in_every_layout(tmp_path, registered):
+    """The subject report (M3.3) reads a recording's GQI attempts in their order (10 after 2) and its
+    information through meg_qc.outputs: the same in every layout."""
+    from meg_qc.report.reading import subject_data
     shown = []
     for analysis in _analyses(tmp_path):
-        for attempt in (1, 2, 10):
-            for modality in ("meg", "eeg"):
-                table = pd.DataFrame({"subject": ["sub-009"], "task": ["rest"], "GQI": [80 + attempt],
-                                      "modality": [modality]})
-                write(analysis, "gqi_table", table, attempt=attempt, modality=modality)
+        write(analysis, "simple_metrics", {"STD": {}}, recording=REC)
+        for attempt in (10, 1, 2):
+            write(analysis, "gqi_recording", {"GQI": 80 + attempt, "GQI_metrics": {}, "GQI_penalties": {}},
+                  recording=REC, attempt=str(attempt))
         write(analysis, "recording_info", _content("recording_info", tmp_path), recording=REC)
-        inventory = scan(analysis)
-        tables = sorted(select(inventory, "gqi_table"), key=listed_as)
-        names = {f.relpath: listed_as(f) for f in tables}
-        html = _build_subject_gqi_metric_panel(_collect_subject_gqi_task_rows(subject="009", gqi_tables=tables))
-        for theirs, ours in sorted(names.items(), key=lambda item: -len(item[0])):
-            html = html.replace(theirs, ours).replace(theirs.rsplit("/", 1)[-1], ours.rsplit("/", 1)[-1])
-        (info,) = select(inventory, "recording_info")
-        shown.append((html, _safe_load_raw_info_html(info)))
-    (panel_a, info_a), (panel_b, info_b) = shown
-    assert panel_a == panel_b and panel_a.count("<li><code>") == 6
-    assert info_a == info_b and info_a
+        data = subject_data(analysis, scan(analysis), "009", "meg", "ds")
+        (rec,) = data.recordings
+        info = rec.info
+        shown.append(([(a, g["GQI"]) for a, g in data.gqi_of(rec)], data.attempts, info["ch_names"], info["sfreq"]))
+    assert shown[0] == shown[1]
+    assert shown[0][0] == [(1, 81), (2, 82), (10, 90)] and shown[0][1] == [1, 2, 10]

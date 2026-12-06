@@ -165,20 +165,6 @@ def test_the_qc_report_shows_no_mag_tab_for_data_without_magnetometers(tmp_path)
     assert _top_tabs(qc._build_report_html("ds", ctf, [], "1", {}, {}, allowed_tabs=["MAG"])) == ["MAG"]
 
 
-def test_the_subject_report_shows_no_count_for_a_type_the_recording_lacks():
-    """The subject report's ECG and EOG summary from the GQI table's row:
-    the table's own missing mark ("-") where the row holds no count (it
-    wrote " (%)" for an empty cell); a count as before."""
-    from meg_qc.plotting import meg_qc_plots
-    row = {"attempt": 1, "task": "rest", "ECG_mag_high_corr_num": "", "ECG_mag_high_corr_percentage": "",
-           "ECG_grad_high_corr_num": "2.0", "ECG_grad_high_corr_percentage": "33.3",
-           "ECG_eeg_high_corr_num": "0.0", "ECG_eeg_high_corr_percentage": "0.0"}
-    html = meg_qc_plots._build_ecg_eog_affected_summary(metric="ecg", run_label="rest", gqi_rows=[row])
-    cells = dict(re.findall(r"<td>([^<]*)</td><td>([^<]*)</td>", html))
-    assert cells["MAG affected channels"] == "-"
-    assert cells["GRAD affected channels"] == "2.0 (33.3%)" and cells["EEG affected channels"] == "0.0 (0.0%)"
-
-
 def _availability(content: str):
     """The columns of a view's Cohort QC overview (its column availability
     table): name, available, missing."""

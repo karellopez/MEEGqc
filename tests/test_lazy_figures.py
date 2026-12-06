@@ -272,10 +272,28 @@ def _with_menu(fig, **menu):
     return fig
 
 
+def _log_buttons(fig):
+    """Two rows of buttons switching the axes between linear and log (as the subject report drew them before
+    M3.3): a figure with menus and no axes in its layout."""
+    def row(axis, x):
+        return {"buttons": [{"args": [{f"{axis}axis.type": kind}], "label": f"{axis.upper()} {kind}",
+                             "method": "relayout"} for kind in ("linear", "log")],
+                "direction": "right", "showactive": True, "type": "buttons", "x": x, "y": -0.1}
+    fig.update_layout(updatemenus=[row("x", 0.15), row("y", 1)])
+    return fig
+
+
+def _names_buttons(fig):
+    """Buttons showing the sensors' names on hover or always (as the subject report drew them before M3.3)."""
+    fig.update_layout(updatemenus=[{"type": "buttons", "showactive": True, "buttons": [
+        {"label": "Show channels names on hover", "method": "update", "args": [{"mode": "markers"}]},
+        {"label": "Always show channels names", "method": "update", "args": [{"mode": "markers+text"}]}]}])
+    return fig
+
+
 def _figures():
     from plotly.subplots import make_subplots
 
-    from meg_qc.plotting.universal_plots import add_log_buttons, switch_names_on_off
     sub = make_subplots(rows=2, cols=2)
     sub.add_trace(go.Scatter(x=[0, 1], y=[1, 2], mode="lines+markers"), row=2, col=2)
     sub.update_layout(title="Subplots", height=900)
@@ -289,8 +307,8 @@ def _figures():
         "violin with subject dots": _violin_with_subject_dots(),
         "histogram": _histogram(),
         "lines with a title": lines,
-        "log buttons": add_log_buttons(go.Figure(go.Scatter(x=[1, 2], y=[1, 10], mode="lines"))),
-        "names on and off": switch_names_on_off(go.Figure(go.Scatter(x=[1], y=[1], mode="markers+text", text=["a"]))),
+        "log buttons": _log_buttons(go.Figure(go.Scatter(x=[1, 2], y=[1, 10], mode="lines"))),
+        "names on and off": _names_buttons(go.Figure(go.Scatter(x=[1], y=[1], mode="markers+text", text=["a"]))),
         "markers only": go.Figure(go.Scatter(x=[1, 2], y=[3, 4], mode="markers", marker={"size": 10})),
         "bar without axes in its layout": go.Figure(go.Bar(x=[1], y=[2])),
         "3-D": go.Figure(go.Scatter3d(x=[0], y=[0], z=[0], mode="markers"), layout={"scene": {"xaxis": {"title": "x"}}}),
@@ -321,8 +339,8 @@ _FLAGS = [(True, True), (True, False), (False, True), (False, False)]
 #: The figures above whose layout names no axis but that draw cartesian
 #: traces (and have no axis control of their own): since 3.1c (item 8) the
 #: dataset-level pages give them the axis-label size control, as the subject
-#: page did, so with that control the dataset-level page before 3.1b matches
-#: today's only with the subject page's way (``axes_from_traces``).
+#: page before M3.3 did, so with that control the dataset-level page before
+#: 3.1b matches today's only with that way (``axes_from_traces``).
 WITHOUT_AXES_IN_THEIR_LAYOUT = {
     "log buttons", "names on and off", "markers only", "bar without axes in its layout", "frames",
     "its own thickness control", "a menu without buttons", "an empty template", "another template",
@@ -354,22 +372,6 @@ def test_figure_to_div_writes_what_it_wrote_before(name, flags):
     assert json.dumps(fig.to_plotly_json(), cls=PlotlyJSONEncoder) == given  # the figure given is left as it was
 
 
-@pytest.mark.parametrize("name", FIGURES)
-def test_the_subject_report_writes_what_it_wrote_before(name):
-    from meg_qc.calculation.objects import QC_derivative
-    from meg_qc.plotting import meg_qc_plots
-    fig = _figures()[name]
-    lf.start_page()
-    expected_div, expected_payload = before.subject_figure(go.Figure(fig))
-    expected_payload = drawn.drawn_text(expected_payload)
-    lf.start_page()
-    assert meg_qc_plots._register_lazy_plotly_figure(fig) == expected_div
-    assert _drawn_payload() == expected_payload
-    lf.start_page()
-    block = meg_qc_plots._plot_block_from_derivative(QC_derivative(content=fig, name="n", content_type="plotly"))
-    assert expected_div in block and _drawn_payload() == expected_payload
-
-
 # ---------------------------------------------------------------------------
 # 3.1c item 13: two invariants the speed of 3.1b rests on
 # ---------------------------------------------------------------------------
@@ -387,8 +389,6 @@ def test_building_a_page_never_changes_a_cached_template():
     changed it while it built a figure (the title taken out, a view's
     transform, the subject page's title and margin, the controls) would give
     every later figure with that template the changed one."""
-    from meg_qc.calculation.objects import QC_derivative
-    from meg_qc.plotting import meg_qc_plots
     from meg_qc.plotting import payload_json as pj
 
     def text(value):
@@ -401,9 +401,6 @@ def test_building_a_page_never_changes_a_cached_template():
     assert text(pj._TEMPLATES[key]) == copied
     lf.figure_to_div(_template_figure(), include_plot_controls=False)
     lf.figure_to_div(_template_figure(), transform=lambda page: page.update_layout(xaxis_title="x", height=300))
-    meg_qc_plots._register_lazy_plotly_figure(_template_figure())
-    meg_qc_plots._plot_block_from_derivative(QC_derivative(content=_template_figure(), name="n",
-                                                           content_type="plotly"))
     assert text(pj._TEMPLATES[key]) == copied, "building those pages left the cached template as it was"
     # A second figure with the same template, after them: the right template,
     # every byte as the way before 3.1b gives (the payload as the page draws it).
@@ -411,32 +408,6 @@ def test_building_a_page_never_changes_a_cached_template():
     div = lf.figure_to_div(_template_figure())
     expected = before.figure_to_div(_template_figure(), axes_from_traces=True)
     assert (div, _drawn_payload()) == (expected[0], drawn.drawn_text(expected[1]))
-    lf.start_page()
-    expected = before.subject_figure(_template_figure())
-    assert (meg_qc_plots._register_lazy_plotly_figure(_template_figure()),
-            _drawn_payload()) == (expected[0], drawn.drawn_text(expected[1]))
-
-
-@pytest.mark.parametrize("name", FIGURES)
-def test_a_figure_block_built_twice_from_one_derivative_is_the_same_and_leaves_it_as_it_was(name):
-    """The subject report takes the derivatives as they are since 3.1b (no
-    deep copy): a block built from one must leave it as it was, so a second
-    block from it is the same, byte for byte. (Plotly's copy of a figure
-    moves each trace's "type" key last in the figure copied, 3.1b's defect c:
-    the figure's values are compared, not its keys' order.)"""
-    from meg_qc.calculation.objects import QC_derivative
-    from meg_qc.plotting import meg_qc_plots
-    fig = _figures()[name]
-    deriv = QC_derivative(content=fig, name="n", content_type="plotly", description_for_user="d")
-    given = json.dumps(deriv.content.to_plotly_json(), cls=PlotlyJSONEncoder, sort_keys=True)
-    blocks = []
-    for _ in range(2):
-        lf.start_page()
-        blocks.append((meg_qc_plots._plot_block_from_derivative(deriv), dict(lf.LAZY_PLOT_PAYLOADS),
-                       dict(lf.LAZY_PLOT_TEMPLATES)))
-    assert blocks[0] == blocks[1]
-    assert deriv.content is fig
-    assert json.dumps(deriv.content.to_plotly_json(), cls=PlotlyJSONEncoder, sort_keys=True) == given
 
 
 # ---------------------------------------------------------------------------

@@ -414,7 +414,7 @@ def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path,
 
 
 @pytest.mark.parametrize("module, function, report", [
-    ("meg_qc.create_plots", "get_plots", "make_plots_meg_qc"),
+    ("meg_qc.create_plots", "get_plots", "make_subject_reports"),
     ("meg_qc.create_dataset_plots", "get_dataset_plots", "make_dataset_plots_meg_qc"),
     ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_qc_plots_meg_qc"),
 ], ids=["subject", "dataset QA", "dataset QC"])
@@ -437,7 +437,7 @@ def test_the_report_scripts_name_the_analysis_they_read_and_create_nothing(tmp_p
     assert seen == [[]], "nothing is made in the output folder before the report is called"
     printed = capsys.readouterr().out
     assert str(out) not in printed
-    if report != "make_plots_meg_qc":  # the subject report says it itself
+    if report != "make_subject_reports":  # the subject report says it itself
         assert f"Reading derivatives from: {dataset / 'derivatives' / 'MEEGqc'}\n" in printed
 
 
@@ -616,8 +616,8 @@ def test_the_dataset_level_reports_build_their_pages_with_the_report_options(tmp
     from meg_qc.plotting.report_options import ReportOptions
     from meg_qc.plotting.report_page import SCRIPT_START_JS, SCRIPT_START_VALUES_ONCE_JS
     first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
-    for options in (ReportOptions(), ReportOptions(values_once=True), ReportOptions(stimulus_events=True)):
-        both = tmp_path / f"both_{options.values_once}_{options.stimulus_events}.html"
+    for options in (ReportOptions(), ReportOptions(values_once=True), ReportOptions(trace_float32=True)):
+        both = tmp_path / f"both_{options.values_once}_{options.trace_float32}.html"
         pages = [dsp.make_dataset_plots_meg_qc(str(first), report_options=options)["report"],
                  qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=options),
                  qcp.make_dataset_qc_plots_meg_qc(str(first), output_html=str(both), report_options=options),

@@ -66,7 +66,7 @@ def explained_tab(label: str) -> str:
     """A tab whose figure has a help line (M3.2a), through the dataset QA page's figure block."""
     import plotly.graph_objects as go
     from meg_qc.plotting.meg_qc_dataset_plots import _figure_block
-    ident = {"A": "std_topomap_3d", "B": "psd_spectra"}[label]
+    ident = {"A": "std_map", "B": "psd_spectra"}[label]
     return _figure_block(go.Figure(go.Scatter(x=[0, 1], y=[1, 2])), "Read it.", explanation=ident)
 
 
@@ -145,7 +145,7 @@ def test_the_explanations_of_tabs_built_apart_are_the_page_s(monkeypatch):
         contents = tp.tab_contents(explained_tab, [("A",), ("B",)], workers)
         pages.append((contents, figure_help.used(), lf.payload_script_tags_html()))
     assert pages[0] == pages[1]
-    assert pages[1][1] == ["std_topomap_3d", "psd_spectra"] and "figure-help-texts" in pages[1][2]
+    assert pages[1][1] == ["std_map", "psd_spectra"] and "figure-help-texts" in pages[1][2]
 
 
 def test_the_processes_are_started_with_spawn(monkeypatch):
@@ -293,7 +293,7 @@ def _built(datasets, options, n_jobs):
 
 
 @pytest.mark.parametrize("others", [ReportOptions(), ReportOptions(values_once=True, heatmap_float32=True,
-                                                                    trace_envelope=True, stimulus_events=True)],
+                                                                    trace_envelope=True, trace_float32=True)],
                          ids=["defaults", "with the options that change what a page holds"])
 def test_every_dataset_level_page_built_side_by_side_is_the_page(datasets, others):
     plain = _built(datasets, others, -1)

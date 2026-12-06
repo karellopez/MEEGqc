@@ -52,7 +52,7 @@ def _subject(id: str, shows: str, read: str, problem: str, settings: str, *compu
     return Explanation(id, ("subject",), shows, read, problem, settings, computed_by)
 
 
-_UP = "meg_qc.plotting.universal_plots."
+_FIG = "meg_qc.report.figures."
 _STD = "meg_qc.calculation.metrics.STD_meg_qc."
 _PTP = "meg_qc.calculation.metrics.Peaks_manual_meg_qc."
 _PSD = "meg_qc.calculation.metrics.PSD_meg_qc."
@@ -83,7 +83,8 @@ _MAP_READ = ("Rows are channels, sorted by their median over the epochs (highest
              "cells do not wash out the rest. The top strip gives each epoch's median over the channels with "
              "the bands holding the middle 50 % and 90 % of them, the right strip each channel's median over the "
              "epochs; the Top and Right buttons switch those lines to the mean or the 95th percentile, and the "
-             "Channels buttons put the rows in their natural order.")
+             "Channels buttons put the rows in their natural order. With QC on, a cell where the channel is noisy "
+             "(flat) in the epoch lies under a white (dark) veil, and an epoch the thresholds flag is outlined.")
 _TOPO_COMBINED = ("Channels at the same position, such as the two planar gradiometers of a MEGIN sensor, are "
                   "one dot holding their mean.")
 _ECG_REFERENCE = ("the electrocardiogram (ECG) reference: the recorded ECG channel, MNE's ECG reconstructed from "
@@ -95,53 +96,6 @@ _EOG_REFERENCE = ("the electrooculogram (EOG) reference: the EOG channel carryin
 
 _ALL: Tuple[Explanation, ...] = (
     _subject(
-        "sensors_3d",
-        "The position of every channel of the recording in three dimensions, as the calculation stored it in the "
-        "channel table, colored by the brain area (lobe) MEEGqc assigns to it.",
-        "Drag to turn the view and scroll to zoom; hover over a dot for its channel's name (channels at the same "
-        "position are one dot naming each of them). Click a brain area in the legend to hide or show its "
-        "channels. On MEGIN systems magnetometer names end in 1 (MEG0111) and gradiometer names in 2 or 3 "
-        "(MEG0112, MEG0113).",
-        "Dots in a line or a flat sheet, all at one point, or far from the others mean the channel positions are "
-        "missing or wrong in the recording, so every topographic map of the report is wrong too. Missing dots "
-        "are channels without a position.",
-        "[GENERAL] ch_types decides the channel types drawn and [EEG] montage the positions of the EEG "
-        "electrodes; the MEG sensors' positions come from the recording itself.",
-        _UP + "plot_sensors_3d_csv", _INIT + "chs_dict_to_csv"),
-    _subject(
-        "sensors_2d",
-        "The same channel positions on a flattened head seen from above, nose up, colored by the brain area "
-        "(lobe) MEEGqc assigns to each channel.",
-        "Each dot is a channel; hover for its name. The flattening keeps each channel's direction from the top "
-        "of the head and its angle from it, then shrinks the layout to fit inside the head outline, so distances "
-        "near the edge are compressed. Click a brain area in the legend to hide or show its channels.",
-        "Brain areas mixed together or on the wrong side mean the channel names or positions are not those "
-        "MEEGqc expects, so the brain areas of the other figures are wrong too.",
-        "[GENERAL] ch_types decides the channel types drawn and [EEG] montage the positions of the EEG "
-        "electrodes.",
-        _UP + "plot_sensors_2d_csv", "meg_qc.plotting.topomap_2d.make_flat_sensor_figure"),
-    _subject(
-        "std_topomap_3d",
-        "The standard deviation (STD) of every channel over the whole recording, at the channel's position, one "
-        "channel type at a time, in " + _UNITS + ". " + _TOPO_COMBINED,
-        _TOPO_3D_READ,
-        "A channel much redder than its neighbors is noisy, and one much bluer may be flat or disconnected. A "
-        "large red area at one side of the head often comes from a source of interference or from muscle "
-        "activity near it.",
-        _STD_DATA,
-        _STD + "get_std_all_data", _UP + "plot_3d_topomap_std_ptp_csv"),
-    _subject(
-        "std_topomap_2d",
-        "The standard deviation (STD) of every channel over the whole recording on a flattened head, one channel "
-        "type at a time, in " + _UNITS + ". " + _TOPO_COMBINED,
-        _TOPO_2D_READ,
-        "A single sensor much redder than its neighbors is a noisy channel; one much bluer may be flat or "
-        "disconnected. A red area at one side of the head often comes from interference or from muscle activity "
-        "near it.",
-        _STD_DATA,
-        _STD + "get_std_all_data", _UP + "plot_2d_topomap_std_ptp_csv",
-        "meg_qc.plotting.topomap_2d.make_flat_topomap_figure"),
-    _subject(
         "std_distribution",
         "The standard deviation (STD) of every channel over the whole recording, one dot per channel colored by "
         "its brain area, over a box of all the channels of the type, in " + _UNITS + ".",
@@ -149,10 +103,11 @@ _ALL: Tuple[Explanation, ...] = (
         "the middle half of the channels, with their median as its line; hover over a dot for its channel and "
         "value, and click a brain area in the legend to hide or show its channels.",
         "Dots far to the right of the box are channels with an unusually large STD (noisy); dots far to its left, "
-        "near zero, are channels with almost no signal (flat). The QC summary lists the channels beyond the "
-        "limits [STD] std_lvl sets.",
-        _STD_DATA + " [STD] std_lvl does not change the figure.",
-        _STD + "get_std_all_data", _UP + "boxplot_all_time_csv"),
+        "near zero, are channels with almost no signal (flat). With QC on, the two dashed lines are the "
+        "calculation's limits (the channels' mean plus and minus [STD] std_lvl times their standard deviation), "
+        "and the channels beyond them are ringed (noisy) or framed (flat).",
+        _STD_DATA + " [STD] std_lvl sets the two limits.",
+        _STD + "get_std_all_data", "meg_qc.report.figures.amplitude.distribution"),
     _subject(
         "std_channel_epoch_map",
         "The standard deviation (STD) of every channel in every epoch, in " + _UNITS + ", as a map of channels "
@@ -162,27 +117,7 @@ _ALL: Tuple[Explanation, ...] = (
         "column bright for many channels is an epoch disturbed for all of them (a movement, a burst of "
         "interference), which the top strip shows as a peak.",
         _STD_DATA + " " + _EPOCHS,
-        _STD + "get_std_epochs", _INIT + "Epoch_meg", _UP + "boxplot_epoched_xaxis_channels_csv"),
-    _subject(
-        "ptp_topomap_3d",
-        "The peak-to-peak amplitude (PtP) of every channel over the whole recording, at the channel's position, "
-        "one channel type at a time, in " + _UNITS + ". " + _PTP_METHOD + " " + _TOPO_COMBINED,
-        _TOPO_3D_READ,
-        "A channel much redder than its neighbors swings much more than they do (noise, jumps); one much bluer "
-        "swings much less (flat). A channel with one large slow excursion can read low, because its peaks are "
-        "measured against its whole range.",
-        "[PTP_manual] ptp_thresh_lvl and [PTP_manual] max_pair_dist_sec change the amplitudes. " + _STD_DATA,
-        _PTP + "get_ptp_all_data", _PTP + "peak_to_peak_amplitudes", _UP + "plot_3d_topomap_std_ptp_csv"),
-    _subject(
-        "ptp_topomap_2d",
-        "The peak-to-peak amplitude (PtP) of every channel over the whole recording on a flattened head, one "
-        "channel type at a time, in " + _UNITS + ". " + _PTP_METHOD,
-        _TOPO_2D_READ,
-        "A sensor much redder than its neighbors swings much more than they do (noise, jumps); one much bluer "
-        "swings much less (flat). A channel with one large slow excursion can read low, because its peaks are "
-        "measured against its whole range.",
-        "[PTP_manual] ptp_thresh_lvl and [PTP_manual] max_pair_dist_sec change the amplitudes. " + _STD_DATA,
-        _PTP + "get_ptp_all_data", _PTP + "peak_to_peak_amplitudes", _UP + "plot_2d_topomap_std_ptp_csv"),
+        _STD + "get_std_epochs", _INIT + "Epoch_meg", "meg_qc.report.figures.amplitude.channel_epoch_map"),
     _subject(
         "ptp_distribution",
         "The peak-to-peak amplitude (PtP) of every channel over the whole recording, one dot per channel colored "
@@ -191,10 +126,12 @@ _ALL: Tuple[Explanation, ...] = (
         "the middle half of the channels, with their median as its line; hover over a dot for its channel and "
         "value, and click a brain area in the legend to hide or show its channels.",
         "Dots far to the right of the box are channels that swing much more than the others (noisy); dots near "
-        "zero are flat channels. The QC summary lists the channels beyond the limits [PTP_manual] std_lvl sets.",
+        "zero are flat channels. With QC on, the dashed lines are the calculation's limits (the channels' mean plus "
+        "and minus [PTP_manual] std_lvl times their standard deviation) and the channels beyond them are ringed "
+        "(noisy) or framed (flat).",
         "[PTP_manual] ptp_thresh_lvl and [PTP_manual] max_pair_dist_sec change the amplitudes. " + _STD_DATA
-        + " [PTP_manual] std_lvl does not change the figure.",
-        _PTP + "get_ptp_all_data", _PTP + "peak_to_peak_amplitudes", _UP + "boxplot_all_time_csv"),
+        + " [PTP_manual] std_lvl sets the two limits.",
+        _PTP + "get_ptp_all_data", _PTP + "peak_to_peak_amplitudes", "meg_qc.report.figures.amplitude.distribution"),
     _subject(
         "ptp_channel_epoch_map",
         "The peak-to-peak amplitude (PtP) of every channel in every epoch, in " + _UNITS + ", as a map of "
@@ -207,7 +144,7 @@ _ALL: Tuple[Explanation, ...] = (
         "[PTP_manual] ptp_thresh_lvl and [PTP_manual] max_pair_dist_sec change the amplitudes. " + _STD_DATA + " "
         + _EPOCHS,
         _PTP + "get_ptp_epochs", _PTP + "peak_to_peak_amplitudes", _INIT + "Epoch_meg",
-        _UP + "boxplot_epoched_xaxis_channels_csv"),
+        "meg_qc.report.figures.amplitude.channel_epoch_map"),
     _subject(
         "psd_spectra",
         "The power spectral density (PSD) of every channel, shown as its square root, the amplitude spectral "
@@ -216,7 +153,8 @@ _ALL: Tuple[Explanation, ...] = (
         "default) on the filtered recording, in windows of 1 / [PSD] psd_step_size seconds.",
         "The horizontal axis is frequency, the vertical the amplitude at that frequency; hover for a channel's "
         "value and click a brain area in the legend to hide or show its channels. The buttons under the figure "
-        "make either axis logarithmic, which shows the many decades of a spectrum at once.",
+        "make either axis logarithmic, which shows the many decades of a spectrum at once. With QC on, a dotted "
+        "line marks each noise frequency the calculation found, with its share of the average spectrum.",
         "Sharp peaks shared by many channels are interference at fixed frequencies: the power line (50 or 60 Hz) "
         "and its harmonics, or the head localization coils of a MEGIN system (fixed frequencies from about 80 "
         "Hz up). One line far above the others is a noisy channel; one far below is flat. A spectrum falling "
@@ -224,70 +162,15 @@ _ALL: Tuple[Explanation, ...] = (
         "[PSD] freq_min, [PSD] freq_max and [PSD] psd_step_size set the frequencies, and [Filtering] "
         "apply_filtering, [Filtering] l_freq and [Filtering] h_freq the data (filtered, not resampled); the "
         "method is [PSD] method of the internal settings.",
-        _PSD + "PSD_meg_qc", _PSD + "get_nfft_nperseg", _UP + "Plot_psd_csv"),
-    _subject(
-        "psd_noise_pie",
-        "How much of the area under the channels' average amplitude spectrum (from the power spectral density "
-        "(PSD)) lies in its noise peaks. A noise peak is a peak of the average spectrum that stands out by at "
-        "least its range divided by [PSD] prominence_lvl_pos_avg; its slice is the area within 1 Hz of it (two "
-        "peaks closer than that split at the lowest point between them), as a share of the area from [PSD] "
-        "freq_min to [PSD] freq_max. Main signal is the rest.",
-        "Each slice is a share of the whole area; its label gives the peak's frequency and its area. The area of a "
-        "noise slice includes the brain signal under the peak, so a slice is an upper bound of that noise.",
-        "A large slice at the power line frequency (50 or 60 Hz) or its harmonics means strong line noise; many "
-        "slices mean many interference frequencies. The QC summary lists every peak with its share.",
-        "[PSD] freq_min, [PSD] freq_max and [PSD] psd_step_size set the spectrum, and [PSD] "
-        "prominence_lvl_pos_avg of the internal settings how far a peak must stand out (a higher value finds "
-        "more peaks).",
-        _PSD + "find_number_and_ampl_of_noise_freqs", _PSD + "find_noisy_freq_bands_simple",
-        _PSD + "split_blended_freqs_at_the_lowest_point", _UP + "plot_pie_chart_freq_csv"),
-    _subject(
-        "psd_bands_pie",
-        "How the area under the channels' average amplitude spectrum (from the power spectral density (PSD)) "
-        "divides into the delta (0.5 to 4 Hz), theta (4 to 8 Hz), alpha (8 to 12 Hz), beta (12 to 30 Hz) and "
-        "gamma (30 to 100 Hz) bands, each as a share of the area from [PSD] freq_min to [PSD] freq_max; other "
-        "frequencies is the rest, when the bands leave one.",
-        "Each slice is a band's share; its label gives the band's area. A frequency on the edge of two bands "
-        "counts in both. The bands are fixed; the shares depend on the recording's state (eyes open or closed, "
-        "task, sleep) as much as on its quality.",
-        "A gamma or other frequencies slice far larger than usual for the recording's condition points to "
-        "high-frequency noise or muscle activity; a delta slice far larger than usual to slow drifts or movement.",
-        "[PSD] freq_min and [PSD] freq_max set the whole the shares are taken of, and [PSD] psd_step_size the "
-        "frequency resolution.",
-        _PSD + "get_ampl_of_brain_waves", _PSD + "get_bands_amplitude_per_ch", _UP + "plot_pie_chart_freq_csv"),
-    _subject(
-        "psd_mains_topomap_3d",
-        "For every channel, the amplitude spectral density (from the power spectral density (PSD)) at the power "
-        "line frequency divided by the channel's own median amplitude from 1 to 40 Hz, at the channel's "
-        "position. The line frequency is the 45 to 65 Hz bin where the channels' median spectrum is highest. "
-        + _TOPO_COMBINED,
-        _TOPO_3D_READ + " A ratio of 1 means no more amplitude at the line frequency than in the low frequencies.",
-        "Channels with a much higher ratio than the rest pick up more line noise: a sensor near a power cable or a "
-        "piece of equipment, or a channel with a poor contact.",
-        "[PSD] freq_min, [PSD] freq_max and [PSD] psd_step_size set the spectrum the ratio is read from; the bands "
-        "used are fixed.",
-        "meg_qc.summaries.mains_peak_ratio", _UP + "plot_3d_topomap_psd_csv"),
-    _subject(
-        "psd_mains_topomap_2d",
-        "For every channel, the amplitude spectral density (from the power spectral density (PSD)) at the power "
-        "line frequency divided by the channel's own median amplitude from 1 to 40 Hz, on a flattened head. The "
-        "line frequency is the 45 to 65 Hz bin where the channels' median spectrum is highest.",
-        "The head is seen from above, nose up, the colors interpolated between the sensors; blue is the lowest "
-        "ratio and red the highest, and hover over a sensor for its value (the View and Color map buttons change "
-        "the map's shape and colors). A ratio of 1 means no more amplitude at the line frequency than in the low "
-        "frequencies.",
-        "Sensors with a much higher ratio than the rest pick up more line noise: a sensor near a power cable or a "
-        "piece of equipment, or a channel with a poor contact.",
-        "[PSD] freq_min, [PSD] freq_max and [PSD] psd_step_size set the spectrum the ratio is read from; the bands "
-        "used are fixed.",
-        "meg_qc.summaries.mains_peak_ratio", _UP + "plot_2d_topomap_psd_csv"),
+        _PSD + "PSD_meg_qc", _PSD + "get_nfft_nperseg", "meg_qc.report.figures.spectra.spectra"),
     _subject(
         "ecg_reference_trace",
         "The signal of " + _ECG_REFERENCE + ", over the whole recording, with a dot on each heartbeat found on "
         "it; the title gives the number of heartbeats and their rate per minute.",
-        "Zoom into a few seconds to see the beats: each should carry one dot. A recorded ECG is in volts; one "
-        "reconstructed from the magnetometers is MNE's average of them, in tesla although the axis is labeled V; "
-        "a plugin's component is in arbitrary units.",
+        "Zoom into a few seconds to see the beats: each should carry one dot. A recorded ECG is in µV; one "
+        "reconstructed from the magnetometers (or a CTF system's axial gradiometers) is MNE's average of them, in "
+        "fT; a plugin's component is in arbitrary units. Every stored sample is kept: the line shows the lowest "
+        "and highest sample of each span at the screen's resolution and every sample as you zoom in.",
         "Dots missing from clear beats, dots on noise, long stretches without beats or a rate far from 40 to 100 "
         "per minute mean the heartbeats were not found reliably, and the ECG figures and values of this tab "
         "are not to be trusted. A recorded channel is checked for this: when its beats vary too much in height, "
@@ -297,61 +180,39 @@ _ALL: Tuple[Explanation, ...] = (
         "the channel counts as noisy, and [ECG] drop_bad_ch whether a noisy channel is replaced by the "
         "reconstruction; [MEGNET] ecg decides when MEGnet's component is used.",
         _ART + "get_ECG_data_choose_method", _ART + "detect_noisy_ecg", _ART + "check_3_conditions",
-        _ART + "reconstruct_ecg_and_check", _UP + "plot_ECG_EOG_channel_csv"),
+        _ART + "reconstruct_ecg_and_check", "meg_qc.report.figures.artifacts.reference_trace"),
     _subject(
         "ecg_mean_wave",
         "The average heartbeat of " + _ECG_REFERENCE + ": the signal around every heartbeat found on it, "
         "averaged. When the average has the shape of a heartbeat, a second line gives it shifted to the time "
         "its peak has on the MEG channels, which is the version the channels are correlated with.",
-        "Time 0 is the heartbeat as detected; the shift moves the average so that it lines up with the "
-        "heartbeat's signal on the MEG channels. The title says whether the shape check failed.",
-        "A flat, noisy or many-peaked average means the heartbeats were not found reliably: the title then says "
+        "Time 0 is the heartbeat as detected, the average drawn around zero (its mean over the window removed); "
+        "the shift moves it so that it lines up with the heartbeat's signal on the MEG channels. A note above the "
+        "figure says when the shape check failed.",
+        "A flat, noisy or many-peaked average means the heartbeats were not found reliably: the note then says "
         "the shape check failed, and the channels are not ranked against it.",
         "[ECG] ecg_epoch_tmin and [ECG] ecg_epoch_tmax of the internal settings set the window around each beat, "
         "and [ECG] thresh_lvl_peakfinder and [ECG] max_n_peaks_allowed_for_avg (internal) the shape check.",
         _ART + "check_mean_wave", _ART + "find_mean_rwave_blink", _ART + "align_mean_rwave",
-        _UP + "plot_mean_rwave_csv"),
+        "meg_qc.report.figures.artifacts.mean_wave"),
     _subject(
         "ecg_affected_channels",
         "Every channel's average over the heartbeats of " + _ECG_REFERENCE + ", smoothed, in " + _UNITS
-        + ". The channels of a type are split into three figures of nearly equal size, most, moderately and "
+        + ". The channels of a type are split into three groups of nearly equal size, most, moderately and "
         "least affected, by their similarity score: the absolute correlation of the channel's average with the mean "
         "heartbeat times the channel's amplitude ratio (its peak-to-peak range over the mean range of all the "
         "channels of the type).",
-        "Each line is a channel colored by its brain area; the three figures share one vertical scale, so their "
-        "sizes can be compared. Hover over a line for the channel's correlation, p-value, amplitude ratio and "
-        "similarity score.",
+        "Each line is a channel colored by its brain area, drawn around zero (its mean over the window removed, so a "
+        "channel's offset does not hide its shape); the Channels buttons "
+        "show the highest, middle or lowest third, under the figure the range of their similarity. Hover over a "
+        "line for the channel's correlation, p-value, amplitude ratio and similarity score.",
         "Clear heartbeat shapes of large size in the most affected channels mean the heartbeat reaches the "
         "sensors strongly; if the least affected channels show them too, the whole recording carries it.",
         "[ECG] gaussian_sigma sets the smoothing and [ECG] ecg_epoch_tmin and [ECG] ecg_epoch_tmax of the internal "
         "settings the window; the reference is chosen as for the ECG trace.",
         _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation",
         _ART + "find_affected_by_amplitude_ratio", _ART + "find_affected_by_similarity_score",
-        _UP + "split_affected_into_3_groups_csv", _UP + "plot_artif_per_ch_3_groups"),
-    _subject(
-        "ecg_topomap_3d",
-        "For every channel, the absolute correlation between its average over the heartbeats of "
-        + _ECG_REFERENCE + " (smoothed) and the mean heartbeat aligned with the channels, from 0 to 1, at the "
-        "channel's position. " + _TOPO_COMBINED,
-        _TOPO_3D_READ,
-        "High values on a few channels close to the heart are expected; high values over most of the head mean "
-        "the heartbeat reaches most of the recording strongly.",
-        "[ECG] gaussian_sigma sets the smoothing and [ECG] ecg_epoch_tmin and [ECG] ecg_epoch_tmax of the internal "
-        "settings the window; the reference is chosen as for the ECG trace.",
-        _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation",
-        _UP + "plot_3d_topomap_ecg_eog_csv"),
-    _subject(
-        "ecg_topomap_2d",
-        "For every channel, the absolute correlation between its average over the heartbeats of "
-        + _ECG_REFERENCE + " (smoothed) and the mean heartbeat aligned with the channels, from 0 to 1, on a "
-        "flattened head.",
-        _TOPO_2D_READ,
-        "High values on a few channels close to the heart are expected; high values over most of the head mean "
-        "the heartbeat reaches most of the recording strongly.",
-        "[ECG] gaussian_sigma sets the smoothing and [ECG] ecg_epoch_tmin and [ECG] ecg_epoch_tmax of the internal "
-        "settings the window; the reference is chosen as for the ECG trace.",
-        _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation",
-        _UP + "plot_2d_topomap_ecg_eog_csv"),
+        "meg_qc.report.figures.artifacts.correlated"),
     _subject(
         "reference_components",
         "A reference plugin's (MEGnet's) view of the recording: for each of its independent component analysis "
@@ -364,7 +225,7 @@ _ALL: Tuple[Explanation, ...] = (
         "the most probable one may not be a heartbeat (or a blink) at all: check its trace.",
         "[MEGNET] ecg and [MEGNET] eog decide when the plugin runs, and [MEGNET] combine_components, [MEGNET] "
         "max_components_per_class and [MEGNET] probability_threshold how many components make a reference.",
-        _UP + "plot_reference_components_csv", "meg_qc.plugins.megnet.run.pick_components"),
+        "meg_qc.report.figures.artifacts.components", "meg_qc.plugins.megnet.run.pick_components"),
     _subject(
         "eog_reference_trace",
         "The signal of " + _EOG_REFERENCE + ", over the whole recording, with a dot on each blink found on it; "
@@ -377,55 +238,35 @@ _ALL: Tuple[Explanation, ...] = (
         "[EOG] fixed_channel_names and [EOG] eeg_typed_channels choose the channels MEEGqc looks for blinks on; "
         "[MEGNET] eog decides when MEGnet's component is used.",
         _ART + "get_EOG_data", "meg_qc.calculation.metrics.blinks.rank_raw_channels",
-        _UP + "plot_ECG_EOG_channel_csv"),
+        "meg_qc.report.figures.artifacts.reference_trace"),
     _subject(
         "eog_mean_wave",
         "The average blink of " + _EOG_REFERENCE + ": the signal around every blink found on it, averaged; the "
-        "title gives the number of blinks and their rate per minute.",
-        "Time 0 is the blink as detected; a blink rises and falls back within about half a second.",
+        "card beside it gives the number of blinks and their rate per minute.",
+        "Time 0 is the blink as detected, the average drawn around zero (its mean over the window removed); a "
+        "blink rises and falls back within about half a second.",
         "A flat, noisy or many-peaked average means the blinks were not found reliably, and the channels are not "
         "ranked against it.",
         "[EOG] eog_epoch_tmin and [EOG] eog_epoch_tmax of the internal settings set the window around each blink, "
         "and [EOG] thresh_lvl_peakfinder and [EOG] max_n_peaks_allowed_for_avg (internal) the shape check.",
-        _ART + "check_mean_wave", _ART + "find_mean_rwave_blink", _UP + "plot_mean_rwave_csv"),
+        _ART + "check_mean_wave", _ART + "find_mean_rwave_blink", "meg_qc.report.figures.artifacts.mean_wave"),
     _subject(
         "eog_affected_channels",
         "Every channel's average over the blinks of " + _EOG_REFERENCE + ", smoothed, in " + _UNITS + ". The "
         "channels of a type are split into three figures of nearly equal size, most, moderately and least "
         "affected, by their similarity score: the absolute correlation of the channel's average with the mean blink times the "
         "channel's amplitude ratio (its peak-to-peak range over the mean range of all the channels of the type).",
-        "Each line is a channel colored by its brain area; the three figures share one vertical scale, so their "
-        "sizes can be compared. Hover over a line for the channel's correlation, p-value, amplitude ratio and "
-        "similarity score.",
+        "Each line is a channel colored by its brain area, drawn around zero (its mean over the window removed, so a "
+        "channel's offset does not hide its shape); the Channels buttons "
+        "show the highest, middle or lowest third, under the figure the range of their similarity. Hover over a "
+        "line for the channel's correlation, p-value, amplitude ratio and similarity score.",
         "Large blink shapes in the most affected channels (usually the front ones) mean blinks reach the sensors "
         "strongly; if the least affected channels show them too, blinks reach the whole recording.",
         "[EOG] gaussian_sigma sets the smoothing and [EOG] eog_epoch_tmin and [EOG] eog_epoch_tmax of the internal "
         "settings the window; the reference is chosen as for the EOG trace.",
         _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation",
         _ART + "find_affected_by_amplitude_ratio", _ART + "find_affected_by_similarity_score",
-        _UP + "split_affected_into_3_groups_csv", _UP + "plot_artif_per_ch_3_groups"),
-    _subject(
-        "eog_topomap_3d",
-        "For every channel, the absolute correlation between its average over the blinks of " + _EOG_REFERENCE
-        + " (smoothed) and the mean blink, from 0 to 1, at the channel's position. " + _TOPO_COMBINED,
-        _TOPO_3D_READ,
-        "High values over the front of the head, near the eyes, are expected; high values far from the eyes "
-        "mean blinks reach much of the recording.",
-        "[EOG] gaussian_sigma sets the smoothing and [EOG] eog_epoch_tmin and [EOG] eog_epoch_tmax of the internal "
-        "settings the window; the reference is chosen as for the EOG trace.",
-        _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation",
-        _UP + "plot_3d_topomap_ecg_eog_csv"),
-    _subject(
-        "eog_topomap_2d",
-        "For every channel, the absolute correlation between its average over the blinks of " + _EOG_REFERENCE
-        + " (smoothed) and the mean blink, from 0 to 1, on a flattened head.",
-        _TOPO_2D_READ,
-        "High values over the front of the head, near the eyes, are expected; high values far from the eyes "
-        "mean blinks reach much of the recording.",
-        "[EOG] gaussian_sigma sets the smoothing and [EOG] eog_epoch_tmin and [EOG] eog_epoch_tmax of the internal "
-        "settings the window; the reference is chosen as for the EOG trace.",
-        _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation",
-        _UP + "plot_2d_topomap_ecg_eog_csv"),
+        "meg_qc.report.figures.artifacts.correlated"),
     _subject(
         "muscle_zscore",
         "Muscle activity over the recording: the channels' signal in the muscle band (110 to 140 Hz for MEG, 20 "
@@ -443,7 +284,7 @@ _ALL: Tuple[Explanation, ...] = (
         "meg_qc.calculation.metrics.muscle_meg_qc.MUSCLE_meg_qc",
         "meg_qc.calculation.metrics.muscle_meg_qc.calculate_muscle_NO_threshold",
         "meg_qc.miscellaneous.optimizations.artifact_detection_ancp.annotate_muscle_zscore",
-        _UP + "plot_muscle_csv"),
+        "meg_qc.report.figures.artifacts.muscle"),
     _subject(
         "head_displacement",
         "How the head moved, once per second, from continuous head localization (cHPI) or the positions the "
@@ -459,7 +300,7 @@ _ALL: Tuple[Explanation, ...] = (
         "fd_radius_mm; [Head_movement] chpi_step, [Head_movement] gof_limit and [Head_movement] dist_limit_mm "
         "decide the positions of a MEGIN recording.",
         "meg_qc.calculation.metrics.Head_meg_qc.head_positions", "meg_qc.calculation.metrics.Head_meg_qc.motion_table",
-        _UP + "plot_head_motion_csv"),
+        "meg_qc.report.figures.artifacts.head_displacement"),
     _subject(
         "head_translation_rotation",
         "Where the head's origin moved in the device (x to the right, y to the front, z up) and how the head "
@@ -471,7 +312,7 @@ _ALL: Tuple[Explanation, ...] = (
         "[Head_movement] chpi_step, [Head_movement] gof_limit and [Head_movement] dist_limit_mm decide the "
         "positions of a MEGIN recording; the other systems record them.",
         "meg_qc.calculation.metrics.Head_meg_qc.head_positions", "meg_qc.calculation.metrics.Head_meg_qc.motion_table",
-        _UP + "plot_head_motion_csv"),
+        "meg_qc.report.figures.artifacts.head_translation_rotation"),
     _subject(
         "head_fit_quality",
         "How well the head positions were measured: for each position, the mean goodness of fit of the head "
@@ -483,20 +324,22 @@ _ALL: Tuple[Explanation, ...] = (
         "[Head_movement] gof_limit and [Head_movement] dist_limit_mm decide which coils count, [Head_movement] "
         "chpi_step how often a position is fitted.",
         "meg_qc.calculation.metrics.Head_meg_qc.head_positions", "meg_qc.calculation.metrics.Head_meg_qc.choose_coils",
-        _UP + "plot_head_fit_csv"),
+        "meg_qc.report.figures.artifacts.head_fit_quality"),
     _subject(
         "stimulus_channel",
         "One stimulus (trigger) channel over the recording. A channel holding 2 to 30 different event codes "
-        "above 0 gets a row per code, marking the samples that hold it; the title and legend count its events, "
-        "each a run of consecutive samples holding one code. Any other channel is drawn as a line of its values.",
-        "Each marker is a sample holding the row's code (with the report option --stimulus-as-events, a line "
-        "from an event's first sample to its last); hover for the code, the time and the count.",
+        "above 0 gets a row per code; the legend counts its events, each a run of consecutive samples holding one "
+        "code. Any other channel is drawn as a step line through the samples where its value changes, which "
+        "holds every sample's value.",
+        "Each event is a line from its first sample to its last; hover for the code, the onset, the duration and "
+        "the number of samples. The Channel buttons choose the channel; the channels without events are named "
+        "under the figure, not drawn.",
         "Codes the experiment does not use, far fewer or more events than trials, or a channel that only drifts "
         "(a line) mean the triggers were not recorded as expected; such a channel can carry noise rather than "
         "events.",
         "[GENERAL] data_crop_tmin and [GENERAL] data_crop_tmax set the part of the recording; which channels are "
         "stimulus channels comes from the recording.",
-        _INIT + "stim_data_to_df", _UP + "plot_stim_csv", _UP + "id_events"),
+        _INIT + "stim_data_to_df", "meg_qc.report.figures.events.stimulus_channel", "meg_qc.report.figures.events.id_events"),
     _subject(
         "events_epoch_summary",
         "Where the epochs' events came from (the recording's BIDS events file or a stimulus channel) and, for "
@@ -509,7 +352,7 @@ _ALL: Tuple[Explanation, ...] = (
         "[Epoching] stim_channel, [Epoching] preferred_stim_channels, [Epoching] noisy_stim_channels, [Epoching] "
         "event_dur, [Epoching] event_repeated, [Epoching] epoching_strategy, [Epoching] epoch_tmin and "
         "[Epoching] epoch_tmax.",
-        _INIT + "Epoch_meg", _UP + "plot_stim_events_comparison_table"),
+        _INIT + "Epoch_meg", "meg_qc.report.figures.events.tables"),
     _subject(
         "events_per_stim_channel",
         "For every stimulus channel with events, the number of events of each code MNE's find_events finds on it "
@@ -520,7 +363,7 @@ _ALL: Tuple[Explanation, ...] = (
         "miswired trigger channel.",
         "[Epoching] event_dur sets the shortest pulse that counts as an event; [GENERAL] data_crop_tmin and "
         "[GENERAL] data_crop_tmax set the part of the recording.",
-        _INIT + "stim_data_to_df", _UP + "plot_stim_events_comparison_table"),
+        _INIT + "stim_data_to_df", "meg_qc.report.figures.events.tables"),
     _subject(
         "events_bids_summary",
         "The events of the recording's BIDS events file (its _events.tsv), by code, with their trial types and "
@@ -529,19 +372,19 @@ _ALL: Tuple[Explanation, ...] = (
         "Counts that differ from those of the stimulus channel (the table beside it) mean the events file and the "
         "triggers disagree: one of them misses events or holds extra ones.",
         "No setting changes it: it is read from the recording's events file.",
-        _INIT + "bids_events_info", _UP + "plot_stim_events_comparison_table"),
+        _INIT + "bids_events_info", "meg_qc.report.figures.events.tables"),
     _subject(
         "events_timeline",
         "The events over time: a row per event code of the recording's BIDS events file, with a diamond at each "
-        "event's onset, and a row per stimulus channel with events, holding one square at time 0 that gives its "
-        "number of events by code (a summary, not their times).",
-        "Read the diamonds along the time axis; the squares only name each channel's counts. Hover for an event's "
-        "trial type and time, or a channel's counts; click a legend entry to hide or show it.",
+        "event's onset, and a row per stimulus channel with events, holding one square at time 0 (a summary, not "
+        "their times). Each row's label ends with its number of events.",
+        "Read the diamonds along the time axis; the squares stand for each channel's events. Hover for an event's "
+        "trial type and time, or a channel's number of events of each code.",
         "Gaps in the diamonds where the experiment ran, events after the recording ended or a code that appears "
         "only part of the time mean the events file does not match the recording.",
         "[Epoching] event_dur sets which pulses count in the stimulus channels' summaries; [GENERAL] "
         "data_crop_tmin and [GENERAL] data_crop_tmax set the part of the recording.",
-        _INIT + "bids_events_info", _INIT + "stim_data_to_df", _UP + "plot_event_timeline"),
+        _INIT + "bids_events_info", _INIT + "stim_data_to_df", "meg_qc.report.figures.events.timeline"),
     _subject(
         "events_per_id",
         "For each event code, the events found (before MNE made the epochs) beside the epochs used (after it "
@@ -551,11 +394,162 @@ _ALL: Tuple[Explanation, ...] = (
         "merged; a code with no epochs is not in the epoch-based figures at all.",
         "[Epoching] event_repeated, [Epoching] epoch_tmin and [Epoching] epoch_tmax, and the settings that choose "
         "the events ([Epoching] stim_channel, [Epoching] event_dur, [Epoching] epoching_strategy).",
-        _INIT + "Epoch_meg", _UP + "plot_event_count_bar"),
+        _INIT + "Epoch_meg", "meg_qc.report.figures.events.per_id"),
 )
 
 #: Every explanation, by id.
-EXPLANATIONS: Dict[str, Explanation] = {e.id: e for e in _ALL}
+
+#: How every map of a value per channel is read: its three views.
+_MAPS_READ = ("The 3-D view (where a map opens) shows each sensor as a flat tile where it sits (a square for a MEGIN "
+              "location, split by its two gradiometers; a disc for a CTF, KIT or 4D coil and for an EEG electrode), "
+              "on MNE's helmet of the system with MNE's average head (fsaverage, scaled to the recording's "
+              "landmarks) inside it, or on a head fitted to the EEG electrodes; drag to turn it, scroll to zoom. "
+              "The 2-D map shows the head from above, nose up, the value interpolated between the sensors "
+              "(Clough-Tocher, as MNE's maps) with contour lines and a gradiometer pair as one value (the root mean "
+              "square of the two), and Boxes by brain area show each location as a box and each channel as a cell "
+              "in its area's zone (click an area in the legend to hide or show it). "
+              "Colors run from blue (the lowest value) to red (the highest) on a scale from the 2nd to the 98th "
+              "percentile, MAG and GRAD together each with a color bar of its own; hover over a sensor for its name, "
+              "type, brain area and value.")
+_MAPS = (_FIG + "maps.coils_3d", _FIG + "maps.map_2d", _FIG + "maps.boxes", "meg_qc.report.geometry.layout_2d",
+         "meg_qc.report.geometry.TopoGrid")
+
+
+def _map(id: str, shows: str, problem: str, settings: str, *computed_by: str) -> Explanation:
+    return _subject(id, shows, _MAPS_READ, problem, settings, *(computed_by + _MAPS))
+
+
+_ALL_REPORT: Tuple[Explanation, ...] = (
+    _map("std_map",
+         "The standard deviation (STD) of every channel over the whole recording, on the head, in " + _UNITS
+         + ". With QC on, the channels the calculation flags are ringed (noisy) or framed (flat), each over a "
+           "bright halo.",
+         "A channel much redder than its neighbors is noisy, one much bluer may be flat or disconnected. A large "
+         "red area at one side of the head often comes from a source of interference or from muscle activity near "
+         "it.",
+         _STD_DATA + " [STD] std_lvl sets which channels are flagged.",
+         _STD + "get_std_all_data"),
+    _map("ptp_map",
+         "The peak-to-peak amplitude (PtP) of every channel over the whole recording, on the head, in " + _UNITS
+         + ". " + _PTP_METHOD + " With QC on, the channels the calculation flags are ringed (noisy) or framed "
+           "(flat).",
+         "A channel much redder than its neighbors swings much more than they do (noise, jumps); one much bluer "
+         "swings much less (flat).",
+         "[PTP_manual] ptp_thresh_lvl and [PTP_manual] max_pair_dist_sec change the amplitudes, [PTP_manual] "
+         "std_lvl which channels are flagged. " + _STD_DATA,
+         _PTP + "get_ptp_all_data", _PTP + "peak_to_peak_amplitudes"),
+    _map("psd_mains_map",
+         "For every channel, the amplitude spectral density (from the power spectral density (PSD)) at the power "
+         "line frequency divided by the channel's own median amplitude from 1 to 40 Hz, on the head. The line "
+         "frequency is the 45 to 65 Hz bin where the channels' median spectrum is highest. A ratio of 1 means no "
+         "more amplitude at the line frequency than in the low frequencies.",
+         "Channels with a much higher ratio than the rest pick up more line noise: a sensor near a power cable or "
+         "a piece of equipment, or a channel with a poor contact.",
+         "[PSD] freq_min, [PSD] freq_max and [PSD] psd_step_size set the spectrum the ratio is read from; the "
+         "bands used are fixed.",
+         "meg_qc.summaries.mains_peak_ratio"),
+    _map("ecg_map",
+         "For every channel, the absolute correlation (|r|, from 0 to 1) between its average over the heartbeats "
+         "of " + _ECG_REFERENCE + " (smoothed) and the mean heartbeat aligned with the channels, on the head. With "
+         "QC on, the channels above [GlobalQualityIndex] correlation_threshold are ringed.",
+         "High values on a few channels close to the heart are expected; high values over most of the head mean "
+         "the heartbeat reaches most of the recording strongly.",
+         "[ECG] gaussian_sigma sets the smoothing; the reference is chosen as for the ECG trace; "
+         "[GlobalQualityIndex] correlation_threshold which channels are ringed.",
+         _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation"),
+    _map("eog_map",
+         "For every channel, the absolute correlation (|r|, from 0 to 1) between its average over the blinks of "
+         + _EOG_REFERENCE + " (smoothed) and the mean blink, on the head. With QC on, the channels above "
+           "[GlobalQualityIndex] correlation_threshold are ringed.",
+         "High values over the front of the head are expected near the eyes; high values far from them mean the "
+         "blinks reach much of the recording.",
+         "[EOG] gaussian_sigma sets the smoothing; the reference is chosen as for the EOG trace; "
+         "[GlobalQualityIndex] correlation_threshold which channels are ringed.",
+         _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation"),
+    _map("aperiodic_map",
+         "The aperiodic exponent of every channel, on the head: minus the slope of a straight line through the "
+         "logarithm of its power spectrum against the logarithm of frequency, over the fit's range. With QC on, "
+         "the channels whose fit is poor (R squared below [PSD] slope_poor_r_squared) are framed.",
+         "A steeper spectrum (a larger exponent) has relatively more power at low frequencies. A channel far "
+         "from its neighbors, or a frame of poor fits, points to a channel whose spectrum is not a clean 1/f "
+         "shape: noise peaks, a flat channel or a drift.",
+         "[PSD] slope_freq_min, [PSD] slope_freq_max, [PSD] slope_method, [PSD] slope_step_size and [PSD] "
+         "slope_poor_r_squared.",
+         "meg_qc.calculation.metrics.aperiodic.fit", _PSD + "aperiodic_slopes"),
+    _subject(
+        "aperiodic_fit",
+        "The power spectrum of every channel (the square of its stored amplitude spectrum) in log-log axes, in "
+        "Hz, faint and colored by brain area, the type's average power bold, and the straight line the "
+        "calculation fitted to the type's average power spectrum (its own spectrum in 0.25 Hz bins, [PSD] "
+        "slope_freq_min to [PSD] slope_freq_max, the bins near the mains and its harmonics left out), over the "
+        "shaded fit range.",
+        "On log-log axes a 1/f spectrum is a straight line; its slope is minus the exponent. The dashed line is "
+        "the fit; hover over a channel to see its own fit, and click an area in the legend to hide or show its "
+        "channels. The Channels buttons show the channels faint, or only the average and its fit.",
+        "Peaks far above the line (alpha, beta, line noise) pull the fit; a line that misses the average at both "
+        "ends (R squared low) means the spectrum bends and its exponent describes it poorly.",
+        "[PSD] slope_freq_min, [PSD] slope_freq_max, [PSD] slope_method, [PSD] slope_step_size; [PSD] freq_min, "
+        "[PSD] freq_max and [PSD] psd_step_size set the drawn spectra.",
+        "meg_qc.calculation.metrics.aperiodic.fit", _PSD + "aperiodic_slopes", _FIG + "spectra.aperiodic_fit"),
+    _subject(
+        "aperiodic_distribution",
+        "The aperiodic exponent of every channel, one dot per channel colored by its brain area, over a box of "
+        "all the channels of the type; R squared in the hover. With QC on, the poor fits (R squared below [PSD] "
+        "slope_poor_r_squared) are framed.",
+        "Read the dots along the horizontal axis only: their height is spread to keep them apart. The box spans "
+        "the middle half of the channels, its line their median.",
+        "Channels far from the others, or many poor fits, point to channels whose spectrum is not a clean 1/f "
+        "shape.",
+        "[PSD] slope_freq_min, [PSD] slope_freq_max, [PSD] slope_method and [PSD] slope_poor_r_squared.",
+        "meg_qc.calculation.metrics.aperiodic.fit", _FIG + "spectra.aperiodic_distribution"),
+    _subject(
+        "psd_shares",
+        "How the area under the channels' average amplitude spectrum (from the power spectral density (PSD)) "
+        "divides: between the noise peaks the calculation found and the rest (Main signal), and between the delta "
+        "(0.5 to 4 Hz), theta (4 to 8 Hz), alpha (8 to 12 Hz), beta (12 to 30 Hz) and gamma (30 to 100 Hz) bands, "
+        "each as a share of the area from [PSD] freq_min to [PSD] freq_max. A noise peak stands out by at least "
+        "its range divided by [PSD] prominence_lvl_pos_avg; its slice is the area within 1 Hz of it.",
+        "The View buttons choose the noise peaks or the bands, as a pie or as bars of the same values; each label "
+        "gives the area in the spectrum's unit times √Hz (fT·√Hz, fT/cm·√Hz, µV·√Hz). A noise slice includes "
+        "the brain signal under the peak, so it is an upper bound of that noise.",
+        "A large slice at the power line frequency or its harmonics means strong line noise; a gamma or delta "
+        "slice far larger than usual for the recording's condition points to high-frequency noise, muscle "
+        "activity, slow drifts or movement.",
+        "[PSD] freq_min, [PSD] freq_max, [PSD] psd_step_size, and [PSD] prominence_lvl_pos_avg of the internal "
+        "settings.",
+        _PSD + "find_number_and_ampl_of_noise_freqs", _PSD + "get_ampl_of_brain_waves", _FIG + "spectra.shares"),
+    _subject(
+        "digitization_3d",
+        "Where everything was measured, in MNE's head frame (x to the right ear, y to the nose, z up), from the "
+        "calculation's Digitization table: the MEG sensors at their positions lying flat in their own planes and "
+        "the EEG electrodes as discs, colored by brain area, MNE's helmet for the system placed by the "
+        "recording's device-to-head transform, the digitized head-shape points, the landmarks (NAS, LPA, RPA) and "
+        "the head-position coils. No head surface is drawn: the points are what was measured.",
+        "Drag to turn it around its vertical axis, scroll to zoom; click an entry of the legend to hide or show "
+        "it. The facts under the figure say how many points of each kind there are and where they came from (the "
+        "recording, the dataset's files, a standard montage).",
+        "Head-shape points far from the sensors, landmarks on the wrong side, or sensors outside the helmet mean "
+        "the digitization or the device-to-head transform is wrong, and so is every map placed by it.",
+        "[EEG] montage decides the electrodes' positions when the recording holds none; the rest comes from the "
+        "recording and the dataset.",
+        "meg_qc.calculation.positions.digitization", _FIG + "digitization.figure"),
+    _subject(
+        "gqi_attempts",
+        "The Global Quality Index (GQI) of the recording in one attempt, from 0 to 100, and the points each part "
+        "took away: the noisy and flat channels (by standard deviation (STD) and peak-to-peak amplitude (PtP)), "
+        "the heartbeats and blinks, muscle and the power spectral density (PSD) noise. The GQI is colored by its "
+        "value, from red (poor) to green (very good), and always given with its number and a word.",
+        "The bar's length is the GQI; the hatched segments after it are the points lost, which add up to 100 with "
+        "it. The attempt switch in the top bar shows another attempt.",
+        "Many points lost to one part point to its measure page; a GQI that changes between attempts reflects "
+        "their settings, not the data.",
+        "The weights of the parts ([GlobalQualityIndex] bad_ch_weight, correlation_weight, muscle_weight and "
+        "psd_noise_weight), the ranges each part is scored on and [GlobalQualityIndex] correlation_threshold, "
+        "as the attempt used them (listed under it).",
+        "meg_qc.calculation.metrics.summary_report_GQI.create_summary_report", "meg_qc.report.pages_quality.gqi_bar"),
+)
+
+EXPLANATIONS: Dict[str, Explanation] = {e.id: e for e in _ALL + _ALL_REPORT}
 
 
 def explanation(explanation_id: str) -> Explanation:
@@ -567,4 +561,4 @@ def every_explanation() -> List[Dict[str, object]]:
     """Every explanation as plain data, in this module's order: its id, its
     levels, its four parts and the functions computing what it draws (what
     the documentation reads)."""
-    return [asdict(e) for e in _ALL]
+    return [asdict(e) for e in EXPLANATIONS.values()]

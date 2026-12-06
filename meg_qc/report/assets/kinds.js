@@ -1,0 +1,251 @@
+/* MEEGqc report: the figures the page builds from compact data (no DOM), so a value is stored once and every
+   derived view (the sorted channel order, the profiles, the envelope of a long trace, the colored boxes) is computed
+   here: "cem" (the channel x epoch map), "longtrace" (a reference or a z score over the recording) and "boxes"
+   (sensor boxes by brain area). Each returns {data, layout, controls, qc} with tokens the caller resolves.
+   Tested in Node (tests/js). */
+(function (root) {
+  "use strict";
+  const M = root.MEEGQC = root.MEEGQC || {};
+  const K = M.kinds = {};
+  const dec = (a) => M.dec(a);
+
+  // ------------------------------------------------------------------ color scales sampled here (the boxes)
+  function parseColor(c) {
+    const s = String(c).trim();
+    if (s[0] === "#") { const h = s.slice(1); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+    const m = s.match(/rgba?\(([^)]+)\)/);
+    return m ? m[1].split(",").slice(0, 3).map(Number) : [128, 128, 128];
+  }
+  /** The color of a scale ([[position, color], ...]) at t (0 to 1). */
+  M.scaleColor = function scaleColor(scale, t) {
+    if (!Number.isFinite(t)) return "rgb(200,200,200)";
+    t = Math.max(0, Math.min(1, t));
+    for (let k = 1; k < scale.length; k++) {
+      if (t <= scale[k][0] || k === scale.length - 1) {
+        const [p0, c0] = scale[k - 1], [p1, c1] = scale[k];
+        const f = p1 > p0 ? (t - p0) / (p1 - p0) : 0;
+        const a = parseColor(c0), b = parseColor(c1);
+        return `rgb(${a.map((v, i) => Math.round(v + f * (b[i] - v))).join(",")})`;
+      }
+    }
+    return String(scale[scale.length - 1][1]);
+  };
+
+  // ------------------------------------------------------------------ the channel x epoch map
+  /** Rows sorted by the first variant's median over the epochs, highest first (ties by the natural order). */
+  K.cemOrder = function cemOrder(z, nch, nep) {
+    const key = [];
+    for (let i = 0; i < nch; i++) { const row = M.finiteSorted(z.subarray(i * nep, (i + 1) * nep)); key.push(row.length ? M.quantileSorted(row, 0.5) : -Infinity); }
+    return Array.from({ length: nch }, (_, i) => i).sort((a, b) => (key[b] - key[a]) || (a - b));
+  };
+  /** The profiles of a matrix (rows of epochs): along the top over the channels of each epoch, along the right over
+      the epochs of each channel: the 5th, 25th, 50th, 75th and 95th percentiles and the mean. */
+  K.profiles = function profiles(rows, nep) {
+    const qs = [5, 25, 50, 75, 95];
+    const top = { mean: [] }, right = { mean: [] };
+    for (const q of qs) { top["q" + q] = []; right["q" + q] = []; }
+    for (let e = 0; e < nep; e++) {
+      const col = rows.map((r) => r[e]); const s = M.finiteSorted(col);
+      for (const q of qs) top["q" + q].push(M.quantileSorted(s, q / 100));
+      top.mean.push(M.nanmean(col));
+    }
+    for (const r of rows) {
+      const s = M.finiteSorted(r);
+      for (const q of qs) right["q" + q].push(M.quantileSorted(s, q / 100));
+      right.mean.push(M.nanmean(r));
+    }
+    return { top, right };
+  };
+
+  K.cem = function cem(s, st) {
+    const names = s.names, nch = names.length, ep = Array.from(dec(s.epochs)), nep = ep.length;
+    const variants = s.variants.map((v) => ({ label: v.label, z: dec(v.z), zmin: v.zmin, zmax: v.zmax, title: v.title }));
+    st.variant = st.variant || 0; st.order = st.order || "sorted";
+    const sorted = K.cemOrder(variants[0].z, nch, nep);
+    const natural = Array.from({ length: nch }, (_, i) => i);
+    const order = st.order === "sorted" ? sorted : natural;
+    const v = variants[st.variant];
+    const rows = order.map((i) => Array.from(v.z.subarray(i * nep, (i + 1) * nep)));
+    const pr = K.profiles(rows, nep);
+    const labels = order.map((i) => names[i]);
+    const idx = Array.from({ length: nch }, (_, i) => i);
+    const unit = s.unit || "";
+    const band = (x, y, fill, name, group, show, axes, mode) => Object.assign({ type: "scatter", x, y, mode: "lines",
+      line: { width: 0, color: "rgba(0,0,0,0)" }, name, showlegend: show, hoverinfo: "skip", xaxis: axes[0], yaxis: axes[1] },
+      group ? { legendgroup: group } : {}, fill ? { fill: mode, fillcolor: fill } : {});
+    const line = (x, y, color, name, hover, visible, axes, width) => ({ type: "scatter", x, y, mode: "lines", line: { color, width },
+      name, hovertemplate: hover, visible, xaxis: axes[0], yaxis: axes[1] });
+    const T = ["x", "y"], R = ["x4", "y4"];
+    const data = [
+      band(ep, pr.top.q95, null, "Middle 90% of channels", "band90", false, T),
+      band(ep, pr.top.q5, "@p:band90", "Middle 90% of channels", "band90", true, T, "tonexty"),
+      band(ep, pr.top.q75, null, "Middle 50% of channels", "band50", false, T),
+      band(ep, pr.top.q25, "@p:band50", "Middle 50% of channels", "band50", true, T, "tonexty"),
+      line(ep, pr.top.q50, "@p:line.median", "Median across channels", `Epoch %{x}<br>Median %{y:.3g} ${unit}<extra></extra>`, true, T, 2.4),
+      line(ep, pr.top.mean, "@p:line.mean", "Mean across channels", `Epoch %{x}<br>Mean %{y:.3g} ${unit}<extra></extra>`, false, T, 2.4),
+      line(ep, pr.top.q95, "@p:line.q95", "Upper tail (q95) across channels", `Epoch %{x}<br>Upper tail (q95) %{y:.3g} ${unit}<extra></extra>`, false, T, 2.4),
+      { type: "heatmap", z: rows, x: ep, y: idx, customdata: labels, colorscale: s.colorscale || "@cs:cem", zmin: v.zmin, zmax: v.zmax,
+        colorbar: { title: { text: v.title, side: "top" }, x: 1.02, len: 0.7, y: 0, yanchor: "bottom", thickness: 12, outlinewidth: 0 },
+        hovertemplate: `%{customdata}<br>Epoch %{x}<br>${s.measure} %{z:.4g} ${unit}<extra></extra>`, name: s.heat_name,
+        showscale: true, xaxis: "x3", yaxis: "y3" },
+      band(pr.right.q95, idx, null, "Middle 90% of epochs", null, false, R),
+      band(pr.right.q5, idx, "@p:band90", "Middle 90% of epochs", null, false, R, "tonextx"),
+      band(pr.right.q75, idx, null, "Middle 50% of epochs", null, false, R),
+      band(pr.right.q25, idx, "@p:band50", "Middle 50% of epochs", null, false, R, "tonextx"),
+      Object.assign(line(pr.right.q50, idx, "@p:line.right_median", "Median across epochs", `%{customdata}<br>Median across epochs %{x:.3g} ${unit}<extra></extra>`, true, R, 2.1), { customdata: labels, showlegend: false }),
+      Object.assign(line(pr.right.mean, idx, "@p:line.mean", "Mean across epochs", `%{customdata}<br>Mean across epochs %{x:.3g} ${unit}<extra></extra>`, false, R, 2.1), { customdata: labels, showlegend: false }),
+      Object.assign(line(pr.right.q95, idx, "@p:line.q95", "Upper tail (q95) across epochs", `%{customdata}<br>Upper tail (q95) across epochs %{x:.3g} ${unit}<extra></extra>`, false, R, 2.1), { customdata: labels, showlegend: false }),
+    ];
+    const qc = { traces: [], shapes: [], annotations: [] };
+    const shapes = [];
+    if (s.flags) {
+      const pos = new Map(order.map((ch, r) => [ch, r]));
+      // each flagged cell under a veil (white for noisy, black for flat) so its value stays readable
+      for (const [key, name, veil, edge] of [["noisy", s.flags.noisy_name, "rgba(255,255,255,0.62)", "@p:flag.noisy"],
+        ["flat", s.flags.flat_name, "rgba(0,0,0,0.55)", "@p:flag.flat"]]) {
+        const cells = s.flags[key] ? dec(s.flags[key]) : null;
+        if (!cells || !cells.length) continue;
+        const zq = Array.from({ length: nch }, () => new Array(nep).fill(null));
+        for (let k = 0; k < cells.length; k += 2) zq[pos.get(cells[k])][cells[k + 1]] = 1;
+        data.push({ type: "heatmap", z: zq, x: ep, y: idx, customdata: labels, colorscale: [[0, veil], [1, veil]], showscale: false,
+          zmin: 0, zmax: 1, hovertemplate: `%{customdata}<br>Epoch %{x}<br>${name}<extra></extra>`, name, xaxis: "x3", yaxis: "y3",
+          meta: "qc", hoverongaps: false, showlegend: false });
+        qc.traces.push(data.length - 1);
+        data.push({ type: "scatter", x: [null], y: [null], mode: "markers", marker: { symbol: "square", size: 11, color: veil, line: { width: 1.5, color: edge } },
+          name: `${name}: ${cells.length / 2} cells`, xaxis: "x3", yaxis: "y3", meta: "qc", showlegend: true, hoverinfo: "skip" });
+        qc.traces.push(data.length - 1);
+      }
+      for (const e of (s.flags.epochs || [])) {
+        const k = ep.indexOf(e); if (k < 0) continue;
+        for (const [color, width] of [["@u:halo", 4.4], ["@p:flag.epoch", 1.8]]) {
+          shapes.push({ type: "rect", xref: "x3", yref: "y3 domain", x0: ep[k] - 0.5, x1: ep[k] + 0.5, y0: 0, y1: 1, line: { color, width }, fillcolor: "rgba(0,0,0,0)", name: "qc" });
+          qc.shapes.push(shapes.length - 1);
+        }
+      }
+      if ((s.flags.epochs || []).length) {
+        data.push({ type: "scatter", x: [null], y: [null], mode: "markers", marker: { symbol: "square-open", size: 11, color: "@p:flag.epoch", line: { width: 2, color: "@p:flag.epoch" } },
+          name: `${s.flags.epoch_name}: ${s.flags.epochs.length}`, xaxis: "x3", yaxis: "y3", meta: "qc", showlegend: true, hoverinfo: "skip" });
+        qc.traces.push(data.length - 1);
+      }
+    }
+    const L = JSON.parse(JSON.stringify(s.layout));
+    const xr = [Math.min(...ep) - 0.5, Math.max(...ep) + 0.5];
+    L.xaxis = Object.assign(L.xaxis || {}, { range: xr });
+    L.xaxis3 = Object.assign(L.xaxis3 || {}, { range: xr });
+    L.yaxis3 = Object.assign(L.yaxis3 || {}, { range: [nch - 0.5, -0.5], autorange: false,
+      title: { text: st.order === "sorted" ? "Channels, sorted by their median (highest first)" : "Channels, natural order" } });
+    L.shapes = shapes;
+    const controls = [];
+    if (variants.length > 1) controls.push({ title: "Heat summary variant", group: "view", active: st.variant,
+      buttons: variants.map((vv, i) => ({ label: "Heat: " + vv.label, rebuild: { variant: i } })) });
+    controls.push({ title: "Top profile summary", group: "view", active: 0, buttons: ["Median", "Mean", "Upper tail"].map((l, i) => ({
+      label: "Top: " + l, method: "restyle", args: [{ visible: [i === 0, i === 1, i === 2] }, [4, 5, 6]] })) });
+    controls.push({ title: "Right profile summary", group: "view", active: 0, buttons: ["Median", "Mean", "Upper tail"].map((l, i) => ({
+      label: "Right: " + l, method: "restyle", args: [{ visible: [i === 0, i === 1, i === 2] }, [12, 13, 14]] })) });
+    controls.push({ title: "Channel order", group: "view", active: st.order === "sorted" ? 0 : 1, buttons: [
+      { label: "Channels: sorted (high to low)", rebuild: { order: "sorted" } }, { label: "Channels: natural order", rebuild: { order: "natural" } }] });
+    return { data, layout: L, controls, qc, keep: [[4, 5, 6], [12, 13, 14]] };
+  };
+
+  // ------------------------------------------------------------------ a long trace
+  /** Indexes of the samples to draw for the time range [a, b] at ``px`` pixels (every sample when few). */
+  K.traceIndexes = function traceIndexes(s, a, b, px) {
+    const y = dec(s.y), n = y.length;
+    let lo = 0, hi = n - 1;
+    if (Number.isFinite(a) && Number.isFinite(b)) {
+      if (s.x) { const xs = dec(s.x); lo = M.bsearch(xs, a); hi = M.bsearch(xs, b); }
+      else { lo = Math.floor((a - (s.t0 || 0)) * s.fs); hi = Math.ceil((b - (s.t0 || 0)) * s.fs); }
+      lo = Math.max(0, lo - 1); hi = Math.min(n - 1, hi + 1);
+    }
+    return M.envelope(y, lo, hi, Math.max(100, Math.floor(px)));
+  };
+  K.tracePoints = function tracePoints(s, idx) {
+    const y = dec(s.y), xs = s.x ? dec(s.x) : null, t0 = s.t0 || 0;
+    return [idx.map((i) => (xs ? xs[i] : t0 + i / s.fs)), idx.map((i) => (Number.isFinite(y[i]) ? y[i] : null))];
+  };
+  K.longtrace = function longtrace(s, st, px) {
+    const [X, Y] = K.tracePoints(s, K.traceIndexes(s, NaN, NaN, px || 1600));
+    const data = [{ type: "scattergl", x: X, y: Y, mode: "lines", name: s.name, line: { width: 1.1, color: s.color }, hovertemplate: s.hover }];
+    const qc = { traces: [], shapes: [], annotations: [] };
+    for (const ev of (s.events || [])) {
+      data.push({ type: "scattergl", x: Array.from(dec(ev.x)), y: Array.from(dec(ev.y)), mode: "markers", name: ev.name,
+        marker: { size: ev.size || 6, color: ev.color || "@p:line.events", symbol: ev.symbol || "circle", line: { width: 1, color: "@u:halo" } },
+        hovertemplate: s.hover, meta: ev.qc ? "qc" : undefined });
+      if (ev.qc) qc.traces.push(data.length - 1);
+    }
+    const L = JSON.parse(JSON.stringify(s.layout));
+    L.shapes = L.shapes || []; L.annotations = L.annotations || [];
+    for (const th of (s.thresholds || [])) {
+      for (const [color, width] of [["@u:halo", 4], ["@p:flag.threshold", 1.5]]) {
+        L.shapes.push({ type: "line", xref: "paper", x0: 0, x1: 1, yref: "y", y0: th.y, y1: th.y, line: { color, width, dash: width > 2 ? "solid" : "dash" }, name: "qc" });
+        qc.shapes.push(L.shapes.length - 1);
+      }
+      L.annotations.push({ xref: "paper", x: 1, xanchor: "right", yref: "y", y: th.y, yanchor: "bottom", text: th.label, showarrow: false,
+        font: { size: 11, color: "@p:flag.threshold" }, bgcolor: "@u:surface/0.85", name: "qc" });
+      qc.annotations.push(L.annotations.length - 1);
+    }
+    return { data, layout: L, controls: [], qc };
+  };
+
+  // ------------------------------------------------------------------ boxes by brain area
+  K.boxes = function boxes(s, st, ctx) {
+    const scaleName = st.colormap || (ctx.pal.scales || {}).topo || "Red-Blue";
+    const scale = ctx.colors.colormaps[scaleName] || ctx.colors.colormaps["Red-Blue"];
+    const shapes = [], data = [], regions = {};
+    for (const area of s.areas) {
+      for (const poly of s.zones[area]) {
+        const p = dec(poly); let path = "M";
+        for (let k = 0; k < p.length; k += 2) path += `${k ? " L" : ""} ${p[k].toFixed(5)},${p[k + 1].toFixed(5)}`;
+        shapes.push({ type: "path", path: path + " Z", fillcolor: `@p:area.${area}/0.14`, line: { color: `@p:area.${area}/0.4`, width: 0.8 }, layer: "below" });
+        (regions[area] = regions[area] || []).push(shapes.length - 1);
+      }
+    }
+    s.layers.forEach((layer, li) => {
+      const cells = dec(layer.cells), values = dec(layer.values);
+      const [lo, hi] = layer.range;
+      for (let k = 0; k < values.length; k++) {
+        const t = hi > lo ? (values[k] - lo) / (hi - lo) : 0.5;
+        shapes.push({ type: "rect", x0: cells[4 * k], y0: cells[4 * k + 1], x1: cells[4 * k + 2], y1: cells[4 * k + 3],
+          fillcolor: M.scaleColor(scale, t), line: { width: 0.6, color: "@u:surface" } });
+      }
+      data.push({ type: "scatter", x: [null], y: [null], mode: "markers", showlegend: false, hoverinfo: "skip",
+        marker: { colorscale: scale, cmin: lo, cmax: hi, color: [lo], showscale: true,
+          // two bars (both MEG types): each horizontal above the plot in its half, so their titles never meet
+          colorbar: Object.assign({ title: { text: (s.layers.length > 1 ? `${layer.label} ` : "") + `${layer.what}${layer.unit ? " (" + layer.unit + ")" : ""}`, side: "top" },
+            outlinewidth: 0 }, s.layers.length > 1
+            ? { orientation: "h", x: 0.25 + 0.5 * li, xanchor: "center", y: 1.0, yanchor: "bottom", len: 0.42, thickness: 10, ypad: 6 }
+            : { x: 1.02, len: 0.62, thickness: 12 }) } });
+    });
+    const frames = dec(s.frames);
+    for (let k = 0; k < s.frame_area.length; k++) {
+      const area = s.frame_area[k];
+      shapes.push({ type: "rect", x0: frames[4 * k], y0: frames[4 * k + 1], x1: frames[4 * k + 2], y1: frames[4 * k + 3],
+        fillcolor: "rgba(0,0,0,0)", line: { color: `@p:area.${area || "Extra"}`, width: 1.6 } });
+      (regions[area] = regions[area] || []).push(shapes.length - 1);
+    }
+    data.push({ type: "scatter", x: s.hover.x, y: s.hover.y, mode: "markers", marker: { size: 12, color: "rgba(0,0,0,0)" },
+      text: s.hover.text, hoverinfo: "text", showlegend: false, name: "sensors" });
+    for (const area of s.areas) data.push({ type: "scatter", x: [null], y: [null], mode: "markers", name: area, legendgroup: "area-" + area,
+      marker: { symbol: "square", size: 11, color: `@p:area.${area}` }, showlegend: true, meta: "area" });
+    const qc = { traces: [], shapes: [], annotations: [] };
+    for (const mark of (s.marks || [])) {
+      const c = dec(mark.cells);
+      for (let k = 0; k < mark.names.length; k++) {
+        const x0 = c[4 * k], y0 = c[4 * k + 1], x1 = c[4 * k + 2], y1 = c[4 * k + 3], pad = (x1 - x0) * 0.18;
+        for (const [color, width] of [["@u:halo", 5], [mark.color, 2.4]]) {
+          shapes.push({ type: mark.shape, x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad, line: { color, width }, fillcolor: "rgba(0,0,0,0)", name: "qc" });
+          qc.shapes.push(shapes.length - 1);
+        }
+      }
+      data.push({ type: "scatter", x: [null], y: [null], mode: "markers", name: `${mark.label} (${mark.names.length})`, meta: "qc",
+        marker: { symbol: mark.shape === "circle" ? "circle-open" : "square-open", size: 12, color: mark.color, line: { width: 2.4, color: mark.color } }, showlegend: true });
+      qc.traces.push(data.length - 1);
+    }
+    const L = JSON.parse(JSON.stringify(s.layout));
+    L.shapes = shapes;
+    L.margin = Object.assign({}, L.margin, { r: 10 + 74 * s.layers.length });
+    return { data, layout: L, controls: [], qc, regions };
+  };
+
+  if (typeof module !== "undefined" && module.exports) module.exports = M;
+})(typeof window !== "undefined" ? window : globalThis);

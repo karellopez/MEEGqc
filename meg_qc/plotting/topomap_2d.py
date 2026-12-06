@@ -1,13 +1,12 @@
 """Shared interactive 2D flattened-topomap rendering for MEEGqc reports.
 
-This module centralizes the "classic" flattened topographic map so the subject
-report and all dataset reports render the same upright (nose-up), interpolated
-view, for MEG (any manufacturer) and EEG montages. Two public entry points:
+This module holds the "classic" flattened topographic map of the dataset-level
+reports, an upright (nose-up), interpolated view, for MEG (any manufacturer)
+and EEG montages (the subject report draws its maps with
+:mod:`meg_qc.report.figures.maps`). Its entry point:
 
 - ``make_flat_topomap_figure``: an interpolated scalar field with sensor
   markers, used for the per-channel metric topomaps (STD, PtP, PSD, ECG, EOG).
-- ``make_flat_sensor_figure``: a lobe-colored sensor scatter (no field), used
-  for the 2D sensor-position layout.
 
 Design (mirrors mne.viz.plot_topomap)
 -------------------------------------
@@ -599,81 +598,3 @@ def make_flat_topomap_figure(
     fig.update_layout(updatemenus=menus)
     return fig
 
-
-def make_flat_sensor_figure(
-    x: Sequence[float],
-    y: Sequence[float],
-    z: Optional[Sequence[float]],
-    names: Sequence[str],
-    colors: Sequence[str],
-    *,
-    title: str,
-    lobes: Optional[Sequence[str]] = None,
-    height: int = 720,
-) -> Optional[go.Figure]:
-    """Build a flattened 2D sensor-position layout colored by lobe."""
-    x = np.asarray(x, dtype=float).reshape(-1)
-    y = np.asarray(y, dtype=float).reshape(-1)
-    z_arr = None if z is None else np.asarray(z, dtype=float).reshape(-1)
-
-    n = min(x.size, y.size, len(names), len(colors))
-    if z_arr is not None:
-        n = min(n, z_arr.size)
-    if lobes is not None:
-        n = min(n, len(lobes))
-    if n < 3:
-        return None
-    x, y = x[:n], y[:n]
-    names = list(names[:n])
-    colors = list(colors[:n])
-    lobes = list(lobes[:n]) if lobes is not None else None
-    z_arr = z_arr[:n] if z_arr is not None else None
-
-    finite = np.isfinite(x) & np.isfinite(y)
-    if z_arr is not None:
-        finite &= np.isfinite(z_arr)
-    if int(np.sum(finite)) < 3:
-        return None
-    keep = [i for i in range(n) if finite[i]]
-    x, y = x[finite], y[finite]
-    names = [names[i] for i in keep]
-    colors = [colors[i] for i in keep]
-    lobes = [lobes[i] for i in keep] if lobes is not None else None
-    z_arr = z_arr[finite] if z_arr is not None else None
-
-    x2d, y2d, angular = azimuthal_project(x, y, z_arr, lobes=lobes)
-    x2d, y2d = _scale_to_head(x2d, y2d, angular)
-    # Compress so every sensor sits inside the head circle for a clean layout.
-    rmax = float(np.nanmax(np.sqrt(x2d ** 2 + y2d ** 2))) if x2d.size else 1.0
-    if rmax > 0:
-        scale = 0.92 * _HEAD_RADIUS / rmax
-        x2d, y2d = x2d * scale, y2d * scale
-    x2d, y2d = _jitter_coincident(x2d, y2d)
-
-    view_half = _HEAD_RADIUS * 1.16
-
-    fig = go.Figure()
-    for trace in _head_outline_traces(_HEAD_RADIUS):
-        fig.add_trace(trace)
-
-    group_keys = lobes if lobes is not None else ["channels"] * len(names)
-    seen_order: List[str] = []
-    for key in group_keys:
-        if key not in seen_order:
-            seen_order.append(key)
-    for key in seen_order:
-        idx = [i for i, gk in enumerate(group_keys) if gk == key]
-        if not idx:
-            continue
-        fig.add_trace(go.Scatter(
-            x=[x2d[i] for i in idx], y=[y2d[i] for i in idx], mode="markers",
-            marker=dict(size=8, color=colors[idx[0]], line=dict(width=0.5, color="#2F3E46")),
-            text=[names[i] for i in idx], hoverinfo="text", name=str(key), showlegend=lobes is not None,
-        ))
-
-    fig.update_layout(**_base_topomap_layout(title, height, view_half))
-    fig.update_layout(
-        showlegend=lobes is not None,
-        legend=dict(orientation="h", yanchor="top", y=-0.02, xanchor="center", x=0.5),
-    )
-    return fig

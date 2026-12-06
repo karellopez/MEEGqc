@@ -10,7 +10,7 @@ import argparse
 import time
 
 from meg_qc.timing import format_duration
-from meg_qc.plotting.meg_qc_plots import make_plots_meg_qc
+from meg_qc.report.build import make_subject_reports
 
 parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 # Path to the root of your BIDS MEG or EEG dataset.
@@ -26,7 +26,7 @@ args = parser.parse_args()
 # ------------------------------------------------------------------
 start_time = time.time()
 
-make_plots_meg_qc(args.dataset, args.jobs, args.output)
+make_subject_reports(args.dataset, args.jobs, args.output)
 
 elapsed_seconds = time.time() - start_time
 print(f"Script finished in {format_duration(elapsed_seconds)}.")

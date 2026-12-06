@@ -82,6 +82,7 @@ def start_page(
     empty_text: str = "No distribution is available for this section.",
     default_height: int = 640,
     options: ReportOptions = ReportOptions(),
+    level: str = "dataset",
 ) -> None:
     """Start a report page: no figure stored, the figures and the switches
     between a figure's raw and normalized views numbered from 1.
@@ -94,11 +95,12 @@ def start_page(
     (:mod:`meg_qc.plotting.report_options`): with ``values_once`` each payload
     stores once the arrays several of its traces hold
     (:mod:`meg_qc.plotting.shared_values`; the page's script is then
-    ``report_page.script_start_js(True)``), ``sections`` are the sections the
-    page builds (:mod:`meg_qc.plotting.page_sections`), ``trace_envelope``
+    ``report_page.script_start_js(True)``), ``parts``, ``skip_parts`` and
+    ``add_parts`` choose the families the page builds at ``level`` ("dataset"
+    or "multi"; :mod:`meg_qc.plotting.page_sections`), ``trace_envelope``
     and ``heatmap_float32`` store long traces and heatmaps with less
     (:mod:`meg_qc.plotting.lossy_arrays`)."""
-    page_sections.start(options.sections)
+    page_sections.start(options, level)
     lossy_arrays.start(options)
     figure_help.start()
     LAZY_PLOT_PAYLOADS.clear()
@@ -108,7 +110,7 @@ def start_page(
     _page.update(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height, numbers=count(1),
                  template_ids={}, values_once=options.values_once,
                  arguments=dict(id_prefix=id_prefix, empty_text=empty_text, default_height=default_height,
-                                options=options))
+                                options=options, level=level))
 
 
 start_page()

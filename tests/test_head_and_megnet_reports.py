@@ -1,5 +1,6 @@
-"""The reports' new figures: head motion (subject and dataset reports) and a
-reference plugin's component table. Synthetic derivative tables, no test data."""
+"""The reports' figures of head motion (subject and dataset reports) and a
+reference plugin's component table (the subject report's: meg_qc.report.figures.artifacts,
+M3.3). Synthetic derivative tables, no test data."""
 from __future__ import annotations
 
 import numpy as np
@@ -7,7 +8,9 @@ import pandas as pd
 import pytest
 
 from meg_qc import summaries
-from meg_qc.plotting import universal_plots as up
+from meg_qc.outputs import read
+from meg_qc.report.figures import artifacts as X
+from meg_qc.report.figures.common import decoded
 
 
 def _motion_table(path, *, displacement, fd, origin_z=-60.0):
@@ -26,23 +29,31 @@ def _motion_table(path, *, displacement, fd, origin_z=-60.0):
     return path
 
 
-def test_the_head_tab_shows_motion_with_its_thresholds(tmp_path, found_file):
+def _read(found):
+    """A table as the subject report reads it (meg_qc.report.reading: a pandas index column left out)."""
+    df = read(found)
+    return df.drop(columns=[c for c in df.columns if str(c).startswith("Unnamed:")])
+
+
+def test_the_head_page_shows_motion_with_its_thresholds(tmp_path, found_file):
     path = _motion_table(tmp_path / "sub-01_task-rest_desc-HeadMotion_meg.tsv",
                          displacement=[0, 1, 2, 6, 6], fd=[0, 1, 1, 4, 0])
-    derivs = up.plot_head_motion_csv(found_file(path))
-    assert [d.name for d in derivs] == ["Head_motion_displacement", "Head_motion_translation_rotation"]
-    fig = derivs[0].content
-    shapes = [s for s in fig.layout.shapes]
-    assert sorted(round(s.y0, 3) for s in shapes) == [1.0, 5.0]      # both threshold lines
-    assert "CTF continuous head localization" in fig.layout.title.text
-    assert len(derivs[1].content.data) == 6                           # x, y, z and 3 rotations
+    df = _read(found_file(path))
+    s = X.head_displacement(df, help="head_displacement")
+    lines = [shape for shape in s["layout"]["shapes"] if shape.get("name") == "qc"]
+    assert sorted(round(shape["y0"], 3) for shape in lines) == [1.0, 5.0]      # both threshold lines, QC
+    assert [shape["yref"] for shape in lines] == ["y", "y2"]
+    assert list(decoded(s["data"][0]["y"])) == [0, 1, 2, 6, 6] and list(decoded(s["data"][1]["y"])) == [0, 1, 1, 4, 0]
+    assert X.first_value(df, "source") == "CTF continuous head localization"
+    assert len(X.head_translation_rotation(df)["data"]) == 6                    # x, y, z and 3 rotations
 
 
 def test_other_tables_give_no_head_motion_figure(tmp_path, found_file):
     other = tmp_path / "sub-01_task-rest_desc-STDs_meg.tsv"
     pd.DataFrame({"a": [1]}).to_csv(other, sep="\t", index=False)
-    assert up.plot_head_motion_csv(found_file(other)) == []
-    assert up.plot_head_fit_csv(found_file(other)) == []
+    df = _read(found_file(other))
+    assert X.head_displacement(df) is None and X.head_translation_rotation(df) is None
+    assert X.head_fit_quality(df) is None
 
 
 def test_the_localisation_quality_is_plotted_in_millimetres(tmp_path, found_file):
@@ -50,8 +61,8 @@ def test_the_localisation_quality_is_plotted_in_millimetres(tmp_path, found_file
     pd.DataFrame({"t": [0, 1, 2], "q1": 0, "q2": 0, "q3": 0, "x": 0, "y": 0, "z": 0.04,
                   "gof": [0.99, 0.995, 0.999], "err": [0.001, 0.0005, 0.0007], "v": 0}).to_csv(
         path, sep="\t")                                  # with a pandas index column
-    (deriv,) = up.plot_head_fit_csv(found_file(path))
-    assert list(deriv.content.data[1].y) == pytest.approx([1.0, 0.5, 0.7])
+    s = X.head_fit_quality(_read(found_file(path)))
+    assert list(decoded(s["data"][1]["y"])) == pytest.approx([1.0, 0.5, 0.7])
 
 
 def test_the_component_table_is_a_heatmap_with_the_used_components_marked(tmp_path, found_file):
@@ -61,11 +72,12 @@ def test_the_component_table_is_a_heatmap_with_the_used_components_marked(tmp_pa
                   "p_brain": [0.05, 0.9, 0.2], "p_blink": [0.02, 0.05, 0.7],
                   "p_cardiac": [0.9, 0.03, 0.05], "p_saccade": [0.03, 0.02, 0.05],
                   "used_for": ["ECG", None, "EOG"]}).to_csv(path, sep="\t", index=False)
-    (deriv,) = up.plot_reference_components_csv(found_file(path))
-    heat = deriv.content.data[0]
-    assert list(heat.y) == ["brain", "blink", "cardiac", "saccade"]
-    assert list(heat.x) == ["0  (ECG)", "1", "2  (EOG)"]
-    assert "MEGnet" in deriv.content.layout.title.text
+    s = X.components(_read(found_file(path)))
+    heat = s["data"][0]
+    assert heat["y"] == ["brain", "blink", "cardiac", "saccade"]
+    assert heat["x"] == ["0  (ECG)", "1", "2  (EOG)"]
+    assert "MEGnet" in heat["hovertemplate"]
+    assert decoded(heat["z"]).shape == (4, 3)
 
 
 def test_the_component_table_belongs_to_its_plugin():

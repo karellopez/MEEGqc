@@ -7,6 +7,7 @@ the fake plugin is registered.
 """
 from __future__ import annotations
 
+from html import unescape
 from pathlib import Path
 
 import numpy as np
@@ -77,7 +78,7 @@ def test_a_plugin_reference_is_written_and_reported(fake_plugin, one_meg, isolat
     run_plotting_dispatch(dataset_paths=[str(ds)], qa_subject=True, analysis_mode="non-profile")
     html = "".join(p.read_text(encoding="utf-8", errors="replace")
                    for p in (root / "reports").rglob("*.html"))
-    assert "FakeRef reference info" in html
+    assert "FakeRef's reference" in unescape(html), "the subject report's reference card names the plugin's"
 
 
 def test_an_always_reference_is_analyzed_when_there_is_no_ecg_at_all(
