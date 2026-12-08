@@ -8,6 +8,52 @@ Updates page.
 
 ### Fixed
 
+- A hover label stays whole inside its card, in every view of every figure: plotly placed a long one (a channel's
+  name, kind, brain area and value) beside a point in the middle of a narrow card, and the card's edge cut it ("AF4,
+  EEG electrode (Right Frontal): S"). Each label drawn is moved back inside its card, and a window resize takes
+  away a label left from before it (it stood where its point no longer was, over the axis title).
+- A window resize draws every figure again at its new width at once: each figure was resized in turn, plotly waiting
+  100 ms in each, and the page asked several times for each figure, so a page of eight figures took five seconds,
+  its figures left meanwhile at the old width (the synthetic dataset's PSD page: a color bar and tick labels past
+  their card).
+- The subject report's events per ID write every count: an ID seen once drew a bar too short to hold its count, and
+  the count was hidden; a count too long for its bar is now written above it.
+- An axis title stays clear of its tick labels and inside its figure: a title broken into lines, or a large one in
+  a small figure, was drawn over the labels (a vertical title's second line toward them) or past the figure's edge,
+  after a card was resized or its text made larger.
+- The subject report's Events page counts a stimulus channel's events one way: as the calculation counts them
+  (`mne.find_events` with `[Epoching] event_dur`), in the figure, its note and the tables alike. The figure counted
+  runs of samples, so a one-sample pulse made ds_meg_example_1 sub-009's STI101 say 369 events (ID 4: 63) where the
+  table said 368 (62). A pulse the calculation does not count is drawn dotted and named, with the setting that decides
+  it. The figure has no legend under its time axis (its rows name each ID and its count), and the table of events per
+  stimulus channel turns (a row per ID, a column per channel) when it has more IDs than channels.
+- No table scrolls sideways inside its card: a card holding a table is as wide as its table needs. A number column is
+  right-aligned with its header; a column with no value in any row is not drawn (the empty Trial type column); a
+  table of many rows scrolls inside its frame, keeps its header in view and says how many rows it holds, one only a
+  little longer shows every row.
+- Muscle events are said one way on every page, as their count and their rate per minute ("35 events, 1.75 per
+  minute"), ranked on What to look at by a rule the page states. What to look at showed a share the report had made
+  up (35 events / 1197 s x 100 = "2.9 %"); the Quality index page names its own measure, 100 x events / scored
+  samples.
+- The aperiodic fit figure names the range the fit used (0.5 to 40 Hz; it said 1 to 40 Hz), labels its frequency
+  axis plainly (0.5, 1, 2, 5, 10, 20, 40 Hz; the minor labels "2, 3, 4" after 10 read as 2, 3 and 4 Hz) and its power
+  axis by powers of ten, and says when the spectrum drawn (the stored one) is not the one fitted (the calculation's
+  own 0.25 Hz spectrum).
+- A measure's note is one box, its lines together (the Overview showed each line of the ECG's note as a box of its
+  own).
+- Cards fill their rows: a card alone in its row, or a row that wraps short, takes the columns left, so no card stands
+  beside an empty half row.
+- Plotly's mode bar follows the page's theme in light and dark, Dashboard and Read (it was a dark gray block on the
+  light pages), and stays off a 3-D scene's data.
+- Every brain area keeps a color of its own in both themes and in every palette: in dark mode the midline areas'
+  lightened colors fell onto their neighbors' (Face13: Frontal looked as Left Frontal, Parietal as Right Temporal,
+  Occipital as Central). Every two areas are now at least 12 apart in CIEDE2000 (the smallest pair 14.95), checked by
+  a test over every pair, theme and palette.
+- A legend across a figure never lies over its plot area, and no threshold line or shape crosses it (Face13's
+  distribution: the dashed thresholds ran through "Right Parietal" and "Left Occipital").
+- Shares are percentages across the report: the Overview's mains share is "1.56 %", as on the PSD page, beside the
+  noise peaks' share (it showed the ratio, 0.0156).
+
 - A CTF recording's midline sensors (MZF, MZC, MZP and MZO) are in their brain areas, Frontal, Central, Parietal and
   Occipital, in the channel tables (Lobe, and Lobe Color as an EEG recording's midline areas have it), the channel
   summaries and everything drawn by area; they were in "Reference", the area of the reference sensors (ds000246,
@@ -402,6 +448,69 @@ Updates page.
 
 ### Changed
 
+- An EEG recording's 3-D map is drawn as BIDS Manager draws one: MNE's average head (fsaverage) placed by the
+  fiducials (the recording's own, else its montage's) and scaled along each axis so the electrodes sit on its scalp
+  (on the test data's caps the median electrode 1.5 to 2.0 mm above it), the measure painted over the scalp between
+  the electrodes, and every electrode a small dark lit sphere, 4 mm in radius. The Style menu's Color puts the
+  measure on the Head (the default), on the Electrodes (each sphere by its own value, on the plain head) or on both
+  (each sphere then rimmed in dark, so it stays outlined on a field of its own color), with one color bar in each.
+  Hover an electrode for its name, area and value, the scalp for the value there. The QC marks are the MEG maps'
+  rings and squares over a white halo, each on its electrode's middle seen from any side (kept in front of it,
+  toward the reader, as the head is turned). The head fills its card at every size and stays whole however it is
+  turned about its vertical axis (the camera set for the card's own size, again after a resize or a tilt), ends on a
+  straight, closed cut under the chin (fsaverage's own surface ended in a few large, uneven triangles) and is lit
+  softly from above, as every head in the report (the light came from one side, which left half of a head turned
+  toward the reader dark). The map was an egg-shaped surface fitted to the electrodes, with flat discs on it; the
+  digitization draws the electrodes as spheres too. A recording whose electrodes are too few for the head shows them
+  alone and says so.
+- A choice with more options than buttons can show is one dropdown: a top bar switch with more than 12 values (a
+  dataset's 60 runs, a multi-dataset report's hundreds of datasets), and any row of buttons that would not fit on one
+  line of the top bar, or on two of a card. It shows the current choice whole and steps to the previous and the next
+  with its arrows (the left and right arrow keys too; the down arrow opens it); its list is searched as one types (a
+  run by its number: "5" finds 05 first, then 50 to 59) and walked with the arrow keys, Page Up, Page Down, Home, End
+  and Enter. A row that fits stays a row of buttons. A distribution of more than six groups (a dataset's 12 tasks)
+  draws no legend: its axis names each group with its count, or the hover does.
+
+- The dataset report is new: one page per dataset and modality holding what the dataset QA report and its QC
+  report (a page per GQI attempt) held, QA and QC in one, built from the calculation's summaries, each recording's
+  results and every GQI attempt found. It is the subject report's page (the same menu, top bar, cards, Style
+  menus, palettes, layouts and "How to read this"). A menu on the left: About this report (the dataset: its
+  subjects, recordings, tasks, channel types and systems, the MEEGqc versions and settings that computed them and
+  every recording; the settings the calculation used, beside their defaults and descriptions, and each GQI
+  attempt's; which columns of each GQI table hold a value; the files the report read; how it was built), Overview
+  (the dataset in a few sentences and key numbers, every measure of every recording one dot each, the GQI of every
+  recording), What to look at (the subjects ranked by the GQI, any measure or any flag; every recording, or
+  subject, by every measure as robust z scores, or by what the thresholds flag; the epochs of the recordings that
+  stand out; each subject across the tasks), a page per measure (STD, PtP, PSD, ECG, EOG, Muscle, Head motion) and
+  the Quality index (the GQI by task, the points each part took away and the measures it scored, and every
+  recording's GQI as a table). A measure's page: its values on the head as the subject report draws them (3-D on
+  the helmet, a 2-D map, boxes by brain area), each channel the mean over the task's recordings (a channel missing
+  from some recordings said under the map); one distribution figure of the recordings, every channel and every
+  epoch, as a box, violin, histogram, density or cumulative distribution, raw or normalized, all made in the page,
+  a dot per recording in its task's color (a violin opens as a box when a task has fewer than 10 recordings, too
+  few for a density);
+  the channel x epoch maps (STD, PtP); the spectrum profile, the power spectrum in log-log axes with the
+  recordings' median aperiodic fit, and the aperiodic exponent on the head and as a distribution (PSD); the muscle
+  score second by second (Muscle); where the ECG and EOG references came from; each recording's fingerprint (a
+  color and a symbol per task, as its legend says); what
+  the thresholds flag, one dot per recording; the numbers. The top bar switches the task (and All tasks with two
+  tasks or more), the channel type (MAG and GRAD: the two types side by side, never pooled), the GQI attempt and
+  QC: every threshold, flagged share, flag figure, GQI card and the Quality index hidden at once, the QA left.
+  Measured on the 21 datasets of the test data (22 reports, every one built): 513 MB in all against 2,428 for the
+  dataset QA and QC reports (0.14 to 0.47 of them per dataset: CamCAN 19 MB instead of 109, ds_meg_example_1 38
+  instead of 222, MOUS 97 instead of 372, ds_eeg_example_1 10 instead of 38), built in 1 to 19 s instead of 8 to 58
+  (CamCAN 3 s instead of 26, ds_meg_example_1 8 instead of 40, MOUS 19 instead of 58, ds_eeg_example_1 2 instead
+  of 11), with 0.21 to 1.11 GB of memory at most instead of 0.30 to 2.55. In headless Chrome (software
+  rendering) the first figure is drawn about 1 s after the page opens and a page of the menu within 20 ms (the
+  median of three).
+- `--qa-dataset` and `--qc-dataset` (and the app's two dataset modes) each build the one dataset report, once when
+  both are given, under the dataset QA report's name (`desc-datasetQaReport_<meg|eeg>.html`, or its folder with
+  `--split-output`); the QC pages of each GQI attempt (`desc-datasetQcReportAttempt<N>_<meg|eeg>.html`) are no
+  longer written. `--attempt N` and `--input_tsv` choose the GQI attempt the report opens on (the latest by
+  default; every attempt is in it); `--output_report` writes it where it says, as before. These commands are
+  provisional until the dataset and multi-dataset reports are decided together: one flag for the dataset report
+  (and one for the multi-dataset report) instead of the QA and QC pairs, and the file name
+  `desc-datasetReport_<meg|eeg>.html`, are the alternatives.
 - The subject report is new: one page per subject and modality holding what the subject QA report and its QC
   summary held, built by `--qa-subject` and the app's "QA subject reports", its file named as before
   (`sub-<label>_desc-subjectQaReport_<meg|eeg>.html`). A menu on the left: About this report (the recording, its
@@ -637,6 +746,11 @@ Updates page.
 
 ### Removed
 
+- The dataset QA and QC reports' builders, replaced by the dataset report (QA and QC in one,
+  `meg_qc.report.dataset_build.make_dataset_reports`): `make_dataset_plots_meg_qc` and
+  `make_dataset_qc_plots_meg_qc` and every function of `meg_qc/plotting/meg_qc_dataset_plots.py` and
+  `meg_qc_dataset_qc_plots.py` that only they used (2,694 lines). What the multi-dataset QA and QC reports use
+  of those two modules stays until those reports are rebuilt the same way.
 - `meg_qc/run_megqc.py`, an older copy of `run-meegqc` that no command or document used: it
   named a folder that does not exist and waited for an answer at the keyboard. Use
   `run-meegqc` (or `python -m meg_qc`).

@@ -16,11 +16,15 @@ The reports' topographic figures, after BIDS Manager's sensor maps (rounds 2 to
 * :func:`coils_3d`: each coil a tile lying flat in its own plane on MNE's helmet
   for the system, with the generic head (fsaverage's) inside: both types at one
   location when both are shown, each with its color bar; turntable rotation.
+  EEG as BIDS Manager draws it: the measure painted over the average head's
+  scalp (:func:`meg_qc.report.head3d.scalp_field`), every electrode a small dark
+  lit sphere on it; or, one click away, the spheres colored by the measure on
+  the plain head.
 
 The QC marks (noisy and flat channels, channels above the correlation threshold,
 poor fits) are rings and squares over a bright halo, placed on the flagged
-channel's own cell or tile (with MAG and GRAD at one location too), each tagged
-so the QC switch hides it. Every hover names the channel, what it is, its brain
+channel's own cell, tile or electrode (with MAG and GRAD at one location too),
+facing the reader from any side in 3-D, each tagged so the QC switch hides it. Every hover names the channel, what it is, its brain
 area and its value.
 """
 from __future__ import annotations
@@ -31,13 +35,11 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from meg_qc.report import geometry as G
-from meg_qc.report.figures.common import (HALO, add_trace, arr, color_bar, hover_line, num, qc_marks, spec)
-from meg_qc.report.palette import area_order
-
-#: The marks of the flags a map can show: (key, symbol, color token, ring or square).
-MARKS = (("noisy", "circle-open", "@p:flag.noisy"), ("flat", "square-open", "@p:flag.flat"),
-         ("high", "circle-open", "@p:flag.high"), ("poor", "square-open", "@p:flag.poor_fit"))
-
+from meg_qc.report import head3d as H
+from meg_qc.report.figures import scalp as S
+from meg_qc.report.figures import scene3d as V
+from meg_qc.report.figures.common import MARKS, arr, color_bar, hover_line, num, qc_marks, spec
+from meg_qc.report.palette import HEAD_SKIN, area_order
 
 @dataclass
 class Layer:
@@ -64,6 +66,9 @@ class Place:
     dev_head: Optional[np.ndarray] = None
     helmet_ref: Optional[str] = None
     head_ref: Optional[str] = None
+    #: EEG: the average head's fit on the electrodes (meg_qc.report.head3d.HeadFit), or why there is no head.
+    head_fit: object = None
+    head_note: str = ""
     _layouts: Dict[Tuple[str, ...], G.Layout2D] = field(default_factory=dict)
 
     @property
@@ -340,26 +345,50 @@ def _box_marks(blist, flags: Flags) -> List[dict]:
 
 def coils_3d(layers: Sequence[Layer], place: Place, flags: Flags = Flags(), *, help: Optional[str] = None,
              style: str = "tiles") -> Optional[dict]:
-    """The coils in 3-D of one or two layers on the helmet, the generic head inside (see the module's text)."""
-    names = {n for layer in layers for n in layer.names}
-    sensors = [s for s in place.sensors if s["name"] in names]
+    """The coils in 3-D of one or two layers on the helmet, the generic head inside; an EEG recording's electrodes
+    on the average head (see the module's text)."""
+    sensors, layer_of = _placed(layers, place)
     if len(sensors) < 3:
         return None
+    tiles = H.sensor_meshes(sensors, layer_of, len(layers), style=style)
+    frame3d, scene = None, HELMET_SCENE
+    if S.on_scalp(layers, place):
+        data, controls, shared = S.electrodes(layers[0], sensors, tiles[0], place)
+        scene, frame3d, hull = V.frame(V.drawn_points(tiles[0], place))
+        shared["head_outline"] = arr(hull.ravel(), "f4")
+        frame3d["outline"] = {"$ref": "head_outline"}
+    else:
+        data, controls, shared = _coils_in_helmet(layers, sensors, tiles, place)
+    s = spec(data, {"margin": {"l": 0, "r": 0, "t": 0, "b": 0}, "showlegend": False, "scene": scene},
+             kind="Topography 3D", size=SIZE_3D, help=help, three_d=True, **({"shared": shared} if shared else {}))
+    s["controls"] = controls
+    if frame3d:
+        s["frame3d"] = frame3d
+    if flags:
+        V.flag_marks(s, sensors, flags, tiles)
+    if place.head_note:
+        s["note_3d"] = place.head_note
+    return s
+
+
+#: A MEG map's scene: the data's own aspect, turned about the vertical, seen from in front, to the right, above.
+HELMET_SCENE = {"aspectmode": "data", "dragmode": "turntable", "xaxis": {"visible": False}, "yaxis": {"visible": False},
+                "zaxis": {"visible": False}, "camera": {"eye": {"x": 1.35, "y": 1.2, "z": 0.75}, "up": {"x": 0, "y": 0, "z": 1}}}
+
+
+def _placed(layers: Sequence[Layer], place: Place):
+    """The layers' channels that have a place (sensors, in the place's order) and each one's layer."""
     layer_of = {n: li for li, layer in enumerate(layers) for n in layer.names}
-    tiles = G.coil_tiles(sensors, layer_of, len(layers), style=style)
+    return [s for s in place.sensors if s["name"] in layer_of], layer_of
+
+
+def _coils_in_helmet(layers: Sequence[Layer], sensors: List[dict], tiles, place: Place):
+    """A MEG recording's coils colored by value, the helmet and the head: (traces, controls, shared values)."""
     data = _coil_meshes(layers, sensors, tiles, place)
     mesh_idx = list(range(len(data)))
     helmet_idx, head_idx = _helmet_and_head(data, place)
-    s = spec(data, {"margin": {"l": 0, "r": 0, "t": 0, "b": 0}, "showlegend": False,
-                    "scene": {"aspectmode": "data", "dragmode": "turntable",
-                              "xaxis": {"visible": False}, "yaxis": {"visible": False}, "zaxis": {"visible": False},
-                              "camera": {"eye": {"x": 1.35, "y": 1.2, "z": 0.75}, "up": {"x": 0, "y": 0, "z": 1}}}},
-             kind="Topography 3D", size=SIZE_3D, help=help, three_d=True)
     controls = [{"title": "Color map", "group": "style", "colormap": mesh_idx, "active": 0}]
-    s["controls"] = controls + _shown_or_hidden("Head", head_idx) + _shown_or_hidden("Helmet", helmet_idx)
-    if flags:
-        _flag_marks_3d(s, sensors, flags, tiles, layer_of)
-    return s
+    return data, controls + _shown_or_hidden("Head", head_idx) + _shown_or_hidden("Helmet", helmet_idx), {}
 
 
 def _coil_meshes(layers: Sequence[Layer], sensors: List[dict], tiles, place: Place) -> List[dict]:
@@ -382,10 +411,20 @@ def _coil_mesh(layer: Layer, li: int, t, sensors: List[dict], value_of: Dict[str
     return {"type": "mesh3d", "x": arr(v[:, 0], "f4"), "y": arr(v[:, 1], "f4"), "z": arr(v[:, 2], "f4"),
             "i": arr(t.i, "i4"), "j": arr(t.j, "i4"), "k": arr(t.k, "i4"), "intensity": arr(intensity, "f4"),
             "intensitymode": "vertex", "colorscale": "@cs:topo", "cmin": rng[0], "cmax": rng[1],
-            "flatshading": True, "lighting": {"ambient": 0.95, "diffuse": 0.12, "specular": 0.0},
-            "text": [text[n] for n in owners], "hoverinfo": "text", "name": layer.label,
+            **_shading(layer.ch_type), "text": [text[n] for n in owners], "hoverinfo": "text", "name": layer.label,
             "showscale": True, "colorbar": color_bar(layer.what if not two else f"{layer.label} {layer.what}",
-                                                     layer.unit, length=0.6, two=two, index=li)}
+                                                     layer.unit, length=0.6, two=two, index=li, below=True)}
+
+
+#: MEG coils are flat tiles, their color as it is (EEG electrodes lit spheres: head3d.SPHERE_SHADING).
+TILE_LIGHT = {"ambient": 0.95, "diffuse": 0.12, "specular": 0.0}
+
+
+def _shading(ch_type: str) -> dict:
+    """A layer's shading: smooth and lit for EEG spheres, flat for MEG tiles."""
+    if ch_type == "eeg":
+        return dict(H.SPHERE_SHADING)
+    return {"flatshading": True, "lighting": TILE_LIGHT}
 
 
 def _helmet_and_head(data: List[dict], place: Place):
@@ -399,10 +438,8 @@ def _helmet_and_head(data: List[dict], place: Place):
         helmet_idx = len(data) - 1
     if place.head_ref:
         # opaque: a see-through surface draws its own back faces through itself, a weave over the head
-        data.append({"type": "mesh3d", "$ref": place.head_ref, "color": "#D9BBA4", "opacity": 1.0,
-                     "hoverinfo": "skip", "showscale": False, "flatshading": False,
-                     "name": "average head (fsaverage)" if place.helmet_ref else "head fitted to the electrodes",
-                     "lighting": {"ambient": 0.55, "diffuse": 0.6, "specular": 0.05, "roughness": 0.9}})
+        data.append({"type": "mesh3d", "$ref": place.head_ref, "color": HEAD_SKIN, "opacity": 1.0,
+                     "hoverinfo": "skip", "showscale": False, "name": "average head (fsaverage)", **H.HEAD_SHADING})
         head_idx = len(data) - 1
     return helmet_idx, head_idx
 
@@ -414,47 +451,6 @@ def _shown_or_hidden(title: str, idx: Optional[int]) -> List[dict]:
     return [{"title": title, "group": "style", "active": 0, "buttons": [
         {"label": "Shown", "method": "restyle", "args": [{"visible": True}, [idx]]},
         {"label": "Hidden", "method": "restyle", "args": [{"visible": False}, [idx]]}]}]
-
-
-def _flag_marks_3d(s: dict, sensors: List[dict], flags: Flags, tiles: List[G.Tiles], layer_of: Dict[str, int]) -> None:
-    """A ring or square over each flagged channel's own tile (its tile's center lifted off the coil), over a
-    bright halo."""
-    center_of = _tile_centers(tiles, sensors)
-    normal_of = {x["name"]: _unit_normal(x.get("ez")) for x in sensors}
-    spacing = G.spacing_of(np.array([x["pos"] for x in sensors]))
-    for key, symbol, color in MARKS:
-        flagged = [n for n in (flags.names.get(key) or []) if n in center_of]
-        if not flagged:
-            continue
-        p = np.array([center_of[n] + normal_of[n] * spacing * 0.08 for n in flagged])
-        label = flags.labels.get(key, key)
-        common = {"type": "scatter3d", "x": arr(p[:, 0], "f4"), "y": arr(p[:, 1], "f4"), "z": arr(p[:, 2], "f4"),
-                  "mode": "markers", "showlegend": False}
-        add_trace(s, dict(common, name=label, hoverinfo="skip",
-                          marker={"symbol": symbol, "size": 11, "color": HALO, "line": {"width": 6, "color": HALO}}),
-                  qc=True)
-        add_trace(s, dict(common, name=label, text=[f"{n}: {label}" for n in flagged], hoverinfo="text",
-                          marker={"symbol": symbol, "size": 9, "color": color, "line": {"width": 3, "color": color}}),
-                  qc=True)
-
-
-def _tile_centers(tiles: List[G.Tiles], sensors: List[dict]) -> Dict[str, np.ndarray]:
-    """Each channel's tile center (the mean of its tile's vertices)."""
-    center_of: Dict[str, np.ndarray] = {}
-    for t in tiles:
-        if not t.vertices:
-            continue
-        v = np.array(t.vertices)
-        owners = np.array(t.owner)
-        for o in np.unique(owners):
-            center_of[sensors[o]["name"]] = v[owners == o].mean(axis=0)
-    return center_of
-
-
-def _unit_normal(ez) -> np.ndarray:
-    """A coil's normal as a unit vector (zeros when unknown)."""
-    ez = np.asarray(ez, dtype=float)
-    return ez / np.linalg.norm(ez) if np.all(np.isfinite(ez)) and np.linalg.norm(ez) > 0 else np.zeros(3)
 
 
 # ----------------------------------------------------------------------------------- the views of a card
@@ -491,5 +487,5 @@ def described_range(values) -> str:
     return "" if rng is None else f"{num(rng[0])} to {num(rng[1])}"
 
 
-__all__ = ["Flags", "Layer", "MARKS", "Place", "SIZE_2D", "SIZE_3D", "SIZE_BOXES", "VIEWS", "boxes", "coils_3d",
+__all__ = ["Flags", "Layer", "Place", "SIZE_2D", "SIZE_3D", "SIZE_BOXES", "VIEWS", "boxes", "coils_3d",
            "map_2d", "map_views"]

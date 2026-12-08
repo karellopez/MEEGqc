@@ -748,7 +748,6 @@ def _dataset_with_reports(tmp_path, monkeypatch, name="ds"):
     analysis = _analysis(dataset / "derivatives" / "MEEGqc")
     for raw, options in RECORDINGS.items():
         write_recording(analysis, raw, contents(**options))
-    monkeypatch.setattr(dsp, "_build_tab_content", lambda tab, acc, is_combined: "<p>figures</p>")
     monkeypatch.setattr(multi, "_build_tab_content", lambda bundles, tab: "<p>figures</p>")
     return dataset, analysis
 
@@ -757,15 +756,16 @@ def test_a_report_on_outputs_without_summaries_makes_them_first_and_says_so(tmp_
     """Outputs of an earlier version (no summaries): the report summarizes
     them first, says so, and draws; the next report finds them up to date
     and writes nothing but itself."""
+    from meg_qc.report.dataset_build import make_dataset_reports
     dataset, analysis = _dataset_with_reports(tmp_path, monkeypatch)
-    report = dsp.make_dataset_plots_meg_qc(str(dataset))["report"]
+    report = make_dataset_reports(str(dataset))["meg"]
     out = capsys.readouterr().out
-    assert "Group QA: summarized 4 recording(s) first" in out
-    assert "Group QA: built the MEG dataset summaries first (no dataset summaries yet)" in out
-    assert "Group QA: built the EEG dataset summaries first" in out
+    assert "Dataset report: summarized 4 recording(s) first" in out
+    assert "Dataset report: built the MEG dataset summaries first (no dataset summaries yet)" in out
+    assert "Dataset report: built the EEG dataset summaries first" in out
     assert report.is_file() and select(scan(analysis), "dataset_summary_index", modality="meg")
     before = _files(analysis.root / "calculation")
-    dsp.make_dataset_plots_meg_qc(str(dataset))
+    make_dataset_reports(str(dataset))
     assert "first" not in capsys.readouterr().out
     assert _files(analysis.root / "calculation") == before
 
@@ -848,14 +848,15 @@ def test_the_report_says_when_recordings_come_from_other_versions_or_settings(ca
                     "2 recordings by an unrecorded MEEGqc version with unrecorded settings; "
                     "1 recording by MEEGqc 1.1.2 with settings abababab.")
     assert S.provenance_note(S.recordings_table(scan(calculated), "eeg")) == ""
-    # In the reports, near the top.
-    monkeypatch.setattr(dsp, "_build_tab_content", lambda tab, acc, is_combined: "<p>figures</p>")
-    html = dsp._build_report_html("ds", {"MAG": dsp.accumulators_of(calculated)[0]["mag"]}, {},
-                                  provenance=dsp.accumulators_of(calculated)[1]["meg"])
-    head = html[:html.index('<div class="tab-row">')]
-    assert "<strong>Versions:</strong> The recordings of this dataset were computed by different" in head
-    assert "Versions:" not in dsp._build_report_html("ds", {"EEG": dsp.accumulators_of(calculated)[0]["eeg"]},
-                                                     {}, provenance="")
+    # In the dataset report, the dataset's facts in About this report.
+    from meg_qc.report.dataset import build
+    from meg_qc.report.dataset_reading import dataset_data
+    from meg_qc.report.page import one_file
+    from meg_qc.report.parts import selected
+    pages = {m: one_file(build(dataset_data(calculated, scan(calculated), m, "ds"), selected("dataset")))
+             for m in ("meg", "eeg")}
+    assert "The recordings of ds were computed by different MEEGqc versions or settings" in pages["meg"]
+    assert "computed by different" not in pages["eeg"]
 
 
 def test_the_qc_and_multi_dataset_reports_say_it_too(tmp_path, monkeypatch):
@@ -870,9 +871,10 @@ def test_the_qc_and_multi_dataset_reports_say_it_too(tmp_path, monkeypatch):
     summary.path.write_text(json.dumps(content))
     for analysis in (a1, _a2):
         gqi.generate_gqi_summary(analysis, str(SETTINGS))
-    qc = qcp.make_dataset_qc_plots_meg_qc(str(first)).read_text(encoding="utf-8")
-    assert "<strong>Versions:</strong> The recordings of this dataset were computed by different" in qc
-    assert "Versions:" not in qcp.make_dataset_qc_plots_meg_qc(str(second)).read_text(encoding="utf-8")
+    from meg_qc.report.dataset_build import make_dataset_reports
+    report = make_dataset_reports(str(first))["meg"].read_text(encoding="utf-8")
+    assert "The recordings of ds1 were computed by different MEEGqc versions or settings" in report
+    assert "computed by different" not in make_dataset_reports(str(second))["meg"].read_text(encoding="utf-8")
     multi_qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)]).read_text(encoding="utf-8")
     assert multi_qc.count("<strong>Versions:</strong>") == 1 and "The recordings of ds1 were computed" in multi_qc
     multi_qa = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])["meg_report"]

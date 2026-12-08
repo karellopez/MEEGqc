@@ -127,7 +127,25 @@ def test_a_channel_missing_from_some_recordings_is_said_in_the_figure(two_record
     hover = " ".join(str(t.text) for t in fig.data if getattr(t, "text", None) is not None)
     assert "MEG0211 (mean of 1 of 2 recordings)" in hover
     assert "MEG0111 (mean" not in hover
-    assert "1 channel(s) are missing from some recordings" in dsp._coverage_sentence(payload)
+    # The dataset report's map (3.3c2): each channel's mean over the task's recordings, and the sentence under it.
+    builder = _dataset_builder(tmp_path)
+    names, means, counts = builder.channel_means("rest", "mag", "std_median")
+    assert dict(zip(names, counts)) == {"MEG0111": 2, "MEG0121": 2, "MEG0131": 2, "MEG0141": 2, "MEG0211": 1}
+    from meg_qc.report.dataset_measures import coverage_sentence
+    assert coverage_sentence([("MEG0211", 1, 2)]) == (
+        "1 channel is missing from some recordings: each is the mean of the recordings it is in: MEG0211 (1 of 2).")
+
+
+def _dataset_builder(tmp_path: Path):
+    """The dataset report's builder of the analysis in ``tmp_path`` (MEG), its summaries made first as the
+    report makes them."""
+    from meg_qc.report.dataset import Builder
+    from meg_qc.report.dataset_reading import dataset_data
+    from meg_qc.report.parts import selected
+    root = tmp_path / "MEEGqc"
+    analysis = Analysis(root=root, source=root, dataset=tmp_path)
+    summaries.prepare(analysis, log=lambda line: None)
+    return Builder(dataset_data(analysis, scan(analysis), "meg", "ds"), selected("dataset"))
 
 
 def _load(name: str, path: Path):
@@ -141,22 +159,20 @@ def _load(name: str, path: Path):
 drawn = _load("payload_as_drawn", Path(__file__).resolve().parent / "payload_as_drawn.py")
 
 
-def _heatmap_rows_shown(acc) -> dict:
-    """What the dataset report's channel-by-epoch map shows: the values of
-    each row, by the channel name the row is labeled with."""
-    lazy_figures.start_page()
-    dsp._build_global_qa_section(acc, "MAG", "fT", False)
-    for payload_json in lazy_figures.LAZY_PLOT_PAYLOADS.values():
-        figure = drawn.as_drawn(payload_json, lazy_figures.LAZY_PLOT_TEMPLATES)["figure"]
-        for trace in figure["data"]:
-            if trace.get("type") == "heatmap":
-                return {row[0]: values for row, values in zip(trace["customdata"], trace["z"])}
-    raise AssertionError("the report shows no channel-by-epoch map")
+def _heatmap_rows_shown(tmp_path: Path) -> dict:
+    """What the dataset report's channel-by-epoch map shows in its default view (the median over the task's
+    recordings): the values of each row, by the channel name the row is labeled with."""
+    from meg_qc.report.dataset_measures import FAMILIES, _cem_spec
+    from meg_qc.report.figures.common import decoded
+    builder = _dataset_builder(tmp_path)
+    spec = _cem_spec(builder.data.view.matrices[("rest", "STDs")], "mag", FAMILIES["std"], "fT", "f8")
+    z = decoded(spec["variants"][0]["z"]).reshape(len(spec["names"]), -1)
+    assert spec["variants"][0]["label"] == "Median"
+    return dict(zip(spec["names"], z))
 
 
 def test_the_channel_by_epoch_map_labels_and_combines_rows_by_channel(two_recordings, tmp_path):
-    acc = _accumulators(tmp_path)["mag"]
-    shown = _heatmap_rows_shown(acc)
+    shown = _heatmap_rows_shown(tmp_path)
     scale, _ = amplitude_scale_unit("mag")
     a = {n: np.asarray(e) * scale for n, _, e in A_ROWS}
     b = {n: np.asarray(e) * scale for n, _, e in B_ROWS}
@@ -215,17 +231,20 @@ def test_one_and_three_jobs_give_the_same_report(tmp_path):
     _same(one, three, "accumulators")
 
     def payloads(acc):
-        """The figures of the global QA section (topographies, channel by
-        epoch maps: what the merge of 1.2.0 combined differently), of the MAG
-        and the combined tab. The rest of a report is drawn from the same
-        accumulators, compared in full above."""
+        """The multi-dataset report's channel by epoch maps (what the merge of 1.2.0 combined differently), of
+        the MAG and the combined tab. The rest of a report is drawn from the same accumulators, compared in full
+        above; the dataset report draws the summaries, compared byte for byte above."""
         lazy_figures.start_page()
-        dsp._build_global_qa_section(acc["mag"], "MAG", "fT", False)
-        dsp._build_global_qa_section(dsp._combine_accumulators(acc), "Combined (mag+grad)", "fT", True)
-        return dict(lazy_figures.LAZY_PLOT_PAYLOADS)
+        out = []
+        for a in (acc["mag"], dsp._combine_accumulators(acc)):
+            for cond, variants in a.std_heatmap_variants_by_condition.items():
+                fig = dsp.plot_heatmap_sorted_channels_windows(
+                    variants, title="t", color_title="c", channel_names=a.std_channels_by_condition.get(cond))
+                out.append(fig.to_json() if fig is not None else None)
+        return out
 
     first, second = payloads(one), payloads(three)
-    assert first and first == second
+    assert first and all(first) and first == second
     # The one order: by run key, so sub-10 and sub-100 come before sub-1_.
     rows = [row.run_key for row in one["mag"].run_rows]
     assert rows == sorted(f"{key}" for key in tables)

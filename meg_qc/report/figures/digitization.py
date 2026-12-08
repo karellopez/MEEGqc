@@ -2,7 +2,7 @@
 
 The helmet MNE ships for the system (placed by the recording's device-to-head
 transform), every MEG sensor at its position lying flat in its own plane and
-every EEG electrode as a disc, colored by brain area; the digitized head-shape
+every EEG electrode as a small sphere, colored by brain area; the digitized head-shape
 points; the anatomical landmarks (NAS, LPA, RPA) labeled; the head-position
 coils; the head frame's axes. **No head surface**, neither fitted to the points
 nor generic: the points are what was measured. A recording whose table holds no
@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from meg_qc.report import geometry as G
+from meg_qc.report import head3d as H
 from meg_qc.report.figures.common import arr, hover_word, spec
 from meg_qc.report.palette import area_order
 
@@ -57,20 +58,29 @@ def _sensor_tiles(sensors: List[dict], areas: Dict[str, str], system: str) -> Li
     by_area, order, layer_of = _by_area(sensors, areas)
     kinds = {s["name"]: s["kind"] for s in sensors}
     data: List[dict] = []
-    for li, (area, t) in enumerate(zip(order, G.coil_tiles(sensors, layer_of, len(order)))):
+    for li, (area, t) in enumerate(zip(order, H.sensor_meshes(sensors, layer_of, len(order)))):
         if not t.vertices:
             continue
         v = np.array(t.vertices)
-        text = [f"{n}, {hover_word(kinds[n], system)} ({area})" for n in (sensors[o]["name"] for o in t.owner)]
+        spheres = all(sensors[o]["kind"] == "eeg" for o in t.owner)
+        owners = H.sphere_owners(t) if spheres else t.owner
+        text = [f"{n}, {hover_word(kinds[n], system)} ({area})" for n in (sensors[o]["name"] for o in owners)]
         trace = {"type": "mesh3d", "x": arr(v[:, 0], "f4"), "y": arr(v[:, 1], "f4"), "z": arr(v[:, 2], "f4"),
                  "i": arr(t.i, "i4"), "j": arr(t.j, "i4"), "k": arr(t.k, "i4"), "color": f"@p:area.{area}",
-                 "flatshading": True, "lighting": {"ambient": 0.9, "diffuse": 0.2, "specular": 0.0},
-                 "text": text, "hoverinfo": "text", "name": f"{area} ({len(by_area[area])})", "showlegend": True,
+                 **_lit(spheres), "text": {"$each": text, "times": H.sphere_vertices()} if spheres else text,
+                 "hoverinfo": "text", "name": f"{area} ({len(by_area[area])})", "showlegend": True,
                  "legendgroup": "sensors"}
         if li == 0:
             trace["legendgrouptitle"] = {"text": "Sensors by brain area"}
         data.append(trace)
     return data
+
+
+def _lit(spheres: bool) -> dict:
+    """A mesh's shading: the EEG electrodes' spheres lit to show they are round, the MEG coils flat."""
+    if spheres:
+        return dict(H.SPHERE_SHADING)
+    return {"flatshading": True, "lighting": {"ambient": 0.9, "diffuse": 0.2, "specular": 0.0}}
 
 
 def _by_area(sensors: List[dict], areas: Dict[str, str]):

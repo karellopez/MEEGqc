@@ -1,15 +1,15 @@
-"""Reading a subject report as the page holds it (M3.3), and the check that
-every figure of it has its "How to read this" line (M3.2a).
+"""Reading a subject or a dataset report as the page holds it (M3.3), and the
+check that every figure of it has its "How to read this" line (M3.2a).
 
-:func:`read_report` reads a subject report (its one file, or the folder of its
-pages): the figure specs, the shared resources, the report's switches
+:func:`read_report` reads a report (its one file, or the folder of its pages): the figure specs, the shared resources, the report's switches
 (``report-meta``), the explanations it holds (``help-texts``), and its pages
 with their cards (the part each draws, its explanation and its figures by
 switch state). :func:`assert_explained` checks every page given: each card
-holding a figure names one explanation the module holds for the subject level,
-every figure spec naming an explanation names one of the subject level, and
-the page holds the texts of the explanations its cards use, each with its four
-parts. The real-data tests call it on every subject report they build.
+holding a figure names one explanation the module holds for the report's level
+(``subject`` or ``dataset``, the report's kind), every figure spec naming an
+explanation names one of that level, and the page holds the texts of the
+explanations its cards use, each with its four parts. The real-data tests call
+it on every report they build.
 """
 
 import html
@@ -120,12 +120,13 @@ def read_report(path) -> ReportRead:
 
 
 def assert_explained(pages) -> int:
-    """Check every report of ``pages`` (paths of subject reports: files or folders); returns the number of
-    figures checked."""
+    """Check every report of ``pages`` (paths of subject or dataset reports: files or folders); returns the number
+    of figures checked."""
     checked = 0
     for path in pages:
         report = read_report(path)
         assert report.pages, f"{path}: no page"
+        level = report.meta.get("kind") or "subject"
         used = []
         for card in report.cards:
             helps = _HELP.findall(card.html)
@@ -133,11 +134,11 @@ def assert_explained(pages) -> int:
             if card.specs:
                 assert helps, f"{path}: card {card.id} draws a figure without a help line"
             if helps:
-                assert "subject" in EXPLANATIONS[helps[0]].levels, f"{path}: {helps[0]}"
+                assert level in EXPLANATIONS[helps[0]].levels, f"{path}: {helps[0]}"
                 used.append(helps[0])
             for sid in card.specs:
                 named = report.specs[sid].get("help")
-                assert named is None or "subject" in EXPLANATIONS[named].levels, f"{path}: spec {sid}: {named}"
+                assert named is None or level in EXPLANATIONS[named].levels, f"{path}: spec {sid}: {named}"
             checked += len(card.specs)
         assert set(report.help) == set(used), f"{path}: the page holds {sorted(report.help)}, its cards use " \
                                                f"{sorted(set(used))}"

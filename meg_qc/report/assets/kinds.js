@@ -1,7 +1,8 @@
 /* MEEGqc report: the figures the page builds from compact data (no DOM), so a value is stored once and every
    derived view (the sorted channel order, the profiles, the envelope of a long trace, the colored boxes) is computed
    here: "cem" (the channel x epoch map), "longtrace" (a reference or a z score over the recording) and "boxes"
-   (sensor boxes by brain area). Each returns {data, layout, controls, qc} with tokens the caller resolves.
+   (sensor boxes by brain area) and "dist" (values by task in five forms, raw or normalized: the dataset report).
+   Each returns {data, layout, controls, qc} with tokens the caller resolves.
    Tested in Node (tests/js). */
 (function (root) {
   "use strict";
@@ -59,12 +60,20 @@
 
   K.cem = function cem(s, st) {
     const names = s.names, nch = names.length, ep = Array.from(dec(s.epochs)), nep = ep.length;
-    const variants = s.variants.map((v) => ({ label: v.label, z: dec(v.z), zmin: v.zmin, zmax: v.zmax, title: v.title }));
+    // a variant equal to an earlier one ("z_of": its index) is held once
+    const variants = [];
+    for (const v of s.variants) variants.push({ label: v.label, z: v.z_of !== undefined ? variants[v.z_of].z : dec(v.z), zmin: v.zmin, zmax: v.zmax, title: v.title });
     st.variant = st.variant || 0; st.order = st.order || "sorted";
     const sorted = K.cemOrder(variants[0].z, nch, nep);
     const natural = Array.from({ length: nch }, (_, i) => i);
     const order = st.order === "sorted" ? sorted : natural;
-    const v = variants[st.variant];
+    let v = variants[st.variant];
+    if (st.norm) {
+      // normalized: the whole map's values less their median, over their interquartile range (computed here)
+      const z = Float64Array.from(M.robustNormalize(Array.from(v.z)), (x) => (Number.isFinite(x) ? x : NaN));
+      const [lo, hi] = M.valueRange(z);
+      v = { label: v.label, z, zmin: lo, zmax: hi, title: "normalized" };
+    }
     const rows = order.map((i) => Array.from(v.z.subarray(i * nep, (i + 1) * nep)));
     const pr = K.profiles(rows, nep);
     const labels = order.map((i) => names[i]);
@@ -142,6 +151,8 @@
       label: "Top: " + l, method: "restyle", args: [{ visible: [i === 0, i === 1, i === 2] }, [4, 5, 6]] })) });
     controls.push({ title: "Right profile summary", group: "view", active: 0, buttons: ["Median", "Mean", "Upper tail"].map((l, i) => ({
       label: "Right: " + l, method: "restyle", args: [{ visible: [i === 0, i === 1, i === 2] }, [12, 13, 14]] })) });
+    if (s.normalize) controls.push({ title: "Values", group: "view", active: st.norm ? 1 : 0, buttons: [
+      { label: "Raw", rebuild: { norm: false } }, { label: "Normalized", rebuild: { norm: true } }] });
     controls.push({ title: "Channel order", group: "view", active: st.order === "sorted" ? 0 : 1, buttons: [
       { label: "Channels: sorted (high to low)", rebuild: { order: "sorted" } }, { label: "Channels: natural order", rebuild: { order: "natural" } }] });
     return { data, layout: L, controls, qc, keep: [[4, 5, 6], [12, 13, 14]] };
@@ -245,6 +256,117 @@
     L.shapes = shapes;
     L.margin = Object.assign({}, L.margin, { r: 10 + 74 * s.layers.length });
     return { data, layout: L, controls: [], qc, regions };
+  };
+
+  // ------------------------------------------------------------------ a distribution by task (the dataset report)
+  /** numpy-free kernel density as the reports always drew it (meg_qc's _kde_curve): a Gaussian kernel of bandwidth
+      1.06 x the spread x n^(-1/5) (the standard deviation, else the interquartile range / 1.34), 220 points from
+      the lowest to the highest value; null for fewer than two distinct values. */
+  K.kde = function kde(values, n) {
+    const v = M.finiteSorted(values); n = n || 220;
+    if (v.length < 2 || v[0] === v[v.length - 1]) return null;
+    const m = v.reduce((a, b) => a + b, 0) / v.length;
+    const sd = Math.sqrt(v.reduce((a, b) => a + (b - m) * (b - m), 0) / v.length);
+    const iqr = M.quantileSorted(v, 0.75) - M.quantileSorted(v, 0.25);
+    const scale = sd > 0 ? sd : iqr / 1.34;
+    if (!(scale > 2.220446049250313e-16)) return null;
+    const bw = Math.max(1.06 * scale * Math.pow(v.length, -0.2), 2.220446049250313e-16);
+    const x = [], y = [], lo = v[0], hi = v[v.length - 1], k = 1 / (v.length * bw * Math.sqrt(2 * Math.PI));
+    for (let i = 0; i < n; i++) {
+      const xi = lo + (hi - lo) * i / (n - 1); let s = 0;
+      for (const vi of v) { const u = (xi - vi) / bw; s += Math.exp(-0.5 * u * u); }
+      x.push(xi); y.push(s * k);
+    }
+    return [x, y];
+  };
+  /** The cumulative distribution of the finite values: each value and the share of values at or below it. */
+  K.ecdf = function ecdf(values) {
+    const v = M.finiteSorted(values);
+    return [v, v.map((_, i) => (i + 1) / v.length)];
+  };
+  /** The groups of a value set, with "All tasks" (every group's values and dots together) when pooled. */
+  K.distGroups = function distGroups(set, pooled) {
+    const groups = set.groups.map((g) => ({ label: g.label, color: g.color, values: Array.from(dec(g.values)),
+      dots: g.dots ? { y: Array.from(dec(g.dots.y)), text: g.dots.text } : null }));
+    if (pooled && groups.length > 1) {
+      const all = { label: "All tasks", color: "@u:fg2", values: [], dots: { y: [], text: [] } };
+      for (const g of groups) { all.values.push(...g.values); if (g.dots) { all.dots.y.push(...g.dots.y); all.dots.text.push(...g.dots.text); } }
+      if (!all.dots.y.length) all.dots = null;
+      groups.push(all);
+    }
+    return groups;
+  };
+  /** A group normalized as meg_qc.summaries.robust_normalize does it (its own median and interquartile range),
+      its dots with the same center and scale. */
+  K.normalizeGroup = function normalizeGroup(g) {
+    const s = M.finiteSorted(g.values);
+    if (!s.length) return g;
+    const center = M.quantileSorted(s, 0.5);
+    let scale = M.quantileSorted(s, 0.75) - M.quantileSorted(s, 0.25);
+    if (!Number.isFinite(scale) || scale <= 2.220446049250313e-16) {
+      const m = s.reduce((a, b) => a + b, 0) / s.length;
+      const sd = Math.sqrt(s.reduce((a, b) => a + (b - m) * (b - m), 0) / s.length);
+      scale = sd > 2.220446049250313e-16 ? sd : 1.0;
+    }
+    const f = (v) => (Number.isFinite(v) ? (v - center) / scale : NaN);
+    return Object.assign({}, g, { values: g.values.map(f), dots: g.dots ? Object.assign({}, g.dots, { y: g.dots.y.map(f) }) : null });
+  };
+  /** One recording per dot: its place across its group (the same on every draw, from its order), in the group's
+      own color (the one its name has in the legend or on the axis; no other color, which nothing would name). */
+  function dotTrace(g, i, side) {
+    const n = g.dots.y.length, x = [];
+    for (let k = 0; k < n; k++) x.push(i + (side ? 0.34 : 0) + (((k * 0.618034) % 1) - 0.5) * 0.22);
+    return { type: "scatter", x, y: g.dots.y.map((v) => (Number.isFinite(v) ? v : null)), mode: "markers", name: g.label + ": recordings",
+      legendgroup: g.label, showlegend: false, text: g.dots.text, hovertemplate: "%{text}<br>%{y:.4g}<extra></extra>",
+      marker: { size: 7, color: g.color, opacity: 0.85, line: { width: 0.6, color: "@u:surface" } } };
+  }
+  /** The most groups a distribution names in its legend; with more (a dataset's 12 tasks and All tasks) the axis
+      names them with their counts (box, violin) or the hover does (the other forms), and no legend is drawn. */
+  K.LEGEND_GROUPS = 6;
+  K.dist = function dist(s, st) {
+    st.set = st.set || 0; st.form = st.form || s.form || "box"; st.norm = !!st.norm; st.dots = st.dots || "on";
+    const set = s.sets[Math.min(st.set, s.sets.length - 1)];
+    let groups = K.distGroups(set, s.pooled);
+    if (st.norm) groups = groups.map(K.normalizeGroup);
+    const valueTitle = set.axis + (st.norm ? " (normalized: each group's median and interquartile range)" : "");
+    const data = [], L = JSON.parse(JSON.stringify(s.layout));
+    const categorical = st.form === "box" || st.form === "violin", many = groups.length > K.LEGEND_GROUPS, names = [];
+    if (many) L.showlegend = false;
+    groups.forEach((g, i) => {
+      const color = g.color, vals = g.values.map((v) => (Number.isFinite(v) ? v : null)), n = vals.filter((v) => v !== null).length;
+      const name = `${g.label} (n=${n})`;
+      names.push(name);
+      if (st.form === "box") data.push({ type: "box", x0: i, y: vals, name, legendgroup: g.label, boxpoints: false, width: 0.5,
+        marker: { color }, line: { color, width: 1.6 }, fillcolor: color + "/0.18", hovertemplate: `${g.label}: %{y:.4g}<extra></extra>` });
+      else if (st.form === "violin") data.push({ type: "violin", x0: i, y: vals, name, legendgroup: g.label, points: false, spanmode: "soft",
+        box: { visible: true, width: 0.12 }, meanline: { visible: true }, line: { color, width: 1.4 }, fillcolor: color + "/0.22", width: 0.75 });
+      else if (st.form === "histogram") data.push({ type: "histogram", x: vals, name, legendgroup: g.label, opacity: 0.55, marker: { color },
+        hovertemplate: `${g.label}: %{x}<br>%{y} values<extra></extra>` });
+      else if (st.form === "density") { const d = K.kde(g.values); if (d) data.push({ type: "scatter", mode: "lines", x: d[0], y: d[1], name, legendgroup: g.label,
+        line: { color, width: 2.2 }, fill: "tozeroy", fillcolor: color + "/0.10", hovertemplate: `${g.label}: %{x:.4g}<br>density %{y:.3g}<extra></extra>` }); }
+      else { const e = K.ecdf(g.values); data.push({ type: "scatter", mode: "lines", x: e[0], y: e[1], name, legendgroup: g.label, line: { color, width: 2.2, shape: "hv" },
+        hovertemplate: `${g.label}: %{x:.4g}<br>%{y:.0%} at or below<extra></extra>` }); }
+      if (categorical && g.dots && st.dots !== "off") data.push(dotTrace(g, i, st.dots === "beside"));
+    });
+    if (categorical) {
+      L.xaxis = { title: { text: s.title_x }, tickmode: "array", tickvals: groups.map((_, i) => i), ticktext: many ? names : groups.map((g) => g.label),
+        range: [-0.6, groups.length - 0.4 + (st.dots === "beside" ? 0.34 : 0)], automargin: true };
+      L.yaxis = { title: { text: valueTitle }, automargin: true, zeroline: false };
+    } else {
+      L.xaxis = { title: { text: valueTitle }, automargin: true };
+      L.yaxis = { title: { text: st.form === "histogram" ? "Values" : st.form === "density" ? "Density" : "Share at or below" }, automargin: true,
+        rangemode: "tozero" };
+      if (st.form === "histogram") L.barmode = "overlay";
+      if (st.form === "cumulative") L.yaxis.tickformat = ".0%";
+    }
+    const controls = [];
+    if (s.sets.length > 1) controls.push({ title: s.set_title, group: "view", active: st.set, buttons: s.sets.map((x, i) => ({ label: x.label, rebuild: { set: i } })) });
+    controls.push({ title: "Form", group: "view", active: ["box", "violin", "histogram", "density", "cumulative"].indexOf(st.form), buttons: [
+      ["box", "Box"], ["violin", "Violin"], ["histogram", "Histogram"], ["density", "Density"], ["cumulative", "Cumulative"]].map(([f, l]) => ({ label: l, rebuild: { form: f } })) });
+    controls.push({ title: "Values", group: "view", active: st.norm ? 1 : 0, buttons: [{ label: "Raw", rebuild: { norm: false } }, { label: "Normalized", rebuild: { norm: true } }] });
+    if (set.groups.some((g) => g.dots)) controls.push({ title: "Recordings", group: "style", active: ["on", "beside", "off"].indexOf(st.dots), buttons: [
+      { label: "On the groups", rebuild: { dots: "on" } }, { label: "Beside", rebuild: { dots: "beside" } }, { label: "Hidden", rebuild: { dots: "off" } }] });
+    return { data, layout: L, controls, qc: { traces: [], shapes: [], annotations: [] } };
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = M;

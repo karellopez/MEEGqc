@@ -211,7 +211,7 @@ class MeasureReading:
         return Spectra(ch_type, unit, rows["Name"].astype(str).tolist(), freqs, asd, noise, waves)
 
     def mains_ratio(self, ch_type: str) -> Optional[Tuple[List[str], np.ndarray]]:
-        """Each channel's mains share of ``ch_type`` (:func:`mains_ratio`)."""
+        """Each channel's mains ratio of ``ch_type`` (:func:`mains_ratio`)."""
         return mains_ratio(self._psd_table, ch_type)
 
     def aperiodic(self, ch_type: str) -> Optional[Aperiodic]:
@@ -282,7 +282,7 @@ class MeasureReading:
 
 def mains_ratio(table: Optional[pd.DataFrame], ch_type: str) -> Optional[Tuple[List[str], np.ndarray]]:
     """The channels of ``ch_type`` in a per-channel spectra table as the calculation stored it, and each one's
-    mains share (:func:`meg_qc.summaries.mains_peak_ratio`) computed from the stored values, unscaled: the value
+    mains ratio (:func:`meg_qc.summaries.mains_peak_ratio`) computed from the stored values, unscaled: the value
     the recording's channel summary holds, bit for bit. None when the table holds no spectrum of the type."""
     from meg_qc.summaries import mains_peak_ratio
 

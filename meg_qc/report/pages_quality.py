@@ -5,6 +5,7 @@ from typing import List, Optional, Tuple
 
 
 from meg_qc.report.figures import events as V
+from meg_qc.report.figures import stimulus as ST
 from meg_qc.report.figures.common import num
 from meg_qc.report.markup import E, kv, table
 from meg_qc.report.page import Key, Page, Section
@@ -13,7 +14,8 @@ from meg_qc.report.palette import gqi_band, gqi_text_color
 PENALTY_WORDS = {"ch": "channels (STD, PtP)", "corr": "heartbeats and blinks", "mus": "muscle", "psd": "PSD noise"}
 METRIC_WORDS = {"bad_pct": "Noisy and flat channels, mean share (%)", "std_pct": "Noisy and flat epochs by STD (%)",
                 "ptp_pct": "Noisy and flat epochs by PtP (%)", "ecg_pct": "Channels correlated with the heartbeats (%)",
-                "eog_pct": "Channels correlated with the blinks (%)", "muscle_pct": "Muscle events (%)",
+                "eog_pct": "Channels correlated with the blinks (%)",
+                "muscle_pct": "Muscle events as the GQI scores them: 100 x events / scored samples (%)",
                 "psd_noise_pct": "PSD noise share (%)"}
 
 
@@ -47,6 +49,21 @@ def gqi_bar(g: dict, *, help: Optional[str] = None) -> Optional[dict]:
                        "showlegend": True}, kind="Bar", size=((360, 280), (900, 300)), help=help)
 
 
+def muscle_rate(n_events, seconds) -> str:
+    """Muscle events in the one way every page says them: the count and the rate per minute ("35 events, 1.75 per
+    minute"); the count alone without the seconds scored."""
+    try:
+        n = int(n_events or 0)
+    except (TypeError, ValueError):
+        return "n/a"
+    try:
+        minutes = float(seconds) / 60.0
+    except (TypeError, ValueError):
+        minutes = 0.0
+    words = f"{n} event{'s' if n != 1 else ''}"
+    return f"{words}, {num(n / minutes)} per minute" if minutes > 0 else words
+
+
 class EventAndQualityPages:
     """The Events and Quality index pages of :class:`meg_qc.report.subject.Builder`."""
 
@@ -54,6 +71,10 @@ class EventAndQualityPages:
     def page_events(self, entry) -> Page:
         fam = "subject.events"
         noisy = tuple(s.strip() for s in str(self.setting("Epoching", "noisy_stim_channels", "") or "").split(",") if s.strip())
+        try:
+            event_dur = float(self.setting("Epoching", "event_dur", 0.002) or 0.002)
+        except (TypeError, ValueError):
+            event_dur = 0.002
 
         def tab_key(which):
             def inner(r):
@@ -79,10 +100,12 @@ class EventAndQualityPages:
             if df is None or "time" not in df:
                 return None
             time = df["time"].to_numpy(float)
-            with_events, _without = V.stimulus_split(df, noisy)
+            with_events, _without = ST.stimulus_split(df, noisy)
             views, notes = {}, {}
+            sfreq = float(r.info["sfreq"]) if r.info is not None else None
             for ch in with_events:
-                spec = V.stimulus_channel(time, df[ch].to_numpy(float), ch, help="stimulus_channel")
+                spec = ST.stimulus_channel(time, df[ch].to_numpy(float), ch, sfreq=sfreq, event_dur=event_dur,
+                                          help="stimulus_channel")
                 views[ch] = [self.add(spec)]
                 notes[ch] = E(spec.get("note", ""))
                 if (ch, ch) not in stim_views:
@@ -93,8 +116,10 @@ class EventAndQualityPages:
             df = r.stimulus
             if df is None or "time" not in df:
                 return None
-            with_events, without = V.stimulus_split(df, noisy)
-            text = (f"{len(with_events)} stimulus channels hold events and are drawn above"
+            with_events, without = ST.stimulus_split(df, noisy)
+            n = len(with_events)
+            text = (f"{n} stimulus channel{'s hold' if n != 1 else ' holds'} events and {'are' if n != 1 else 'is'} "
+                    "drawn above"
                     + (f" ({', '.join(with_events)})" if with_events else "") + ".")
             if without:
                 text += " Not drawn, because they hold no event: " + "; ".join(f"{c} ({why})" for c, why in without) + "."
@@ -137,7 +162,8 @@ class EventAndQualityPages:
                 sid = self.add(gqi_bar(g, help="gqi_attempts"))
                 if sid:
                     bar_keys.append(Key(rec=r.key, attempt=str(a), views={"g": [sid]}))
-                table_keys.append(Key(rec=r.key, attempt=str(a), html=self.gqi_table(a, g)))
+                table_keys.append(Key(rec=r.key, attempt=str(a),
+                                      html=self.gqi_table(a, g, (r.summary.get("muscle") or {}).get("seconds"))))
         return self.page(entry, [
             Section("The GQI", "gqi-values", [
                 self.card(f"{fam}.values", "gqi-bar", "The GQI and the points each part took away", bar_keys,
@@ -146,11 +172,11 @@ class EventAndQualityPages:
                 self.card(f"{fam}.scored", "gqi-table", "What the GQI scored and the attempt's settings", table_keys)])],
             uses=("rec", "attempt"))
 
-    def gqi_table(self, attempt: int, g: dict) -> str:
+    def gqi_table(self, attempt: int, g: dict, seconds=None) -> str:
         value = g.get("GQI")
         v = float(value) if value is not None else float("nan")
         word, color = gqi_band(v)
-        rows = _scored_rows(g) + self._attempt_settings(attempt)
+        rows = _scored_rows(g, seconds) + self._attempt_settings(attempt)
         return (f"<div class='gqi-item'><span class='gqi-badge' style='background:{color};color:{gqi_text_color(color)}'>"
                 f"<span class='gqi-num'>{num(v, 4)}</span><span class='gqi-word'>{E(word)}</span></span>"
                 f"<span class='gqi-meta'>of 100, attempt {attempt}</span></div>" + kv(rows))
@@ -166,14 +192,28 @@ class EventAndQualityPages:
         return [[f"[GlobalQualityIndex] {k}", str(x)] for k, x in vals.items()]
 
 
-def _scored_rows(g: dict):
-    """What a GQI attempt scored: its metrics, the points each part took away, its parameters and references."""
-    rows = [[METRIC_WORDS.get(k, k), num(x) if isinstance(x, (int, float)) else str(x)]
-            for k, x in (g.get("GQI_metrics") or {}).items()]
-    rows += [[f"Penalty: {PENALTY_WORDS.get(k, k)}", num(float(x))] for k, x in (g.get("GQI_penalties") or {}).items()]
-    rows += [[f"Parameter {k}", str(x)] for k, x in (g.get("parameters") or {}).items()]
-    rows += [[f"Reference {k.replace('_', ' ')}", str(x)] for k, x in (g.get("references") or {}).items()]
+def _scored_rows(g: dict, seconds=None):
+    """What a GQI attempt scored: its metrics (the muscle events said as every page says them, then as the GQI
+    scores them), the points each part took away, its parameters and references."""
+    rows = []
+    for k, x in _items(g, "GQI_metrics"):
+        if k == "muscle_pct":
+            rows.append(["Muscle events", muscle_rate(dict(_items(g, "Muscle_events")).get("# Muscle Events"), seconds)])
+        rows.append([METRIC_WORDS.get(k, k), _metric_text(x)])
+    rows += [[f"Penalty: {PENALTY_WORDS.get(k, k)}", num(float(x))] for k, x in _items(g, "GQI_penalties")]
+    rows += [[f"Parameter {k}", str(x)] for k, x in _items(g, "parameters")]
+    rows += [[f"Reference {k.replace('_', ' ')}", str(x)] for k, x in _items(g, "references")]
     return rows
 
 
-__all__ = ["EventAndQualityPages", "METRIC_WORDS", "PENALTY_WORDS", "gqi_bar"]
+def _items(g: dict, key: str):
+    """The (name, value) pairs a GQI summary holds under ``key`` (none when it holds no such block)."""
+    return (g.get(key) or {}).items()
+
+
+def _metric_text(x) -> str:
+    """A scored metric's value as text (a number written as the report writes numbers)."""
+    return num(x) if isinstance(x, (int, float)) else str(x)
+
+
+__all__ = ["EventAndQualityPages", "METRIC_WORDS", "PENALTY_WORDS", "gqi_bar", "muscle_rate"]

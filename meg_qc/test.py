@@ -77,7 +77,7 @@ def _refuse_legacy(datasets, outputs, output_layout: str, logger) -> None:
 #: How each plotting log's run is named when it says how long it took.
 _REPORT_KINDS = {
     "plotting-subject": "Subject reports",
-    "plotting-dataset": "Dataset QA report",
+    "plotting-dataset": "Dataset report",
     "plotting-multi": "Multi-dataset QA report",
     "plotting-qc": "Dataset QC report",
     "plotting-qc-multi": "Multi-dataset QC report",
@@ -417,23 +417,18 @@ def validate_plot_request(
     if qc_multi_dataset and n_datasets < 2:
         raise ValueError("--qc-multi-dataset requires at least two datasets in --inputdata.")
 
+    # --qa-dataset and --qc-dataset build the one dataset report: one mode
+    dataset = qa_dataset or qc_dataset
     if input_tsv:
-        if not qc_dataset:
-            raise ValueError("--input_tsv is only valid with --qc-dataset.")
+        if not dataset:
+            raise ValueError("--input_tsv is only valid with --qa-dataset or --qc-dataset (the dataset report).")
         if n_datasets != 1:
-            raise ValueError("--input_tsv is only valid with --qc-dataset and a single dataset.")
+            raise ValueError("--input_tsv is only valid with the dataset report of a single dataset.")
         if qc_multi_dataset:
             raise ValueError("--input_tsv cannot be combined with --qc-multi-dataset.")
 
     if output_report:
-        enabled_modes = [
-            ("qa_subject", qa_subject),
-            ("qa_dataset", qa_dataset),
-            ("qa_multi_dataset", qa_multi_dataset),
-            ("qc_dataset", qc_dataset),
-            ("qc_multi_dataset", qc_multi_dataset),
-        ]
-        enabled_count = sum(1 for _, on in enabled_modes if on)
+        enabled_count = sum([qa_subject, dataset, qa_multi_dataset, qc_multi_dataset])
         if enabled_count != 1:
             raise ValueError(
                 "--output_report is only allowed when exactly one plotting mode is selected."
@@ -444,14 +439,10 @@ def validate_plot_request(
                 "report per subject. Use it with --qa-dataset, "
                 "--qa-multi-dataset, --qc-dataset, or --qc-multi-dataset."
             )
-        if qa_dataset and n_datasets != 1:
+        if dataset and n_datasets != 1:
             raise ValueError(
-                "--output_report with --qa-dataset is only supported for a "
+                "--output_report with --qa-dataset or --qc-dataset (the dataset report) is only supported for a "
                 "single dataset; several datasets would write to one path."
-            )
-        if qc_dataset and n_datasets != 1:
-            raise ValueError(
-                "--output_report with --qc-dataset is only supported for a single dataset."
             )
 
 
@@ -503,12 +494,9 @@ def run_plotting_dispatch(
     Returns the normalized mode dictionary used for execution.
     """
     from meg_qc.report.build import make_subject_reports
-    from meg_qc.plotting.meg_qc_dataset_plots import make_dataset_plots_meg_qc
+    from meg_qc.report.dataset_build import make_dataset_reports
     from meg_qc.plotting.meg_qc_multi_dataset_plots import make_multi_dataset_plots_meg_qc
-    from meg_qc.plotting.meg_qc_dataset_qc_plots import (
-        make_dataset_qc_plots_meg_qc,
-        make_dataset_qc_plots_multi_meg_qc,
-    )
+    from meg_qc.plotting.meg_qc_dataset_qc_plots import make_dataset_qc_plots_multi_meg_qc
     use_duration_format()
     # Its number of steps (each kind of report for each dataset, and those
     # across datasets) is known once the datasets are checked (below).
@@ -623,7 +611,7 @@ def run_plotting_dispatch(
             modes["qa_multi_dataset"] = False
             modes["qc_multi_dataset"] = False
 
-    run.expected = (len(ds_list) * (int(modes["qa_subject"]) + int(modes["qa_dataset"]) + int(modes["qc_dataset"]))
+    run.expected = (len(ds_list) * (int(modes["qa_subject"]) + int(modes["qa_dataset"] or modes["qc_dataset"]))
                     + int(modes["qa_multi_dataset"]) + int(modes["qc_multi_dataset"]))
 
     def _name(ds):
@@ -666,11 +654,15 @@ def run_plotting_dispatch(
                 ) or []
                 timed["workers"] = njobs if njobs > 0 else os.cpu_count()
 
-    if modes["qa_dataset"]:
+    # --qa-dataset and --qc-dataset build the ONE dataset report (QA and QC in one, every GQI attempt inside;
+    # --attempt and --input_tsv choose the attempt it opens on), once when both are given.
+    if modes["qa_dataset"] or modes["qc_dataset"]:
+        if input_tsv and len(ds_list) > 1:
+            raise ValueError("--input_tsv is not supported with the dataset report of several datasets.")
         for ds in ds_list:
-            logger(f"Running QA plotting for dataset: {ds}")
+            logger(f"Running the dataset report for dataset: {ds}")
             with logged(ds, "plotting-dataset"):
-                make_dataset_plots_meg_qc(
+                make_dataset_reports(
                     ds,
                     derivatives_base=dataset_outputs[ds],
                     n_jobs=njobs,
@@ -679,6 +671,8 @@ def run_plotting_dispatch(
                     output_report_path=output_report,
                     output_layout=output_layout,
                     report_options=report_options,
+                    attempt=attempt,
+                    input_tsv=input_tsv,
                 )
 
     # The multi-dataset reports log into the first dataset's logs.
@@ -696,43 +690,6 @@ def run_plotting_dispatch(
                 output_layout=output_layout,
                 report_options=report_options,
             )
-
-    if modes["qc_dataset"]:
-        if len(ds_list) == 1:
-            logger(f"Running QC plotting for dataset: {ds_list[0]}")
-            with logged(ds_list[0], "plotting-qc"):
-                make_dataset_qc_plots_meg_qc(
-                    dataset_path=ds_list[0],
-                    input_tsv=input_tsv,
-                    output_html=output_report,
-                    attempt=attempt,
-                    derivatives_base=dataset_outputs[ds_list[0]],
-                    analysis_mode=effective_mode,
-                    analysis_id=effective_id,
-                    output_layout=output_layout,
-                    report_options=report_options,
-                    n_jobs=njobs,
-                )
-        else:
-            if input_tsv:
-                raise ValueError(
-                    "--input_tsv is not supported when --qc-dataset is used with multiple datasets."
-                )
-            for ds in ds_list:
-                logger(f"Running QC plotting for dataset: {ds}")
-                with logged(ds, "plotting-qc"):
-                    make_dataset_qc_plots_meg_qc(
-                        dataset_path=ds,
-                        input_tsv=None,
-                        output_html=None,
-                        attempt=attempt,
-                        derivatives_base=dataset_outputs[ds],
-                        analysis_mode=effective_mode,
-                        analysis_id=effective_id,
-                        output_layout=output_layout,
-                        report_options=report_options,
-                        n_jobs=njobs,
-                    )
 
     if modes["qc_multi_dataset"]:
         logger("Running QC multi-dataset plotting...")
@@ -1258,14 +1215,14 @@ def get_plots():
         type=str,
         required=False,
         help=(
-            "Optional explicit report path, allowed when exactly one of --qa-dataset "
-            "(one dataset), --qa-multi-dataset, --qc-dataset (one dataset) or "
-            "--qc-multi-dataset is selected. One rule for every report: a file path "
-            "(report.html) puts each modality's report beside it as report_meg.html "
-            "and report_eeg.html (the QC reports also write the report of both "
-            "modalities at the path itself); a folder takes each report under its "
-            "usual name. With --split-output each report is the folder named like "
-            "its file (report_meg/)."
+            "Optional explicit report path, allowed when exactly one report is "
+            "selected: the dataset report (--qa-dataset or --qc-dataset, one "
+            "dataset), --qa-multi-dataset or --qc-multi-dataset. One rule for every "
+            "report: a file path (report.html) puts each modality's report beside it "
+            "as report_meg.html and report_eeg.html (the multi-dataset QC report also "
+            "writes the report of both modalities at the path itself); a folder takes "
+            "each report under its usual name. With --split-output each report is the "
+            "folder named like its file (report_meg/)."
         ),
     )
     dataset_path_parser.add_argument(
@@ -1273,8 +1230,9 @@ def get_plots():
         type=int,
         required=False,
         help=(
-            "QC only: attempt number used to select "
-            "desc-GlobalQualityIndexAttempt<n>_<meg|eeg>.tsv when --input_tsv is not given."
+            "The GQI attempt the dataset report opens on (it holds every attempt "
+            "found, with an attempt switch; the latest by default), and the attempt "
+            "the multi-dataset QC report draws."
         ),
     )
     dataset_path_parser.add_argument(
@@ -1282,9 +1240,10 @@ def get_plots():
         type=str,
         required=False,
         help=(
-            "QC only: a GQI table (desc-GlobalQualityIndexAttempt<n>_<meg|eeg>.tsv) to draw "
-            "the report from, instead of the analysis's latest or --attempt one. "
-            "Allowed only with --qc-dataset and a single dataset."
+            "A GQI table (desc-GlobalQualityIndexAttempt<n>_<meg|eeg>.tsv) the dataset "
+            "report opens on (shown beside the analysis's attempts when it is not one "
+            "of them). Allowed only with the dataset report (--qa-dataset or "
+            "--qc-dataset) of a single dataset."
         ),
     )
     dataset_path_parser.add_argument(
@@ -1303,7 +1262,8 @@ def get_plots():
     dataset_path_parser.add_argument(
         "--qa-dataset",
         action="store_true",
-        help="Run dataset-level QA report for each selected dataset.",
+        help=("Build the dataset report of each selected dataset: QA and QC in one, every GQI attempt "
+              "inside (desc-datasetQaReport_<meg|eeg>.html). The same as --qc-dataset; both build it once."),
     )
     dataset_path_parser.add_argument(
         "--qa-multi-dataset",
@@ -1319,8 +1279,8 @@ def get_plots():
         "--qc-dataset",
         action="store_true",
         help=(
-            "Run dataset-level QC report(s). For one dataset, uses --input_tsv "
-            "or --attempt when provided; otherwise selects latest attempt."
+            "Build the dataset report of each selected dataset, as --qa-dataset: QA and QC in one; "
+            "--attempt or --input_tsv choose the GQI attempt it opens on (the latest by default)."
         ),
     )
     dataset_path_parser.add_argument(

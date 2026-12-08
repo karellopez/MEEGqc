@@ -138,7 +138,8 @@ def test_a_figure_block_without_an_explanation_is_as_it_was():
 
 
 def test_every_page_builder_puts_the_style_and_the_script_with_its_help_lines():
-    for module in (dsp, qcp, importlib.import_module("meg_qc.plotting.meg_qc_multi_dataset_plots")):
+    # the multi-dataset reports' page builders (the dataset report's page is meg_qc.report.page's)
+    for module in (qcp, importlib.import_module("meg_qc.plotting.meg_qc_multi_dataset_plots")):
         source = Path(module.__file__).read_text(encoding="utf-8")
         assert "help_css, help_js = figure_help.page_css(), figure_help.page_js()" in source, module.__name__
         assert "{help_js}" in source and "help_css" in source.split("help_css, help_js", 1)[1], module.__name__
@@ -146,22 +147,25 @@ def test_every_page_builder_puts_the_style_and_the_script_with_its_help_lines():
 
 @pytest.fixture(scope="module")
 def dataset_page(tmp_path_factory):
-    """A dataset QA page built from synthetic outputs as a run builds it, its figures given explanations (two
-    ids, in turn: the dataset-level figures have none of their own yet), so its tabs hold help lines."""
+    """A multi-dataset QA page built from synthetic outputs as a run builds it, its figures given explanations
+    (two ids, in turn: its figures have none of their own yet), so its tabs hold help lines."""
     spec = importlib.util.spec_from_file_location("dataset_reports_for_help",
                                                   REPO / "tests" / "test_dataset_reports_outputs.py")
     reports = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(reports)
-    first = reports._calculated_dataset(tmp_path_factory.mktemp("help") / "ds1", 0)
+    root = tmp_path_factory.mktemp("help")
+    first, second = reports._calculated_dataset(root / "ds1", 0), reports._calculated_dataset(root / "ds2", 7)
     block, ids = dsp._figure_block, iter(["std_map", "psd_spectra"] * 10_000)
 
     def explained(fig, *args, **kwargs):
         if fig is not None:
             kwargs.setdefault("explanation", next(ids))
         return block(fig, *args, **kwargs)
+    multi = importlib.import_module("meg_qc.plotting.meg_qc_multi_dataset_plots")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(dsp, "_figure_block", explained)
-        return Path(dsp.make_dataset_plots_meg_qc(str(first))["report"]).read_text(encoding="utf-8")
+        patch.setattr(multi, "_figure_block", explained)
+        report = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])["meg_report"]
+        return Path(report).read_text(encoding="utf-8")
 
 
 def test_every_file_of_a_split_report_holds_what_its_lines_need(dataset_page, tmp_path):

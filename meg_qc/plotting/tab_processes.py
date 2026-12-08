@@ -1,7 +1,7 @@
 """A report page's top tabs built side by side, each in a process of its own
 (the report option ``tabs_side_by_side``, M3.1h).
 
-The dataset-level pages (dataset and multi-dataset QA and QC) have one top
+The multi-dataset pages (QA and QC) have one top
 tab per channel-type view (Combined, MAG, GRAD; EEG, a page of its own), built
 one after another from data the page already holds and from nothing another
 tab builds: :func:`tab_contents`

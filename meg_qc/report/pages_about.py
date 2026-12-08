@@ -91,10 +91,7 @@ class AboutPages:
         return table(["File (relative to the analysis folder)", "Kind", "Size"], rows, num_cols=(2,))
 
     def information(self) -> str:
-        # The calculation's run log (its kind of run, as meg_qc.calculation.meg_qc_pipeline names it), the latest.
-        calc_logs = [f for f in self.data.inventory.found if f.kind == "run_log" and f.param("run") == "calculation"]
-        calc = INFO.log_header(max(calc_logs, key=lambda f: (f.param("started") or "", f.param("n") or "")).path) \
-            if calc_logs else {}
+        calc = INFO.calculation_header(self.data.inventory)
         attempts = [{"attempt": a, "text": f"settings in {f.path.name}"} for a, f in sorted(self.data.gqi_settings.items())]
         return INFO.report_information(built=INFO.now(), calc=calc, summaries=[r.summary for r in self.data.recordings],
                                        attempts=attempts, report_command=self.command, options=self.options,
@@ -156,8 +153,10 @@ def _noted(notes) -> str:
     """What the calculation noted when it read the recording ("" for nothing)."""
     if not notes:
         return ""
-    return "<h4>What the calculation noted when it read the recording</h4><div class='notes'>" + "".join(
-        f"<div class='notebox'>{E(n)}</div>" for n in notes) + "</div>"
+    from meg_qc.report.notes import note_box
+
+    return ("<h4>What the calculation noted when it read the recording</h4><div class='notes'>"
+            + note_box(list(dict.fromkeys(notes))) + "</div>")
 
 
 def head_pose(dev_head) -> str:

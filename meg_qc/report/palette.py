@@ -224,17 +224,19 @@ _TODAY_AREAS = {
     "Left Parietal": "#e377c2", "Right Parietal": "#d62728", "Left Occipital": "#bcbd22",
     "Right Occipital": "#17becf", "Central": "#8c564b", "Reference": "#7f7f7f", "EEG/EOG/ECG": "#bcbd22",
     "Extra": "#d3d3d3", "All channels": "#6B7A8F",
-    # a color of its own for each midline area (the calculation gives each its left area's color),
-    # chosen as far as possible from the others in OKLab, also under the three color vision deficiencies
-    "Frontal": "#0A46A2", "Temporal": "#65A281", "Parietal": "#4D2B54", "Occipital": "#5C2A17",
+    # a color of its own for each midline area (the calculation gives each its left area's color), chosen as far
+    # as possible (CIEDE2000) from every other area's in light and in dark mode, light enough for the dark plot
+    # surface as it is (so dark mode draws it unchanged) and dark enough for the white one
+    "Frontal": "#FA6782", "Temporal": "#C99716", "Parietal": "#C33971", "Occipital": "#C67B66",
 }
 
 _TOL_AREAS = {
-    # Paul Tol's muted and light sets
-    "Left Frontal": "#332288", "Frontal": "#6699CC", "Right Frontal": "#88CCEE", "Left Temporal": "#117733",
-    "Temporal": "#AAAA00", "Right Temporal": "#44AA99", "Central": "#DDCC77", "Left Parietal": "#882255",
-    "Parietal": "#EE8866", "Right Parietal": "#CC6677", "Left Occipital": "#AA4499", "Occipital": "#FFAABB",
-    "Right Occipital": "#999933", "Reference": "#777777", "EEG/EOG/ECG": "#BBBBBB", "Extra": "#DDDDDD",
+    # Paul Tol's sets (bright, vibrant, muted, light, medium contrast), assigned so every pair of areas stays apart
+    # (CIEDE2000) in light and in dark mode, none paler than 1.9:1 on white; Reference gray
+    "Left Frontal": "#EE8866", "Frontal": "#EE3377", "Right Frontal": "#DDAA33", "Left Temporal": "#CC3311",
+    "Temporal": "#999933", "Right Temporal": "#117733", "Central": "#44BB99", "Left Parietal": "#994455",
+    "Parietal": "#77AADD", "Right Parietal": "#332288", "Left Occipital": "#AA4499", "Occipital": "#EE99AA",
+    "Right Occipital": "#0077BB", "Reference": "#777777", "EEG/EOG/ECG": "#BBBBBB", "Extra": "#DDDDDD",
     "All channels": "#6B7A8F",
 }
 
@@ -295,6 +297,11 @@ def area_order(areas: Sequence[str]) -> List[str]:
 
 
 # ----------------------------------------------------------------------------------- the GQI's color
+
+#: The average head's own color (when the electrodes carry the measure) and the EEG electrodes' dark spheres on
+#: the head that carries it, as BIDS Manager draws them; alike in both modes (the head is never the page).
+HEAD_SKIN = "#D9BBA4"
+ELECTRODE = "#2B2B2B"
 
 #: The GQI's bands: (lowest value, word, color), from red (poor) to green (good), the OKLab lightness rising
 #: a clear step from one band to the next (0.50, 0.64, 0.74, 0.83; at least 0.08 apart also as a reader
@@ -438,8 +445,8 @@ def min_distance(colors: Sequence[str], deficiency: Optional[str] = None) -> flo
     return min(distance(a, b, deficiency) for a, b in itertools.combinations(colors, 2))
 
 
-__all__ = ["AREAS", "BLUE_RED", "COLORMAP_NAMES", "CVD", "DEFAULT_PALETTE", "GQI_BANDS", "PALETTES", "TEXT_TOKENS",
-           "OWN_GROUPS", "UI", "area_color", "area_order", "checks", "colormaps", "contrast", "dark_variant",
-           "darken_until", "distance", "light_variant",
+__all__ = ["AREAS", "BLUE_RED", "COLORMAP_NAMES", "CVD", "DEFAULT_PALETTE", "ELECTRODE", "GQI_BANDS", "HEAD_SKIN",
+           "PALETTES", "TEXT_TOKENS", "OWN_GROUPS", "UI", "area_color", "area_order", "checks", "colormaps", "contrast",
+           "dark_variant", "darken_until", "distance", "light_variant",
            "gqi_band", "gqi_text_color", "hex_of", "lighten_until", "luminance", "min_distance", "oklab",
            "page_json", "resolved", "rgb_of", "seen_as"]

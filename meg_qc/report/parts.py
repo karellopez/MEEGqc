@@ -10,9 +10,10 @@ command line's ``--parts``, ``--skip-parts``, ``--add-parts`` and
 from this module, so a part is named, described and selected one way
 everywhere. Data only: no plotly, no Qt, no page.
 
-The subject level is built (:mod:`meg_qc.report.subject`); the dataset and
-multi-dataset ids are declared here so a selector means the same at every
-level, and their reports are built from them in later steps.
+The subject and the dataset levels are built (:mod:`meg_qc.report.subject`,
+:mod:`meg_qc.report.dataset`); the multi-dataset ids are declared here so a
+selector means the same at every level, and its report is built from them in a
+later step.
 
 **Selectors.** A selector is a part's id or the start of one, matched on whole
 segments: ``subject.std.map`` is one part, ``subject.std`` the STD page of the
@@ -32,6 +33,8 @@ import difflib
 import textwrap
 from dataclasses import dataclass
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
+
+from meg_qc.report.parts_dataset import dataset_parts
 
 #: The report levels, in the order they are built and listed.
 LEVELS: Tuple[str, ...] = ("subject", "dataset", "multi")
@@ -339,33 +342,17 @@ def _subject_parts() -> List[Part]:
 
 
 def _family_level_parts(level: str) -> List[Part]:
-    """The dataset and multi-dataset parts (declared; built in later steps)."""
+    """The multi-dataset parts of each family (declared; built in a later step)."""
     out: List[Part] = []
     for key, label, tip in FAMILIES:
-        if key == "events" and level in ("multi", "dataset"):
+        if key == "events":
             continue
         entry = f"{level}.{key}"
-        for name in (_dataset_names(key) if level == "dataset" else _multi_names(key)):
+        for name in _multi_names(key):
             role = "flag" if name == "flags" else "measure"
             out.append(_p(f"{entry}.{name}", _NAME_LABELS[name], f"{label}: {_NAME_WORDS[name]}",
                           role=role, family=key, default=name != "per_dataset"))
     return out
-
-
-def _dataset_names(key: str) -> List[str]:
-    """The parts of a metric family's dataset entry."""
-    if key == "muscle":
-        return ["envelope", "distribution", "flags"]
-    if key == "head":
-        return ["distribution", "flags"]
-    names = ["map", "distribution", "flags", "fingerprint"]
-    if key in ("std", "ptp"):
-        names.insert(2, "channel_epoch_map")
-    if key == "psd":
-        names += ["profile", "aperiodic_map", "aperiodic_distribution"]
-    if key in ("ecg", "eog"):
-        names += ["provenance"]
-    return names
 
 
 def _multi_names(key: str) -> List[str]:
@@ -396,25 +383,7 @@ _NAME_WORDS = {"map": "the values on the head, by task.", "distribution": "one d
 
 
 def _overview_and_about(level: str) -> List[Part]:
-    if level == "dataset":
-        return [
-            _p("dataset.about.settings", "Settings", "The calculation's settings and each attempt's.", role="context"),
-            _p("dataset.about.columns", "Columns", "The columns of the GQI tables.", role="context"),
-            _p("dataset.about.sources", "Sources", "The files this report read.", role="context"),
-            _p("dataset.about.information", "Report information", "When and how this report was built.",
-               role="context", required=True),
-            _p("dataset.overview.facts", "Facts", "Subjects, recordings, tasks and the GQI attempt shown.",
-               role="context"),
-            _p("dataset.overview.summary_strip", "Summary strip", "Each measure, one dot per recording."),
-            _p("dataset.overview.gqi", "Quality index", "The GQI of every recording.", role="gqi", family="gqi",
-               attempt=True),
-            _p("dataset.findings.ranking", "Ranking", "The subjects ranked by the GQI or by any measure.",
-               role="context"),
-            _p("dataset.findings.recording_map", "Recordings by measure", "Every recording by every measure."),
-            _p("dataset.findings.epoch_profiles", "Epoch profiles", "The epoch profiles of the subjects that stand "
-               "out."),
-            _p("dataset.findings.across_tasks", "Across tasks", "Each measure across tasks."),
-        ]
+    """The multi-dataset report's About, Overview and What to look at (declared; built in a later step)."""
     return [
         _p("multi.about.datasets", "Datasets", "Every dataset with a link to its report.", role="context"),
         _p("multi.about.settings", "Settings", "Each dataset's settings and GQI attempt.", role="context"),
@@ -439,9 +408,7 @@ def _gqi_part(level: str) -> Part:
 #: Every part of every report, in menu order within each level.
 PARTS: Tuple[Part, ...] = tuple(
     _subject_parts()
-    + [p for p in _overview_and_about("dataset") if p.entry in ("dataset.about",)]
-    + [p for p in _overview_and_about("dataset") if p.entry not in ("dataset.about",)]
-    + _family_level_parts("dataset") + [_gqi_part("dataset")]
+    + dataset_parts(_p, FAMILY_KEYS)
     + [p for p in _overview_and_about("multi") if p.entry == "multi.about"]
     + [p for p in _overview_and_about("multi") if p.entry != "multi.about"]
     + _family_level_parts("multi") + [_gqi_part("multi")]

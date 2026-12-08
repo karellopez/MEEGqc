@@ -894,3 +894,25 @@ def test_no_gui_path_writes_outside_the_settings_dir_when_it_is_set(qapp, monkey
         w.close()
     assert sorted(p.relative_to(home).as_posix() for p in home.rglob("*")) == [".config", ".config/MEGqc"]
     assert not appconfig.exists()
+
+
+def test_both_dataset_modes_build_the_one_dataset_report(main_window, qapp, monkeypatch):
+    """3.3c2: either dataset mode builds the one dataset report (QA and QC in one), so with one dataset either
+    offers the GQI attempt and the table it opens on, and the report path (one mode: the two count as one)."""
+    w = main_window
+    monkeypatch.setattr(w, "_collect_dataset_paths", lambda: ["/data/ds1"])
+    assert "QA and QC in one" in w.chk_qa_dataset.text()
+    for chk in (w.chk_qa_dataset, w.chk_qc_dataset):
+        w._clear_plot_modes()
+        chk.setChecked(True)
+        w._update_plot_form_state()
+        assert w.plot_input_tsv.isEnabled() and w.plot_attempt.isEnabled() and w.plot_output_report.isEnabled()
+    w.chk_qa_dataset.setChecked(True)
+    w._update_plot_form_state()
+    assert w.plot_output_report.isEnabled(), "both dataset modes are one report"
+    w.chk_qa_subject.setChecked(True)
+    w._update_plot_form_state()
+    assert not w.plot_output_report.isEnabled() and w.plot_input_tsv.isEnabled()
+    w._clear_plot_modes()
+    w._update_plot_form_state()
+    assert not w.plot_input_tsv.isEnabled() and not w.plot_attempt.isEnabled()

@@ -10,9 +10,10 @@ its sections cost the time and the bytes (roadmap M3.1).
     python scripts/report_timing.py compare BEFORE.json AFTER.json [--out diff.md]
 
 ``measure`` builds every report the plotting makes for computed MEEGqc
-outputs: for each dataset its subject reports, its dataset QA report and its
-dataset QC report, and with two datasets or more the multi-dataset QA and QC
-reports across them (every scope :func:`meg_qc.test.run_plotting_dispatch`
+outputs: for each dataset its subject reports and its dataset report (QA and
+QC in one since 3.3c2: the scopes ``qa_dataset`` and ``qc_dataset`` both build
+it, so measure one of them), and with two datasets or more the multi-dataset QA
+and QC reports across them (every scope :func:`meg_qc.test.run_plotting_dispatch`
 offers). ``--outputs`` is the ``--derivatives_output`` the datasets were
 computed with (``<outputs>/<dataset>/derivatives/MEEGqc``). The outputs are
 first copied to ``<work>/out_<label>`` (an APFS clone on macOS, no space
@@ -28,8 +29,9 @@ functions from outside (every module attribute holding the function is
 replaced by a timer around it) and records, per report:
 
 * its wall time (the function that makes it: ``subject_reports`` for a
-  subject's reports, meg_qc.report.build, the scope's ``make_*`` function for
-  the others), its peak
+  subject's reports, meg_qc.report.build; ``make_dataset_reports`` for a
+  dataset's report, meg_qc.report.dataset_build; the scope's ``make_*``
+  function for the others), its peak
   resident memory (the process's peak, ``getrusage``'s ``ru_maxrss``, when
   the process built that report alone; a subject report's sampled every
   5 ms while it is built, beside the subjects built before it in the same
@@ -96,8 +98,8 @@ SCOPES = ("qa_subject", "qa_dataset", "qc_dataset", "qa_multi_dataset", "qc_mult
 MULTI_SCOPES = ("qa_multi_dataset", "qc_multi_dataset")
 SCOPE_LABELS = {
     "qa_subject": "subject QA",
-    "qa_dataset": "dataset QA",
-    "qc_dataset": "dataset QC",
+    "qa_dataset": "dataset report",
+    "qc_dataset": "dataset report",
     "qa_multi_dataset": "multi-dataset QA",
     "qc_multi_dataset": "multi-dataset QC",
 }
@@ -384,13 +386,13 @@ INTO_PAGE = {"figure_to_div", "register_lazy_figure", "_register_lazy_plotly_fig
 #: Functions that build figures.
 FIGURES_PATTERN = re.compile(r"^_?(plot|boxplot)|^_?make_\w*figure|^build_metric_derivatives_from_tsv$")
 #: Functions that write a report or a log of it.
-WRITING = {"write", "_write_dataset_report", "_write_qc_report", "_write_combined_report", "write_metric_log"}
+WRITING = {"write", "write_page", "write_folder", "write_report", "_write_combined_report", "write_metric_log"}
 
 #: The function that builds one report of each scope: its call is the report.
 UNIT_FUNCTIONS = {
     "qa_subject": "subject_reports",
-    "qa_dataset": "make_dataset_plots_meg_qc",
-    "qc_dataset": "make_dataset_qc_plots_meg_qc",
+    "qa_dataset": "make_dataset_reports",
+    "qc_dataset": "make_dataset_reports",
     "qa_multi_dataset": "make_multi_dataset_plots_meg_qc",
     "qc_multi_dataset": "make_dataset_qc_plots_multi_meg_qc",
 }
@@ -596,6 +598,7 @@ def instrument(recorder: Recorder, scope: str) -> int:
     import importlib
     import types
     for module in ("meg_qc.test", "meg_qc.outputs", "meg_qc.summaries", "meg_qc.report.build", "meg_qc.report.page",
+                   "meg_qc.report.dataset_build", "meg_qc.report.dataset",
                    "meg_qc.plotting.meg_qc_dataset_plots", "meg_qc.plotting.meg_qc_dataset_qc_plots",
                    "meg_qc.plotting.meg_qc_multi_dataset_plots", "meg_qc.plotting.universal_plots"):
         importlib.import_module(module)

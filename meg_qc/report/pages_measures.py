@@ -7,9 +7,11 @@ import numpy as np
 
 from meg_qc.report.figures import amplitude as A
 from meg_qc.report.figures import maps as P
+from meg_qc.report.figures import aperiodic as AP
 from meg_qc.report.figures import spectra as S
 from meg_qc.report.figures.common import num, percent
 from meg_qc.report.markup import E, kv, table
+from meg_qc.report.notes import note_box
 from meg_qc.report.page import Card, Key, Page, Section
 from meg_qc.report.reading import TYPE_LABEL
 
@@ -72,12 +74,12 @@ class MeasurePages:
         return self.page(entry, sections)
 
     def note_card(self, pid: str, cid: str, section: str, title: str = "What the calculation noted") -> Optional[Card]:
+        """The calculation's note of a measure: one note, its lines together."""
         keys = []
         for r in self.data.recordings:
-            lines = [ln for ln in r.notes(section) if ln]
+            lines = [ln for ln in dict.fromkeys(r.notes(section)) if ln]
             if lines:
-                keys.append(Key(rec=r.key, html="<div class='notes'>" + "".join(
-                    f"<div class='notebox'>{E(ln)}</div>" for ln in lines[:12]) + "</div>"))
+                keys.append(Key(rec=r.key, html="<div class='notes'>" + note_box(lines[:12]) + "</div>"))
         return self.card(pid, cid, title, keys) if keys else None
 
     # ------------------------------------------------------------------ PSD
@@ -115,12 +117,14 @@ class MeasurePages:
 
         def fit_key(r, t):
             ap = r.aperiodic(t)
-            sid = self.add(S.aperiodic_fit(ap, r.spectra(t), r.area_of(), r.system, help="aperiodic_fit")) if ap else None
-            return Key(views={"f": [sid]}, label=TYPE_LABEL[t]) if sid else None
+            fig = AP.aperiodic_fit(ap, r.spectra(t), r.area_of(), r.system, help="aperiodic_fit") if ap else None
+            sid = self.add(fig) if fig else None
+            note = {"f": E(fig["note"])} if fig and fig.get("note") else {}
+            return Key(views={"f": [sid]}, label=TYPE_LABEL[t], notes=note) if sid else None
 
         def global_key(r, t):
             ap = r.aperiodic(t)
-            return Key(html=kv(S.global_rows(ap))) if ap else None
+            return Key(html=kv(AP.global_rows(ap))) if ap else None
 
         def apmap_key(r, t):
             types = ["grad", "mag"] if t == "both" else [t]
@@ -137,7 +141,7 @@ class MeasurePages:
 
         def apdist_key(r, t):
             ap = r.aperiodic(t)
-            sid = self.add(S.aperiodic_distribution(ap, r.area_of(), r.system, poor, help="aperiodic_distribution")) \
+            sid = self.add(AP.aperiodic_distribution(ap, r.area_of(), r.system, poor, help="aperiodic_distribution")) \
                 if ap else None
             return Key(views={"d": [sid]}, label=TYPE_LABEL[t]) if sid else None
 
@@ -162,8 +166,10 @@ class MeasurePages:
             Section("Where the amplitude is", "psd-where", [
                 self.card(f"{fam}.shares", "psd-shares", "Noise peaks and frequency bands of the average spectrum",
                           self.keys_for(shares_key), views=shares_views, width="half", help="psd_shares"),
-                self.card(f"{fam}.mains_map", "psd-mains", "Mains share of each channel on the head",
-                          self.keys_for(mains_key, both=True), views=P.VIEWS, width="half", help="psd_mains_map")]),
+                self.card(f"{fam}.mains_map", "psd-mains", "Mains ratio of each channel on the head",
+                          self.keys_for(mains_key, both=True), views=P.VIEWS, width="half", help="psd_mains_map",
+                          sub="A ratio, not a share: each channel's amplitude at the mains frequency over its own "
+                              "median amplitude from 1 to 40 Hz (1: no more than the low frequencies).")]),
             Section("Aperiodic slope", "psd-aperiodic", [
                 self.card(f"{fam}.aperiodic_fit", "psd-apglobal", "The aperiodic exponent of each channel type",
                           self.keys_for(global_key)),

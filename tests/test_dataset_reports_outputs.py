@@ -1,13 +1,11 @@
-"""The dataset QA, dataset QC and multi-dataset reports find and write their
-files through meg_qc.outputs (MEEGQC_NEXT_ROUND_PLAN M2.2, step 6), and name
-their sources relative to the analysis folder, never as an absolute path
-(1.14 finding (a), CROSS_PLATFORM_RULES 1.1 and 1.6). No test data: synthetic
+"""The dataset report (QA and QC in one, M3.3c2) and the multi-dataset reports find and write their files
+through meg_qc.outputs (MEEGQC_NEXT_ROUND_PLAN M2.2, step 6), and name their sources relative to the analysis
+folder, never as an absolute path (1.14 finding (a), CROSS_PLATFORM_RULES 1.1 and 1.6). No test data: synthetic
 analysis folders with the GQI computed on them.
 
-The figures of each tab are replaced by a placeholder (drawing them takes
-about a minute per report and they name no file); everything else of each
-report, its Settings tab with the list of sources included, is made as a
-run makes it. The golden comparison checks the whole reports."""
+The multi-dataset reports' figures of each tab are replaced by a placeholder (drawing them takes about a minute per
+report and they name no file); everything else of each report, its Settings tab with the list of sources included,
+is made as a run makes it. The golden comparison checks the whole reports."""
 from __future__ import annotations
 
 import json
@@ -23,6 +21,7 @@ from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc.outputs import analysis_for
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.plotting import meg_qc_dataset_qc_plots as qcp
+from meg_qc.report.dataset_build import make_dataset_reports
 from meg_qc.plotting import meg_qc_multi_dataset_plots as multi
 
 SETTINGS = Path(__file__).resolve().parents[1] / "meg_qc" / "settings" / "settings.ini"
@@ -30,6 +29,8 @@ CHANNELS = ("MEG0111", "MEG0121", "MEG0131", "MEG0141")
 #: (subject, session) of each dataset's recordings.
 RECORDINGS = (("01", "1"), ("02", None))
 _LISTED = re.compile(r"<li><code>([^<]*)</code></li>")
+#: The files the dataset report's Sources table names.
+_SOURCES = re.compile(r"<td><code>([^<]*)</code></td>")
 
 
 def _recording(folder: Path, stem: str, seed: int) -> None:
@@ -85,7 +86,6 @@ def _calculated_dataset(path: Path, seed: int = 0, order: str = "today") -> Path
 
 @pytest.fixture(autouse=True)
 def _no_figures(monkeypatch):
-    monkeypatch.setattr(dsp, "_build_tab_content", lambda tab, acc, is_combined: "<p>figures</p>")
     monkeypatch.setattr(qcp, "_tab_content", lambda df, tab: "<p>figures</p>")
     monkeypatch.setattr(multi, "_build_tab_content", lambda bundles, tab: "<p>figures</p>")
 
@@ -99,35 +99,29 @@ def _assert_no_absolute_path(text: str, *folders: Path) -> None:
 @pytest.mark.parametrize("apart, order", [(False, "today"), (True, "today"), (False, "1.2.0")],
                          ids=["in the dataset", "apart from the calculation", "1.2.0's calculation"])
 def test_the_dataset_reports_name_their_sources_relative_to_the_analysis(tmp_path, apart, order):
+    """The one dataset report, QA and QC together, at the dataset QA report's name; no QC attempt page."""
     dataset = _calculated_dataset(tmp_path / "ds1", order=order)
     out = tmp_path / "out" if apart else None
-    report = dsp.make_dataset_plots_meg_qc(str(dataset), derivatives_base=None if out is None else str(out),
-                                           analysis_mode="non-profile")["report"]
-    qc = qcp.make_dataset_qc_plots_meg_qc(str(dataset), derivatives_base=None if out is None else str(out),
-                                          analysis_mode="non-profile")
+    report = make_dataset_reports(str(dataset), derivatives_base=None if out is None else str(out),
+                                  analysis_mode="non-profile")["meg"]
     root = (out / "ds1" if apart else dataset) / "derivatives" / "MEEGqc"
     # At the top of reports/, the modality only in the name (plan 14g).
     assert report == root / "reports" / "desc-datasetQaReport_meg.html"
-    assert qc == root / "reports" / "desc-datasetQcReportAttempt1_meg.html"
-    qa_text, qc_text = report.read_text(encoding="utf-8"), qc.read_text(encoding="utf-8")
-    # The QA report lists the summaries it was drawn from (made first: the
-    # calculation was written by hand), never a metric table.
-    listed = set(_LISTED.findall(qa_text))
-    # The summaries are written beside the results, in the folders their
-    # form has (1.2.0's too).
+    assert not list(root.rglob("desc-datasetQcReport*")), "the QC attempt pages are no longer written"
+    text = report.read_text(encoding="utf-8")
+    listed = set(_SOURCES.findall(text))
+    # The summaries are written beside the results, in the folders their form has (1.2.0's too).
     recordings = tuple(f"{_recording_folder(Path('calculation'), sub, ses, order).as_posix()}/sub-{sub}"
                        + (f"_ses-{ses}" if ses else "") + "_task-rest" for sub, ses in RECORDINGS)
-    assert listed == {f"{stem}_desc-{desc}_meg.{ext}" for stem in recordings
-                      for desc, ext in (("ChannelSummary", "tsv"), ("EpochSummary", "tsv"), ("Summary", "json"))} | {
-        "calculation/desc-DatasetRecordings_meg.tsv", "calculation/desc-DatasetChannels_meg.tsv",
-        "calculation/desc-DatasetSummaryIndex_meg.json", "calculation/task-rest_desc-DatasetSTDs_meg.tsv"}
-    listed = set(_LISTED.findall(qc_text))
-    assert listed == {"ds1: tsv=summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv",
-                      "ds1: config=summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini"}
-    _assert_no_absolute_path(qa_text + qc_text, tmp_path)
-    # The QC report read where the reports go; nothing was written beside the
-    # calculation when the reports go elsewhere but the summaries it lacked,
-    # into it, where meegqc-summarize writes them.
+    assert {f"{stem}_desc-{desc}_meg.{ext}" for stem in recordings
+            for desc, ext in (("ChannelSummary", "tsv"), ("EpochSummary", "tsv"), ("Summary", "json"),
+                              ("SimpleMetrics", "json"))} <= listed
+    assert {"calculation/desc-DatasetRecordings_meg.tsv", "calculation/desc-DatasetSummaryIndex_meg.json",
+            "calculation/task-rest_desc-DatasetSTDs_meg.tsv",
+            "summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv"} <= listed
+    _assert_no_absolute_path(text, tmp_path)
+    # Nothing was written beside the calculation when the reports go elsewhere but the summaries it lacked, into
+    # it, where meegqc-summarize writes them.
     if apart:
         assert not (dataset / "derivatives" / "MEEGqc" / "reports").exists()
         assert not list((out / "ds1" / "derivatives" / "MEEGqc").rglob("*desc-Dataset*"))
@@ -185,35 +179,29 @@ def test_every_dataset_level_report_goes_into_a_folder_given(tmp_path, form):
     if form == "existing folder":
         folder.mkdir()
     given = str(folder) + ("/" if form == "separator at the end" else "")
-    qa = dsp.make_dataset_plots_meg_qc(str(first), output_report_path=given, analysis_mode="non-profile")
-    qc = qcp.make_dataset_qc_plots_meg_qc(str(first), output_html=given, analysis_mode="non-profile")
+    qa = make_dataset_reports(str(first), output_report_path=given, analysis_mode="non-profile")
     multi_qa = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], output_report_path=given)
     multi_qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], output_html=given)
     assert folder.is_dir()
-    assert qa["report"] == folder / "desc-datasetQaReport_meg.html"
-    assert qc == folder / "desc-datasetQcReportAttempt1_meg.html"
+    assert qa == {"meg": folder / "desc-datasetQaReport_meg.html"}
     assert multi_qa["meg_report"].parent == folder and multi_qc.parent == folder
     assert re.fullmatch(r"desc-multiDatasetQcReportDate\d{8}Time\d{6}_meg\.html", multi_qc.name), multi_qc.name
-    assert all(p.is_file() for p in folder.iterdir()) and len(list(folder.iterdir())) == 4
+    assert all(p.is_file() for p in folder.iterdir()) and len(list(folder.iterdir())) == 3
     for dataset in (first, second):
         assert not list((dataset / "derivatives" / "MEEGqc").rglob("*Report*.html")), "nothing in the analyses"
 
 
 def test_every_dataset_level_report_goes_beside_a_file_given(tmp_path):
-    """A file path: each modality's report beside it with the modality in
-    its name; the QC reports also write the report of both modalities at it."""
+    """A file path: each modality's report beside it with the modality in its name; the multi-dataset QC report
+    also writes the report of both modalities at it."""
     first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
     given = tmp_path / "out" / "report.html"
-    qa = dsp.make_dataset_plots_meg_qc(str(first), output_report_path=str(given), analysis_mode="non-profile")
-    assert qa["report"] == given.with_name("report_meg.html")
-    qc = qcp.make_dataset_qc_plots_meg_qc(str(first), output_html=str(given.with_name("qc.html")),
-                                          analysis_mode="non-profile")
-    assert qc == given.with_name("qc.html") and given.with_name("qc_meg.html").is_file()
+    qa = make_dataset_reports(str(first), output_report_path=str(given), analysis_mode="non-profile")
+    assert qa == {"meg": given.with_name("report_meg.html")} and qa["meg"].is_file()
     multi_qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)],
                                                       output_html=str(given.with_name("multi.html")))
     assert multi_qc == given.with_name("multi.html") and given.with_name("multi_meg.html").is_file()
-    assert sorted(p.name for p in given.parent.iterdir()) == [
-        "multi.html", "multi_meg.html", "qc.html", "qc_meg.html", "report_meg.html"]
+    assert sorted(p.name for p in given.parent.iterdir()) == ["multi.html", "multi_meg.html", "report_meg.html"]
 
 
 _GENERATED = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}")
@@ -236,24 +224,6 @@ def _pages_built(monkeypatch) -> list:
     monkeypatch.setattr(qcp, "_build_report_html", counted)
     monkeypatch.setattr(qcp, "_tab_content", lambda df, tab: figure_to_div(go.Figure(go.Bar(x=[tab], y=[len(df)]))))
     return built
-
-
-def test_the_qc_report_builds_the_page_of_both_modalities_only_where_it_is_written(tmp_path, monkeypatch):
-    """3.1b item 1: the page of both modalities, written only at a file path
-    given, is built only then (it was built every time, more than half of a
-    QC report's time); each modality's page is the same either way, its
-    figures numbered from one."""
-    dataset = _calculated_dataset(tmp_path / "ds1")
-    built = _pages_built(monkeypatch)
-    alone = qcp.make_dataset_qc_plots_meg_qc(str(dataset), analysis_mode="non-profile")
-    assert built == [_MEG_TABS]
-    built.clear()
-    given = tmp_path / "out" / "qc.html"
-    assert qcp.make_dataset_qc_plots_meg_qc(str(dataset), output_html=str(given), analysis_mode="non-profile") == given
-    assert built == [None, _MEG_TABS]
-    meg = given.with_name("qc_meg.html").read_text(encoding="utf-8")
-    assert "lazy-qc-plot-1" in meg and "lazy-qc-plot-1" in given.read_text(encoding="utf-8")
-    assert _GENERATED.sub("<t>", alone.read_text(encoding="utf-8")) == _GENERATED.sub("<t>", meg)
 
 
 def test_the_multi_dataset_qc_report_builds_the_page_of_both_modalities_only_where_it_is_written(
@@ -331,6 +301,10 @@ def test_the_dataset_report_reads_the_forms_released_versions_wrote(tmp_path):
     summaries.prepare(analysis, log=lambda line: None)
     acc = dsp.accumulators_of(analysis)[0]["mag"]
     assert acc.run_count == 4 and sorted(acc.subjects) == ["01", "02", "03", "05"]
+    # the dataset report reads them all, as the multi-dataset report's accumulators do
+    from meg_qc.report.dataset_reading import dataset_data
+    data = dataset_data(analysis, summaries.calculation_inventory(analysis), "meg", "ds")
+    assert sorted(r.subject for r in data.recordings) == ["01", "02", "03", "05"]
 
 
 @pytest.mark.parametrize("name, modality", [
@@ -375,8 +349,10 @@ def test_the_table_the_user_names_is_the_one_drawn(tmp_path, name):
     assert bundle.tsv_path == user and bundle.tsv_shown == name
     assert list(bundle.df["GQI"]) == [12.5] * len(RECORDINGS)
     assert set(bundle.df["modality"]) == {"meg"}
-    report = qcp.make_dataset_qc_plots_meg_qc(str(dataset), input_tsv=str(user))
-    assert f"ds1: tsv={name}" in set(_LISTED.findall(report.read_text(encoding="utf-8")))
+    # the dataset report opens on the table named, beside the analysis's own attempt
+    report = make_dataset_reports(str(dataset), input_tsv=str(user))["meg"]
+    meta = json.loads(re.search(r'id="report-meta">(.*?)</script>', report.read_text(encoding="utf-8")).group(1))
+    assert meta["attempts"] == ["1", name] and meta["default_attempt"] == name
 
 
 def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path, monkeypatch):
@@ -392,8 +368,7 @@ def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path,
     first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
     reports = first / "derivatives" / "MEEGqc" / "reports"
     across = reports / "multi-dataset"
-    assert dsp.make_dataset_plots_meg_qc(str(first))["report"] == reports / "desc-datasetQaReport_meg.html"
-    assert qcp.make_dataset_qc_plots_meg_qc(str(first)) == reports / "desc-datasetQcReportAttempt1_meg.html"
+    assert make_dataset_reports(str(first)) == {"meg": reports / "desc-datasetQaReport_meg.html"}
     assert qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)]).parent == across
     assert multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])["meg_report"].parent == across
     for path in [*reports.glob("*.html"), *across.iterdir()]:
@@ -404,8 +379,8 @@ def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path,
                                        (multi_script, "get_multi_dataset_plots", [first, second])):
         monkeypatch.setattr(sys, "argv", [script.__name__, "--inputdata", *map(str, datasets)])
         getattr(script, function)()
-    assert sorted(p.name for p in reports.glob("*.html")) == ["desc-datasetQaReport_meg.html",
-                                                              "desc-datasetQcReportAttempt1_meg.html"]
+    # both scripts of one dataset build the one dataset report
+    assert sorted(p.name for p in reports.glob("*.html")) == ["desc-datasetQaReport_meg.html"]
     names = sorted(p.name for p in across.iterdir())
     assert len(names) == 2 and names[0].startswith("desc-multiDatasetQaReport") \
         and names[1].startswith("desc-multiDatasetQcReport")
@@ -415,8 +390,8 @@ def test_the_dataset_reports_and_their_scripts_run_with_their_defaults(tmp_path,
 
 @pytest.mark.parametrize("module, function, report", [
     ("meg_qc.create_plots", "get_plots", "make_subject_reports"),
-    ("meg_qc.create_dataset_plots", "get_dataset_plots", "make_dataset_plots_meg_qc"),
-    ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_qc_plots_meg_qc"),
+    ("meg_qc.create_dataset_plots", "get_dataset_plots", "make_dataset_reports"),
+    ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_reports"),
 ], ids=["subject", "dataset QA", "dataset QC"])
 def test_the_report_scripts_name_the_analysis_they_read_and_create_nothing(tmp_path, monkeypatch, capsys,
                                                                            module, function, report):
@@ -582,50 +557,18 @@ def test_without_the_recording_in_the_summaries_the_card_gives_what_it_gave_befo
     assert _cards(eeg, "eeg") == {("2", "124")}
 
 
-def test_the_qc_report_says_its_sources_once_with_or_without_a_report_path(tmp_path, capsys):
-    """M3.1c item 7: two branches printed the same lines; one print, the
-    same terminal output, with and without a report path and a settings
-    snapshot of the attempt."""
-    dataset = _calculated_dataset(tmp_path / "ds1")
-    bundle = qcp._load_one_dataset_bundle(str(dataset), derivatives_base=None, input_tsv=None, attempt=None,
-                                          analysis_mode="non-profile")
-    for config in ("found", "none"):
-        if config == "none":
-            bundle.cfg_path.unlink()
-        for given in (None, str(tmp_path / "qc.html")):
-            capsys.readouterr()
-            report = qcp.make_dataset_qc_plots_meg_qc(str(dataset), output_html=given, analysis_mode="non-profile")
-            lines = capsys.readouterr().out.splitlines()
-            start = next(i for i, line in enumerate(lines) if "Source TSV used" in line)
-            used = (f"___MEGqc___: Config snapshot used: {bundle.cfg_path}" if config == "found" else
-                    "___MEGqc___: Config snapshot used: none found for selected attempt")
-            assert lines[start:start + 3] == [f"___MEGqc___: Source TSV used: {bundle.tsv_path}", used,
-                                              f"___MEGqc___: Derivatives root: {bundle.derivatives_root}"]
-            created = [line for line in lines if "QC dataset report created" in line]
-            assert created == ([f"___MEGqc___: QC dataset report created: {report}"] if given else [])
-            assert not given or lines[start - 1] == created[0]
-            assert sum("Source TSV used" in line for line in lines) == 1
-
-
 def test_the_dataset_level_reports_build_their_pages_with_the_report_options(tmp_path):
-    """M3.1e: each dataset-level report hands the report option values_once to
-    every page it writes (the per-modality pages, the page of both
-    modalities where a file is named, the multi-dataset pages): its script
-    then puts the arrays stored once back. Without options, the page as
-    before."""
+    """M3.1e: each multi-dataset report hands the report option values_once to every page it writes (the
+    per-modality pages, the multi-dataset pages): its script then puts the arrays stored once back. Without
+    options, the page as before. (The dataset report holds every value once whatever the options.)"""
     from meg_qc.plotting.report_options import ReportOptions
     from meg_qc.plotting.report_page import SCRIPT_START_JS, SCRIPT_START_VALUES_ONCE_JS
     first, second = _calculated_dataset(tmp_path / "ds1", 0), _calculated_dataset(tmp_path / "ds2", 7)
     for options in (ReportOptions(), ReportOptions(values_once=True), ReportOptions(trace_float32=True)):
-        both = tmp_path / f"both_{options.values_once}_{options.trace_float32}.html"
-        pages = [dsp.make_dataset_plots_meg_qc(str(first), report_options=options)["report"],
-                 qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=options),
-                 qcp.make_dataset_qc_plots_meg_qc(str(first), output_html=str(both), report_options=options),
-                 qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], report_options=options),
+        pages = [qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], report_options=options),
                  multi.make_multi_dataset_plots_meg_qc([str(first), str(second)],
                                                        report_options=options)["meg_report"]]
-        assert pages[2] == both and both.with_name(f"{both.stem}_meg.html").is_file()
-        for path in pages + [both.with_name(f"{both.stem}_meg.html")]:
+        for path in pages:
             page = Path(path).read_text(encoding="utf-8")
             start = SCRIPT_START_VALUES_ONCE_JS if options.values_once else SCRIPT_START_JS
             assert page.count(start) == 1 and ("withSharedArrays" in page) == options.values_once, (path, options)

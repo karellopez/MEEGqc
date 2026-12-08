@@ -80,7 +80,7 @@ class ReportOptions:
     #: stored as 32-bit floats in plotly's binary form: about 7 significant
     #: digits instead of 16.
     heatmap_float32: bool = False
-    #: The top tabs of the dataset and multi-dataset QA and QC reports are
+    #: The top tabs of the multi-dataset QA and QC reports are
     #: built side by side, each in a process of its own (as many at a time as
     #: the plotting's number of jobs allows): the page is the same, built
     #: faster, with more memory while it is built
@@ -241,12 +241,12 @@ OPTIONS: Tuple[ReportOption, ...] = (
     ReportOption(
         name="tabs_side_by_side",
         flag="--build-tabs-side-by-side",
-        help=("Build the top tabs (Combined, MAG, GRAD) of the dataset and multi-dataset QA and QC reports side "
+        help=("Build the top tabs (Combined, MAG, GRAD) of the multi-dataset QA and QC reports side "
               "by side, each in a process of its own, as many at a time as the plotting's number of jobs allows "
               "(--njobs, or --n_jobs with --run-all; -1: one per tab, never more than the machine's cores), so "
               "these reports are built faster but use more memory while they are built, and nothing is lost."),
         label="Build tabs side by side",
-        tooltip=("The top tabs (Combined, MAG, GRAD) of the dataset and multi-dataset QA and QC reports are built "
+        tooltip=("The top tabs (Combined, MAG, GRAD) of the multi-dataset QA and QC reports are built "
                  "at the same time, each in a process of its own, as many at a time as the plotting's jobs allow: "
                  "these reports are built faster but use more memory while they are built. The reports are the "
                  "same and nothing is lost."),

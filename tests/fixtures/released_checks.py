@@ -20,8 +20,9 @@ do not share a mistake with the conversion's own check.
   folder holds, from its file names and its STD tables;
   :func:`reports_show` reads the same from the reports today's version made
   of the converted folder: the metric logs (one per subject and modality,
-  every metric OK), the subject reports, and the counts the dataset QA and QC
-  reports print ("N recordings=..; N channels=..").
+  every metric OK), the subject reports, and what the dataset report counts
+  (its STD distributions' recordings and channels, each quality index attempt's
+  recordings).
 """
 from __future__ import annotations
 
@@ -313,20 +314,47 @@ def _page_lines(path: Path) -> list:
     return [line.strip() for line in H.unescape(re.sub(r"<[^>]+>", "\n", text)).splitlines() if line.strip()]
 
 
-def _counts(lines) -> list:
-    out = []
-    for i, line in enumerate(lines):
-        found = re.fullmatch(r"N recordings=(\d+); N channels=(\d+)", line)
-        if found:
-            out.append((lines[i + 1] if i + 1 < len(lines) else "", int(found.group(1)), int(found.group(2))))
-    return out
+def _specs(path: Path) -> dict:
+    """The figure specs a report page holds, by id."""
+    text = path.read_text(errors="replace")
+    return {m.group(1): json.loads(m.group(2).replace("<\\/", "</"))
+            for m in re.finditer(r'<script type="application/json" id="s-(\d+)">(.*?)</script>', text, re.S)}
+
+
+def _std_counts(path: Path) -> tuple:
+    """What the dataset report's STD distributions count: (the most recordings of a channel type, the channel rows
+    of every type: each recording's channels), over its tasks."""
+    from meg_qc.report.figures.common import decoded
+
+    text = path.read_text(errors="replace")
+    specs = _specs(path)
+    recordings, channels = 0, 0
+    for view in ("recordings", "channels"):
+        card = text.split('id="card-std-dist"', 1)[-1].split("</article>", 1)[0]
+        ids = re.findall(r'data-v="' + view + r'"[^>]*>\s*<div class="vcell">\s*<div class="plot"[^>]*data-spec="(\d+)"',
+                         card)
+        for sid in ids:
+            groups = [g for g in specs[sid]["sets"][0]["groups"] if g["label"] != "All tasks"]
+            n = sum(len(decoded(g["values"])) for g in groups)
+            if view == "recordings":
+                recordings = max(recordings, n)
+            else:
+                channels += n
+    return recordings, channels
+
+
+def _attempts(lines) -> list:
+    """The GQI attempts the dataset report names, with their recordings, in order: [(attempt, recordings)]."""
+    found = {(int(m.group(1)), int(m.group(2))) for line in lines
+             for m in re.finditer(r"Attempt (\d+) \((\d+) recordings?\)", line)}
+    return sorted(found)
 
 
 def reports_show(analysis: Path, holds: dict) -> dict:
     """What today's reports of the converted analysis folder show, and
     ``problems`` where it is not what the released folder holds
     (:func:`source_holds`)."""
-    shown = {"metric_logs": {}, "subject_reports": [], "qa": [], "qc": []}
+    shown = {"metric_logs": {}, "subject_reports": [], "dataset": None}
     for log in sorted(Path(analysis).glob("reports/sub-*/*/sub-*_desc-MetricLog_*.json")):
         data = json.loads(log.read_text())
         key = f"{data['subject']}_{log.parent.name}"
@@ -342,10 +370,9 @@ def reports_show(analysis: Path, holds: dict) -> dict:
             "warned": sorted({e["metric"] for e in entries if e["status"] != "OK" and e["metric"] not in held})}
     shown["subject_reports"] = sorted(p.relative_to(analysis).as_posix() for p in
                                       Path(analysis).glob("reports/sub-*/*/sub-*_desc-subjectQaReport_*.html"))
-    for kind, pattern in (("qa", "desc-datasetQaReport_*.html"), ("qc", "desc-datasetQcReportAttempt*_*.html")):
-        pages = sorted((Path(analysis) / "reports").glob(pattern), key=lambda p: p.stat().st_mtime)
-        if pages:
-            shown[kind] = _counts(_page_lines(pages[-1]))
+    pages = sorted((Path(analysis) / "reports").glob("desc-datasetQaReport_*.html"), key=lambda p: p.stat().st_mtime)
+    if pages:
+        shown["dataset"] = {"std": _std_counts(pages[-1]), "attempts": _attempts(_page_lines(pages[-1]))}
     problems = []
     if sorted(shown["metric_logs"]) != sorted(holds["per_subject"]):
         problems.append(f"metric logs of {sorted(shown['metric_logs'])}, the source has {sorted(holds['per_subject'])}")
@@ -357,15 +384,15 @@ def reports_show(analysis: Path, holds: dict) -> dict:
         problems += [f"{key}: {line}" for line in log["not_ok"]]
     if len(shown["subject_reports"]) != len(holds["per_subject"]):
         problems.append(f"{len(shown['subject_reports'])} subject report(s) for {len(holds['per_subject'])}")
-    std = [c for c in shown["qa"] if c[0] == "STD"]
-    if not std or std[0][2] != holds["std_channels"]:
-        problems.append(f"the dataset QA report's STD counts {std[:1]}, the source {holds['std_channels']} channels")
-    # The QC report's first card counts the recordings' channels of their
-    # modality, EEG's too (it said N channels=0 for an EEG dataset up to
-    # M3.0b item 11).
-    expected = (holds["recordings"], holds["std_channels"])
-    if not shown["qc"] or shown["qc"][0][1:] != expected:
-        problems.append(f"the dataset QC report's counts {shown['qc'][:1]}, the source {holds['recordings']} "
+    # The dataset report (QA and QC in one): its STD distributions count the recordings and every recording's
+    # channels of their modality (EEG's too: the QC report said N channels=0 for an EEG dataset up to M3.0b item
+    # 11), and its quality index names each attempt's recordings.
+    dataset = shown.get("dataset") or {"std": None, "attempts": []}
+    if dataset["std"] != (holds["recordings"], holds["std_channels"]):
+        problems.append(f"the dataset report's STD counts {dataset['std']}, the source {holds['recordings']} "
                         f"recording(s), {holds['std_channels']} channels")
+    if not dataset["attempts"] or dataset["attempts"][-1][1] != holds["recordings"]:
+        problems.append(f"the dataset report's quality index attempts {dataset['attempts']}, the source "
+                        f"{holds['recordings']} recording(s)")
     shown["problems"] = problems
     return shown

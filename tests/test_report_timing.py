@@ -156,7 +156,7 @@ def test_compare_shows_both_sides_and_the_change():
 
 @pytest.mark.parametrize("name, category", [
     ("write", "writing the file"),
-    ("_write_dataset_report", "writing the file"),
+    ("write_page", "writing the file"),
     ("figure_to_div", "figures into the page"),
     ("_figure_to_div", "figures into the page"),
     ("_register_lazy_plotly_figure", "figures into the page"),
@@ -197,7 +197,7 @@ def test_the_timers_attribute_time_to_report_tab_section_and_category():
     recorder = rt.Recorder()
 
     def wrap(func):
-        return rt._wrap(func, recorder, "qa_dataset")
+        return rt._wrap(func, recorder, "qa_multi_dataset")
 
     plot = wrap(_named("plot_thing", lambda: time.sleep(0.03)))
     to_div = wrap(_named("_figure_to_div", lambda: time.sleep(0.02)))
@@ -215,11 +215,11 @@ def test_the_timers_attribute_time_to_report_tab_section_and_category():
 
     tab = wrap(_named("_build_tab_content", tab_body))
     page = wrap(_named("_build_report_html", lambda: (tab(tab_name="MAG"), tab("GRAD"))))
-    unit = wrap(_named("make_dataset_plots_meg_qc", lambda: (page(), time.sleep(0.01))))
+    unit = wrap(_named("make_multi_dataset_plots_meg_qc", lambda: (page(), time.sleep(0.01))))
     unit()
     assert len(recorder.units) == 1
     measured = recorder.units[0]
-    assert measured.name == "make_dataset_plots_meg_qc"
+    assert measured.name == "make_multi_dataset_plots_meg_qc"
     sections = {(s["tab"], s["section"]): s["seconds"] for s in measured.sections}
     assert set(sections) == {("MAG", "Summary distributions"), ("MAG", rt.TAB_REST),
                              ("GRAD", "Summary distributions"), ("GRAD", rt.TAB_REST)}

@@ -1,21 +1,20 @@
-"""Command-line helper to run dataset-level QC plotting."""
+"""Command-line helper to build the dataset report (one dataset: QA and QC in one, every GQI attempt inside) or
+the multi-dataset QC report (several datasets)."""
 
 from __future__ import annotations
 
 import argparse
 
 from meg_qc.outputs import analysis_for
-from meg_qc.plotting.meg_qc_dataset_qc_plots import (
-    make_dataset_qc_plots_meg_qc,
-    make_dataset_qc_plots_multi_meg_qc,
-)
+from meg_qc.plotting.meg_qc_dataset_qc_plots import make_dataset_qc_plots_multi_meg_qc
 from meg_qc.plotting.report_flags import add_report_options, report_options_from
+from meg_qc.report.dataset_build import make_dataset_reports
 
 
 def get_dataset_qc_plots() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Run MEGqc dataset-level QC plotting from Global Quality Index TSV: "
+            "Build the MEEGqc dataset report (one dataset) or the multi-dataset QC report: "
             "--inputdata <BIDS ds1> [<BIDS ds2> ...] [--input_tsv <path>] [--attempt <int>] "
             "[--derivatives_output <folder>] [--output_report <html path>]"
         )
@@ -32,8 +31,8 @@ def get_dataset_qc_plots() -> None:
         type=str,
         required=False,
         help=(
-            "Optional explicit desc-GlobalQualityIndexAttempt*_*.tsv file. "
-            "If omitted, latest attempt is selected automatically."
+            "Optional desc-GlobalQualityIndexAttempt*_*.tsv file the dataset report opens on "
+            "(the latest attempt when omitted)."
         ),
     )
     parser.add_argument(
@@ -41,8 +40,8 @@ def get_dataset_qc_plots() -> None:
         type=int,
         required=False,
         help=(
-            "Optional attempt number to select input TSV automatically "
-            "when --input_tsv is not provided."
+            "Optional GQI attempt the dataset report opens on (it holds every attempt) "
+            "and the multi-dataset QC report draws."
         ),
     )
     parser.add_argument(
@@ -58,7 +57,7 @@ def get_dataset_qc_plots() -> None:
         "--output_report",
         type=str,
         required=False,
-        help="Optional explicit output HTML path for the QC dataset report.",
+        help="Optional explicit output HTML path for the report.",
     )
     parser.add_argument(
         "-njobs",
@@ -84,15 +83,15 @@ def get_dataset_qc_plots() -> None:
         print(f"___MEGqc___: Reading derivatives from: {analysis_for(ds, derivatives_base).source}")
 
     if len(data_directory) == 1:
-        out = make_dataset_qc_plots_meg_qc(
-            dataset_path=data_directory[0],
-            input_tsv=args.input_tsv,
-            output_html=args.output_report,
-            attempt=args.attempt,
+        out = make_dataset_reports(
+            data_directory[0],
             derivatives_base=derivatives_base,
-            report_options=report_options,
             n_jobs=args.njobs,
-        )
+            output_report_path=args.output_report,
+            report_options=report_options,
+            attempt=args.attempt,
+            input_tsv=args.input_tsv,
+        ) or None
     else:
         if args.input_tsv:
             print("___MEGqc___: --input_tsv is ignored in multi-dataset mode (automatic attempt/latest selection per dataset).")
@@ -105,7 +104,7 @@ def get_dataset_qc_plots() -> None:
             n_jobs=args.njobs,
         )
     if out is None:
-        print("___MEGqc___: No QC dataset report was generated.")
+        print("___MEGqc___: No report was generated.")
 
 
 if __name__ == "__main__":

@@ -47,7 +47,8 @@ LOGO = Path(__file__).resolve().parents[1] / "miscellaneous" / "GUI" / "assets" 
 @dataclass
 class Key:
     """One switch state of a card: the recording, channel type and GQI attempt it is for (None: any), its
-    figures by view (spec ids, several side by side), or its HTML, and a label (shown with MAG and GRAD)."""
+    figures by view (spec ids, several side by side), its HTML by view (``htmls``: a view made of a table), or its
+    HTML, and a label (shown with MAG and GRAD)."""
 
     rec: Optional[str] = None
     type: Optional[str] = None
@@ -56,6 +57,7 @@ class Key:
     html: str = ""
     label: str = ""
     notes: Dict[str, str] = field(default_factory=dict)
+    htmls: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -73,6 +75,7 @@ class Card:
     unit: str = ""
     empty: str = ""
     qa_only: bool = False
+    view_label: str = "View"
 
     @property
     def qc(self) -> bool:
@@ -230,14 +233,14 @@ def card_html(card: Card) -> str:
             f'data-w="{card.width}"{first_view}{qc}{qa}>'
             f'<div class="card-head"><div class="card-titles"><div class="fig-no"></div><h3 class="card-title">'
             f'{E(card.title)}{_chips(card)}</h3></div><div class="card-icons">'
-            f'{_card_icons(any(key.views for key in card.keys))}</div></div>{sub}{_view_bar(views)}'
+            f'{_card_icons(any(key.views for key in card.keys))}</div></div>{sub}{_view_bar(views, card.view_label)}'
             f'<div class="keys"{empty}>{"".join(keys)}</div>{help_}'
             '<div class="resize-grip" aria-hidden="true" title="Resize: drag"></div></article>')
 
 
 def _views_of(card: Card):
     """The card's views (view, label) some key has a figure for, in the card's order."""
-    return [v for v in card.views if any(v[0] in key.views for key in card.keys)]
+    return [v for v in card.views if any(v[0] in key.views or v[0] in key.htmls for key in card.keys)]
 
 
 def _chips(card: Card) -> str:
@@ -264,20 +267,26 @@ def _card_icons(has_plot: bool) -> str:
     return icons
 
 
-def _view_bar(views) -> str:
-    """The card's view buttons when it has more than one view ("" otherwise)."""
+def _view_bar(views, label: str = "View") -> str:
+    """The card's view buttons when it has more than one view ("" otherwise), under ``label``; a view of what the
+    thresholds flag (a third item True) is tagged QC: hidden with QC off, the card then showing its first other
+    view."""
     if len(views) <= 1:
         return ""
-    buttons = "".join(f'<button type="button" role="radio" data-view="{E(v)}">{E(label)}</button>'
-                      for v, label in views)
-    return (f'<div class="vbar"><span class="ctl-label">View</span><div class="seg" role="radiogroup" '
-            f'aria-label="View">{buttons}</div></div>')
+    buttons = "".join(f'<button type="button" role="radio" data-view="{E(v[0])}"'
+                      f'{_QC_ATTR if len(v) > 2 and v[2] else ""}>{E(v[1])}</button>' for v in views)
+    return (f'<div class="vbar"><span class="ctl-label">{E(label)}</span><div class="seg" role="radiogroup" '
+            f'aria-label="{E(label)}">{buttons}</div></div>')
+
+
+_QC_ATTR = ' data-qc="1"'
 
 
 def _key_html(key: Key) -> str:
     """One key of a card: its figures by view (each with its note), or its HTML."""
     inner = "".join(_view_html(view, sids, key.notes.get(view)) for view, sids in key.views.items()) \
-        if key.views else key.html
+        if key.views else ("" if key.htmls else key.html)
+    inner += "".join(f'<div class="vplot vhtml" data-v="{E(view)}">{body}</div>' for view, body in key.htmls.items())
     label = f'<div class="key-label">{E(key.label)}</div>' if key.label else ""
     return f'<div class="key"{_attrs(key)}>{label}{inner}</div>'
 
@@ -355,14 +364,33 @@ def _menu_entry(page: Page, link_of) -> str:
     return out + "</li>"
 
 
+#: More choices than this are one dropdown (a pick), never a row of buttons: the page's rule
+#: (assets/layout.js, ``L.MAX_BUTTONS``; a shorter row becomes one where it does not fit).
+MAX_BUTTONS = 12
+
+
+def pick_html(label: str, current: str) -> str:
+    """The dropdown a row of choices is when it does not fit as buttons (the page's pick, assets/page.js): the
+    previous choice, the current one (whole; it opens the list) and the next."""
+    step = ('<button type="button" class="pick-step" data-step="{s}" aria-label="{w}: {label}" title="{w}">'
+            '</button>')
+    return ('<div class="pick">' + step.format(s=-1, w="Previous", label=E(label))
+            + f'<button type="button" class="pick-btn" aria-haspopup="listbox" aria-expanded="false">{E(current)}</button>'
+            + step.format(s=1, w="Next", label=E(label)) + '</div>')
+
+
 def switches_html(meta: dict) -> str:
+    """The top bar's switches: each a row of buttons, or a pick for more than :data:`MAX_BUTTONS` choices (its
+    buttons kept, hidden: they are the choices)."""
     out = []
     for sw in meta.get("switches", []):
         buttons = "".join(f'<button type="button" role="radio" data-value="{E(str(v))}">{E(label)}</button>'
                           for v, label in sw["options"])
+        many = len(sw["options"]) > MAX_BUTTONS
         out.append(f'<div class="switch-wrap" data-switch-wrap="{E(sw["id"])}"><span class="switch-label">'
-                   f'{E(sw["label"])}</span><div class="seg" role="radiogroup" aria-label="{E(sw["label"])}" '
-                   f'data-switch="{E(sw["id"])}">{buttons}</div></div>')
+                   f'{E(sw["label"])}</span><div class="seg{" folded" if many else ""}" role="radiogroup" '
+                   f'aria-label="{E(sw["label"])}" data-switch="{E(sw["id"])}">{buttons}</div>'
+                   + (pick_html(sw["label"], sw["options"][0][1]) if many else "") + '</div>')
     return "".join(out)
 
 
@@ -550,5 +578,5 @@ def folder_pages(report: Report) -> Dict[str, str]:
     return out
 
 
-__all__ = ["ASSETS", "Card", "Key", "Page", "Report", "Section", "asset_names", "card_html", "document",
-           "folder_pages", "fonts_css", "logo_uri", "one_file", "page_html", "script_text", "style_text"]
+__all__ = ["ASSETS", "Card", "Key", "MAX_BUTTONS", "Page", "Report", "Section", "asset_names", "card_html", "document",
+           "folder_pages", "fonts_css", "logo_uri", "one_file", "page_html", "pick_html", "script_text", "style_text"]

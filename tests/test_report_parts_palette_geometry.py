@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from meg_qc.report import geometry as G
+from meg_qc.report import color_difference as D
 from meg_qc.report import palette as C
 from meg_qc.report import parts as P
 
@@ -109,6 +110,34 @@ def test_the_brain_areas_are_apart_and_the_midline_areas_have_their_own_colors()
         assert len(set(midline)) == 4 and C.area_color("Temporal", name) not in midline, name
         assert C.area_color("Somewhere else", name) == C.area_color("Extra", name)
     assert C.area_order(["Zeta", "Right Frontal", "Left Frontal", "Alpha"])[-2:] == ["Alpha", "Zeta"]
+
+
+#: Sharma, Wu and Dalal (2005), Table 1: pairs of CIE L*a*b* colors and their CIEDE2000 difference (pairs 1, 7, 13,
+#: 17, 19, 25, 30, 34: the hue terms around 0 and 180 degrees, gray, the blue region's rotation term, lightness).
+SHARMA = [((50.0, 2.6772, -79.7751), (50.0, 0.0, -82.7485), 2.0425),
+          ((50.0, 0.0, 0.0), (50.0, -1.0, 2.0), 2.3669),
+          ((50.0, 2.4900, -0.0010), (50.0, -2.4900, 0.0009), 7.1792),
+          ((50.0, 2.5, 0.0), (73.0, 25.0, -18.0), 27.1492),
+          ((50.0, 2.5, 0.0), (56.0, -27.0, -3.0), 31.9030),
+          ((60.2574, -34.0099, 36.2677), (60.4626, -34.1751, 39.4387), 1.2644),
+          ((22.7233, 20.0904, -46.6940), (23.0331, 14.9730, -42.5619), 2.0373),
+          ((2.0776, 0.0795, -1.1350), (0.9033, -0.0636, -0.5514), 0.9082)]
+
+
+@pytest.mark.parametrize("lab1, lab2, expected", SHARMA)
+def test_the_color_difference_is_ciede2000(lab1, lab2, expected):
+    assert D.ciede2000_lab(lab1, lab2) == pytest.approx(expected, abs=1e-4)
+    assert D.ciede2000_lab(lab2, lab1) == pytest.approx(expected, abs=1e-4)
+
+
+def test_every_two_brain_areas_are_apart_in_every_palette_and_theme():
+    """The lead's A10: two areas' colors at least AREAS_APART (CIEDE2000) apart, as each palette draws them in each
+    theme, so no reader takes one area for another."""
+    pairs = D.areas_apart()
+    assert len(pairs) == len(C.PALETTES) * 2 * len(D.BRAIN_AREAS) * (len(D.BRAIN_AREAS) - 1) // 2
+    close = [p for p in pairs if p[4] < D.AREAS_APART]
+    assert close == []
+    assert D.ciede2000("#ffffff", "#ffffff") == 0.0 and D.ciede2000("#000000", "#ffffff") == pytest.approx(100, abs=0.1)
 
 
 def test_the_page_receives_every_palette_in_both_modes_and_every_color_scale():

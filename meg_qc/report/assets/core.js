@@ -1,7 +1,8 @@
 /* MEEGqc report: the core of the page script (no DOM). Numbers held in plotly's binary form, the statistics the
    page computes (numpy's linear quantiles, the robust normalization of meg_qc.summaries), the colors (the palette
    tokens of meg_qc/report/palette.py resolved for the palette, the reading mode and the theme), and the shared
-   resources a figure refers to ({"$ref": name}). Tested in Node (tests/js). */
+   resources a figure refers to ({"$ref": name}) and the values it gives each vertex of a sphere ({"$each"}). Tested
+   in Node (tests/js). */
 (function (root) {
   "use strict";
   const M = root.MEEGQC = root.MEEGQC || {};
@@ -119,17 +120,26 @@
   };
 
   // ------------------------------------------------------------------ shared resources and the walk that resolves a spec
-  /** ``value`` with every token resolved and every {"$ref"} replaced by (or merged with) its shared resource;
-      binary arrays are kept as they are (never copied). ``ref(name)`` gives a resource. */
+  /** Each of ``values`` (a list or a binary array) ``times`` times in a row: a value per sphere given to each of
+      its vertices ({"$each": values, "times": n} in a spec). */
+  M.each = function each(values, times) {
+    const src = M.dec(values), out = new Array(src.length * times);
+    let k = 0;
+    for (let i = 0; i < src.length; i++) for (let j = 0; j < times; j++) out[k++] = src[i];
+    return out;
+  };
+  /** ``value`` with every token resolved, every {"$ref"} replaced by (or merged with) its shared resource and every
+      {"$each"} spread (M.each); binary arrays are kept as they are (never copied). ``ref(name)`` gives a resource. */
   M.resolve = function resolve(value, ctx, ref) {
     if (typeof value === "string") return value.charCodeAt(0) === 64 ? M.token(ctx, value) : value;
     if (Array.isArray(value)) return value.map((v) => resolve(v, ctx, ref));
     if (value && typeof value === "object") {
       if ("bdata" in value) return value;
+      if (value.$each !== undefined) return M.each(resolve(value.$each, ctx, ref), value.times);
       if (typeof value.$ref === "string") {
         const shared = ref(value.$ref);
         const keys = Object.keys(value);
-        if (keys.length === 1) return shared;
+        if (keys.length === 1) return shared && shared.$each !== undefined ? resolve(shared, ctx, ref) : shared;
         const out = Object.assign({}, shared);
         for (const k of keys) if (k !== "$ref") out[k] = resolve(value[k], ctx, ref);
         return out;

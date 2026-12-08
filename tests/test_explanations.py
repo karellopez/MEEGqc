@@ -167,10 +167,15 @@ def test_an_id_without_an_explanation_raises():
 
 
 def test_the_module_is_data_only_and_imports_nothing_of_qt_or_plotly():
-    tree = ast.parse(Path(explanations.__file__).read_text(encoding="utf-8"))
-    imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)} | {
-        alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
-    assert imported <= {"__future__", "dataclasses", "typing"}, imported
+    """The explanations and the dataset level's (its data module, 3.3c2) import nothing but each other and the
+    standard library's typing and dataclasses."""
+    from meg_qc.plotting import explanations_dataset
+
+    for module in (explanations, explanations_dataset):
+        tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+        imported = {node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)} | {
+            alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+        assert imported <= {"__future__", "dataclasses", "typing", "meg_qc.plotting.explanations_dataset"}, imported
     code = ("import sys; import meg_qc.plotting.explanations; "
             "print(sorted(m for m in sys.modules if m.split('.')[0] in ('PyQt6', 'plotly', 'numpy')))")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)

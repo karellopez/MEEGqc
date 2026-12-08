@@ -2,8 +2,13 @@
 run in Node (tests/js/report_assets.test.js) against what Python computes for the same inputs: binary arrays as
 numpy wrote them, numpy's quantiles and meg_qc.summaries' robust normalization, the palette's tokens, the shared
 resources put back, the channel x epoch map sorted and profiled as numpy would, the long trace's envelope, the
-boxes, and the layout's rules (a card's columns, the heights, when a row of buttons folds, what leaves its
-panel)."""
+boxes, and the layout's rules (a card's columns, the heights, when a row of buttons becomes a pick (3.3c2, A15:
+the markup's rule the same), what a pick's search and steps find, where a hover label is moved back inside its
+card (A14), what leaves its panel), a value per sphere given to each of its vertices and the Color choice of
+a 3-D EEG map (A13), its camera's distance for a figure's size and its QC marks faced to the camera (L1, L2).
+The dataset report's (3.3c2): a distribution by task in each of its forms (its density the reports' own
+curve, its normalization meg_qc.summaries'), a channel x epoch map whose equal variants are held once, and the rows
+of a page filled."""
 from __future__ import annotations
 
 import json
@@ -14,14 +19,20 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from meg_qc.report import palette
+from meg_qc.report import page, palette
 from meg_qc.report.figures.amplitude import channel_epoch_map
 from meg_qc.report.figures.artifacts import long_trace
+from meg_qc.plotting.meg_qc_dataset_plots import _kde_curve
+from meg_qc.report.figures import groups
 from meg_qc.report.figures.common import arr
+from meg_qc.report.figures import scene3d
+from meg_qc.report.figures.scalp import color_control
 from meg_qc.report.measures import Amplitude
 from meg_qc.summaries import robust_normalize
 
 _NODE = shutil.which("node")
+#: An EEG 3-D map's traces, by part (meg_qc.report.figures.scalp.electrodes builds them in this order).
+COLOR_IDX = {"sensors_plain": 0, "surface_field": 1, "sensors_colored": 2, "surface_plain": 3, "rims": 4}
 SCRIPT = Path(__file__).resolve().parent / "js" / "report_assets.test.js"
 pytestmark = pytest.mark.skipif(_NODE is None, reason="needs Node.js to run the page's script")
 
@@ -59,6 +70,11 @@ def _inputs() -> dict:
                          "names": ["A", "B", "C"], "values": arr([5.0, 1.0, 9.0]), "range": [1.0, 9.0]}],
              "frames": arr([0, 0, 0.1, 0.1, 0.2, 0, 0.5, 0.1], "f4"), "frame_area": ["Left Frontal", "Right Frontal"],
              "hover": {"x": [0.05, 0.25, 0.45], "y": [0.05] * 3, "text": ["A", "B", "C"]}, "marks": []}
+    rest, smt = rng.lognormal(0, 0.5, 15), np.r_[rng.lognormal(1, 0.3, 9), np.nan]
+    dist = groups.distribution([{"label": "Median", "axis": "STD (fT)", "groups": {"rest": rest, "smt": smt},
+                                 "dots": {"rest": (rest, [f"r{k}" for k in range(15)])}}],
+                               ["rest", "smt"], help=None)
+    x, y = _kde_curve(rest)
     colors = palette.page_json()
     light = colors["palettes"][colors["default"]]["light"]
     return {
@@ -79,7 +95,29 @@ def _inputs() -> dict:
                 "flagged_cells": [[names[r], int(c)] for r, c in zip(*np.nonzero(noisy))], "flagged_epochs": 1},
         "longtrace": trace,
         "boxes": boxes,
+        "dist": {"spec": dist, "kde_x": x.tolist(), "kde_y": y.tolist(), "rest": rest.tolist(),
+                 "rest_robust": robust_normalize(rest).tolist(), "smt_n": 9},
+        "max_buttons": page.MAX_BUTTONS,
+        "color": {"control": color_control("head", "electrodes", COLOR_IDX), "idx": COLOR_IDX},
+        "each": {"spec": {"$each": arr(np.array([1.5, -2.25, 7.0]), "f4"), "times": 42}, "values": [1.5, -2.25, 7.0],
+                 "times": 42, "text": ["Fp1, EEG electrode", "Fp2, EEG electrode", "Cz, EEG electrode"]},
+        "camera": _camera(),
     }
+
+
+def _camera() -> dict:
+    """An EEG head's frame (an elongated cloud of points), the camera's distance for figures of several shapes and
+    heights and the QC marks faced to three cameras, as Python computes them."""
+    rng = np.random.default_rng(5)
+    points = rng.normal(size=(400, 3)) * [0.07, 0.09, 0.1] + [0.0, 0.01, -0.02]
+    scene, frame3d, hull = scene3d.frame(points)
+    centers = points[:6]
+    eyes = [[1.2, 1.1, 0.7], [-2.0, 0.1, 0.3], [0.0, 0.0, 2.4]]
+    outline = hull.ravel().astype(np.float32).astype(float)
+    return {"frame": frame3d, "eye": [scene["camera"]["eye"][a] for a in "xyz"], "outline": arr(hull.ravel(), "f4"),
+            "distances": [[e, a, scene3d.fit_distance(outline, e, a)] for e in eyes[:2] for a in (0.5, 1.0, 1.3, 2.5)],
+            "centers": centers.ravel().tolist(), "lift": scene3d.LIFT,
+            "faced": [[e, scene3d.facing(centers, frame3d, e).T.tolist()] for e in eyes]}
 
 
 def test_the_page_script_computes_what_python_computes(tmp_path):

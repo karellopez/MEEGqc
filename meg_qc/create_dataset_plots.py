@@ -1,16 +1,16 @@
-"""Command-line helper to run dataset-level QA plotting."""
+"""Command-line helper to build the dataset report (QA and QC in one, every GQI attempt inside)."""
 
 import argparse
 
 from meg_qc.outputs import analysis_for
-from meg_qc.plotting.meg_qc_dataset_plots import make_dataset_plots_meg_qc
 from meg_qc.plotting.report_flags import add_report_options, report_options_from
+from meg_qc.report.dataset_build import make_dataset_reports
 
 
 def get_dataset_plots() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Run MEGqc dataset-level QA plotting: --inputdata <BIDS ds> "
+            "Build the MEEGqc dataset report, QA and QC in one: --inputdata <BIDS ds> "
             "[--derivatives_output <folder>]"
         )
     )
@@ -35,7 +35,8 @@ def get_dataset_plots() -> None:
         type=int,
         default=1,
         required=False,
-        help="Number of parallel workers for subject-level loading (1=sequential, -1=all cores).",
+        help="Number of processes: the summaries of earlier outputs made side by side, and the MEG and the EEG "
+             "report built side by side (1=one after another, -1=all cores).",
     )
     # The report options, as run-meegqc-plotting reads them (each at its
     # default unless given), handed to the report below.
@@ -49,14 +50,14 @@ def get_dataset_plots() -> None:
     # dataset's own when the output folder holds no calculation).
     print(f"___MEGqc___: Reading derivatives from: {analysis_for(data_directory, derivatives_base).source}")
 
-    out = make_dataset_plots_meg_qc(
+    out = make_dataset_reports(
         data_directory,
         derivatives_base=derivatives_base,
         n_jobs=args.njobs,
         report_options=report_options_from(args),
     )
     if not out:
-        print("___MEGqc___: No group QA reports were generated.")
+        print("___MEGqc___: No dataset report was generated.")
 
 
 if __name__ == "__main__":

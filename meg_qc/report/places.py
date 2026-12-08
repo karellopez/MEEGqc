@@ -7,6 +7,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 from meg_qc.report import geometry as G
+from meg_qc.report import head3d as H
 from meg_qc.report.figures import maps as P
 from meg_qc.report.markup import E
 from meg_qc.report.page import Key
@@ -29,9 +30,9 @@ class MapPlaces:
         helmet_ref = head_ref = None
         if sensors and rec.modality == "meg":
             helmet_ref, head_ref = self._helmet_refs(rec, dev_head)
-        elif sensors:
-            head_ref = self._fitted_head_ref(rec, sensors)
         place = P.Place(sensors, types, areas, rec.system, rec.info, dev_head, helmet_ref, head_ref)
+        if sensors and rec.modality != "meg":
+            self._eeg_head(rec, sensors, place)
         self.places[rec.key] = place
         return place
 
@@ -50,13 +51,20 @@ class MapPlaces:
             helmet_ref = None
         return helmet_ref, head_ref
 
-    def _fitted_head_ref(self, rec: RecordingData, sensors) -> Optional[str]:
-        """A head surface fitted inside an EEG recording's electrodes (None for fewer than 8)."""
+    def _eeg_head(self, rec: RecordingData, sensors, place: P.Place) -> None:
+        """MNE's average head on an EEG recording's electrodes (:func:`meg_qc.report.head3d.fit_head`), or what is
+        drawn without it (``place.head_note``)."""
         eeg = np.array([s["pos"] for s in sensors if s["kind"] == "eeg"])
-        if len(eeg) < 8:
-            return None
-        v, t = G.fit_head_surface(eeg)
-        return self.mesh_ref(v, t, f"head-{rec.key}")
+        fit = H.fit_head(eeg, H.fiducials(rec.digitization)) if len(eeg) else None
+        if fit is not None:
+            place.head_ref = self.mesh_ref(fit.vertices, fit.triangles, f"head-{rec.key}")
+            place.head_fit = fit
+        elif len(eeg) < H.MIN_ELECTRODES:
+            place.head_note = (f"The electrodes alone: {len(eeg)} placed electrodes are too few to place the average "
+                               "head on them.")
+        else:
+            place.head_note = ("The electrodes alone: the average head could not be placed with these electrodes on "
+                               "its scalp.")
 
     def mesh_ref(self, rr, tris, name: str) -> str:
         from meg_qc.report.figures.common import arr
@@ -79,8 +87,8 @@ class MapPlaces:
             ids = [self.add(s) for s in specs]
             if ids:
                 out[view] = ids
-                note = specs[0].get("note")
-                if note and view != "3d":
+                note = specs[0].get("note") if view != "3d" else specs[0].get("note_3d")
+                if note:
                     notes[view] = E(note)
         if not out:
             return None

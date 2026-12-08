@@ -7,8 +7,9 @@ import numpy as np
 from meg_qc.report.figures import artifacts as X
 from meg_qc.report.figures import maps as P
 from meg_qc.report.figures.common import num, percent
-from meg_qc.report.markup import E, as_float, kv, numbers_in
+from meg_qc.report.markup import as_float, kv, numbers_in
 from meg_qc.report.page import Key, Page, Section
+from meg_qc.report.pages_quality import muscle_rate
 from meg_qc.report.reading import TYPE_LABEL, TYPE_WORDS, RecordingData
 
 
@@ -168,7 +169,7 @@ class ArtifactPages:
             (lo, hi), setting = self.muscle_band(r)
             rows = [["Computed on", TYPE_WORDS.get(ctype, ctype or "n/a")],
                     ["Band", f"{num(lo)} to {num(hi)} Hz ([Muscle] {setting})"],
-                    ["Muscle events (z above the threshold)", str(n_ev)],
+                    ["Muscle events (z above the threshold)", muscle_rate(n_ev, mus.get("seconds"))],
                     ["Threshold", f"z {num(threshold)} ([Muscle] threshold_muscle)" if threshold is not None else "n/a"],
                     ["Seconds scored", str(mus.get("seconds", "n/a"))]]
             return Key(html=kv(rows))
@@ -262,7 +263,8 @@ def _noted(notes) -> str:
     """What the calculation noted of the measure (its first ten lines; "" for nothing)."""
     if not notes:
         return ""
-    return ("<div class='notes' style='margin-top:8px'><div class='notebox'><b>What the calculation noted</b>"
-            + "<br>".join(E(n) for n in notes[:10]) + "</div></div>")
+    from meg_qc.report.notes import note_box
+
+    return "<div class='notes' style='margin-top:8px'>" + note_box(notes[:10], "What the calculation noted") + "</div>"
 
 __all__ = ["ArtifactPages"]

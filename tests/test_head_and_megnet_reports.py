@@ -96,8 +96,19 @@ def test_the_dataset_report_reads_each_recordings_head_motion(tmp_path, found_fi
     assert out["head_origin_z"] == pytest.approx(-60.0)
 
 
+def _recordings(rows):
+    """Dataset report recordings (meg_qc.report.dataset_reading.Recording) from rows of DatasetRecordings."""
+    from meg_qc.report.dataset_reading import Recording
+    out = {}
+    for row in rows:
+        r = out.setdefault(row["run_key"], Recording(row["run_key"], row.get("subject", "01"), "rest",
+                                                     {"sub": row.get("subject", "01")}, {}, {}))
+        r.rows[row.get("channel_type", "mag")] = row
+    return list(out.values())
+
+
 def test_runs_far_from_their_subjects_usual_position_stand_out():
-    from meg_qc.plotting import meg_qc_dataset_plots as dp
+    from meg_qc.report.dataset_reading import head_from_usual
     rows = pd.DataFrame({
         "run_key": ["a", "a", "b", "c", "d"], "subject": ["01", "01", "01", "01", "02"],
         "channel_type": ["mag", "grad", "mag", "mag", "mag"],
@@ -105,15 +116,14 @@ def test_runs_far_from_their_subjects_usual_position_stand_out():
         "head_origin_x": [0.0, 0.0, 0.0, 10.0, 0.0], "head_origin_y": 0.0,
         "head_origin_z": [-60.0, -60.0, -60.0, -60.0, -50.0],
     })
-    head = dp._head_motion_frame(rows)
-    assert list(head["run_key"]) == ["a", "b", "c", "d"]           # one row per recording
-    from_usual = dict(zip(head["run_key"], head["head_from_usual"]))
+    from_usual = head_from_usual(_recordings(rows.to_dict("records")))
+    assert sorted(from_usual) == ["a", "b", "c", "d"]              # one value per recording
     assert from_usual["a"] == 0 and from_usual["c"] == 10
     assert np.isnan(from_usual["d"])                               # a subject's only recording
 
 
 def test_the_dataset_report_says_how_far_a_plugin_agreed_with_the_recordings(tmp_path, found_file):
-    from meg_qc.plotting import meg_qc_dataset_plots as dp
+    from meg_qc.report.dataset_reading import plugin_agreements
     paths = {}
     for i, (prec, rec) in enumerate(((0.98, 0.95), (0.90, 0.85))):
         path = tmp_path / f"sub-0{i}_desc-ECGchannelmegnet_meg.tsv"
@@ -127,6 +137,6 @@ def test_the_dataset_report_says_how_far_a_plugin_agreed_with_the_recordings(tmp
                              summaries.plugin_agreement({"ECGchannelmegnet": paths[1]})],
     })
     assert rows.loc[0, "plugin_agreement"] == "megnet:ECG:0.9800:0.9500"
-    ((source, kind, n, prec, rec, low),) = dp.plugin_agreement_summary(rows)
+    ((source, kind, n, prec, rec, low),) = plugin_agreements(_recordings(rows.to_dict("records")))
     assert (source, kind, n) == ("megnet", "ECG", 2)        # one per recording
     assert prec == pytest.approx(0.94) and rec == pytest.approx(0.90) and low == pytest.approx(0.85)

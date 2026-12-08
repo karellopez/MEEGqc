@@ -1,4 +1,4 @@
-"""Report rendering: subject and dataset QA / QC reports (run-meegqc-plotting)."""
+"""Report rendering: the subject reports and the dataset report, QA and QC in one (run-meegqc-plotting)."""
 from pathlib import Path
 
 import pytest
@@ -7,7 +7,7 @@ pytestmark = pytest.mark.realdata
 
 
 def _explained(pages) -> int:
-    """Every figure of the subject pages has its help line (M3.2a, tests/fixtures/explained_pages.py)."""
+    """Every figure of the subject or dataset pages has its help line (M3.2a, tests/fixtures/explained_pages.py)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "explained_pages", Path(__file__).resolve().parents[1] / "fixtures" / "explained_pages.py")
@@ -32,15 +32,19 @@ def test_subject_and_dataset_qa_reports(one_meg, isolated_dataset, full_config, 
     assert subj, "no subject QA report"
     assert all(h.stat().st_size > 1000 for h in subj)
     assert _explained(subj) > 0
-    assert list(reports.glob("desc-datasetQaReport_*.html")), "no dataset QA report"
+    dataset = list(reports.glob("desc-datasetQaReport_*.html"))
+    assert dataset, "no dataset report"
+    assert _explained(dataset) > 0
 
 
 def test_qc_dataset_report(one_meg, isolated_dataset, full_config, cli):
+    """--qc-dataset builds the one dataset report (QA and QC in one, 3.3c2): no page per GQI attempt."""
     ds = isolated_dataset(one_meg[1])
     root = _calc(cli, ds, full_config)
     r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qc-dataset"])
     assert r.returncode == 0, r.stdout[-3000:]
-    assert list((root / "reports").glob("desc-datasetQcReport*_*.html")), "no dataset QC report"
+    assert list((root / "reports").glob("desc-datasetQaReport_*.html")), "no dataset report"
+    assert not list((root / "reports").glob("desc-datasetQcReport*")), "no QC attempt page"
 
 
 def test_eeg_subject_qa_report(one_eeg, isolated_dataset, full_config, cli):
@@ -83,7 +87,7 @@ def test_reports_into_a_folder_apart_from_the_calculation(one_meg, isolated_data
     reports = root / "reports"
     assert list(reports.glob("sub-*/meg/*_desc-subjectQaReport_meg.html")), _files(out)
     assert (reports / "desc-datasetQaReport_meg.html").is_file(), _files(out)
-    assert list(reports.glob("desc-datasetQcReportAttempt*_meg.html")), _files(out)
+    assert not list(reports.glob("desc-datasetQcReport*")), _files(out)
     # The calculation's folder is left as it was.
     assert _files(inside) == before
 
@@ -130,12 +134,12 @@ def test_the_report_options_on_a_real_recording(one_meg, isolated_dataset, full_
     reports = root / "reports"
     assert not list(reports.rglob("*Report*.html")), "no report as a single file"
     found = [f for f in scan(Analysis(root=root, source=root, dataset=ds)).found if f.kind in SPLIT_KINDS]
-    assert {f.kind for f in found} == {"subject_report", "dataset_qa_report", "dataset_qc_report"}
+    assert {f.kind for f in found} == {"subject_report", "dataset_qa_report"}
     assert all(is_split(f) and f.path.is_file() for f in found)
-    for f in found:
-        if f.kind != "subject_report":
-            page = compare.split_page(f.path.parent)
-            assert "this report leaves out" in page and "--parts events,psd" in page
+    dataset = pages_of.read_report(next(f for f in found if f.kind == "dataset_qa_report").path.parent)
+    assert dataset.pages == ["about", "psd"], "no Events page at the dataset level"
+    assert any("This report holds only the parts --parts events,psd gives" in t for t in dataset.texts.values())
+    assert compare.is_report(next(f for f in found if f.kind == "dataset_qa_report").path.parent)
     subject = pages_of.read_report(next(f for f in found if f.kind == "subject_report").path.parent)
     assert subject.pages == ["about", "psd", "events"]
     assert any("This report holds only the parts --parts events,psd gives" in t for t in subject.texts.values())

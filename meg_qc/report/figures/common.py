@@ -25,6 +25,9 @@ import numpy as np
 
 #: A figure's QC marks: the halo drawn under a mark so it never blends with the colors under it.
 HALO = "@u:halo"
+#: The marks of the flags a map can show: (key, symbol, color token): a ring or a square.
+MARKS = (("noisy", "circle-open", "@p:flag.noisy"), ("flat", "square-open", "@p:flag.flat"),
+         ("high", "circle-open", "@p:flag.high"), ("poor", "square-open", "@p:flag.poor_fit"))
 
 
 def arr(values, dtype: str = "f8") -> dict:
@@ -177,18 +180,21 @@ def hover_line(name: str, ch_type: str, area: str, what: str, value: Optional[fl
 
 
 def color_bar(title: str, unit: str = "", *, x: float = 1.02, length: float = 0.8, two: bool = False,
-              index: int = 0) -> dict:
+              index: int = 0, below: bool = False) -> dict:
     """A color bar with its title above it, at the right of the plot; when a figure holds two (``two``, this one
-    the ``index``-th), each lies horizontally above the plot, in its half, so their titles never meet."""
+    the ``index``-th), each lies horizontally above the plot, in its half, so their titles never meet (``below``:
+    under the plot, their titles under them: a 3-D scene keeps its top for the mode bar)."""
     text = f"{title} ({unit})" if unit else title
     if two:
-        return {"title": {"text": text, "side": "top"}, "orientation": "h", "x": 0.25 + 0.5 * index, "xanchor": "center",
-                "y": 1.0, "yanchor": "bottom", "len": 0.42, "thickness": 10, "outlinewidth": 0, "xpad": 4, "ypad": 6}
+        side, y, anchor = ("bottom", 0.0, "top") if below else ("top", 1.0, "bottom")
+        return {"title": {"text": text, "side": side}, "orientation": "h", "x": 0.25 + 0.5 * index, "xanchor": "center",
+                "y": y, "yanchor": anchor, "len": 0.42, "thickness": 10, "outlinewidth": 0, "xpad": 4, "ypad": 6}
     return {"title": {"text": text, "side": "top"}, "x": x, "len": length, "thickness": 12, "outlinewidth": 0,
             "xpad": 6, "ypad": 4}
 
 
 def axis(title: str = "", **kw) -> dict:
+    """An axis with its title, its margin made for its labels (plotly's automargin), and ``kw`` as given."""
     out = {"title": {"text": title}, "automargin": True}
     out.update(kw)
     return out
@@ -207,5 +213,5 @@ def area_token(area: str) -> str:
     return f"@p:area.{area or 'Extra'}"
 
 
-__all__ = ["HALO", "add_annotation", "add_shape", "add_trace", "area_token", "arr", "axis", "color_bar", "decoded",
+__all__ = ["HALO", "MARKS", "add_annotation", "add_shape", "add_trace", "area_token", "arr", "axis", "color_bar", "decoded",
            "finite", "hover_line", "hover_word", "legend_below", "num", "percent", "qc_marks", "spec", "unique"]

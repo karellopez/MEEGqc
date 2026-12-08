@@ -8,8 +8,9 @@ figure's payload, so opening it parsed every payload of the page (MOUS's
 dataset QA page: the JavaScript heap from 21 to 1,116 MB). The page now
 holds them once in an element of its own, and the panel reads that element,
 never a payload: on a page of each kind it is given what it read before,
-lists what it listed, and parses no payload. (The subject report of M3.3 has
-a Plot settings drawer of its own, meg_qc/report/assets/page.js.)"""
+lists what it listed, and parses no payload. (The subject and the dataset
+reports of M3.3 have a Plot settings drawer of their own,
+meg_qc/report/assets/page.js.)"""
 from __future__ import annotations
 
 import importlib.util
@@ -125,7 +126,7 @@ def _check(page: str) -> None:
 
 
 def test_a_dataset_level_page_of_each_kind_gives_the_panel_what_it_read(pages):
-    assert set(pages) == {"dataset QA", "dataset QC", "multi-dataset QC", "multi-dataset QA"}
+    assert set(pages) == {"multi-dataset QC", "multi-dataset QA"}
     for name, page in pages.items():
         assert page.count("class='plot-settings'") == 1, name
         assert _expected(page), f"{name}: figures with controls"
@@ -139,7 +140,7 @@ def test_the_panel_reads_no_payload():
 
 
 def test_compare_outputs_finds_a_list_that_differs_from_the_figures(pages):
-    page = pages["dataset QC"]
+    page = pages["multi-dataset QC"]
     payloads = compare.payloads_as_drawn(page)
     (_ident, body), = _ELEMENT.findall(page)
     listed = json.loads(body)
@@ -206,7 +207,7 @@ def test_every_page_of_a_split_folder_holds_what_the_panel_lists(pages, tmp_path
     """A split folder's pages (3.1f) each hold the page's element whole: the
     panel of each file reads the entries of its own placeholders."""
     from meg_qc.plotting.report_split import fill_folder
-    page = pages["dataset QA"]
+    page = pages["multi-dataset QA"]
     (element,) = (m.group(0) for m in _ELEMENT.finditer(page))
     fill_folder(page, tmp_path)
     files = sorted(tmp_path.glob("*.html"))
@@ -223,7 +224,7 @@ def test_a_split_file_s_panel_lists_its_own_figures_as_before(pages, tmp_path):
     """In a file of a split folder the panel lists, as before 3.1h, the figures of that file only (the element
     holds the whole page's; it reads the entries of the file's placeholders)."""
     from meg_qc.plotting.report_split import fill_folder
-    fill_folder(pages["dataset QA"], tmp_path)
+    fill_folder(pages["multi-dataset QA"], tmp_path)
     tab_files = [p for p in sorted(tmp_path.glob("*.html")) if p.name != "index.html"]
     assert tab_files
     for path in tab_files:
@@ -231,7 +232,7 @@ def test_a_split_file_s_panel_lists_its_own_figures_as_before(pages, tmp_path):
 
 
 def test_compare_outputs_finds_a_page_whose_list_differs(pages, tmp_path):
-    page = pages["dataset QC"]
+    page = pages["multi-dataset QC"]
     (_ident, body), = _ELEMENT.findall(page)
     listed = json.loads(body)
     listed["entries"][0]["kind"] = "Other kind"

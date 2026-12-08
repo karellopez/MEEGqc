@@ -25,6 +25,7 @@ from meg_qc.plotting.report_flags import given
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.report import page as PAGE
 from meg_qc.report.parts import LEVEL_LABELS, holds_something, selected, selection_text
+from meg_qc.report.parts_note import parts_note
 from meg_qc.report.reading import subject_data, subject_modalities
 from meg_qc.report.subject import Detail, build
 from meg_qc.timing import (StageTimer, current_duration_format, format_duration, units_from_results,
@@ -55,14 +56,6 @@ def detail_of(options: ReportOptions) -> Detail:
 def options_shown(options: ReportOptions) -> List[tuple]:
     flags = given(options)
     return [("Report options", f"<code>{flags}</code>" if flags else "the defaults: every part, full detail, one file")]
-
-
-def parts_note(options: ReportOptions) -> str:
-    selection = selection_of(options)
-    if selection.default:
-        return ""
-    return (f"This report holds only the parts {selection_text(selection)} gives; what it leaves out says nothing "
-            "about the data.")
 
 
 def report_command(options: ReportOptions) -> str:
@@ -192,8 +185,8 @@ def subject_reports(subject: str, analysis: Analysis, dataset_name: str, options
         if not data.recordings:
             continue
         report = build(data, parts, detail_of(options), command=report_command(options),
-                       options=options_shown(options), parts_note=parts_note(options))
-        report.note = parts_note(options)
+                       options=options_shown(options), parts_note=parts_note(options, "subject"))
+        report.note = parts_note(options, "subject")
         path = _write(analysis, subject, modality, report, options.split_output)
         print(f"___MEGqc___: sub-{subject} {modality.upper()} report: {path}")
         written.append(modality)

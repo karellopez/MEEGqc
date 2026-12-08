@@ -3,7 +3,10 @@
    the QC switch, Dashboard and Read, light and dark, the palettes, Hide grids, the Plot settings drawer, the Style menu
    of each card, the layout (resizable, movable, hidden and opened-large cards, presets, saved and shared as a file),
    lazy drawing (a figure is parsed and drawn only when it is shown; 2-D figures before 3-D scenes), and the memory of
-   every choice (localStorage, per report kind). Every figure's height is its card's, never measured from the figure. */
+   every choice (localStorage, per report kind). Every figure's height is its card's, never measured from the figure.
+   A row of choices that does not fit as buttons is one pick (a dropdown: the current choice whole, the previous
+   and the next a click away, its list searched as one types), the same for every row; a hover label stays inside
+   its card. */
 (function () {
   "use strict";
   const M = window.MEEGQC, K = M.kinds, LAY = M.layout;
@@ -61,6 +64,7 @@
     if (s.t === "cem") f = K.cem(s, st);
     else if (s.t === "longtrace") f = K.longtrace(s, st, Math.max(400, el.clientWidth) * 2);
     else if (s.t === "boxes") f = K.boxes(s, st, c);
+    else if (s.t === "dist") f = K.dist(s, st);
     else f = { data: s.data, layout: s.layout, controls: s.controls || [], qc: s.qc || {} };
     const data = M.resolve(f.data, c, ref);
     const layout = M.resolve(JSON.parse(JSON.stringify(f.layout || {})), c, ref);
@@ -70,6 +74,10 @@
       tr.customdata = tr.customdata.map((n) => new Array(tr.x.length).fill(n));
     layout.template = template(c);
     delete layout.height; delete layout.width; layout.autosize = true;
+    // the mode bar in the theme's colors (never plotly's gray block on a light page)
+    layout.modebar = { bgcolor: M.rgba(c.ui.surface2, 0.92), color: c.ui.muted, activecolor: c.ui.accent, orientation: "h" };
+    // a 3-D scene starts under the mode bar, which never covers it
+    if (s.three_d) layout.margin = Object.assign({}, layout.margin, { t: Math.max(36, (layout.margin || {}).t || 0) });
     if (!prefs.grids) gridsOff(layout);
     const config = Object.assign({ displaylogo: false, responsive: false, modeBarButtonsToRemove: ["lasso2d", "select2d", "toImage"],
       scrollZoom: !!(s.config && s.config.scrollZoom) }, s.three_d ? {} : {});
@@ -130,24 +138,29 @@
     if (window.__switch && window.__switch.first === null) window.__switch.first = t1;
     window.__draws.push({ id: el.dataset.spec, kind: L.kind, ms: Math.round(t1 - t0), at: Math.round(t1) });
     if (ro) ro.observe(el);
+    await fitCamera(el);
     await fitTitles(el);
   }
   /** Resize a drawn figure to its element (its height the card's), in the draw queue, so a page that waits for the
-      queue waits for the resize too; then its axis titles are fitted again. */
-  function resize(el) {
-    queue = queue.then(async () => {
-      if (!el._fullLayout || !isShown(el)) return;
-      const h = heightOf(el) + "px"; if (el.style.height !== h) el.style.height = h;
-      await Plotly.Plots.resize(el);
-      await fitTitles(el);
-    }).catch(fail);
-    return queue;
-  }
+      queue waits for the resize too; then its axis titles are fitted again. A window resize asks for every figure
+      several times (the page laid out again, then each figure's box seen changing by the ResizeObserver), and
+      plotly waits 100 ms in each resize before it draws: one at a time, the asks of a page of eight figures took
+      five seconds, figures left at the old width's layout meanwhile (a color bar past its card). So the figures
+      asked for before the queue reaches them are resized in one step (``LAY.gather``), all together (plotly's
+      waits side by side), and a figure already at its element's size (within plotly's own 1 px) is left as it is. */
+  const resize = LAY.gather((fn) => (queue = queue.then(fn).catch(fail)), async (asked) => {
+    const shown = asked.filter((el) => el._fullLayout && isShown(el));
+    for (const el of shown) { const h = heightOf(el) + "px"; if (el.style.height !== h) el.style.height = h; }
+    const off = shown.filter((el) => Math.abs(el.clientWidth - el._fullLayout.width) > 1
+      || Math.abs(el.clientHeight - el._fullLayout.height) > 1);
+    await Promise.all(off.map((el) => Plotly.Plots.resize(el)));
+    for (const el of off) { await fitCamera(el); await fitTitles(el); }
+  });
   /** An axis title longer than its axis is wrapped onto lines that fit it (a narrow card, a long title), fitted
       again on every resize and back on one line when it fits. */
-  async function fitTitles(el) {
-    const fl = el._fullLayout; if (!fl || !fl._size) return;
-    const upd = {};
+  /** The axis titles broken into lines that fit their axis (as relayout updates; none when they fit). */
+  function wrappedTitles(el) {
+    const fl = el._fullLayout, upd = {};
     for (const name of Object.keys(fl).filter((k) => /^[xy]axis\d*$/.test(k))) {
       const ax = fl[name], t = ax && ax.title && ax.title.text; if (!t || !ax.visible) continue;
       const node = el.querySelector(`.g-${ax._id}title text`); if (!node) continue;
@@ -163,8 +176,91 @@
       const text = out.join("<br>");
       if (text !== t) upd[`${name}.title.text`] = text;
     }
+    return upd;
+  }
+  async function fitTitles(el) {
+    const fl = el._fullLayout; if (!fl || !fl._size) return;
+    const upd = wrappedTitles(el), wrapped = Object.keys(upd).length > 0;
+    // the margins clearTitles widened back to the figure's own, measured again from there
+    const own = ((live.get(el) || {}).s || {}).layout, base = (own && own.margin) || {};
+    for (const side of ["l", "b"]) if (typeof base[side] === "number" && el.layout.margin && el.layout.margin[side] !== base[side] && el._titleRoom) upd[`margin.${side}`] = base[side];
+    el._titleRoom = false;
     if (Object.keys(upd).length) await Plotly.relayout(el, upd);
+    // once more: a title broken into lines takes room from the other axis, whose title may then need lines too
+    if (wrapped) { const again = wrappedTitles(el); if (Object.keys(again).length) await Plotly.relayout(el, again); }
+    await clearTitles(el);
     await declutter(el);
+    await clearLegend(el);
+    placeTitles(el);
+  }
+  /** Each left or bottom axis title with what it is placed against: its text, the edge of its tick labels facing it
+      (their left for a vertical title, their bottom for a horizontal one), the figure's box. */
+  function titleParts(el) {
+    const fl = el._fullLayout, out = [];
+    if (!fl) return out;
+    for (const name of Object.keys(fl).filter((n) => /^[xy]axis\d*$/.test(n))) {
+      const ax = fl[name], node = ax && ax.visible && ax.title && ax.title.text && el.querySelector(`.g-${ax._id}title text`);
+      if (!node || !(ax.side === "left" || ax.side === "bottom")) continue;
+      const labels = Array.from(el.querySelectorAll(`.${ax._id}tick text`)).map((x) => x.getBoundingClientRect()).filter((r) => r.width);
+      if (!labels.length) continue;
+      const vertical = name[0] === "y", r = node.getBoundingClientRect(), f = el.getBoundingClientRect();
+      out.push({ node, vertical, side: vertical ? "l" : "b", t: [r.left, r.top, r.right, r.bottom], fig: [f.left, f.top, f.right, f.bottom],
+        edge: vertical ? Math.min(...labels.map((b) => b.left)) : Math.max(...labels.map((b) => b.bottom)) });
+    }
+    return out;
+  }
+  /** Room for every axis title beside its tick labels and inside its figure: plotly places a title of several lines,
+      or a large one in a small figure, partly over the labels (a vertical title's second line is drawn toward them)
+      or past the figure's edge, and its automargin does not count the extra lines. Where a title has less room than
+      it needs the plot area is moved away from it (the left or bottom margin widened by what it lacks), again until
+      it has it; then the titles are placed (placeTitles). */
+  async function clearTitles(el) {
+    for (let k = 0; k < 3; k++) {
+      const fl = el._fullLayout, need = { l: 0, b: 0 };
+      if (!fl || !fl.margin) return;
+      for (const it of titleParts(el)) need[it.side] = Math.max(need[it.side], LAY.titleRoomLack(it.t, it.edge, it.fig, it.vertical, 4));
+      const upd = {};
+      for (const side of ["l", "b"]) if (need[side] > 0.5) upd[`margin.${side}`] = Math.ceil((fl.margin[side] || 0) + need[side]);
+      if (!Object.keys(upd).length) break;
+      el._titleRoom = true;
+      await Plotly.relayout(el, upd);
+    }
+    placeTitles(el);
+  }
+  /** Every left or bottom axis title moved beside its tick labels (``LAY.titleShift``), drawn again by plotly at its
+      own place after every redraw (so placed again on plotly_afterplot). */
+  function placeTitles(el) {
+    for (const it of titleParts(el)) {
+      const d = LAY.titleShift(it.t, it.edge, it.fig, it.vertical, 4), g = it.node.parentNode;
+      // and along the axis: a title longer than the plot area kept inside the figure
+      const [ix, iy] = LAY.inside(it.t, it.fig, 2), dx = it.vertical ? d : ix, dy = it.vertical ? iy : d;
+      if ((Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) || !g) continue;
+      g.setAttribute("transform", `${g.getAttribute("transform") || ""} translate(${dx},${dy})`.trim());
+    }
+  }
+
+  /** A legend outside the plot never over it: plotly can lay a legend out against the margins of the size before
+      a resize (a legend that changed its number of rows lands on the plot, its lines and labels crossing). Laid
+      out again until it is clear of the plot area; then, if needed, the plot area is moved away from it. */
+  function legendOverlap(el) {
+    const fl = el._fullLayout, lg = el.querySelector(".legend .bg");
+    // only a legend lying across the figure above or under the plot (a vertical one beside it holds its own room)
+    if (!fl || !fl._size || !lg || !fl.showlegend || fl.legend.orientation !== "h") return 0;
+    const r0 = el.getBoundingClientRect(), r = lg.getBoundingClientRect(), s = fl._size;
+    if (!r.height) return 0;
+    const top = r.top - r0.top, bottom = r.bottom - r0.top, above = (fl.legend.y || 0) >= 1,
+      below = (fl.legend.y || 0) <= 0 && fl.legend.yanchor !== "bottom";
+    if (above && bottom > s.t + 1) return bottom - s.t;
+    // under the plot: its top above the plot's bottom (also a legend pushed wholly inside the figure)
+    if (below && top < s.t + s.h - 1) return -(s.t + s.h - top);
+    return 0;
+  }
+  async function clearLegend(el) {
+    for (let k = 0; k < 2 && legendOverlap(el); k++) await Plotly.relayout(el, { "legend.y": el._fullLayout.legend.y });
+    const over = legendOverlap(el);
+    if (!over) return;
+    const m = el._fullLayout.margin;
+    await Plotly.relayout(el, over > 0 ? { "margin.t": Math.ceil((m.t || 0) + over + 6) } : { "margin.b": Math.ceil((m.b || 0) - over + 6) });
   }
   /** The labels above a figure (annotations at the top of its plot, such as the noise peaks') set apart: each on
       the first row where it overlaps no other, as many rows as they need, the top margin made room for them. */
@@ -193,7 +289,78 @@
     if ((fl.margin.t || 0) < need) upd["margin.t"] = need;
     if (Object.keys(upd).length) await Plotly.relayout(el, upd);
   }
+  // ------------------------------------------------------------------ an EEG head in 3-D: its camera, its QC marks
+  /** A figure with a frame (``s.frame3d``, meg_qc.report.figures.scene3d.frame) has its camera set at the nearest
+      distance at which the drawn head stays whole turned to any side (``LAY.fitDistance``), for the figure's own size
+      (drawn, resized, opened large) and the height the reader has tilted it to, from the reader's direction; then its
+      QC marks are faced to it. */
+  async function fitCamera(el) {
+    const L = live.get(el), f = L && L.s.frame3d, fl = el._fullLayout;
+    if (!f || !fl || !fl._size || !fl._size.h) return;
+    const e = el.layout.scene.camera.eye, r = Math.hypot(e.x, e.y, e.z);
+    const d = LAY.fitDistance(M.dec(ref(f.outline.$ref)), [e.x, e.y, e.z], f.fov, f.fill, fl._size.w / fl._size.h, f.turn_step);
+    L.fitted = d;
+    if (r > 0 && Math.abs(r - d) > d * 0.005) {
+      L.fitting = true;
+      try { await Plotly.relayout(el, { "scene.camera.eye": { x: e.x * d / r, y: e.y * d / r, z: e.z * d / r } }); }
+      finally { L.fitting = false; }
+    }
+    await faceMarks(el, el.layout.scene.camera);
+  }
+  /** Each QC mark of an EEG head moved in front of its electrode, toward the camera (``LAY.facing``): a mark lifted
+      outward stood beside its electrode where the head's edge is seen. */
+  function faceMarks(el, camera) {
+    const L = live.get(el), f = L && L.s.frame3d, m = L && L.s.facing;
+    if (!f || !m || !m.marks.length || !camera || !camera.eye) return Promise.resolve();
+    const eye = [camera.eye.x, camera.eye.y, camera.eye.z], upd = { x: [], y: [], z: [] }, idx = [];
+    for (const [traces, centers] of m.marks) {
+      const [xs, ys, zs] = LAY.facing(M.dec(centers), f.mid, f.unit, eye, m.lift);
+      for (const i of traces) { upd.x.push(xs); upd.y.push(ys); upd.z.push(zs); idx.push(i); }
+    }
+    return Plotly.restyle(el, upd, idx);
+  }
+
+  // ------------------------------------------------------------------ hover labels: whole inside their card
+  // plotly keeps a label inside the plot only when it fits on one side of the point: a wide one (a channel's name,
+  // kind, area and value) beside a point in the middle of a narrow card crossed the card's edge. Every label drawn
+  // (a point's, or the box of a unified hover) is moved back inside its card, again each time plotly draws it (a
+  // watch while the pointer is on the figure).
+  const hoverWatch = new WeakMap();
+  function keepHoverInside(el) {
+    const r = (el.closest(".card") || el).getBoundingClientRect(), panel = [r.left, r.top, r.right, r.bottom];
+    // measured every time (plotly fills and moves a label's parts after placing it), moved only when outside: the
+    // move itself is a change the watch sees, and the label is then inside
+    for (const g of el.querySelectorAll("g.hovertext, .hoverlayer > g.legend")) {
+      const b = g.getBoundingClientRect();
+      if (!b.width) continue;
+      const [dx, dy] = LAY.inside([b.left, b.top, b.right, b.bottom], panel, 4);
+      const tr = g.getAttribute("transform") || "", m = /translate\(\s*([-\d.e]+)[\s,]+([-\d.e]+)\s*\)/.exec(tr);
+      if ((dx || dy) && m) g.setAttribute("transform", tr.replace(m[0], `translate(${+m[1] + dx},${+m[2] + dy})`));
+    }
+  }
+  function watchHover(el) {
+    keepHoverInside(el);
+    requestAnimationFrame(() => keepHoverInside(el));
+    if (hoverWatch.has(el) || typeof MutationObserver === "undefined") return;
+    const watch = new MutationObserver(() => keepHoverInside(el));
+    watch.observe(el, { childList: true, subtree: true, characterData: true, attributes: true,
+      attributeFilter: ["transform", "x", "y", "d"] });
+    hoverWatch.set(el, watch);
+  }
+  function unwatchHover(el) { const watch = hoverWatch.get(el); if (watch) { watch.disconnect(); hoverWatch.delete(el); } }
+
   function hook(el, L) {
+    el.on("plotly_afterplot", () => placeTitles(el));
+    // the head turned (or zoomed) by the reader: its QC marks faced to the new camera
+    // the head turned by the reader: fitted again for its new height (a turn keeps the distance; a zoom is the
+    // reader's and is kept), its QC marks faced to the new camera
+    if (L.s.frame3d) el.on("plotly_relayout", (ev) => {
+      if (L.fitting || !ev || !Object.keys(ev).some((k) => k.startsWith("scene.camera"))) return;
+      const e = (ev["scene.camera"] || el.layout.scene.camera).eye, turned = L.fitted && Math.abs(Math.hypot(e.x, e.y, e.z) - L.fitted) < L.fitted * 0.005;
+      (turned ? fitCamera(el) : faceMarks(el, ev["scene.camera"] || el.layout.scene.camera)).catch(fail);
+    });
+    el.on("plotly_hover", () => watchHover(el));
+    el.on("plotly_unhover", () => unwatchHover(el));
     if (L.s.t === "longtrace") el.on("plotly_relayout", (ev) => {
       if (!("xaxis.range[0]" in ev || "xaxis.range" in ev || "xaxis.autorange" in ev)) return;
       const r = el._fullLayout.xaxis.range, auto = ev["xaxis.autorange"];
@@ -234,6 +401,7 @@
     renderControls(el);
     await replay(el);
     applyQC(el);
+    await fitCamera(el);
     await fitTitles(el);
   }
   async function rethemeAll() {
@@ -356,7 +524,7 @@
     const cell = el.closest(".vcell"); if (!cell) return;
     const ctl = allControls(el);
     $$(".ctl-rows button[data-ci]", cell).forEach((b) => { const on = ctl[+b.dataset.ci].cur === +b.dataset.bi; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
-    $$(".fold-btn[data-fold-ci]", cell).forEach((b) => { const c = ctl[+b.dataset.foldCi]; b.textContent = String(c.buttons[c.cur].label); });
+    syncPicks(cell);
   }
 
   // ------------------------------------------------------------------ the QC switch: what the thresholds flag, hidden without a redraw
@@ -369,9 +537,23 @@
     (q.annotations || []).forEach((i) => { lay[`annotations[${i}].visible`] = on; });
     if (Object.keys(lay).length) Plotly.relayout(el, lay);
   }
+  /** With QC off, a card showing a view of what the thresholds flag shows its first other view (and its own
+      choice again with QC on). */
+  function qcViews() {
+    for (const card of $$(".card")) {
+      const cur = $(`.vbar button[data-view="${CSS.escape(card.dataset.view || "")}"]`, card);
+      if (!prefs.qc && cur && cur.dataset.qc) {
+        const other = $(".vbar button:not([data-qc])", card);
+        if (other) { card.dataset.qcView = card.dataset.view; card.dataset.view = other.dataset.view; applyView(card); }
+      } else if (prefs.qc && card.dataset.qcView) {
+        card.dataset.view = card.dataset.qcView; card.removeAttribute("data-qc-view"); applyView(card);
+      }
+    }
+  }
   function setQC(on) {
     prefs.qc = on; savePrefs();
     body.classList.toggle("qc-off", !on);
+    qcViews();
     $$("[data-qc-toggle]").forEach((b) => { b.setAttribute("aria-pressed", on); b.classList.toggle("on", on); });
     for (const el of live.keys()) applyQC(el);
     const page = $(".page.active");
@@ -414,7 +596,7 @@
         b.title = avail ? "" : "Not in this recording";
       });
     });
-    $$(".fold-btn[data-fold-switch]").forEach((b) => { const on = $(`[data-switch="${b.dataset.foldSwitch}"] .on`); b.textContent = on ? on.textContent : b.textContent; });
+    syncPicks($(".switches"));
   }
   function applySwitches() {
     const et = effectiveType();
@@ -446,6 +628,7 @@
   function applyView(card) {
     const view = card.dataset.view;
     $$(".vbar button", card).forEach((b) => { const on = b.dataset.view === view; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+    syncPicks($(".vbar", card));
     for (const key of $$(".key", card)) {
       const plots = $$(":scope > .vplot", key);
       const has = plots.some((p) => p.dataset.v === view);
@@ -454,7 +637,7 @@
   }
 
   // ------------------------------------------------------------------ the layout: spans from what the figures need, resize, move, hide, large
-  const GAP = 16;
+  const GAP = 16, GAP_KEYS = 14;   // between the grid's columns; between two keys side by side (report.css .keys.both)
   function shownMins(card) {
     const mins = [];
     for (const key of $$(".keys > .key", card)) {
@@ -466,24 +649,46 @@
     }
     return mins;
   }
+  /** The width a card needs for its tables to show every column without scrolling sideways (0 without a table):
+      ``one``, its widest table's narrowest width (its columns at their longest word or number) with the frame's
+      border; ``side``, where two keys stand side by side (MAG and GRAD), all its tables side by side (else 0). */
+  function tableNeed(card) {
+    let one = 0, sum = 0, n = 0;
+    for (const t of $$(".keys > .key:not([hidden]) .table-wrap > table", card)) {
+      if (!t.offsetParent) continue;
+      const w0 = t.style.width; t.style.width = "1px";
+      const w = t.offsetWidth + 2; one = Math.max(one, w); sum += w; n++;
+      t.style.width = w0;
+    }
+    const side = n > 1 && $(".keys.both", card) ? sum + GAP_KEYS * (n - 1) + LAY.CARD_PAD : 0;
+    return { one: one ? one + LAY.CARD_PAD : 0, side };
+  }
   function layoutPage(page) {
     if (!page) return;
     const lay = mem.layout[page.id] || {};
     for (const grid of $$(".grid", page)) {
       const gridW = grid.clientWidth || page.clientWidth || 1200;
+      const placed = [];
       for (const card of $$(":scope > .card", grid)) {
         if (card.classList.contains("is-large")) continue;
         const built = LAY.WIDTH[card.dataset.w] || 12;
         const want = (lay.span || {})[card.dataset.card] || LAY.presetSpan(mem.preset, built, !!$(".plot", card));
-        const mins = shownMins(card);
-        const both = $(".keys.both", card);
-        const multi = $$(".vplot.multi", card).filter((v) => !v.hidden);
-        let spanInfo;
-        if (prefs.read) spanInfo = { span: 12, stack: LAY.needSide(mins) > gridW };
-        else spanInfo = LAY.cardSpan(want, mins, gridW, GAP);
-        card.style.setProperty("--span", spanInfo.span);
-        if (both) both.classList.toggle("stack", spanInfo.stack);
-        for (const v of multi) { v.style.setProperty("--n", v.dataset.n); v.classList.toggle("stack", spanInfo.stack); }
+        const mins = shownMins(card), need = tableNeed(card);
+        // tables side by side when the widest card holds them, else one under the other
+        const table = need.side && need.side <= LAY.spanWidth(LAY.COLUMNS, gridW, GAP) ? need.side : need.one;
+        let span = prefs.read ? 12 : LAY.cardSpan(want, mins, gridW, GAP).span;
+        while (span < LAY.COLUMNS && table > LAY.spanWidth(span, gridW, GAP)) span++;
+        placed.push({ card, mins, span, side: need.side, shown: getComputedStyle(card).display !== "none" });
+      }
+      // a card that wraps or stands alone fills its row: never an empty part of a row beside a card
+      LAY.fillRows(placed.filter((p) => p.shown));
+      for (const p of placed) {
+        p.card.style.setProperty("--span", p.span);
+        const room = LAY.spanWidth(p.span, gridW, GAP) + 0.5;
+        const stack = LAY.needSide(p.mins) > room || p.side > room;
+        const both = $(".keys.both", p.card);
+        if (both) both.classList.toggle("stack", stack);
+        for (const v of $$(".vplot.multi", p.card).filter((x) => !x.hidden)) { v.style.setProperty("--n", v.dataset.n); v.classList.toggle("stack", stack); }
       }
     }
     // a drawn figure whose slot changed (its height, or its width alone: both MEG types side by side) drawn again
@@ -603,27 +808,98 @@
     r.readAsText(file);
   }
 
-  // ------------------------------------------------------------------ folding: a row of buttons that does not fit its panel becomes a menu
+  // ------------------------------------------------------------------ the pick: a row of choices that does not fit as buttons
+  // One dropdown for every row (the top bar's switches, a figure's controls, the view bar): more choices than
+  // LAY.MAX_BUTTONS, or a row that would wrap past its lines (one in the top bar, two in a card) or holds a button
+  // wider than its panel. The row's own buttons stay the choices (hidden), so choosing here is their click. The
+  // page writes a pick for a switch with too many choices (meg_qc/report/page.py, pick_html); this makes the same.
   function foldAll(scope) {
     for (const seg of $$(".vbar .seg, .ctl-row .seg, .switch-wrap .seg", scope || document)) foldOne(seg);
   }
+  const choicesOf = (seg) => $$(":scope > button", seg);
+  const pickSeg = (pick) => $(":scope > .seg", pick.parentElement);
   function foldOne(seg) {
     const host = seg.parentElement; if (!host || !host.offsetParent) return;
-    seg.classList.remove("folded");
-    let btn = host.querySelector(":scope > .fold-btn"); if (btn) btn.hidden = true;
-    // the room a row can take: its panel's (the top bar's switches, a figure's cell, the card), not the row's own
-    const panel = host.closest(".switches") || host.closest(".vcell") || host.closest(".card") || host;
-    const label = host.querySelector(":scope > .ctl-label, :scope > .switch-label");
-    const avail = panel.clientWidth - (label ? label.offsetWidth + 8 : 0) - 4;
-    const widest = Math.max(0, ...$$("button", seg).map((b) => b.scrollWidth + 22));
-    if (!LAY.shouldFold(seg.offsetHeight, 32, widest, avail)) return;
-    if (!btn) { btn = document.createElement("button"); btn.type = "button"; btn.className = "fold-btn"; btn.setAttribute("aria-haspopup", "menu"); host.appendChild(btn);
-      btn.addEventListener("click", () => { const pop = popover(btn, "menu-pop", seg.getAttribute("aria-label") || "Choose");
-        $$("button", seg).forEach((b) => { const x = document.createElement("button"); x.type = "button"; x.textContent = b.textContent; x.className = b.classList.contains("on") ? "on" : "";
-          x.addEventListener("click", () => { closeMenus(); b.click(); btn.textContent = b.textContent; }); pop.appendChild(x); });
-        place(pop, btn); }); }
-    const on = $("button.on", seg) || $("button", seg);
-    btn.textContent = on ? on.textContent : "Choose"; btn.hidden = false; seg.classList.add("folded");
+    const buttons = choicesOf(seg);
+    let pick = $(":scope > .pick", host), fold = buttons.length > LAY.MAX_BUTTONS;
+    if (!fold) {
+      seg.classList.remove("folded"); if (pick) pick.hidden = true;
+      // the room a row can take: its panel's (the top bar's switches, a figure's cell, the card), not the row's own
+      const top = host.closest(".switches");
+      const panel = top || host.closest(".vcell") || host.closest(".card") || host;
+      const label = host.querySelector(":scope > .ctl-label, :scope > .switch-label");
+      const avail = panel.clientWidth - (label ? label.offsetWidth + 8 : 0) - 4;
+      const widest = Math.max(0, ...buttons.map((b) => b.scrollWidth + 22));
+      fold = LAY.asPick(buttons.length, seg.offsetHeight, 32, widest, avail, top ? 1 : 2);
+    }
+    if (!fold) return;
+    if (!pick) pick = makePick(host, seg);
+    seg.classList.add("folded"); pick.hidden = false; syncPick(pick);
+  }
+  function makePick(host, seg) {
+    const name = seg.getAttribute("aria-label") || "Choice", pick = document.createElement("div");
+    pick.className = "pick";
+    for (const [cls, step] of [["pick-step", -1], ["pick-btn", 0], ["pick-step", 1]]) {
+      const b = document.createElement("button"); b.type = "button"; b.className = cls;
+      if (step) { b.dataset.step = step; b.setAttribute("aria-label", (step < 0 ? "Previous: " : "Next: ") + name); b.title = step < 0 ? "Previous" : "Next"; }
+      else { b.setAttribute("aria-haspopup", "listbox"); b.setAttribute("aria-expanded", "false"); }
+      pick.appendChild(b);
+    }
+    host.insertBefore(pick, seg.nextSibling);
+    return pick;
+  }
+  const availOf = (buttons) => buttons.map((b) => !b.classList.contains("off"));
+  const currentOf = (buttons) => buttons.findIndex((b) => b.classList.contains("on"));
+  function syncPick(pick) {
+    const seg = pickSeg(pick); if (!seg) return;
+    const buttons = choicesOf(seg), cur = currentOf(buttons), btn = $(".pick-btn", pick);
+    btn.textContent = cur >= 0 ? buttons[cur].textContent : buttons.length ? buttons[0].textContent : "";
+    btn.setAttribute("aria-label", `${seg.getAttribute("aria-label") || "Choice"}: ${btn.textContent}. Choose another`);
+    for (const s of $$(".pick-step", pick)) s.disabled = LAY.pickStep(availOf(buttons), cur, +s.dataset.step) < 0;
+  }
+  function syncPicks(scope) { if (scope) for (const pick of $$(".pick", scope)) syncPick(pick); }
+  function stepPick(pick, dir) {
+    const buttons = choicesOf(pickSeg(pick)), i = LAY.pickStep(availOf(buttons), currentOf(buttons), dir);
+    if (i >= 0) buttons[i].click();
+  }
+  function openPick(pick) {
+    const seg = pickSeg(pick), buttons = choicesOf(seg), btn = $(".pick-btn", pick), name = seg.getAttribute("aria-label") || "Choice";
+    const pop = popover(btn, "pick-pop", name), labels = buttons.map((b) => b.textContent);
+    const search = buttons.length >= LAY.SEARCH_FROM ? document.createElement("input") : null;
+    if (search) { search.type = "search"; search.className = "pick-search"; search.placeholder = `Search ${buttons.length} choices`;
+      search.setAttribute("aria-label", "Search: " + name); search.setAttribute("aria-controls", "pick-list"); pop.appendChild(search); }
+    const list = document.createElement("div"); list.className = "pick-list"; list.id = "pick-list"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", name);
+    const opts = buttons.map((b, i) => { const x = document.createElement("button"); x.type = "button"; x.className = "pick-opt"; x.id = "pick-opt-" + i;
+      x.setAttribute("role", "option"); x.textContent = b.textContent; x.dataset.i = i; x.tabIndex = -1;
+      x.classList.toggle("on", b.classList.contains("on")); x.setAttribute("aria-selected", b.classList.contains("on"));
+      if (b.classList.contains("off")) { x.classList.add("off"); x.title = b.title; }
+      list.appendChild(x); return x; });
+    pop.appendChild(list);
+    const none = document.createElement("p"); none.className = "pick-none"; none.textContent = "No choice matches."; none.hidden = true; pop.appendChild(none);
+    let shown = opts.map((_x, i) => i), active = Math.max(0, currentOf(buttons)), typed = "", typedAt = 0;
+    const mark = () => { opts.forEach((x, i) => x.classList.toggle("active", i === active)); const a = opts[active];
+      if (!a) return; a.scrollIntoView({ block: "nearest" }); if (search) search.setAttribute("aria-activedescendant", a.id); else a.focus(); };
+    const choose = (i) => { closeMenus(); btn.focus(); if (buttons[i] && !buttons[i].classList.contains("on")) buttons[i].click(); };
+    list.addEventListener("click", (ev) => { const x = ev.target.closest(".pick-opt"); if (x) choose(+x.dataset.i); });
+    if (search) search.addEventListener("input", () => {
+      shown = LAY.pickFilter(labels, search.value);
+      for (const x of opts) x.hidden = true;
+      for (const i of shown) { opts[i].hidden = false; list.appendChild(opts[i]); }
+      none.hidden = shown.length > 0; active = shown.length ? shown[0] : -1; mark(); });
+    pop.addEventListener("keydown", (ev) => {
+      const to = LAY.pickKey(ev.key, shown.indexOf(active), shown.length);
+      if (to !== null) { ev.preventDefault(); active = shown[to]; mark(); return; }
+      if (ev.key === "Enter" && active >= 0 && !ev.target.classList.contains("pick-opt")) { ev.preventDefault(); choose(active); return; }
+      if (ev.key === "Escape") { ev.stopPropagation(); closeMenus(); btn.focus(); return; }
+      if (ev.key === "Tab") { closeMenus(); return; }
+      if (!search && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        const now = performance.now(); typed = (now - typedAt < 800 ? typed : "") + ev.key; typedAt = now;
+        const hit = LAY.pickFilter(labels, typed); if (hit.length) { active = hit[0]; mark(); } }
+    });
+    btn.setAttribute("aria-expanded", "true");
+    place(pop, btn);
+    if (search) search.focus();
+    mark();
   }
 
   // ------------------------------------------------------------------ popovers, the Style menu, the Plot settings drawer
@@ -639,7 +915,7 @@
     pop.style.top = top + "px"; pop.style.left = Math.max(8, Math.min(maxLeft, r.right - pop.offsetWidth)) + "px";
     const first = $("button", pop); if (first) first.focus();
   }
-  function closeMenus() { $$("body > .popover").forEach((p) => p.remove()); }
+  function closeMenus() { $$("body > .popover").forEach((p) => p.remove()); $$('.pick-btn[aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false")); }
   function openStyle(card, btn) {
     const plots = $$(".plot", card).filter((el) => live.has(el) && el._fullLayout && isShown(el));
     const pop = popover(btn, "", "Style");
@@ -703,7 +979,7 @@
   // ------------------------------------------------------------------ reading mode, theme, palette, grids
   function setMode(m) { prefs.mode = m; savePrefs(); root.dataset.mode = m; markTop(); rethemeAll(); }
   function setPalette(p) { prefs.palette = p; savePrefs(); root.dataset.palette = p; rethemeAll(); }
-  function setRead(r) { prefs.read = r; savePrefs(); root.dataset.read = r ? "read" : "dash"; body.classList.toggle("read", r); markTop(); numberFigures(); afterLayout(); rethemeAll(); }
+  function setRead(r) { prefs.read = r; savePrefs(); root.dataset.read = r ? "read" : "dash"; body.classList.toggle("read", r); markTop(); numberFigures(); afterLayout(); foldAll($(".topbar")); rethemeAll(); }
   async function setGrids(on) {
     prefs.grids = on; savePrefs(); markTop();
     for (const el of live.keys()) { if (!el._fullLayout) continue; const lay = {};
@@ -755,7 +1031,11 @@
   // ------------------------------------------------------------------ events
   document.addEventListener("click", async (ev) => {
     const t = ev.target;
-    if (!t.closest(".popover") && !t.closest("[data-style]") && !t.closest("[data-card-menu]") && !t.closest("[data-layout-menu]") && !t.closest(".fold-btn")) closeMenus();
+    if (!t.closest(".popover") && !t.closest("[data-style]") && !t.closest("[data-card-menu]") && !t.closest("[data-layout-menu]") && !t.closest(".pick-btn")) closeMenus();
+    const pb = t.closest(".pick-btn");
+    if (pb) { const open = pb.getAttribute("aria-expanded") === "true"; closeMenus(); if (!open) openPick(pb.closest(".pick")); return; }
+    const ps = t.closest(".pick-step");
+    if (ps) { stepPick(ps.closest(".pick"), +ps.dataset.step); return; }
     const sw = t.closest("[data-switch] [data-value]");
     if (sw) { const id = sw.closest("[data-switch]").dataset.switch, v = sw.dataset.value;
       window.__switch = { t0: performance.now(), first: null, page: "switch" };
@@ -800,6 +1080,10 @@
   $("#drawer-palette").addEventListener("change", (ev) => setPalette(ev.target.value));
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") { closeMenus(); if (!$("#large").hidden) closeLarge(); if (!$("#drawer").hidden) closeDrawer(); }
+    // on a pick: the down arrow opens its list, the left and right arrows step to the previous and the next choice
+    const pb = ev.target.closest && ev.target.closest(".pick-btn");
+    if (pb && ev.key === "ArrowDown") { ev.preventDefault(); if (pb.getAttribute("aria-expanded") !== "true") openPick(pb.closest(".pick")); return; }
+    if (pb && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) { ev.preventDefault(); stepPick(pb.closest(".pick"), ev.key === "ArrowLeft" ? -1 : 1); return; }
     const g = ev.target.closest && ev.target.closest(".grip-drag");
     if (g && ev.altKey && (ev.key === "ArrowUp" || ev.key === "ArrowLeft")) { ev.preventDefault(); moveCard(g.closest(".card"), -1); }
     if (g && ev.altKey && (ev.key === "ArrowDown" || ev.key === "ArrowRight")) { ev.preventDefault(); moveCard(g.closest(".card"), 1); }
@@ -813,7 +1097,10 @@
   });
   window.addEventListener("hashchange", route);
   let resizeT = null;
-  window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { layoutPage($(".page.active")); foldAll(); }, 120); });
+  // a resize draws every figure again: a hover label left from before would stand where its point no longer is
+  window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => {
+    for (const el of live.keys()) if (el._fullLayout) { unwatchHover(el); Plotly.Fx.unhover(el); }
+    layoutPage($(".page.active")); foldAll(); }, 120); });
 
   // ------------------------------------------------------------------ the settings viewer, copy and download of the .ini
   /** A setting's value as the comparison with its default reads it (meg_qc.report.info._norm). */
@@ -890,9 +1177,13 @@
   body.classList.toggle("read", prefs.read); body.classList.toggle("qc-off", !prefs.qc);
   for (const card of $$(".card")) { if (mem.card[card.dataset.card] && $(`.vbar button[data-view="${CSS.escape(mem.card[card.dataset.card])}"]`, card)) card.dataset.view = mem.card[card.dataset.card];
     if (card.dataset.view) applyView(card); }
+  qcViews();
   if (window.innerWidth < 900) body.classList.add("menu-collapsed");
   markTop();
   route();
+  // the top bar's rows: a pick where they do not fit (again once the typefaces are in; a resize folds every row)
+  foldAll($(".topbar"));
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => foldAll($(".topbar")));
   window.__api = { setMode, setRead, setQC, setGrids, setPalette, preset, live, specOf, allControls, runButton, prefs, mem, state, applySwitches,
     openDrawer, closeDrawer, openLarge, closeLarge, layoutPage, drawShown, foldAll, heightOf, route, effectiveType, queue: () => queue };
 })();

@@ -21,6 +21,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Dict, List, Tuple
 
+from meg_qc.plotting.explanations_dataset import dataset_explanations
+
 #: The four parts of an explanation, in their order: the field and its heading.
 PARTS: Tuple[Tuple[str, str], ...] = (
     ("shows", "What it shows"),
@@ -328,18 +330,23 @@ _ALL: Tuple[Explanation, ...] = (
     _subject(
         "stimulus_channel",
         "One stimulus (trigger) channel over the recording. A channel holding 2 to 30 different event codes "
-        "above 0 gets a row per code; the legend counts its events, each a run of consecutive samples holding one "
-        "code. Any other channel is drawn as a step line through the samples where its value changes, which "
-        "holds every sample's value.",
+        "above 0 gets a row per code, labeled with its number of events; the events are counted as the "
+        "calculation counts them (MNE's find_events with the shortest event [Epoching] event_dur), so the "
+        "figure, its note and the tables give the same count. Any other channel is drawn as a step line through "
+        "the samples where its value changes, which holds every sample's value.",
         "Each event is a line from its first sample to its last; hover for the code, the onset, the duration and "
-        "the number of samples. The Channel buttons choose the channel; the channels without events are named "
-        "under the figure, not drawn.",
+        "the number of samples. A pulse the calculation does not count as an event (shorter than event_dur, on at "
+        "the first sample, or a step down from a higher code) is drawn dotted; its hover and the note under the "
+        "figure say why. The Channel buttons choose the channel; the channels without events are named under the "
+        "figure, not drawn.",
         "Codes the experiment does not use, far fewer or more events than trials, or a channel that only drifts "
         "(a line) mean the triggers were not recorded as expected; such a channel can carry noise rather than "
         "events.",
-        "[GENERAL] data_crop_tmin and [GENERAL] data_crop_tmax set the part of the recording; which channels are "
-        "stimulus channels comes from the recording.",
-        _INIT + "stim_data_to_df", "meg_qc.report.figures.events.stimulus_channel", "meg_qc.report.figures.events.id_events"),
+        "[Epoching] event_dur sets the shortest pulse that counts as an event; [GENERAL] data_crop_tmin and "
+        "[GENERAL] data_crop_tmax set the part of the recording; which channels are stimulus channels comes from "
+        "the recording.",
+        _INIT + "stim_data_to_df", "meg_qc.report.figures.stimulus.stimulus_channel",
+        "meg_qc.report.figures.stimulus.calculation_events", "meg_qc.report.figures.stimulus.id_events"),
     _subject(
         "events_epoch_summary",
         "Where the epochs' events came from (the recording's BIDS events file or a stimulus channel) and, for "
@@ -400,10 +407,14 @@ _ALL: Tuple[Explanation, ...] = (
 #: Every explanation, by id.
 
 #: How every map of a value per channel is read: its three views.
-_MAPS_READ = ("The 3-D view (where a map opens) shows each sensor as a flat tile where it sits (a square for a MEGIN "
-              "location, split by its two gradiometers; a disc for a CTF, KIT or 4D coil and for an EEG electrode), "
-              "on MNE's helmet of the system with MNE's average head (fsaverage, scaled to the recording's "
-              "landmarks) inside it, or on a head fitted to the EEG electrodes; drag to turn it, scroll to zoom. "
+_MAPS_READ = ("The 3-D view (where a map opens) shows each MEG sensor as a flat tile where it sits (a square for a "
+              "MEGIN location, split by its two gradiometers; a disc for a CTF, KIT or 4D coil) on MNE's helmet of "
+              "the system with MNE's average head (fsaverage, scaled to the recording's landmarks) inside it; for "
+              "EEG the same head is placed by the fiducials and scaled so the electrodes, small dark spheres, sit "
+              "on its scalp, the value painted over the scalp between them (each point the weighted mean of its "
+              "nearest electrodes, as BIDS Manager paints it; the Style menu's Color puts it on the electrodes "
+              "instead, or on both); "
+              "drag to turn it, scroll to zoom. "
               "The 2-D map shows the head from above, nose up, the value interpolated between the sensors "
               "(Clough-Tocher, as MNE's maps) with contour lines and a gradiometer pair as one value (the root mean "
               "square of the two), and Boxes by brain area show each location as a box and each channel as a cell "
@@ -412,7 +423,8 @@ _MAPS_READ = ("The 3-D view (where a map opens) shows each sensor as a flat tile
               "percentile, MAG and GRAD together each with a color bar of its own; hover over a sensor for its name, "
               "type, brain area and value.")
 _MAPS = (_FIG + "maps.coils_3d", _FIG + "maps.map_2d", _FIG + "maps.boxes", "meg_qc.report.geometry.layout_2d",
-         "meg_qc.report.geometry.TopoGrid")
+         "meg_qc.report.geometry.TopoGrid", "meg_qc.report.head3d.fit_head", "meg_qc.report.head3d.sensor_meshes",
+         "meg_qc.report.head3d.scalp_field", _FIG + "scalp.electrodes")
 
 
 def _map(id: str, shows: str, problem: str, settings: str, *computed_by: str) -> Explanation:
@@ -490,7 +502,7 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
         "ends (R squared low) means the spectrum bends and its exponent describes it poorly.",
         "[PSD] slope_freq_min, [PSD] slope_freq_max, [PSD] slope_method, [PSD] slope_step_size; [PSD] freq_min, "
         "[PSD] freq_max and [PSD] psd_step_size set the drawn spectra.",
-        "meg_qc.calculation.metrics.aperiodic.fit", _PSD + "aperiodic_slopes", _FIG + "spectra.aperiodic_fit"),
+        "meg_qc.calculation.metrics.aperiodic.fit", _PSD + "aperiodic_slopes", _FIG + "aperiodic.aperiodic_fit"),
     _subject(
         "aperiodic_distribution",
         "The aperiodic exponent of every channel, one dot per channel colored by its brain area, over a box of "
@@ -501,7 +513,7 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
         "Channels far from the others, or many poor fits, point to channels whose spectrum is not a clean 1/f "
         "shape.",
         "[PSD] slope_freq_min, [PSD] slope_freq_max, [PSD] slope_method and [PSD] slope_poor_r_squared.",
-        "meg_qc.calculation.metrics.aperiodic.fit", _FIG + "spectra.aperiodic_distribution"),
+        "meg_qc.calculation.metrics.aperiodic.fit", _FIG + "aperiodic.aperiodic_distribution"),
     _subject(
         "psd_shares",
         "How the area under the channels' average amplitude spectrum (from the power spectral density (PSD)) "
@@ -522,7 +534,7 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
         "digitization_3d",
         "Where everything was measured, in MNE's head frame (x to the right ear, y to the nose, z up), from the "
         "calculation's Digitization table: the MEG sensors at their positions lying flat in their own planes and "
-        "the EEG electrodes as discs, colored by brain area, MNE's helmet for the system placed by the "
+        "the EEG electrodes as small spheres, colored by brain area, MNE's helmet for the system placed by the "
         "recording's device-to-head transform, the digitized head-shape points, the landmarks (NAS, LPA, RPA) and "
         "the head-position coils. No head surface is drawn: the points are what was measured.",
         "Drag to turn it around its vertical axis, scroll to zoom; click an entry of the legend to hide or show "
@@ -549,7 +561,18 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
         "meg_qc.calculation.metrics.summary_report_GQI.create_summary_report", "meg_qc.report.pages_quality.gqi_bar"),
 )
 
-EXPLANATIONS: Dict[str, Explanation] = {e.id: e for e in _ALL + _ALL_REPORT}
+
+# --------------------------------------------------------------------------- the dataset report
+
+
+def _dataset(id: str, shows: str, read: str, problem: str, settings: str, *computed_by: str) -> Explanation:
+    return Explanation(id, ("dataset",), shows, read, problem, settings, computed_by)
+
+
+_ALL_DATASET: Tuple[Explanation, ...] = dataset_explanations(
+    _dataset, {"fig": _FIG, "units": _UNITS, "std_data": _STD_DATA, "psd": _PSD, "maps": _MAPS})
+
+EXPLANATIONS: Dict[str, Explanation] = {e.id: e for e in _ALL + _ALL_REPORT + _ALL_DATASET}
 
 
 def explanation(explanation_id: str) -> Explanation:

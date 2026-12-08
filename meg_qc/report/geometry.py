@@ -18,12 +18,12 @@ rounds 2 to 6), the bar the reports' maps are held to:
   sensor location (a MEGIN location's two gradiometers above its magnetometer),
   moved apart until none overlaps, and the head divided into the brain areas'
   zones (each location's Voronoi cell, clipped to the head).
-* **3-D** (:func:`helmet`, :func:`generic_head`, :func:`fit_head_surface`,
-  :func:`coil_tiles`): MNE's helmet for the system, fsaverage's head (MNE's
-  average head, not the participant's) in the head frame, a smooth head through
-  EEG electrodes, and each coil as a tile lying flat in its own plane (a square
-  per MEGIN magnetometer, its location's two gradiometers splitting it; a disc
-  per round coil: CTF, KIT and 4D axial gradiometers, EEG electrodes).
+* **3-D** (:func:`helmet`, :func:`generic_head`, :func:`coil_tiles`): MNE's
+  helmet for the system, fsaverage's head (MNE's average head, not the
+  participant's) in the head frame, and each MEG coil as a tile lying flat in its
+  own plane (a square per MEGIN magnetometer, its location's two gradiometers
+  splitting it; a disc per round coil: CTF, KIT and 4D axial gradiometers). EEG
+  electrodes are spheres on the average head: :mod:`meg_qc.report.head3d`.
 
 Positions come from the calculation's Digitization table (MNE's head frame, in
 meters) and its stored RawInfo; nothing is read from a recording.
@@ -457,8 +457,25 @@ def helmet(system: str) -> Tuple[np.ndarray, np.ndarray, str]:
     return np.asarray(surf["rr"], float), np.asarray(surf["tris"], int), name.replace(".fif.gz", "")
 
 
+#: Where fsaverage's head is cut under the neck (m, MNE's head frame): the plane through these two points, level from
+#: side to side, from the back of the neck down to under the chin, 7 and 11 mm above the surface's own bottom (closed
+#: by a few large, uneven triangles: a jagged edge), so the head ends on a straight, clean cut under its chin.
+NECK_CUT = ((0.0, -0.085, -0.078), (0.0, 0.025, -0.112))
+
+
 def generic_head() -> Tuple[np.ndarray, np.ndarray]:
-    """fsaverage's head (MNE's average head, shipped with MNE) in MNE's head frame: vertices (m) and triangles."""
+    """fsaverage's head (MNE's average head, shipped with MNE) in MNE's head frame, cut under its neck
+    (:data:`NECK_CUT`, :func:`meg_qc.report.surfaces.cut_surface`): vertices (m) and triangles."""
+    rr, tris = _fsaverage_head()
+    from meg_qc.report.surfaces import cut_surface
+
+    a, b = (np.array(x) for x in NECK_CUT)
+    up = np.cross((1.0, 0.0, 0.0), b - a)
+    return cut_surface(rr, tris, a, up if up[2] > 0 else -up)
+
+
+def _fsaverage_head() -> Tuple[np.ndarray, np.ndarray]:
+    """fsaverage's head surface in MNE's head frame: vertices (m) and triangles, as MNE ships it."""
     import mne
 
     surf = mne.read_bem_surfaces(os.path.join(_mne_data(), "fsaverage", "fsaverage-head.fif"), verbose=False)[0]
@@ -504,37 +521,6 @@ def apply(trans, points) -> np.ndarray:
     return p @ np.asarray(trans)[:3, :3].T + np.asarray(trans)[:3, 3]
 
 
-def fit_head_surface(points, rings: int = 40, segments: int = 80, width: float = 0.36,
-                     smoothing: float = 0.6) -> Tuple[np.ndarray, np.ndarray]:
-    """A smooth head through EEG electrodes (BIDS Manager's ``fit_head_surface``): from the center of their
-    sphere, its radius plus a smooth correction (Gaussian kernels on the sphere), cut a little below the
-    lowest electrode, drawn just inside the electrodes so they sit on it."""
-    p = np.asarray(points, float).reshape(-1, 3)
-    center = sphere_center(p)
-    d = p - center
-    r = np.linalg.norm(d, axis=1)
-    r[r == 0] = 1e-6
-    u = d / r[:, None]
-    r0 = float(np.median(r))
-    w2 = width ** 2
-    gram = np.exp((u @ u.T - 1.0) / w2)
-    weights = np.linalg.solve(gram + smoothing * np.eye(len(u)), r - r0)
-    polar_max = float(np.clip(np.percentile(np.arccos(np.clip(u[:, 2], -1, 1)), 99) + 0.12, 1.2, 2.3))
-    polar = np.linspace(0, polar_max, rings + 1)
-    az = np.linspace(0, 2 * np.pi, segments, endpoint=False)
-    pp, aa = np.meshgrid(polar, az, indexing="ij")
-    dirs = np.stack([np.sin(pp) * np.cos(aa), np.sin(pp) * np.sin(aa), np.cos(pp)], -1).reshape(-1, 3)
-    radius = (r0 + np.exp((dirs @ u.T - 1.0) / w2) @ weights) * 0.96  # inside the electrodes: their discs on it
-    vertices = center + dirs * radius[:, None]
-    i, j = np.meshgrid(np.arange(rings), np.arange(segments), indexing="ij")
-    a = i * segments + j
-    b = i * segments + (j + 1) % segments
-    c = (i + 1) * segments + j
-    e = (i + 1) * segments + (j + 1) % segments
-    tris = np.concatenate([np.stack([a, c, b], -1).reshape(-1, 3), np.stack([b, c, e], -1).reshape(-1, 3)])
-    return vertices, tris
-
-
 #: Coil sizes as shares of the spacing between locations (BIDS Manager's ``meeg3d``).
 MAG_HALF = 0.36
 DISC_RADIUS = 0.36
@@ -575,7 +561,8 @@ def coil_tiles(sensors: Sequence[dict], layer_of: Dict[str, int], n_layers: int,
     """The coil tiles of ``sensors`` (each a dict: name, kind ("mag", "grad", "eeg"), coil (coil type), pos (3),
     ex, ey, ez (its axes; NaN without)), one :class:`Tiles` per layer (``layer_of``: each name's layer).
     A location's magnetometer and gradiometers (MEGIN) share one square: the gradiometers split its upper half
-    when the magnetometer is drawn too, else the whole of it; round coils and electrodes are discs."""
+    when the magnetometer is drawn too, else the whole of it; round coils are discs (EEG electrodes are drawn
+    as spheres, :func:`meg_qc.report.head3d.sensor_meshes`)."""
     out = [Tiles([], [], [], [], []) for _ in range(n_layers)]
     if not sensors:
         return out
@@ -609,9 +596,8 @@ def _location_tiles(out: List[Tiles], sensors: Sequence[dict], members: List[int
 
 
 def _round(sensors: Sequence[dict], members: List[int], style: str) -> bool:
-    """True when a location is drawn as discs: asked for, or an electrode or a round coil (CTF, KIT, 4D)."""
-    return style == "discs" or any(sensors[m]["kind"] == "eeg" or (int(sensors[m].get("coil") or 0) & 0xFFFF)
-                                   in ROUND_COILS for m in members)
+    """True when a location is drawn as discs: asked for, or a round coil (CTF, KIT, 4D)."""
+    return style == "discs" or any((int(sensors[m].get("coil") or 0) & 0xFFFF) in ROUND_COILS for m in members)
 
 
 def _squares(mags: List[int], grads: List[int], members: List[int], half: float):
@@ -729,9 +715,9 @@ def _finite(value) -> bool:
     return np.isfinite(_float(value))
 
 
-__all__ = ["BOX_SHARE", "Box", "DISC_RADIUS", "LAYOUT_EDGE", "Layout2D", "MAG_HALF", "PROJECTION_EDGE",
+__all__ = ["BOX_SHARE", "Box", "DISC_RADIUS", "LAYOUT_EDGE", "Layout2D", "MAG_HALF", "NECK_CUT", "PROJECTION_EDGE",
            "ROUND_COILS", "Tiles", "TopoGrid", "apply", "box_layout", "circle", "clip_convex", "coil_tiles",
-           "combine_rms", "contours", "device_to_head", "fit_head_surface", "fit_in_head", "generic_head",
+           "combine_rms", "contours", "device_to_head", "fit_in_head", "generic_head",
            "head_outline", "head_scale", "helmet", "inside_head", "layout_2d", "layout_name", "location_mag", "locations",
            "project", "region_zones", "sensors_of", "separate", "spacing_of", "sphere_center", "value_range",
            "zone_cells"]

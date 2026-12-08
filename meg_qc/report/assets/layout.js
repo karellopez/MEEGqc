@@ -2,7 +2,9 @@
    drawn at (from what it holds: two color bars, a legend, a 3-D scene); a card is never narrower than what its
    figures need side by side: it takes more columns of the 12-column grid, a whole row, or its figures stack. A
    figure's height is its card's, never measured from the figure. A row of buttons that does not fit its panel
-   wraps, and folds into a menu when it would take more than two lines. Tested in Node (tests/js). */
+   wraps, and becomes one dropdown (a pick) when it would take more lines than its place allows or holds more
+   choices than buttons can show; the pick's list is searched and stepped through by the rules here. A hover label
+   is moved back inside its card. Tested in Node (tests/js). */
 (function (root) {
   "use strict";
   const M = root.MEEGQC = root.MEEGQC || {};
@@ -60,10 +62,97 @@
     return built;
   };
 
-  /** True when a row of buttons should fold into a menu: it is wider than its panel even wrapped, or wrapped into
-      more than two lines. */
-  L.shouldFold = function shouldFold(rowHeight, lineHeight, widest, available) {
-    return widest > available + 0.5 || rowHeight > 2.2 * lineHeight;
+  /** The cards of a grid (``placed``: {span} in their order) packed into rows of 12 columns as the grid places
+      them, each row's columns left over given out to its cards, the narrowest first, so a card alone in its row
+      or a row that wraps short fills the row (the spans are changed in place). */
+  L.fillRows = function fillRows(placed) {
+    let row = [], used = 0;
+    const fill = () => {
+      let left = L.COLUMNS - used;
+      while (left > 0 && row.length) {
+        const p = row.slice().sort((a, b) => a.span - b.span)[0];
+        p.span++; left--;
+      }
+    };
+    for (const p of placed) {
+      if (used + p.span > L.COLUMNS) { fill(); row = []; used = 0; }
+      row.push(p); used += p.span;
+    }
+    fill();
+    return placed;
+  };
+  /** More choices than this are never a row of buttons: they are one pick, whatever the room (a dataset's 60 runs,
+      a multi-dataset report's hundreds of datasets). */
+  L.MAX_BUTTONS = 12;
+  /** A pick with this many choices or more has a search field; with fewer, typing jumps to a choice. */
+  L.SEARCH_FROM = 9;
+  /** True when a row of ``count`` buttons should be one pick: more than L.MAX_BUTTONS of them, a button wider than
+      its panel, or the row wrapped into more than ``lines`` lines (one in the top bar, two in a card). */
+  L.asPick = function asPick(count, rowHeight, lineHeight, widest, available, lines) {
+    return count > L.MAX_BUTTONS || widest > available + 0.5 || rowHeight > (lines + 0.2) * lineHeight;
+  };
+  const sameNumber = (label, word) => /^[0-9]+$/.test(word) && label.split(/[^0-9]+/).some((n) => n !== "" && +n === +word);
+  /** The choices (their places in ``labels``) whose label holds every word of ``query``, case aside, best first:
+      the label itself (a number matching its value: "5" is "05"), then labels that start with it, then a label
+      with a word that starts with it, then the rest, each in its own order. An empty query keeps them all. */
+  L.pickFilter = function pickFilter(labels, query) {
+    const words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean), q = words.join(" ");
+    const rank = (label) => {
+      const l = String(label).toLowerCase();
+      if (!words.every((w) => l.includes(w) || sameNumber(l, w))) return -1;
+      if (!q || l === q || (words.length === 1 && /^[0-9]+$/.test(l) && sameNumber(l, q))) return 0;
+      if (l.startsWith(q)) return 1;
+      return l.split(/[^a-z0-9]+/).some((part) => part.startsWith(q) || sameNumber(part, q)) ? 2 : 3;
+    };
+    const out = [];
+    labels.forEach((label, i) => { const r = rank(label); if (r >= 0) out.push([r, i]); });
+    return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[1]);
+  };
+  /** The choice a step (``dir`` +1 the next, -1 the previous) from ``cur`` lands on, past those not ``avail``able;
+      -1 when there is none that way (the ends do not wrap). */
+  L.pickStep = function pickStep(avail, cur, dir) {
+    for (let i = cur + dir; i >= 0 && i < avail.length; i += dir) if (avail[i]) return i;
+    return -1;
+  };
+  /** Where a key moves the highlight in a pick's list of ``n`` (``pos`` its place, -1 for none): the arrows by one,
+      Page Up and Page Down by eight, Home and End to the ends; null for any other key. */
+  L.pickKey = function pickKey(key, pos, n) {
+    const to = { ArrowDown: pos + 1, ArrowUp: pos - 1, PageDown: pos + 8, PageUp: pos - 8, Home: 0, End: n - 1 }[key];
+    return to === undefined || !n ? null : Math.max(0, Math.min(n - 1, to));
+  };
+  /** How much room an axis title (a box [left, top, right, bottom]) lacks between its tick labels' facing edge
+      (``edge``: their left for a vertical title, their bottom for a horizontal one) and the figure's edge, with
+      ``gap`` to the labels and 2 px to the figure; 0 when it has it. */
+  L.titleRoomLack = function titleRoomLack(title, edge, fig, vertical, gap) {
+    const size = vertical ? title[2] - title[0] : title[3] - title[1];
+    const room = vertical ? edge - fig[0] : fig[3] - edge;
+    return Math.max(0, size + gap + 2 - room);
+  };
+  /** How far to move an axis title that meets its tick labels or leaves the figure so it lies ``gap`` from the
+      labels (beside them for a vertical title, under them for a horizontal one) and inside the figure: along x for a
+      vertical title, along y for a horizontal one; 0 for a title already clear (left where plotly put it). */
+  L.titleShift = function titleShift(title, edge, fig, vertical, gap) {
+    if (vertical) {
+      if (title[2] <= edge - gap + 0.5 && title[0] >= fig[0] + 1.5) return 0;
+      let d = edge - gap - title[2];                  // its right side gap from the labels' left
+      if (title[0] + d < fig[0] + 2) d = fig[0] + 2 - title[0];
+      return d;
+    }
+    if (title[1] >= edge + gap - 0.5 && title[3] <= fig[3] - 1.5) return 0;
+    let d = edge + gap - title[1];                    // its top gap under the labels' bottom
+    if (title[3] + d > fig[3] - 2) d = fig[3] - 2 - title[3];
+    return d;
+  };
+  /** How far to move a box [left, top, right, bottom] so it lies inside ``panel`` (the same form) with ``pad`` to
+      spare: [dx, dy]; a box larger than the panel's room is centered in it. */
+  L.inside = function inside(box, panel, pad) {
+    const along = (lo, hi, plo, phi) => {
+      const room = phi - plo - 2 * pad, size = hi - lo;
+      if (size > room) return plo + pad + (room - size) / 2 - lo;
+      if (lo < plo + pad) return plo + pad - lo;
+      return hi > phi - pad ? phi - pad - hi : 0;
+    };
+    return [along(box[0], box[2], panel[0], panel[2]), along(box[1], box[3], panel[1], panel[3])];
   };
   /** The elements whose box crosses their panel's edge (the check the tests run on every page): ``boxes`` are
       [left, top, right, bottom] with their panel's in ``panel``; a tolerance of half a pixel. */
@@ -71,6 +160,53 @@
     const out = [];
     boxes.forEach((b, i) => { if (b[0] < panel[0] - 0.5 || b[2] > panel[2] + 0.5 || b[1] < panel[1] - 0.5 || b[3] > panel[3] + 0.5) out.push(i); });
     return out;
+  };
+
+  /** The camera's nearest distance (its units) at which every point of ``outline`` (an EEG head's convex hull in the
+      camera's units around what it looks at, x y z after each other) falls within ``fill`` of a figure ``aspect``
+      (width over height) wide and high, plotly's field of view ``fov`` being the vertical one, seen from ``eye``'s
+      height and turned to every side about the vertical axis (every ``step`` degrees: the turntable): a point
+      ``lateral`` from the view's middle and ``depth`` nearer the camera needs depth + lateral / (fill times the
+      tangent of the half view). The head fills its card at every size and stays whole when turned
+      (meg_qc.report.figures.scene3d.fit_distance). */
+  L.fitDistance = function fitDistance(outline, eye, fov, fill, aspect, step) {
+    const el = Math.asin(Math.max(-1, Math.min(1, eye[2] / Math.hypot(eye[0], eye[1], eye[2]))));
+    const ky = fill * Math.tan(fov / 2), kx = ky * aspect, ce = Math.cos(el), se = Math.sin(el);
+    let need = 0;
+    for (let deg = 0; deg < 360; deg += step) {
+      const az = deg * Math.PI / 180, ca = Math.cos(az), sa = Math.sin(az);
+      // toward the camera, the view's right (level) and its up (toward x right)
+      const t = [ce * ca, ce * sa, se], r = [-sa, ca, 0], u = [t[1] * r[2] - t[2] * r[1], t[2] * r[0] - t[0] * r[2], t[0] * r[1] - t[1] * r[0]];
+      for (let k = 0; k + 2 < outline.length; k += 3) {
+        const x = outline[k], y = outline[k + 1], z = outline[k + 2], depth = x * t[0] + y * t[1] + z * t[2];
+        need = Math.max(need, depth + Math.abs(x * r[0] + y * r[1]) / kx, depth + Math.abs(x * u[0] + y * u[1] + z * u[2]) / ky);
+      }
+    }
+    return need;
+  };
+  /** Each QC mark's place in an EEG head's scene: its electrode's center (``centers``, x y z after each other, m)
+      moved ``lift`` toward the camera at ``eye`` (the camera's units: in the data, ``mid`` plus ``eye`` times
+      ``unit``), so the mark is drawn on its electrode from any side (meg_qc.report.figures.scene3d.facing): [xs, ys, zs]. */
+  L.facing = function facing(centers, mid, unit, eye, lift) {
+    const cam = [0, 1, 2].map((a) => mid[a] + eye[a] * unit), out = [[], [], []];
+    for (let k = 0; k + 2 < centers.length; k += 3) {
+      const d = [0, 1, 2].map((a) => cam[a] - centers[k + a]), n = Math.hypot(d[0], d[1], d[2]) || 1;
+      for (let a = 0; a < 3; a++) out[a].push(centers[k + a] + d[a] / n * lift);
+    }
+    return out;
+  };
+  /** Asks gathered into steps: ``ask(x)`` puts x in the next step and returns that step's promise; every x asked
+      before the step runs is given to ``run`` together, once (asked again meanwhile, still once); one asked while a
+      step runs goes to a new one. ``chain(fn)`` appends a step to its queue and returns its promise (the page's
+      draw queue: a figure's resizes, all asked by one window resize, done in one step). */
+  L.gather = function gather(chain, run) {
+    const asked = new Set();
+    let step = null;
+    return function ask(x) {
+      asked.add(x);
+      if (!step) step = chain(() => { step = null; const xs = [...asked]; asked.clear(); return run(xs); });
+      return step;
+    };
   };
 
   if (typeof module !== "undefined" && module.exports) module.exports = M;

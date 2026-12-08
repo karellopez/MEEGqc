@@ -220,18 +220,16 @@ def test_dataset_means_has_the_shared_bar_of_every_summary_grid():
 def test_every_shared_bar_takes_part_in_the_plot_settings():
     """The panel lists the bars' controls (``__psSources``) and presses their
     buttons; every report registers its bars when it binds them."""
-    from meg_qc.plotting import (meg_qc_dataset_plots, meg_qc_dataset_qc_plots,
-                                 meg_qc_multi_dataset_plots)
+    from meg_qc.plotting import meg_qc_dataset_qc_plots, meg_qc_multi_dataset_plots
     from meg_qc.plotting.meg_qc_plots import _PLOT_SETTINGS_JS as js
     assert "function __psRegisterSharedBar(bar)" in js
     for name in ("__psTitleKinds", "__psKinds", "__psCollectUnique"):
         body = js[js.index(f"function {name}("):]
         body = body[:body.index("\n      }\n")]
         assert "__psSources()" in body and "__psAllPayloads()" not in body, name
-    pages = {  # each report's page, empty: its script is the same whatever it shows
-        "dataset QA": meg_qc_dataset_plots._build_report_html("ds", {}, {}),
-        "dataset QC": meg_qc_dataset_qc_plots._build_report_html("ds", pd.DataFrame(), [], "", {}, {},
-                                                                 allowed_tabs=[]),
+    pages = {  # each multi-dataset report's page, empty: its script is the same whatever it shows
+        "multi-dataset QC": meg_qc_dataset_qc_plots._build_report_html("ds", pd.DataFrame(), [], "", {}, {},
+                                                                       allowed_tabs=[]),
         "multi-dataset QA": meg_qc_multi_dataset_plots._build_multi_dataset_report_html([], []),
     }
     for name, page in pages.items():

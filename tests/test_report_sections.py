@@ -1,9 +1,9 @@
-"""M3.1f, M3.3: choosing the parts a dataset-level report builds (the report
+"""M3.1f, M3.3: choosing the parts a multi-dataset report builds (the report
 options ``parts``, ``skip_parts`` and ``add_parts``; meg_qc.plotting.page_sections
 over meg_qc.report.parts): a left-out family is not read or drawn, the
 families built are the full page's figure for figure, the page's frame is
-always there, and the page names what it leaves out. (The subject report's
-parts: tests/test_subject_report.py.)"""
+always there, and the page names what it leaves out. (The subject and the
+dataset reports' parts: tests/test_subject_report.py, tests/test_dataset_report.py.)"""
 from __future__ import annotations
 
 import importlib.util
@@ -60,9 +60,7 @@ def _pages(datasets, options):
 
 def _built_pages(datasets, options):
     first, second = datasets
-    made = {"dataset QA": dsp.make_dataset_plots_meg_qc(str(first), report_options=options)["report"],
-            "dataset QC": qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=options),
-            "multi-dataset QC": qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)],
+    made = {"multi-dataset QC": qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)],
                                                                        report_options=options),
             "multi-dataset QA": multi.make_multi_dataset_plots_meg_qc([str(first), str(second)],
                                                                       report_options=options)["meg_report"]}
@@ -117,7 +115,7 @@ def _subsequence(part, whole):
     return positions
 
 
-@pytest.mark.parametrize("kind", ["dataset QA", "dataset QC", "multi-dataset QC", "multi-dataset QA"])
+@pytest.mark.parametrize("kind", ["multi-dataset QC", "multi-dataset QA"])
 def test_a_dataset_level_report_builds_its_sections_as_the_full_page_does(datasets, kind):
     full = _pages(datasets, ReportOptions())[kind]
     page = _pages(datasets, PSD)[kind]
@@ -138,7 +136,7 @@ def test_a_dataset_level_report_builds_its_sections_as_the_full_page_does(datase
         assert sum("GQI" in t for t in where_b) == sum("GQI" in t for t in where_a) > 0
 
 
-@pytest.mark.parametrize("kind", ["dataset QA", "dataset QC", "multi-dataset QC", "multi-dataset QA"])
+@pytest.mark.parametrize("kind", ["multi-dataset QC", "multi-dataset QA"])
 def test_the_ecg_eog_provenance_belongs_to_ecg_and_eog(datasets, kind):
     """M3.1g item 4: the "ECG/EOG signal provenance" sub-tab was the frame; it is ECG's and EOG's, built when the
     page builds either, and left out (with what it would read) otherwise."""
@@ -151,35 +149,29 @@ def test_the_ecg_eog_provenance_belongs_to_ecg_and_eog(datasets, kind):
 
 def test_the_provenance_left_out_costs_nothing(datasets, monkeypatch):
     calls = []
-    monkeypatch.setattr(dsp, "_reference_provenance_html", lambda *a, **k: calls.append("QA") or "")
     monkeypatch.setattr(qcp, "_qc_provenance_section_html", lambda *a, **k: calls.append("QC") or "")
     monkeypatch.setattr(multi, "_build_multi_reference_provenance_section", lambda *a, **k: calls.append("multi") or "")
     first, second = datasets
-    dsp.make_dataset_plots_meg_qc(str(first), report_options=PSD)
-    qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=PSD)
+    qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], report_options=PSD)
     multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], report_options=PSD)
     assert calls == []
-    dsp.make_dataset_plots_meg_qc(str(first), report_options=ReportOptions(parts=("eog",)))
-    assert "QA" in calls
+    multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], report_options=ReportOptions(parts=("eog",)))
+    assert "multi" in calls
 
 
 def test_a_left_out_section_costs_nothing(datasets, monkeypatch):
-    """Its figures are never made: the channel x epoch maps (STD and PtP),
-    one cumulative distribution per tab (PSD's), the QC report's metric
-    panels of the GQI and PSD only."""
-    calls = {"heatmaps": 0, "ecdf": [], "qc panels": []}
-    real_ecdf, real_panel = dsp._make_ecdf_figure, qcp._metric_tab_content
-    monkeypatch.setattr(dsp, "plot_heatmap_sorted_channels_windows",
+    """Its figures are never made: the channel x epoch maps (STD and PtP), the QC report's metric panels of the
+    GQI and PSD only."""
+    calls = {"heatmaps": 0, "qc panels": []}
+    real_panel = qcp._metric_tab_content
+    monkeypatch.setattr(multi, "plot_heatmap_sorted_channels_windows",
                         lambda *a, **k: calls.__setitem__("heatmaps", calls["heatmaps"] + 1))
-    monkeypatch.setattr(dsp, "_make_ecdf_figure", lambda values, title, x: calls["ecdf"].append(title)
-                        or real_ecdf(values, title, x))
     monkeypatch.setattr(qcp, "_metric_tab_content", lambda df, metric, **k: calls["qc panels"].append(metric)
                         or real_panel(df, metric, **k))
-    first, _second = datasets
-    dsp.make_dataset_plots_meg_qc(str(first), report_options=PSD)
-    qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=PSD)
+    first, second = datasets
+    multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], report_options=PSD)
+    qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)], report_options=PSD)
     assert calls["heatmaps"] == 0
-    assert calls["ecdf"] and all(title.startswith("Mains relative amplitude ECDF") for title in calls["ecdf"])
     assert calls["qc panels"] and set(calls["qc panels"]) == {"GQI", "PSD"}
 
 
@@ -187,7 +179,7 @@ def test_a_report_without_sections_of_a_kind_builds_its_frame_only(datasets):
     """A page left with no section of its own families (the subject's Head and
     Events in a dataset QC report) keeps its frame: header, overview tables,
     the GQI, settings; and says what it leaves out."""
-    page = _pages(datasets, ReportOptions(parts=("events",)))["dataset QC"]
+    page = _pages(datasets, ReportOptions(parts=("events",)))["multi-dataset QC"]
     places = _contexts(page)
     assert places and all("GQI" in t for t in places), [t for t in places if "GQI" not in t][:5]
     assert "leaves out STD, PtP, PSD, ECG, EOG and Muscle because it was built with --parts events" in page

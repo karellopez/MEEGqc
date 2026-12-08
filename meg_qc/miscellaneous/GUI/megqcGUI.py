@@ -2603,9 +2603,10 @@ class MainWindow(QMainWindow):
         plot_form = QFormLayout(plot_box)
 
         self.chk_qa_subject = QCheckBox("QA subject reports")
-        self.chk_qa_dataset = QCheckBox("QA dataset reports")
+        # Both dataset modes build the ONE dataset report (QA and QC in one, every GQI attempt inside), once.
+        self.chk_qa_dataset = QCheckBox("Dataset reports (QA and QC in one)")
         self.chk_qa_multi_dataset = QCheckBox("QA multi-dataset report")
-        self.chk_qc_dataset = QCheckBox("QC dataset report(s)")
+        self.chk_qc_dataset = QCheckBox("Dataset reports, opening on a GQI attempt")
         self.chk_qc_multi_dataset = QCheckBox("QC multi-dataset report")
         self.chk_qa_subject.setChecked(True)
 
@@ -3664,16 +3665,17 @@ class MainWindow(QMainWindow):
         qa_multi_dataset_selected = self.chk_qa_multi_dataset.isChecked()
         qc_dataset_selected = self.chk_qc_dataset.isChecked()
         qc_multi_dataset_selected = self.chk_qc_multi_dataset.isChecked()
-        input_tsv_allowed = qc_dataset_selected and dataset_count == 1 and not qc_multi_dataset_selected
+        dataset_selected = qa_dataset_selected or qc_dataset_selected
+        input_tsv_allowed = dataset_selected and dataset_count == 1 and not qc_multi_dataset_selected
         self.plot_input_tsv.setEnabled(input_tsv_allowed)
         if not input_tsv_allowed:
             self.plot_input_tsv.clear()
-        attempt_allowed = qc_dataset_selected or qc_multi_dataset_selected
+        attempt_allowed = dataset_selected or qc_multi_dataset_selected
         self.plot_attempt.setEnabled(attempt_allowed)
         if not attempt_allowed:
             self.plot_attempt.setValue(0)
-        mode_count = sum(1 for s in [qa_subject_selected, qa_dataset_selected, qa_multi_dataset_selected, qc_dataset_selected, qc_multi_dataset_selected] if s)
-        output_allowed = mode_count == 1 and (qa_multi_dataset_selected or qc_multi_dataset_selected or (qc_dataset_selected and dataset_count == 1))
+        mode_count = sum([qa_subject_selected, dataset_selected, qa_multi_dataset_selected, qc_multi_dataset_selected])
+        output_allowed = mode_count == 1 and (qa_multi_dataset_selected or qc_multi_dataset_selected or (dataset_selected and dataset_count == 1))
         self.plot_output_report.setEnabled(output_allowed)
         if not output_allowed:
             self.plot_output_report.clear()

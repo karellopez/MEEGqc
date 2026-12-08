@@ -3,8 +3,9 @@ its own (the report option ``tabs_side_by_side``, --build-tabs-side-by-side;
 meg_qc.plotting.tab_processes).
 
 The page built with the option is the page built without it, byte for byte
-but its time stamp (every kind: dataset QA and QC, multi-dataset QA and QC,
-also with the options that change what a page holds); the processes are
+but its time stamp (every kind with top tabs: multi-dataset QA and QC since the
+dataset report of 3.3c2 has none, also with the options that change what a page
+holds); the processes are
 started with spawn; a tab that fails makes the page fail with its error, a
 process that ends without its tab with a sentence, and no process is left
 behind (also when the build is stopped, and when the process that started
@@ -280,10 +281,6 @@ def _built(datasets, options, n_jobs):
     first, second = datasets
     made = {}
     for name, build in (
-            ("dataset QA", lambda: dsp.make_dataset_plots_meg_qc(str(first), report_options=options,
-                                                                 n_jobs=n_jobs)["report"]),
-            ("dataset QC", lambda: qcp.make_dataset_qc_plots_meg_qc(str(first), report_options=options,
-                                                                    n_jobs=n_jobs)),
             ("multi-dataset QC", lambda: qcp.make_dataset_qc_plots_multi_meg_qc(
                 [str(first), str(second)], report_options=options, n_jobs=n_jobs)),
             ("multi-dataset QA", lambda: multi.make_multi_dataset_plots_meg_qc(
@@ -299,7 +296,7 @@ def test_every_dataset_level_page_built_side_by_side_is_the_page(datasets, other
     plain = _built(datasets, others, -1)
     import dataclasses
     side_by_side = _built(datasets, dataclasses.replace(others, tabs_side_by_side=True), -1)
-    assert set(plain) == {"dataset QA", "dataset QC", "multi-dataset QC", "multi-dataset QA"}
+    assert set(plain) == {"multi-dataset QC", "multi-dataset QA"}
     for name in plain:
         assert side_by_side[name] == plain[name], name
         assert plain[name].count("class='tab-btn") >= 3, name
@@ -309,19 +306,22 @@ def test_a_page_is_the_same_built_alone_or_after_another(datasets):
     """M3.1i: a page's switches are numbered from 1 on the page, so a page
     built after other pages in one process is byte for byte the page built
     first but its time stamp (before, its switches went on numbering)."""
+    from meg_qc.report.dataset_build import make_dataset_reports
     first, second = datasets
-    build = lambda: STAMP.sub("", Path(dsp.make_dataset_plots_meg_qc(str(first))["report"]).read_text(  # noqa: E731
-        encoding="utf-8"))
+
+    def build():
+        page = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])["meg_report"]
+        return STAMP.sub("", Path(page).read_text(encoding="utf-8"))
     alone = build()
-    multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])
-    qcp.make_dataset_qc_plots_meg_qc(str(second))
+    qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)])
+    make_dataset_reports(str(second))
     assert build() == alone
     assert "fig-toggle-1'" in alone and alone.count("data-fig-toggle=") > 1
 
 
 def test_a_page_whose_tab_fails_in_its_process_is_not_written(datasets, monkeypatch):
     """The tab's own error ends the report, which writes nothing."""
-    first, _second = datasets
+    first, second = datasets
     reports_folder = Path(first) / "derivatives" / "MEEGqc" / "reports"
     before = sorted(p.name for p in reports_folder.glob("*")) if reports_folder.exists() else []
     real = dsp.tab_accumulators_of
@@ -329,9 +329,9 @@ def test_a_page_whose_tab_fails_in_its_process_is_not_written(datasets, monkeypa
     def broken_tabs(acc_by_type):
         tabs = real(acc_by_type)
         return {name: Broken() if name == "MAG" else acc for name, acc in tabs.items()}
-    monkeypatch.setattr(dsp, "tab_accumulators_of", broken_tabs)
+    monkeypatch.setattr(multi, "tab_accumulators_of", broken_tabs)
     with pytest.raises(AttributeError, match="this accumulator is broken"):
-        dsp.make_dataset_plots_meg_qc(str(first), report_options=ON, n_jobs=-1)
+        multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], report_options=ON, n_jobs=-1)
     after = sorted(p.name for p in reports_folder.glob("*")) if reports_folder.exists() else []
     assert after == before
 
@@ -346,8 +346,8 @@ class Broken:
 
 def test_the_option_changes_nothing_with_one_job(datasets, monkeypatch):
     monkeypatch.setattr(tp.multiprocessing, "get_context", lambda *a: (_ for _ in ()).throw(AssertionError))
-    first, _second = datasets
-    page = dsp.make_dataset_plots_meg_qc(str(first), report_options=ON, n_jobs=1)["report"]
+    first, second = datasets
+    page = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)], report_options=ON, n_jobs=1)["meg_report"]
     assert "lazy-payload-1" in Path(page).read_text(encoding="utf-8")
 
 
@@ -395,8 +395,8 @@ def test_a_tab_warns_as_the_page_s_filters_say(monkeypatch):
 
 
 def test_every_kind_of_dataset_level_page_builds_its_tabs_apart_with_the_option(datasets, monkeypatch):
-    """With the option and more than one job, the dataset QA, QC and multi-dataset QA and QC pages build their top
-    tabs in processes (the multi-dataset QA page gives each tab's process that tab's accumulators only)."""
+    """With the option and more than one job, the multi-dataset QA and QC pages build their top tabs in processes
+    (the multi-dataset QA page gives each tab's process that tab's accumulators only)."""
     built, real = [], tp._built_apart
 
     def recorded(build, arguments, page, workers):
@@ -407,8 +407,7 @@ def test_every_kind_of_dataset_level_page_builds_its_tabs_apart_with_the_option(
         return real(build, arguments, page, workers)
     monkeypatch.setattr(tp, "_built_apart", recorded)
     _built(datasets, ON, 2)
-    assert sorted(m for m, _n, _w in built) == ["meg_qc_dataset_plots", "meg_qc_dataset_qc_plots",
-                                                "meg_qc_dataset_qc_plots", "meg_qc_multi_dataset_plots"]
+    assert sorted(m for m, _n, _w in built) == ["meg_qc_dataset_qc_plots", "meg_qc_multi_dataset_plots"]
     assert all(n >= 2 and w == 2 for _m, n, w in built), built
 
 

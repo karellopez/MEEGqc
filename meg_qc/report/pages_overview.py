@@ -10,7 +10,8 @@ import numpy as np
 from meg_qc.report.figures.common import num, percent
 from meg_qc.report.markup import E, as_float, table
 from meg_qc.report.page import Key, Page, Section
-from meg_qc.report.pages_quality import PENALTY_WORDS
+from meg_qc.report.notes import note_box
+from meg_qc.report.pages_quality import PENALTY_WORDS, muscle_rate
 from meg_qc.report.palette import gqi_band, gqi_text_color
 from meg_qc.report.reading import TYPE_LABEL, TYPE_WORDS, RecordingData
 
@@ -132,8 +133,8 @@ class OverviewPages:
         tiles = []
         ct = (r.summary.get("channel_types") or {}).get(t, {})
         if ct.get("mains_ratio") is not None:
-            tiles.append(_tile("Mains share, mean of the channels", num(ct["mains_ratio"]), "",
-                               "of each channel's spectrum at the mains frequency", "#psd"))
+            tiles.append(_tile("Mains share, mean of the channels", percent(100 * float(ct["mains_ratio"]), 2), "",
+                               "of each channel's amplitude spectrum within 1 Hz of the mains frequency", "#psd"))
         noise = self.noise_of(r, t)
         if noise is not None:
             tiles.append(_tile("Noise peaks", percent(100 * float(noise["share"].sum())), "",
@@ -166,7 +167,8 @@ class OverviewPages:
         mus = r.summary.get("muscle") or {}
         if mus and mus.get("channel_type") == t:
             tiles.append(_tile("Muscle events", str(mus.get("n_events", 0)), "",
-                               f"z above the threshold, on {TYPE_WORDS.get(t, t)}", "#muscle", True,
+                               f"{muscle_rate(mus.get('n_events'), mus.get('seconds')).split(', ', 1)[-1]}; z above "
+                               f"the threshold, on {TYPE_WORDS.get(t, t)}", "#muscle", True,
                                bool(mus.get("n_events"))))
         rv = r.summary.get("recording_values") or {}
         if rv.get("head_max_displacement") is not None:
@@ -190,12 +192,13 @@ class OverviewPages:
                                ("ECG", "ECG"), ("EOG", "EOG"), ("MUSCLE", "Muscle"), ("HEAD", "Head motion"),
                                ("STIMULUS", "Events")):
             # each line once: the calculation repeats some (the same line in two measures, or twice in one)
-            lines = [x for x in dict.fromkeys(r.notes(section)) if x not in said]
+            lines = [x for x in dict.fromkeys(r.notes(section)) if x not in said][:12]
             said.update(lines)
-            for line in lines[:6]:
-                warn = re.search(r"megnet stands|reconstruct|no usable|not found|could not|failed|did not pass|too noisy",
-                                 line, re.I)
-                boxes.append(f"<div class='notebox{' warn' if warn else ''}'><b>{E(label)}</b>{E(line)}</div>")
+            if lines:
+                # one measure's note is one note, its lines together (as its measure's page shows it)
+                warn = any(re.search(r"megnet stands|reconstruct|no usable|not found|could not|failed|did not pass|"
+                                     r"too noisy", line, re.I) for line in lines)
+                boxes.append(note_box(lines, label, bool(warn)))
         return Key(html=f"<div class='notes'>{''.join(boxes)}</div>" if boxes else
                    "<p class='note'>The calculation noted nothing for this recording.</p>")
 
@@ -203,7 +206,7 @@ class OverviewPages:
     def page_findings(self, entry) -> Page:
         return self.page(entry, [Section("What stands out", "fd-top", [
             self.card("subject.findings.flags", "fd-ranked", "What the thresholds flag, largest share first",
-                      self.keys_for(self.ranked)),
+                      self.keys_for(self.ranked), sub=RANK_RULE),
             self.card("subject.findings.outliers", "fd-outliers", "Channels that stand out from their type",
                       self.keys_for(self.outliers))])])
 
@@ -212,7 +215,7 @@ class OverviewPages:
                  + _muscle_head_items(r, t))
         if not items:
             return None
-        items.sort(key=lambda x: -x[0])
+        items.sort(key=lambda x: (x[0] is None, -(x[0] or 0.0), -(x[5] if len(x) > 5 else 0.0)))
         return Key(html=f"<div class='ranked'>{_ranked_rows(items)}</div>")
 
     def _amplitude_items(self, r: RecordingData, t: str):
@@ -289,13 +292,20 @@ def _flag_items(a, measure: str, fam: str, n: int):
     return items
 
 
+#: How What to look at orders the flags (its card says it).
+RANK_RULE = ("Ranked by the share each flag takes of its whole (the channels, the epochs, the average spectrum or the "
+             "seconds), largest first; muscle events are counted, not a share of anything: they follow the shares, "
+             "with their rate per minute.")
+
+
 def _muscle_head_items(r: RecordingData, t: str):
     items = []
     mus = r.summary.get("muscle") or {}
     if mus and mus.get("channel_type") == t and mus.get("seconds"):
-        share = 100 * (mus.get("n_events") or 0) / max(1, mus.get("seconds"))
-        items.append((share, f"{mus.get('n_events', 0)} muscle events in {mus.get('seconds')} seconds", "#muscle", [],
-                      "Muscle"))
+        n = mus.get("n_events") or 0
+        rate = 60.0 * n / float(mus["seconds"])
+        items.append((None, f"{n} muscle events in {mus.get('seconds')} seconds scored", "#muscle", [], "Muscle",
+                      rate, muscle_rate(n, mus.get("seconds")).split(", ", 1)[-1]))
     rv = r.summary.get("recording_values") or {}
     if rv.get("head_fd_percent") is not None:
         items.append((float(rv["head_fd_percent"]), f"{percent(rv['head_fd_percent'])} of the seconds move more than "
@@ -304,11 +314,20 @@ def _muscle_head_items(r: RecordingData, t: str):
 
 
 def _ranked_rows(items) -> str:
+    """Each flag a row leading to its page: its family, its words and names, its share with a bar (a counted flag,
+    muscle, its rate in words, without a bar)."""
     return "".join(
-        f"<a class='rk' href='{h}'><span class='fam'>{E(fam)}</span><span>{E(txt)}<span class='names'>"
-        f"{E(', '.join(nm[:16]))}{' and more' if len(nm) > 16 else ''}</span></span><span class='share'>"
-        f"{percent(s)}<span class='bar'><i style='width:{min(100.0, s):.1f}%'></i></span></span></a>"
-        for s, txt, h, nm, fam in items)
+        f"<a class='rk' href='{it[2]}'><span class='fam'>{E(it[4])}</span><span>{E(it[1])}<span class='names'>"
+        f"{E(', '.join(it[3][:16]))}{' and more' if len(it[3]) > 16 else ''}</span></span>{_share_cell(it)}</a>"
+        for it in items)
+
+
+def _share_cell(item) -> str:
+    share = item[0]
+    if share is None:
+        return f"<span class='share rate'>{E(item[6])}</span>"
+    return (f"<span class='share'>{percent(share)}<span class='bar'><i style='width:{min(100.0, share):.1f}%'></i>"
+            "</span></span>")
 
 
 def _far(z):

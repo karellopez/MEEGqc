@@ -37,9 +37,32 @@ button, select, input { font: inherit; color: inherit; }
 .seg button.off { opacity: .45; }
 :root[data-mode="dark"] .seg button.on { background: var(--accent-soft); }
 .seg.folded { display: none; }
-.fold-btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); background: var(--surface2); border-radius: 10px;
-  padding: 4px 10px; cursor: pointer; font-size: 12.5px; color: var(--fg); max-width: 100%; }
-.fold-btn::after { content: ""; width: 7px; height: 7px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(45deg) translateY(-2px); }
+/* the pick: a row of choices that does not fit as buttons (page.js): the previous, the current one whole (it opens the
+   list), the next; its list searched as one types */
+.pick { display: inline-flex; align-items: stretch; gap: 2px; background: var(--surface2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 2px; max-width: 100%; min-width: 0; }
+.pick-btn { display: inline-flex; align-items: center; gap: 8px; border: 0; background: var(--surface); color: var(--fg); border-radius: 8px;
+  padding: 4px 10px; cursor: pointer; font-size: 12.5px; font-weight: 600; text-align: left; min-width: 0; box-shadow: 0 1px 2px rgba(0,0,0,.14); }
+:root[data-mode="dark"] .pick-btn { background: var(--accent-soft); }
+.pick-btn::after { content: ""; flex: none; width: 6px; height: 6px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
+  transform: rotate(45deg) translateY(-2px); }
+.pick-step { flex: none; width: 26px; border: 0; background: transparent; border-radius: 8px; cursor: pointer; color: var(--fg2);
+  display: inline-flex; align-items: center; justify-content: center; }
+.pick-step::before { content: ""; width: 6px; height: 6px; border-left: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
+  transform: rotate(45deg); margin-left: 3px; }
+.pick-step[data-step="1"]::before { transform: rotate(-135deg); margin-left: -3px; }
+.pick-step:hover:not(:disabled) { background: var(--surface); color: var(--fg); }
+.pick-step:disabled { opacity: .35; cursor: default; }
+.pick-pop { padding: 6px; max-width: min(440px, calc(100vw - 16px)); overflow: visible; }
+.pick-search { display: block; width: 100%; font-size: 13px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface2); color: var(--fg); margin-bottom: 6px; }
+.pick-list { max-height: min(56vh, 420px); overflow: auto; }
+.pick-opt { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 9px; border-radius: 8px; cursor: pointer;
+  font-size: 13px; color: var(--fg); }
+.pick-opt:hover, .pick-opt.active { background: var(--surface2); }
+.pick-opt.on { font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+.pick-opt.off { opacity: .5; }
+.pick-none { margin: 6px 9px; color: var(--muted); font-size: 12.5px; }
 .tools { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-wrap: wrap; }
 .tool { border: 1px solid var(--border); background: var(--surface); border-radius: 10px; min-height: 34px; padding: 0 12px; cursor: pointer;
   display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--fg2); }
@@ -157,20 +180,31 @@ body:not(.qc-off) [data-qa-only="1"] { display: none !important; }
 .gqi-badge .gqi-num { font-size: 30px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .gqi-badge .gqi-word { font-size: 14px; }
 .gqi-meta { font-size: 12.5px; color: var(--fg2); }
+/* a GQI's band in a table: its color as a dot beside the number and the word */
+.gqi-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; vertical-align: baseline;
+  box-shadow: 0 0 0 1px var(--border); }
 .insh { font-size: 16.5px; line-height: 1.6; max-width: 80ch; margin: 0; }
 .insh b { font-weight: 650; }
-.table-wrap { overflow: auto; max-height: 560px; border: 1px solid var(--border); border-radius: 10px; max-width: 100%; }
+.table-wrap { overflow: auto; max-height: 640px; border: 1px solid var(--border); border-radius: 10px; max-width: 100%; }
 .table-wrap.whole { max-height: none; }
 table.t { border-collapse: collapse; width: 100%; font-size: 12.8px; }
 table.t th, table.t td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+/* a cell breaks between words, never inside one (its table takes the width that needs, page.js); a path in code
+   breaks anywhere */
+table.t td { overflow-wrap: break-word; }
+table.t td code { overflow-wrap: anywhere; }
 table.t th { background: var(--surface2); position: sticky; top: 0; font-weight: 600; color: var(--fg2); z-index: 1;
   overflow-wrap: normal; }  /* a header keeps its words whole: its column is never narrower than its longest one */
 table.t td.num { font-variant-numeric: tabular-nums; text-align: right; font-size: 12px; white-space: nowrap; }  /* a number and its unit on one line */
+table.t th.num { text-align: right; font-family: inherit; font-size: inherit; }  /* a number column's header aligns as its numbers, in the text face */
+.table-count { margin-top: 4px; }
 table.t tr.qc-row td { background: var(--qc-soft); }
 table.kv td:first-child { color: var(--fg2); width: 45%; }
 .notes { display: grid; gap: 8px; }
 .notebox { border-left: 3px solid var(--info); background: var(--surface2); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
 .notebox.warn { border-left-color: var(--warn); }
+.notebox .nl { display: block; }
+.notebox .nl + .nl { margin-top: 2px; }
 .notebox b { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 2px; }
 .ranked { display: grid; gap: 8px; }
 .ranked a.rk { display: grid; grid-template-columns: minmax(60px, 90px) minmax(0, 1fr) minmax(90px, auto); gap: 12px; align-items: center; padding: 9px 12px;

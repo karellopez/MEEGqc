@@ -20,8 +20,7 @@ from meg_qc.plotting.report_options import ReportOptions
 import plotly.graph_objects as go
 import pytest
 
-from meg_qc.plotting import (lazy_figures as lf, meg_qc_dataset_plots, meg_qc_dataset_qc_plots,
-                             meg_qc_multi_dataset_plots)
+from meg_qc.plotting import lazy_figures as lf, meg_qc_dataset_qc_plots, meg_qc_multi_dataset_plots
 from meg_qc.plotting.distribution_figures import add_pooled_violin_and_box
 from meg_qc.plotting.payload_json import payload_text
 from meg_qc.plotting.report_page import (SCRIPT_START_JS, SCRIPT_START_VALUES_ONCE_JS, SHARED_ARRAYS_JS,
@@ -148,9 +147,7 @@ def test_a_page_without_the_option_writes_its_payloads_as_before():
 
 def _pages(values_once: bool) -> dict:
     return {
-        "dataset QA": meg_qc_dataset_plots._build_report_html(
-            "ds", {}, {}, report_options=ReportOptions(values_once=values_once)),
-        "dataset QC": meg_qc_dataset_qc_plots._build_report_html(
+        "multi-dataset QC": meg_qc_dataset_qc_plots._build_report_html(
             "ds", pd.DataFrame(), [], "", {}, {}, allowed_tabs=[],
             report_options=ReportOptions(values_once=values_once)),
         "multi-dataset QA": meg_qc_multi_dataset_plots._build_multi_dataset_report_html(

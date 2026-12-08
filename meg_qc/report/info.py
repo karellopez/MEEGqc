@@ -3,7 +3,9 @@
 * :func:`report_information`: when the report was built and by which MEEGqc,
   which MEEGqc computed what it shows (each recording's summary says), the
   calculation's command, software and machine (the header of its newest log),
-  the GQI attempts, the report's own command and options.
+  the GQI attempts, the report's own command and options; the header of the
+  calculation's newest run log is :func:`calculation_header` (the subject and
+  the dataset reports read it alike).
 * :func:`settings_viewer`: every setting the calculation used, by section in the
   order the MEEGqc app's settings window shows them, with its value, its default
   in the package's settings.ini, a mark when the two differ and its description
@@ -142,13 +144,14 @@ def _setting_row(r: dict) -> str:
 
 
 def _attempt_html(attempt: int, name: str, text: str) -> str:
-    """A GQI attempt's settings: each setting, its value and the package's default."""
-    rows = "".join(f"<tr><td><code>[{E(s)}] {E(r['key'])}</code></td><td class='num'>{E(r['value'])}</td>"
-                   f"<td class='num'>{E(r['default'] or '')}</td></tr>"
-                   for s, rr in settings_model(text) for r in rr)
-    return (f"<h4>GQI attempt {attempt}: <code>{E(name)}</code></h4><div class='table-wrap'><table class='t'>"
-            f"<thead><tr><th>Setting</th><th>Value</th><th>Package default</th></tr></thead><tbody>{rows}"
-            "</tbody></table></div>")
+    """A GQI attempt's settings: each setting, its value and the package's default (a table of the report's own
+    rule: whole up to its row limit, never scrolling sideways)."""
+    from meg_qc.report.markup import table
+
+    rows = [[f"<code>[{E(s)}] {E(r['key'])}</code>", E(r["value"]), E(r["default"] or "")]
+            for s, rr in settings_model(text) for r in rr]
+    return (f"<h4>GQI attempt {attempt}: <code>{E(name)}</code></h4>"
+            + table(["Setting", "Value", "Package default"], rows, num_cols=(1, 2), keep_empty=True))
 
 
 def log_header(path: Optional[Path]) -> Dict[str, str]:
@@ -176,7 +179,17 @@ def log_header(path: Optional[Path]) -> Dict[str, str]:
     return out
 
 
+def calculation_header(inventory) -> Dict[str, str]:
+    """The header of the calculation's newest run log (its kind of run, as meg_qc.calculation.meg_qc_pipeline
+    names it); {} without one."""
+    logs = [f for f in inventory.found if f.kind == "run_log" and f.param("run") == "calculation"]
+    if not logs:
+        return {}
+    return log_header(max(logs, key=lambda f: (f.param("started") or "", f.param("n") or "")).path)
+
+
 def now() -> str:
+    """The local time now, as the report information writes when a report was built."""
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -217,5 +230,5 @@ def _run_log_rows(calc: Dict[str, str]) -> List[Tuple[str, str]]:
             for key, label, code in _RUN_LOG if calc.get(key)]
 
 
-__all__ = ["PACKAGE_INI", "log_header", "meegqc_version", "now", "parse_ini_with_comments", "report_information",
+__all__ = ["PACKAGE_INI", "calculation_header", "log_header", "meegqc_version", "now", "parse_ini_with_comments", "report_information",
            "settings_model", "settings_viewer"]

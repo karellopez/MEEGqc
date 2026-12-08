@@ -358,7 +358,7 @@ def test_descriptions_and_logs_are_written_the_same_in_every_layout(tmp_path, re
 
 
 def test_report_inputs_and_dataset_records_are_listed_alike_in_every_layout(tmp_path, registered):
-    from meg_qc.plotting.meg_qc_dataset_plots import _machine_readable_rows, ChTypeAccumulator
+    from meg_qc.plotting.meg_qc_dataset_plots import ChTypeAccumulator
     from meg_qc.summaries import run_records
     from meg_qc.report.reading import subject_data, subject_modalities
     listed = []
@@ -382,7 +382,8 @@ def test_report_inputs_and_dataset_records_are_listed_alike_in_every_layout(tmp_
             inputs,
             [(key, list(record.found)) for key, record in records.items()],
             # The rows shown, as the MEEGqc layout names their files.
-            [listed_as(by_relpath[row]) for row in _machine_readable_rows({"x": accumulator})],
+            [listed_as(by_relpath[row]) for row in
+             dict.fromkeys(f.relpath for f in sorted(accumulator.sources, key=listed_as))],
         ))
     (inputs_a, records_a, rows_a), (inputs_b, records_b, rows_b) = listed
     assert inputs_a == inputs_b and records_a == records_b

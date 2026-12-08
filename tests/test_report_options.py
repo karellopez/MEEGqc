@@ -27,9 +27,8 @@ ON = {"values_once": (["--store-values-once"], True),
       "heatmap_float32": (["--float32-heatmaps"], True), "tabs_side_by_side": (["--build-tabs-side-by-side"], True)}
 ALL_ON_ARGS = [arg for args, _value in ON.values() for arg in args]
 ALL_ON = ReportOptions(**{name: value for name, (_args, value) in ON.items()})
-BUILDERS = ("meg_qc.report.build.make_subject_reports", "meg_qc.plotting.meg_qc_dataset_plots.make_dataset_plots_meg_qc",
+BUILDERS = ("meg_qc.report.build.make_subject_reports", "meg_qc.report.dataset_build.make_dataset_reports",
             "meg_qc.plotting.meg_qc_multi_dataset_plots.make_multi_dataset_plots_meg_qc",
-            "meg_qc.plotting.meg_qc_dataset_qc_plots.make_dataset_qc_plots_meg_qc",
             "meg_qc.plotting.meg_qc_dataset_qc_plots.make_dataset_qc_plots_multi_meg_qc")
 
 
@@ -316,11 +315,11 @@ def test_the_dispatch_hands_the_options_to_every_report_builder(tmp_path, monkey
 
 @pytest.mark.parametrize("module, function, builder, datasets", [
     ("meg_qc.create_plots", "get_plots", "make_subject_reports", 1),
-    ("meg_qc.create_dataset_plots", "get_dataset_plots", "make_dataset_plots_meg_qc", 1),
-    ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_qc_plots_meg_qc", 1),
+    ("meg_qc.create_dataset_plots", "get_dataset_plots", "make_dataset_reports", 1),
+    ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_reports", 1),
     ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_qc_plots_multi_meg_qc", 2),
     ("meg_qc.create_multi_dataset_plots", "get_multi_dataset_plots", "make_multi_dataset_plots_meg_qc", 2),
-], ids=["subject", "dataset QA", "dataset QC", "multi-dataset QC", "multi-dataset QA"])
+], ids=["subject", "dataset (QA helper)", "dataset (QC helper)", "multi-dataset QC", "multi-dataset QA"])
 def test_the_module_helpers_hand_the_report_options_to_their_builder(monkeypatch, module, function, builder,
                                                                      datasets):
     """M3.1f (3.1e's defect e): the module helpers meg_qc/create_*.py read the
@@ -356,12 +355,13 @@ def test_the_option_to_build_tabs_side_by_side_says_what_it_costs():
 
 @pytest.mark.parametrize("flags, n_jobs", [([], 1), (["--njobs", "3"], 3), (["--njobs", "-1"], -1)])
 def test_the_qc_helper_hands_its_number_of_jobs_to_both_builders(monkeypatch, flags, n_jobs):
-    """M3.1h: meg_qc/create_dataset_qc_plots.py takes --njobs, which bounds --build-tabs-side-by-side."""
+    """M3.1h: meg_qc/create_dataset_qc_plots.py takes --njobs and hands it to the report it builds: the
+    dataset report for one dataset (3.3c2), the multi-dataset QC report for several."""
     import importlib
     from types import SimpleNamespace
     script = importlib.import_module("meg_qc.create_dataset_qc_plots")
     seen = []
-    for builder in ("make_dataset_qc_plots_meg_qc", "make_dataset_qc_plots_multi_meg_qc"):
+    for builder in ("make_dataset_reports", "make_dataset_qc_plots_multi_meg_qc"):
         monkeypatch.setattr(script, builder, lambda *a, **k: seen.append(k.get("n_jobs")) or "x")
     monkeypatch.setattr(script, "analysis_for", lambda *a, **k: SimpleNamespace(source="ds"))
     for inputs in (["/data/ds1"], ["/data/ds1", "/data/ds2"]):
@@ -371,8 +371,8 @@ def test_the_qc_helper_hands_its_number_of_jobs_to_both_builders(monkeypatch, fl
 
 
 def test_the_dispatch_hands_its_number_of_jobs_to_every_dataset_level_builder(tmp_path, monkeypatch):
-    """M3.1h: the dataset and multi-dataset QA builders had the plotting's --njobs; the QC builders have it now
-    (it bounds --build-tabs-side-by-side)."""
+    """M3.1h: every dataset-level builder has the plotting's --njobs (the dataset report since 3.3c2: QA and QC
+    in one)."""
     received = {}
     for name in BUILDERS:
         def builder(*args, _name=name, **kwargs):

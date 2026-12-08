@@ -152,7 +152,7 @@ def test_no_report_label_calls_the_amplitude_spectrum_power():
     labels called it power. (The QC Viewer computes a real power spectrum
     itself, and the muscle metric's sentence is about its own band.)"""
     found = [(path.name, text) for path in sorted((REPO / "meg_qc" / "plotting").glob("*.py"))
-             if path.name != "explanations.py"
+             if path.name not in ("explanations.py", "explanations_dataset.py")  # checked below, by sentence
              for text in _strings(path)
              if "relative power" in text.lower() or "power spectral density" in text.lower()]
     assert found == []
@@ -183,11 +183,12 @@ def test_the_summaries_do_not_call_the_amplitude_spectrum_power():
 
 
 def test_the_dataset_report_s_psd_profile_is_labelled_as_what_it_shows():
-    from meg_qc.plotting.meg_qc_dataset_plots import plot_psd_median_band
+    from meg_qc.report.figures.groups import band_profile
     freqs = np.arange(1.0, 101.0)
-    quantiles = {"x": freqs, **{q: np.full(freqs.shape, 1e-13) for q in ("q05", "q25", "q50", "q75", "q95")}}
-    figure = plot_psd_median_band(quantiles, "PSD profile")
-    assert figure.layout.yaxis.title.text == "Amplitude spectral density"
+    quantiles = {"x": freqs, **{q: np.full(freqs.shape, 100.0) for q in ("q05", "q25", "q50", "q75", "q95")}}
+    figure = band_profile({"rest": quantiles}, ["rest"], "Frequency (Hz)", "Amplitude spectral density (fT/√Hz)",
+                          "fT/√Hz")
+    assert figure["layout"]["yaxis"]["title"]["text"] == "Amplitude spectral density (fT/√Hz)"
 
 
 def test_the_std_metric_s_docstring_names_the_parameters_it_takes():

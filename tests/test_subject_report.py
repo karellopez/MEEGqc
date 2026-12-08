@@ -451,15 +451,54 @@ def test_the_mean_wave_draws_the_reference_s_waveform_rows_only(made, meg):
 
 
 def test_the_stimulus_counts_are_events_not_samples():
-    """An event is a run of consecutive samples holding one ID (3.1e's fix 5, kept)."""
-    from meg_qc.report.figures.events import id_events, stimulus_channel
+    """An event is a run of consecutive samples holding one ID (3.1e's fix 5, kept), counted as the calculation
+    counts it (mne.find_events with [Epoching] event_dur): the figure, its note and the tables give one count."""
+    from meg_qc.report.figures.stimulus import id_events, stimulus_channel
 
-    values = np.array([0, 0, 3, 3, 3, 0, 3, 0, 5, 5], float)
+    values = np.array([0, 0, 3, 3, 3, 0, 3, 3, 0, 5, 5, 0], float)
     first, last = id_events(values == 3)
-    assert list(first) == [2, 6] and list(last) == [4, 6]
-    s = stimulus_channel(np.arange(10) / 10, values, "STI101")
-    assert [t["name"] for t in s["data"]] == ["ID-3 (n=2)", "ID-5 (n=1)"]
-    assert s["note"] == "STI101: 3 events; ID 3: 2, ID 5: 1."
+    assert list(first) == [2, 6] and list(last) == [4, 7]
+    s = stimulus_channel(np.arange(12) / 10, values, "STI101", sfreq=10.0, event_dur=0.1)
+    assert [t["name"] for t in s["data"]] == ["ID 3: 2 events", "ID 5: 1 event"]
+    assert s["layout"]["showlegend"] is False, "the rows name their counts: no legend under the time axis"
+    assert s["note"].startswith("STI101: 3 events, counted as the calculation counts them")
+
+
+def test_every_count_of_events_per_id_is_written_on_or_above_its_bar():
+    """The lead's E1: IDs seen once drew bars too short to hold their count, and the count was hidden; a count
+    goes inside its bar where it fits and above it where it does not, never wider than its bar (so two counts side
+    by side do not meet), every bar's count written."""
+    from meg_qc.report.figures.events import per_id
+
+    es = {"source": "stim", "all_ids": [1, 2, 4], "id_to_trial_type": {"1": "begin", "4": "video off"},
+          "count_before_merge": {"1": 1, "2": 1, "4": 90}, "count_after_merge": {"4": 90}}
+    s = per_id({"event_summary": es})
+    assert [t["text"] for t in s["data"]] == [[1, 1, 90], [0, 0, 90]]
+    for t in s["data"]:
+        assert t["textposition"] == "auto" and t["textangle"] == 0 and t["constraintext"] == "both"
+        assert t["cliponaxis"] is False, "a count above a bar near the top is not cut"
+    assert s["layout"]["uniformtext"] == {"minsize": 9, "mode": "hide"}
+
+
+def test_a_pulse_the_calculation_does_not_count_is_drawn_apart_and_said():
+    """The lead's A2: ds_meg_example_1 sub-009's STI101 holds a one-sample pulse of ID 4 that mne.find_events
+    (event_dur 0.002 s) does not count: the figure drew 63 and the tables said 62."""
+    from meg_qc.report.figures.stimulus import calculation_events, stimulus_channel
+
+    sfreq = 1000.0
+    values = np.zeros(2000)
+    for start in (100, 500, 900):
+        values[start:start + 200] = 4
+    values[1500] = 4          # one sample: shorter than event_dur
+    values[1700:1800] = 2
+    onsets, ids = calculation_events(values, "STI101", sfreq, 0.002)
+    assert list(ids) == [4, 4, 4, 2]
+    s = stimulus_channel(np.arange(2000) / sfreq, values, "STI101", sfreq=sfreq, event_dur=0.002)
+    rows = {t["name"]: t for t in s["data"]}
+    assert set(rows) == {"ID 2: 1 event", "ID 4: 3 events", "ID 4: 3 events: pulses not counted"}
+    dotted = rows["ID 4: 3 events: pulses not counted"]
+    assert dotted["line"]["dash"] == "dot" and "shorter than [Epoching] event_dur" in dotted["text"][0]
+    assert "1 pulse is drawn dotted, not counted: ID 4 at 1.500 s: it lasts 1 sample" in s["note"]
 
 
 @pytest.mark.parametrize("values, rows", [
@@ -467,7 +506,7 @@ def test_the_stimulus_counts_are_events_not_samples():
     ([np.nan, np.nan, 1.0], [0, 2]), ([], []),
 ])
 def test_a_channel_drawn_as_a_line_keeps_its_first_its_changes_and_its_last(values, rows):
-    from meg_qc.report.figures.events import change_points
+    from meg_qc.report.figures.stimulus import change_points
 
     assert list(change_points(np.asarray(values, float))) == rows
 
@@ -519,3 +558,75 @@ def test_ctf_midline_sensors_are_in_their_brain_area_not_reference():
                                         if a != area}
 
 
+
+
+# --------------------------------------------------------------------------- #
+# The lead's review of 3.3c1 (fixed in 3.3c2)
+# --------------------------------------------------------------------------- #
+def test_a_table_drops_its_empty_columns_aligns_its_numbers_and_says_when_it_scrolls():
+    """A1/A3: a column with no value in any row is not drawn (unless kept); a number column is right-aligned, its
+    header too; a table of more than LONG_TABLE rows scrolls and says how many rows it holds, a shorter one or a
+    table of facts shows every row."""
+    from meg_qc.report.markup import LONG_TABLE, table
+
+    t = table(["Name", "Empty", "Count"], [["a", "", "3"], ["b", " ", "12"]], num_cols=(2,))
+    assert "Empty" not in t and '<th class="num">Count</th>' in t and '<td class="num">12</td>' in t
+    assert "Empty" in table(["Name", "Empty"], [["a", ""]], keep_empty=True)
+    many = [[str(k), str(k)] for k in range(LONG_TABLE + 1)]
+    assert f"{LONG_TABLE + 1} rows; the table scrolls." in table(["a", "b"], many)
+    assert "scrolls" not in table(["a", "b"], many[:LONG_TABLE]) and "scrolls" not in table(["a", "b"], many,
+                                                                                               whole=True)
+
+
+def test_muscle_events_are_said_one_way_with_their_rate():
+    """A4: every page says muscle events as their count and their rate per minute, never a share."""
+    from meg_qc.report.pages_quality import muscle_rate
+
+    assert muscle_rate(35, 1200.0) == "35 events, 1.75 per minute"
+    assert muscle_rate(1, 60.0) == "1 event, 1 per minute"
+    assert muscle_rate(4, None) == "4 events" and muscle_rate("x", 60) == "n/a"
+
+
+def test_the_aperiodic_fit_is_drawn_over_its_range_with_plain_frequency_ticks(meg):
+    """A5: the log-log axis of the aperiodic fit is labeled 0.5, 1, 2, 5, 10, 20 Hz (40 Hz at the top of the fit),
+    from the fit's range; the note says when the spectrum drawn is not the one fitted."""
+    from meg_qc.report.figures.aperiodic import _hz_ticks, drawn_and_fitted
+
+    ticks = _hz_ticks(0.5, 40.0)
+    assert ticks["ticktext"] == ["0.5", "1", "2", "5", "10", "20", "40"]
+    assert _hz_ticks(1.0, 100.0)["ticktext"] == ["1", "2", "5", "10", "20", "50", "100"]
+    assert drawn_and_fitted(np.arange(0.5, 40.01, 0.25), 0.5, 40.0, 159) == ""
+    said = drawn_and_fitted(np.arange(0.0, 100.0, 0.5), 0.5, 40.0, 159)
+    assert said.startswith("The spectrum drawn is the stored one, in 0.5 Hz steps from 0 Hz; the fit is of the "
+                           "calculation's own spectrum, in 0.25 Hz steps from 0.5 Hz to 40 Hz")
+    spec = _key_spec(meg, "psd-apfit", rec=REST1)
+    axis = spec["layout"]["xaxis"]
+    assert axis["type"] == "log" and "10" in axis["ticktext"]
+    assert set(axis["ticktext"]) <= {"0.5", "1", "2", "5", "10", "20", "40", "50", "100"}, "plain numbers only"
+
+
+def test_a_measure_s_note_is_one_box():
+    """A6: a measure's note is one box: its label and its lines together, each on a line of its own."""
+    from meg_qc.report.notes import note_box
+
+    box = note_box(["First <line>.", "Second."], "STD", warn=True)
+    assert box == ("<div class='notebox warn'><b>STD</b><span class='nl'>First &lt;line&gt;.</span>"
+                   "<span class='nl'>Second.</span></div>")
+
+
+def test_the_overview_says_the_mains_share_in_percent(meg):
+    """A12: the mains share is a percentage on the Overview, as on its own page."""
+    text = re.sub(r"<[^>]+>", " ", meg.card("ov-facts").html if any(c.id == "ov-facts" for c in meg.cards)
+                  else " ".join(c.html for c in meg.cards if c.page == "overview"))
+    assert re.search(r"Mains share, mean of the channels\s+[\d.]+\s*%", text), text[:400]
+
+
+def test_a_stimulus_table_with_more_ids_than_channels_is_turned():
+    """A3: with more trigger IDs than stimulus channels the table has a row per ID and a column per channel."""
+    from meg_qc.report.figures.events import _channel_table
+
+    turned = _channel_table({"STI101": {1: 5, 2: 7, 3: 1}})
+    assert turned["header"] == ["Event ID", "STI101"]
+    assert turned["rows"] == [["ID 1", "5"], ["ID 2", "7"], ["ID 3", "1"], ["Total", "13"]]
+    wide = _channel_table({"STI001": {1: 5}, "STI002": {1: 2}})
+    assert wide["header"] == ["Channel", "ID 1", "Total"]

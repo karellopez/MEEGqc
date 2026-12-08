@@ -4,10 +4,10 @@ sub-tab labels written as text, and a figure's control button without a
 label named by its number; since M3.1d, the installed plotly's plotly.js in
 every page (nothing loaded from the network) and one script putting a
 figure's plot template back. Each page is built empty: its script is the
-same whatever it shows. (The multi-dataset QC report's page is the dataset
-QC page.) The subject report of M3.3 (meg_qc.report.page) draws its figures
-with its own script: it holds the same plotly.js, loads nothing from the
-network and is ASCII too."""
+same whatever it shows. (The multi-dataset QC report's page is the old dataset
+QC page.) The subject and the dataset reports of M3.3 (meg_qc.report.page) draw
+their figures with their own script: they hold the same plotly.js, load nothing
+from the network and are ASCII too."""
 from __future__ import annotations
 
 import json
@@ -18,16 +18,15 @@ import subprocess
 import pandas as pd
 import pytest
 
-from meg_qc.plotting import meg_qc_dataset_plots, meg_qc_dataset_qc_plots, meg_qc_multi_dataset_plots
+from meg_qc.plotting import meg_qc_dataset_qc_plots, meg_qc_multi_dataset_plots
 from meg_qc.plotting.plotly_bundle import plotly_js_html
 from meg_qc.plotting.report_page import PLOT_TEMPLATE_JS, ROW_LABELS_JS, subtabs_html
 
 
 def _pages() -> dict:
     return {
-        "dataset QA": meg_qc_dataset_plots._build_report_html("ds", {}, {}),
-        "dataset QC": meg_qc_dataset_qc_plots._build_report_html("ds", pd.DataFrame(), [], "", {}, {},
-                                                                 allowed_tabs=[]),
+        "multi-dataset QC": meg_qc_dataset_qc_plots._build_report_html("ds", pd.DataFrame(), [], "", {}, {},
+                                                                       allowed_tabs=[]),
         "multi-dataset QA": meg_qc_multi_dataset_plots._build_multi_dataset_report_html([], []),
     }
 
@@ -99,10 +98,11 @@ _LOADS = re.compile(r"<(?:script|link|img|iframe|source|embed|video|audio|object
                     r"[\"']?\s*(?:https?:)?//", re.I)
 
 
-def _subject_page() -> str:
-    """A subject report (M3.3) of one empty page, as its builder writes it."""
+def _subject_page(kind: str = "subject") -> str:
+    """A subject report (M3.3) of one empty page, as its builder writes it; ``kind`` "dataset": a dataset
+    report's (the same page model, 3.3c2)."""
     from meg_qc.report.page import Page, Report, Section, one_file
-    report = Report("subject", "Subject report", "sub-01 \u00b7 ds (MEG)")
+    report = Report(kind, f"{kind.title()} report", "sub-01 \u00b7 ds (MEG)")
     report.pages.append(Page("overview", "Overview", "Nothing \u00b5V \u221aHz.", [Section("S", "s", [])]))
     return one_file(report)
 
@@ -122,7 +122,7 @@ def test_every_page_holds_the_installed_plotly_js_and_loads_nothing_from_the_net
         "\\u%04x" % int.from_bytes(c.encode("utf-16-be")[k:k + 2], "big") for k in range(0, len(c.encode("utf-16-be")), 2))
         for c in original)
     assert bundle == f"<script>{expected}</script>"
-    for name, page in {**_pages(), "subject": _subject_page()}.items():
+    for name, page in {**_pages(), "subject": _subject_page(), "dataset": _subject_page("dataset")}.items():
         assert page.count(bundle) == 1, name
         rest = page.replace(bundle, "")
         assert not _LOADS.findall(rest), name
@@ -137,7 +137,7 @@ def test_the_bundle_s_characters_beyond_ascii_are_escaped_and_every_page_is_asci
     \\u escapes of its UTF-16 code units (a pair beyond the BMP), every page
     is ASCII."""
     from meg_qc.plotting import plotly_bundle
-    for name, page in {**_pages(), "subject": _subject_page()}.items():
+    for name, page in {**_pages(), "subject": _subject_page(), "dataset": _subject_page("dataset")}.items():
         assert page.isascii(), name
     assert "sub-01 &#183; ds (MEG)" in _subject_page() and "&#181;V &#8730;Hz" in _subject_page()
     monkeypatch.setattr(plotly_bundle, "get_plotlyjs", lambda: "a=/[\u00b5\u6708\U0001f600]/;'</script>'")

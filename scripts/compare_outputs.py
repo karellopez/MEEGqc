@@ -86,12 +86,13 @@ What is compared, per file (paths relative to A and B):
   script element) taken out. It is listed under the single file's name, so
   a split folder compares with a single page and with another split folder,
   by the rules above.
-* The subject report since M3.3 (meg_qc.report: a page whose figures are
+* The subject report since M3.3 and the dataset report since 3.3c2
+  (meg_qc.report: a page whose figures are
   specs, ``<script type="application/json" id="s-<n>">``, with the values
   several of them draw held once, ``id="r-<name>"``, and named
   ``{"$ref": name}``) is read by :func:`report_figures`: every figure by
-  where the page shows it (its card, the recording, channel type and GQI
-  attempt of the switch state, its view, its place in that view), its shared
+  where the page shows it (its card, the recording or task, channel type and
+  GQI attempt of the switch state, its view, its place in that view), its shared
   values put back as the page does and its binary arrays decoded; and the
   text of its pages (each page's cards and headers, the pages in their
   order, dates, durations and versions masked, and what its report
@@ -874,12 +875,12 @@ def _signature(d: dict) -> str:
     return norm_text(json.dumps(parts, sort_keys=True, default=str))
 
 
-#: The subject report since M3.3 (meg_qc.report.page): its generator line, its specs and shared values, and
+#: The subject and dataset reports since M3.3 (meg_qc.report.page): its generator line, its specs and shared values, and
 #: where it shows each figure.
 _REPORT_GENERATOR = '<meta name="generator" content="MEEGqc">'
 _REPORT_JSON = re.compile(r'<script type="application/json" id="([^"]+)">(.*?)</script>', re.S)
 _REPORT_PAGE = re.compile(r'<section class="page" id="page-([^"]+)"[^>]*data-no="(\d+)"')
-#: What a subject report's information quotes of the calculation's run log (the command as typed, the machine),
+#: What a report's information quotes of the calculation's run log (the command as typed, the machine),
 #: which the comparison reads as it reads run logs: presence only.
 _RUN_LOG_FACTS = re.compile(r"(<dt>(?:Calculation command|Software and machine)</dt><dd>).*?(</dd>)", re.S)
 _REPORT_PLACE = re.compile(r'<article class="card" id="card-([^"]+)"|<div class="key"([^>]*)>|'
@@ -893,7 +894,7 @@ def _report_texts(path: Path) -> list:
 
 
 def is_report(path: Path) -> bool:
-    """True for a subject report of the form since M3.3 (its file, or its folder)."""
+    """True for a subject or dataset report of the form since M3.3 (its file, or its folder)."""
     first = (path / _SPLIT_INDEX) if path.is_dir() else path
     with open(first, encoding="utf-8", errors="replace") as fh:
         return _REPORT_GENERATOR in fh.read(4000)
@@ -912,7 +913,7 @@ def _resolved(node, shared: dict):
 
 
 def report_figures(path: Path):
-    """A subject report (M3.3) as ({place: figure}, page text lines): see the module's text."""
+    """A subject or dataset report (M3.3) as ({place: figure}, page text lines): see the module's text."""
     texts = _report_texts(path)
     specs, shared = {}, {}
     for text in texts:
@@ -949,7 +950,7 @@ def report_figures(path: Path):
 
 
 def _compare_reports(pa: Path, pb: Path, tally: Tally):
-    """Two subject reports of the M3.3 form: every figure at its place, then the text of the pages."""
+    """Two reports of the M3.3 form: every figure at its place, then the text of the pages."""
     fa, ta = report_figures(pa)
     fb, tb = report_figures(pb)
     if set(fa) != set(fb):
@@ -993,8 +994,8 @@ def compare_html(pa: Path, pb: Path, rel: str, tally: Tally):
     if new_a or new_b:
         if new_a and new_b:
             return _compare_reports(pa, pb, tally)
-        return "diff", (f"the form of the report: A {'the subject report of M3.3' if new_a else 'the form before'}, "
-                        f"B {'the subject report of M3.3' if new_b else 'the form before'}")
+        return "diff", (f"the form of the report: A {'the report of M3.3' if new_a else 'the form before'}, "
+                        f"B {'the report of M3.3' if new_b else 'the form before'}")
     sa, sb = read_page(pa), read_page(pb)
     keep = (lambda d: d) if STRICT else _mask_random
     da = [keep(_decode(p)) for p in payloads_as_drawn(sa)]

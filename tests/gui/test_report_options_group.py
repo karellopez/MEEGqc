@@ -6,6 +6,7 @@ at its end (what qtbot.addWidget does: pytest-qt is not a dependency)."""
 from __future__ import annotations
 
 import argparse
+import re
 import dataclasses
 import itertools
 import json
@@ -240,7 +241,8 @@ def test_each_switch_shows_the_definition_s_text_as_the_command_line_does(group,
     from meg_qc.plotting.report_flags import add_report_options
     parser = argparse.ArgumentParser()
     add_report_options(parser)
-    shown = " ".join(parser.format_help().split())
+    # argparse wraps its help at hyphens too ("multi-" at a line's end, "dataset" on the next): read as one line
+    shown = re.sub(r"- (?=\w)", "-", " ".join(parser.format_help().split()))
     for option in _on_off():
         assert group.switches[option.name].toolTip() == option.tooltip
         assert " ".join(option.help.split()) in shown, option.name
