@@ -36,10 +36,12 @@ import numpy as np
 
 from meg_qc.report import geometry as G
 from meg_qc.report import head3d as H
+from meg_qc.report.figures import helmet as HM
+from meg_qc.report.figures import names as N
 from meg_qc.report.figures import scalp as S
 from meg_qc.report.figures import scene3d as V
 from meg_qc.report.figures.common import MARKS, arr, color_bar, hover_line, num, qc_marks, spec
-from meg_qc.report.palette import HEAD_SKIN, area_order
+from meg_qc.report.palette import area_order
 
 @dataclass
 class Layer:
@@ -66,8 +68,11 @@ class Place:
     dev_head: Optional[np.ndarray] = None
     helmet_ref: Optional[str] = None
     head_ref: Optional[str] = None
-    #: EEG: the average head's fit on the electrodes (meg_qc.report.head3d.HeadFit), or why there is no head.
-    head_fit: object = None
+    #: EEG: the average head placed under the electrodes (meg_qc.report.head_place.HeadPlacement), and the 3-D view's
+    #: sentence saying how, or why there is no head.
+    placed_head: object = None
+    #: MEG: the helmet's vertices and triangles (head frame, m), which a field is painted over.
+    helmet_mesh: Optional[tuple] = None
     head_note: str = ""
     _layouts: Dict[Tuple[str, ...], G.Layout2D] = field(default_factory=dict)
 
@@ -163,6 +168,7 @@ def map_2d(layer: Layer, place: Place, flags: Flags = Flags(), *, help: Optional
         shared={"head_x": HEAD_XY[0], "head_y": HEAD_XY[1], "grid": arr(grid.axis)})
     data[0]["x"] = data[0]["y"] = {"$ref": "grid"}
     s["controls"] = _map_controls(sensor_index, loc_values, rng)
+    s["names"] = N.names_2d(groups, xy)
     if flags:
         _flag_rings_2d(s, groups, xy, flags, place)
     return s
@@ -190,13 +196,11 @@ def _contour_lines(image: np.ndarray, rng, grid):
 
 
 def _sensor_dots(groups, xy, layer_of: Dict[str, Layer], place: Place) -> dict:
-    """The sensors as dots, each location's channels and values in its hover, its names as its label."""
+    """The sensors as dots, each location's channels and values in its hover."""
     hover = [_hover_location(g, layer_of, place) for g in groups]
-    labels = [g[0] if len(g) == 1 else "/".join([g[0]] + [n[-1] for n in g[1:]]) for g in groups]
     return {"type": "scatter", "x": arr(xy[:, 0]), "y": arr(xy[:, 1]), "mode": "markers", "name": "sensors",
             "marker": {"size": 5.5, "color": "@u:fg", "line": {"width": 0.8, "color": "@u:plot"}},
-            "customdata": hover, "text": labels, "textposition": "top center", "textfont": {"size": 9},
-            "hovertemplate": "%{customdata}<extra></extra>", "showlegend": False}
+            "customdata": hover, "hovertemplate": "%{customdata}<extra></extra>", "showlegend": False}
 
 
 def _map_controls(sensor_index: int, loc_values: np.ndarray, rng) -> List[dict]:
@@ -209,14 +213,12 @@ def _map_controls(sensor_index: int, loc_values: np.ndarray, rng) -> List[dict]:
                                                                 "marker.colorscale": "@cs:topo", "marker.cmin": rng[0],
                                                                 "marker.cmax": rng[1], "marker.size": 9,
                                                                 "visible": True}, [sensor_index]]},
-            {"label": "Names", "method": "restyle", "args": [{"mode": "markers+text", "marker.color": "@u:fg",
-                                                              "marker.size": 4, "visible": True}, [sensor_index]]},
             {"label": "Hidden", "method": "restyle", "args": [{"visible": False}, [sensor_index]]}]},
         {"title": "Field", "group": "view", "active": 0, "buttons": [
             {"label": "Interpolated", "method": "restyle", "args": [{"visible": [True, True]}, [0, 1]]},
             {"label": "Without contours", "method": "restyle", "args": [{"visible": [True, False]}, [0, 1]]},
             {"label": "Hidden", "method": "restyle", "args": [{"visible": [False, False]}, [0, 1]]}]},
-        {"title": "Color map", "group": "style", "colormap": [0], "active": 0},
+        {"title": "Color map", "group": "style", "colormap": [0], "active": 0}, dict(N.CONTROL),
     ]
 
 
@@ -313,13 +315,22 @@ def _box_frames(blist, place: Place):
     return frames, frame_area
 
 
+#: The zones made, by boxes and areas (a recording's maps share a layout: its boxes' zones are made once).
+_ZONES: dict = {}
+
+
 def _box_zones(blist, place: Place):
-    """The head divided into the brain areas' zones around the boxes (each area's polygons as arrays), and the
-    areas in their order."""
+    """The map divided into the brain areas' zones around the boxes (each area's outlined polygons as arrays, as BIDS
+    Manager draws them: the cells clipped to the boxes' rounded hull), and the areas in their order."""
     centers = np.array([b.center for b in blist])
     side = blist[0].side if blist else 0.1
-    reach = float(np.max(np.linalg.norm(centers, axis=1))) + side * 0.9
-    zones = G.region_zones(centers, [place.areas.get(b.channels[0], "") for b in blist], G.circle(reach, 72))
+    keys = tuple(place.areas.get(b.channels[0], "") for b in blist)
+    key = (np.round(centers, 9).tobytes(), round(float(side), 9), keys)
+    if key not in _ZONES:
+        if len(_ZONES) > 64:
+            _ZONES.clear()
+        _ZONES[key] = G.region_zones(centers, list(keys), G.rounded_hull(centers, side * 0.85, 96))
+    zones = _ZONES[key]
     areas = area_order(list(zones))
     return {a: [arr(poly.ravel()) for poly in zones[a]] for a in areas}, areas
 
@@ -351,19 +362,19 @@ def coils_3d(layers: Sequence[Layer], place: Place, flags: Flags = Flags(), *, h
     if len(sensors) < 3:
         return None
     tiles = H.sensor_meshes(sensors, layer_of, len(layers), style=style)
-    frame3d, scene = None, HELMET_SCENE
     if S.on_scalp(layers, place):
-        data, controls, shared = S.electrodes(layers[0], sensors, tiles[0], place)
-        scene, frame3d, hull = V.frame(V.drawn_points(tiles[0], place))
-        shared["head_outline"] = arr(hull.ravel(), "f4")
-        frame3d["outline"] = {"$ref": "head_outline"}
+        data, controls, shared, roles = S.electrodes(layers[0], sensors, tiles[0], place)
     else:
-        data, controls, shared = _coils_in_helmet(layers, sensors, tiles, place)
+        data, controls, shared, roles = HM.coils_in_helmet(layers, sensors, tiles, place)
+    scene, frame3d, outlines = V.frame(V.drawn_points(tiles, place), V.sensor_points(tiles))
+    shared.update(outlines)
     s = spec(data, {"margin": {"l": 0, "r": 0, "t": 0, "b": 0}, "showlegend": False, "scene": scene},
-             kind="Topography 3D", size=SIZE_3D, help=help, three_d=True, **({"shared": shared} if shared else {}))
-    s["controls"] = controls
-    if frame3d:
-        s["frame3d"] = frame3d
+             kind="Topography 3D", size=SIZE_3D, help=help, three_d=True, shared=shared)
+    s["controls"] = controls + [dict(N.CONTROL)]
+    s["frame3d"] = frame3d
+    s["names"] = N.names_3d(sensors, V.sensor_centers(tiles, sensors), V.sensor_points(tiles).mean(axis=0))
+    if roles:
+        s["surface"] = roles
     if flags:
         V.flag_marks(s, sensors, flags, tiles)
     if place.head_note:
@@ -371,86 +382,15 @@ def coils_3d(layers: Sequence[Layer], place: Place, flags: Flags = Flags(), *, h
     return s
 
 
-#: A MEG map's scene: the data's own aspect, turned about the vertical, seen from in front, to the right, above.
-HELMET_SCENE = {"aspectmode": "data", "dragmode": "turntable", "xaxis": {"visible": False}, "yaxis": {"visible": False},
-                "zaxis": {"visible": False}, "camera": {"eye": {"x": 1.35, "y": 1.2, "z": 0.75}, "up": {"x": 0, "y": 0, "z": 1}}}
-
-
 def _placed(layers: Sequence[Layer], place: Place):
-    """The layers' channels that have a place (sensors, in the place's order) and each one's layer."""
+    """The layers' channels that have a place (sensors, in the place's order) and each one's layer; an EEG recording's
+    electrodes where they are drawn, on the average head's scalp (``place.placed_head``)."""
     layer_of = {n: li for li, layer in enumerate(layers) for n in layer.names}
-    return [s for s in place.sensors if s["name"] in layer_of], layer_of
-
-
-def _coils_in_helmet(layers: Sequence[Layer], sensors: List[dict], tiles, place: Place):
-    """A MEG recording's coils colored by value, the helmet and the head: (traces, controls, shared values)."""
-    data = _coil_meshes(layers, sensors, tiles, place)
-    mesh_idx = list(range(len(data)))
-    helmet_idx, head_idx = _helmet_and_head(data, place)
-    controls = [{"title": "Color map", "group": "style", "colormap": mesh_idx, "active": 0}]
-    return data, controls + _shown_or_hidden("Head", head_idx) + _shown_or_hidden("Helmet", helmet_idx), {}
-
-
-def _coil_meshes(layers: Sequence[Layer], sensors: List[dict], tiles, place: Place) -> List[dict]:
-    """A mesh of tiles per layer, each colored by its channel's value, with its color bar (two side by side)."""
-    value_of = {n: float(layer.values[layer.names.index(n)]) for layer in layers for n in layer.names}
-    two = len(layers) > 1
-    return [_coil_mesh(layer, li, t, sensors, value_of, place, two) for li, (layer, t) in enumerate(zip(layers, tiles))
-            if t.vertices]
-
-
-def _coil_mesh(layer: Layer, li: int, t, sensors: List[dict], value_of: Dict[str, float], place: Place,
-               two: bool) -> dict:
-    """One layer's tiles, each colored by its channel's value, with its color bar (the second beside the first)."""
-    v = np.array(t.vertices)
-    owners = [sensors[o]["name"] for o in t.owner]
-    intensity = np.array([value_of[n] for n in owners])
-    rng = G.value_range([value_of[n] for n in layer.names]) or (0.0, 1.0)
-    text = {n: hover_line(n, layer.ch_type, place.areas.get(n, ""), layer.what, value_of[n], layer.unit,
-                          place.system) for n in set(owners)}
-    return {"type": "mesh3d", "x": arr(v[:, 0], "f4"), "y": arr(v[:, 1], "f4"), "z": arr(v[:, 2], "f4"),
-            "i": arr(t.i, "i4"), "j": arr(t.j, "i4"), "k": arr(t.k, "i4"), "intensity": arr(intensity, "f4"),
-            "intensitymode": "vertex", "colorscale": "@cs:topo", "cmin": rng[0], "cmax": rng[1],
-            **_shading(layer.ch_type), "text": [text[n] for n in owners], "hoverinfo": "text", "name": layer.label,
-            "showscale": True, "colorbar": color_bar(layer.what if not two else f"{layer.label} {layer.what}",
-                                                     layer.unit, length=0.6, two=two, index=li, below=True)}
-
-
-#: MEG coils are flat tiles, their color as it is (EEG electrodes lit spheres: head3d.SPHERE_SHADING).
-TILE_LIGHT = {"ambient": 0.95, "diffuse": 0.12, "specular": 0.0}
-
-
-def _shading(ch_type: str) -> dict:
-    """A layer's shading: smooth and lit for EEG spheres, flat for MEG tiles."""
-    if ch_type == "eeg":
-        return dict(H.SPHERE_SHADING)
-    return {"flatshading": True, "lighting": TILE_LIGHT}
-
-
-def _helmet_and_head(data: List[dict], place: Place):
-    """The helmet (see-through) and the head (opaque) added to ``data`` when the place has them; their places in
-    it (None for one not drawn)."""
-    helmet_idx = head_idx = None
-    if place.helmet_ref:
-        data.append({"type": "mesh3d", "$ref": place.helmet_ref, "color": "@u:muted", "opacity": 0.14,
-                     "hoverinfo": "skip", "name": "helmet", "showscale": False,
-                     "lighting": {"ambient": 0.7, "diffuse": 0.4, "specular": 0.1}})
-        helmet_idx = len(data) - 1
-    if place.head_ref:
-        # opaque: a see-through surface draws its own back faces through itself, a weave over the head
-        data.append({"type": "mesh3d", "$ref": place.head_ref, "color": HEAD_SKIN, "opacity": 1.0,
-                     "hoverinfo": "skip", "showscale": False, "name": "average head (fsaverage)", **H.HEAD_SHADING})
-        head_idx = len(data) - 1
-    return helmet_idx, head_idx
-
-
-def _shown_or_hidden(title: str, idx: Optional[int]) -> List[dict]:
-    """The buttons that show or hide one surface ([] when it is not drawn)."""
-    if idx is None:
-        return []
-    return [{"title": title, "group": "style", "active": 0, "buttons": [
-        {"label": "Shown", "method": "restyle", "args": [{"visible": True}, [idx]]},
-        {"label": "Hidden", "method": "restyle", "args": [{"visible": False}, [idx]]}]}]
+    sensors = [s for s in place.sensors if s["name"] in layer_of]
+    if place.placed_head is not None and S.on_scalp(layers, place):
+        drawn = dict(zip(place.placed_head.names, place.placed_head.drawn))
+        sensors = [dict(s, pos=drawn[s["name"]]) if s["name"] in drawn else s for s in sensors]
+    return sensors, layer_of
 
 
 # ----------------------------------------------------------------------------------- the views of a card

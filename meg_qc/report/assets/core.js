@@ -113,11 +113,61 @@
     const name = slash > 0 && /^[0-9.]+$/.test(body.slice(slash + 1)) ? body.slice(0, slash) : body;
     const alpha = name === body ? null : +body.slice(slash + 1);
     let hex = null;
+    // a palette's own color that is not a named one (the bands of the middle 90 % and 50 %: rgba, kept as they are)
+    if (s.startsWith("@p:") && !ctx.named[name] && typeof ctx.pal[body] === "string") return ctx.pal[body];
     if (s.startsWith("@p:")) hex = ctx.named[name] || ctx.named["area." + name.slice(5)] || ctx.named["area.Extra"] || "#888888";
     else if (s.startsWith("@u:")) hex = ctx.ui[name] || "#888888";
     else return s;
     return alpha === null ? hex : rgba(hex, alpha);
   };
+
+  // ------------------------------------------------------------------ numbers in words, a measure over a surface
+  /** A number as meg_qc.report.figures.common.num writes it: ``digits`` significant digits in plain notation with
+      thousands separators (1,440; 0.0123), scientific only beyond (below 0.001, from a million); "n/a" for none. */
+  M.num = function num(v, digits = 3) {
+    if (v === null || v === undefined || !Number.isFinite(+v)) return "n/a";
+    v = +v; if (v === 0) return "0";
+    const a = Math.abs(v);
+    if (a >= 1e-3 && a < 1e6) {
+      const decimals = Math.max(0, digits - 1 - Math.floor(Math.log10(a)));
+      let t = v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: true });
+      if (t.includes(".")) t = t.replace(/0+$/, "").replace(/\.$/, "");
+      return t;
+    }
+    return v.toExponential(digits - 1).replace("e+", "e");
+  };
+  /** The values at the sensors spread over a surface's vertices with the weights the report worked out once
+      (meg_qc.report.head3d.field_weights): each vertex the weighted mean of its nearest sensors that have a value,
+      the mean of every value where none of them has one (meg_qc.report.head3d.spread, BIDS Manager's FieldSpread). */
+  M.field = function field(w, values) {
+    const idx = M.dec(w.index), wt = M.dec(w.weight), k = w.k, v = M.dec(values), n = idx.length / k;
+    let all = 0, m = 0; for (const x of v) if (Number.isFinite(x)) { all += x; m++; }
+    const mean = m ? all / m : NaN, out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0, t = 0;
+      for (let j = i * k; j < (i + 1) * k; j++) { const x = v[idx[j]]; if (Number.isFinite(x)) { s += wt[j] * x; t += wt[j]; } }
+      out[i] = t > 0 ? s / t : mean;
+    }
+    return out;
+  };
+  /** Each vertex's color: the scale's color of its field value (between cmin and cmax, reversed when asked), mixed
+      toward ``base`` (the surface's own color) as the field's reach fades (0: the surface alone). */
+  M.fieldColors = function fieldColors(values, reach, scale, cmin, cmax, base, reverse) {
+    const r = M.dec(reach), b = parseRgb(base), out = new Array(values.length);
+    for (let i = 0; i < values.length; i++) {
+      let t = cmax > cmin ? (values[i] - cmin) / (cmax - cmin) : 0.5;
+      if (reverse) t = 1 - t;
+      const c = parseRgb(M.scaleColor(scale, t)), a = r[i];
+      out[i] = `rgb(${Math.round(b[0] + a * (c[0] - b[0]))},${Math.round(b[1] + a * (c[1] - b[1]))},${Math.round(b[2] + a * (c[2] - b[2]))})`;
+    }
+    return out;
+  };
+  function parseRgb(c) {
+    const s = String(c).trim();
+    if (s[0] === "#") { const h = s.slice(1); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+    const m = s.match(/rgba?\(([^)]+)\)/);
+    return m ? m[1].split(",").slice(0, 3).map(Number) : [128, 128, 128];
+  }
 
   // ------------------------------------------------------------------ shared resources and the walk that resolves a spec
   /** Each of ``values`` (a list or a binary array) ``times`` times in a row: a value per sphere given to each of

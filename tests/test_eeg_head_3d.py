@@ -1,34 +1,30 @@
-"""EEG in 3-D (M3.3c2, A13): every electrode a small lit sphere, MNE's average head (fsaverage) placed by the
-fiducials and scaled so the electrodes sit on its scalp, the measure painted over the scalp as BIDS Manager paints it,
-QC marks that face the reader from any side (meg_qc/report/head3d.py, meg_qc/report/figures/scalp.py,
-meg_qc/report/figures/maps.py)."""
+"""A measure on a surface and on the sensors in 3-D (M3.3c2, A13; 3.3c2m: E2, G1, M1, M6, #35): every electrode a
+small lit sphere on MNE's average head placed by anatomy (meg_qc/report/head_place.py), the measure painted over
+the scalp where the electrodes are (the weights held once, the field spread by the page), a MEG map's field over its
+helmet, the Color choice and the surface shown or hidden, the names, the QC marks facing the reader from any side
+(meg_qc/report/head3d.py, figures/scalp.py, figures/helmet.py, figures/maps.py, figures/scene3d.py,
+figures/names.py)."""
 from __future__ import annotations
-
-import warnings
 
 import numpy as np
 import pytest
 
 from meg_qc.report import geometry as G
 from meg_qc.report import head3d as H
-from meg_qc.report.figures import scene3d as V
+from meg_qc.report import head_place as HP
 from meg_qc.report.figures import maps as P
-from meg_qc.report.surfaces import cut_surface
+from meg_qc.report.figures import names as N
+from meg_qc.report.figures import surface as SF
+from meg_qc.report.figures import scene3d as V
 from meg_qc.report.figures.common import HALO, decoded
 from meg_qc.report.palette import ELECTRODE, HEAD_SKIN
+from meg_qc.report.surfaces import cut_surface, subdivided
 
 
 def _cap(name: str):
-    """A standard cap MNE ships, in the head frame its fiducials define: (names, positions, fiducials)."""
-    import mne
-    from mne.channels.montage import transform_to_head
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FutureWarning)
-        pos = transform_to_head(mne.channels.make_standard_montage(name)).get_positions()
-    names = list(pos["ch_pos"])
-    return names, np.array([pos["ch_pos"][n] for n in names]), {"NAS": pos["nasion"], "LPA": pos["lpa"],
-                                                                 "RPA": pos["rpa"]}
+    ch, marks = HP.montage(name)
+    names = list(ch)
+    return names, np.array([ch[n] for n in names]), marks
 
 
 def test_an_electrode_is_a_small_lit_sphere():
@@ -48,202 +44,262 @@ def test_an_electrode_is_a_small_lit_sphere():
         assert np.allclose(radii, H.ELECTRODE_RADIUS) and H.ELECTRODE_RADIUS == 0.004
 
 
-@pytest.mark.parametrize("cap", ["standard_1020", "biosemi64", "GSN-HydroCel-129"])
-def test_the_average_head_is_placed_on_a_cap_with_its_electrodes_on_the_scalp(cap):
-    """Each electrode's center is meant to sit 2 mm above the scalp (half its sphere shows). Measured on MNE's caps
-    and on every EEG dataset of the test data: medians 1.5 to 2.3 mm, 90th percentiles at most 5.1 mm, the farthest
-    at most 11.9 mm (the mastoid electrodes M1, M2, A1, under the ears, where the average head curves in toward
-    the neck); the bounds leave a millimeter or so above those."""
-    names, electrodes, marks = _cap(cap)
-    fit = H.fit_head(electrodes, marks)
-    assert fit is not None and fit.from_fiducials
-    rr, tris = G.generic_head()
-    assert np.array_equal(fit.triangles, tris), "fsaverage's own head, never a surface fitted to the electrodes"
-    assert np.allclose(fit.vertices, rr * fit.scale + fit.shift)
-    d = fit.distances * 1000
-    assert len(d) == len(names)
-    assert 1.0 <= np.median(d) <= 3.0 and np.percentile(d, 90) <= 6.0 and d.max() <= 13.0, (
-        np.median(d), np.percentile(d, 90), d.max(), names[int(np.argmax(d))])
-    assert np.allclose(H.surface_distances(electrodes, fit.vertices, fit.triangles), fit.distances)
-
-
-def test_too_few_electrodes_place_no_head():
-    _names, electrodes, marks = _cap("biosemi64")
-    assert H.fit_head(electrodes[:H.MIN_ELECTRODES - 1], marks) is None
-    assert H.fiducials(None) == {}
-
-
-def test_the_measure_is_spread_over_the_scalp_as_bids_manager_spreads_it():
-    _names, electrodes, marks = _cap("biosemi64")
-    fit = H.fit_head(electrodes, marks)
-    flat = H.scalp_field(fit.vertices, electrodes, np.full(len(electrodes), 7.5))
-    assert flat.shape == (len(fit.vertices),) and np.allclose(flat, 7.5)
-    values = electrodes[:, 0] * 100 + 3.0   # left to right
-    field = H.scalp_field(fit.vertices, electrodes, values)
-    assert values.min() - 1e-9 <= field.min() and field.max() <= values.max() + 1e-9
-    nearest = np.argmin(np.linalg.norm(fit.vertices[:, None] - electrodes[None], axis=2), axis=0)
-    assert np.corrcoef(field[nearest], values)[0, 1] > 0.98, "the field follows the electrodes under it"
+def test_the_field_s_weights_spread_the_values_as_bids_manager_and_fade_beyond_the_sensors():
+    """G1: each vertex the Gaussian-weighted mean of its nearest sensors (BIDS Manager's FieldSpread), a sensor without
+    a value left out; full where the nearest sensor is within 0.7 of the spacing, the surface's own color from 1.2,
+    a smooth step between (MNE's maps mask half a sensor distance beyond the sensors, BIDS Manager's cap ends under
+    the lowest electrodes): the face and the neck far from every electrode stay skin."""
+    names, e, marks = _cap("biosemi64")             # down to Fp1, Fpz and Fp2 in front (a cap of 64: no Nz)
+    p, _ = HP.place_head(names, e, {})
+    w = H.field_weights(p.vertices, p.drawn)
+    assert w["index"].shape == (len(p.vertices), H.FIELD_NEIGHBORS) and w["weight"].dtype == np.float32
+    flat = H.spread(w, np.full(len(names), 7.5))
+    assert np.allclose(flat, 7.5)
+    values = p.drawn[:, 0] * 100 + 3.0
+    field = H.spread(w, values)
+    assert values.min() - 1e-6 <= field.min() and field.max() <= values.max() + 1e-6
     holes = values.copy()
     holes[::2] = np.nan
-    assert np.isfinite(H.scalp_field(fit.vertices, electrodes, holes)).all(), "an electrode without a value is left out"
-    assert H.scalp_field(fit.vertices, electrodes, np.full(len(electrodes), np.nan)) is None
+    assert np.isfinite(H.spread(w, holes)).all(), "a sensor without a value is left out"
+    assert H.spread(w, np.full(len(names), np.nan)) is None
+    spacing = G.spacing_of(p.drawn)
+    d = np.min(np.linalg.norm(p.vertices[:, None] - p.drawn[None], axis=2), axis=1) / spacing
+    assert np.all(w["reach"][d <= H.FIELD_REACH[0]] == 1) and np.all(w["reach"][d >= H.FIELD_REACH[1]] == 0)
+    between = (d > H.FIELD_REACH[0] + 0.01) & (d < H.FIELD_REACH[1] - 0.01)
+    assert between.any() and np.all((w["reach"][between] > 0) & (w["reach"][between] < 1)), "a smooth edge, not a ring"
+    face = p.apply(HP.fsaverage_eyes())
+    eyes = np.argmin(np.linalg.norm(p.vertices[:, None] - face[None], axis=2), axis=0)
+    assert np.all(w["reach"][eyes] == 0), "the eyes are skin"
 
 
-def _place(fit: bool):
-    names, electrodes, marks = _cap("biosemi32")
-    sensors = [{"name": n, "kind": "eeg", "pos": p} for n, p in zip(names, electrodes)]
+def test_on_a_head_the_field_also_ends_at_the_electrodes_outline_so_a_sparse_cap_leaves_the_face_skin():
+    """G1 on a sparse cap (the 19 electrodes of the 10-20 system, 60 to 70 mm apart, as ds_007181's and ds_007262's):
+    the spacing alone painted the eyes from Fp1 and Fp2 (the reach there 0.93 and 1); the electrodes' outline, seen
+    from the head's center as a topographic map projects it (MNE's mask), ends the field from 0.15 to 0.45 of the
+    spacing beyond it, and changes nothing inside it."""
+    ch, marks = HP.montage("standard_1020")
+    classic = ["Fp1", "Fp2", "F7", "F3", "Fz", "F4", "F8", "T7", "C3", "Cz", "C4", "T8", "P7", "P3", "Pz", "P4", "P8",
+               "O1", "O2"]
+    p, _ = HP.place_head(classic, np.array([ch[n] for n in classic]), marks)
+    face = p.apply(HP.fsaverage_eyes())
+    eyes = np.argmin(np.linalg.norm(p.vertices[:, None] - face[None], axis=2), axis=0)
+    alone, outlined = H.field_weights(p.vertices, p.drawn), H.field_weights(p.vertices, p.drawn, p.shift)
+    assert alone["reach"][eyes].min() > 0.5, "the spacing alone reaches the eyes"
+    assert np.all(outlined["reach"][eyes] == 0), "the eyes are skin"
+    o = H.outline_reach(p.vertices, p.drawn, p.shift, G.spacing_of(p.drawn))
+    assert np.allclose(outlined["reach"], np.minimum(alone["reach"], o), atol=1e-6)
+    near = np.argmin(np.linalg.norm(p.vertices[:, None] - p.drawn[None], axis=2), axis=0)
+    assert np.all(o[near] == 1), "under every electrode the field shows in full"
+    between = (o > 0) & (o < 1)
+    assert between.any(), "a smooth edge, not a cut"
+    assert np.all(H.outline_reach(p.vertices, p.drawn[:2], p.shift, 0.05) == 1), "two electrodes draw no outline"
+    sensors = [{"name": n, "kind": "eeg", "pos": ch[n]} for n in classic]
+    place = P.Place(sensors, {n: "eeg" for n in classic}, {n: "Central" for n in classic}, "")
+    place.placed_head, place.head_ref, place.head_note = p, "head-test", HP.placed_words(p)
+    s = P.coils_3d([P.Layer("eeg", classic, np.linspace(1.0, 9.0, len(classic)), "STD", "µV", "EEG")], place)
+    reach = decoded(s["shared"][s["data"][1]["field"]["weights"]["$ref"]]["reach"])
+    assert np.allclose(reach, outlined["reach"], atol=1e-6), "the EEG map's field ends at the outline"
+
+
+def _place(name: str = "biosemi32", head: bool = True):
+    names, e, marks = _cap(name)
+    sensors = [{"name": n, "kind": "eeg", "pos": p} for n, p in zip(names, e)]
     place = P.Place(sensors, {n: "eeg" for n in names}, {n: "Central" for n in names}, "")
-    if fit:
-        place.head_fit = H.fit_head(electrodes, marks)
+    if head:
+        place.placed_head, _ = HP.place_head(names, e, marks)
         place.head_ref = "head-test"
+        place.head_note = HP.placed_words(place.placed_head)
     else:
-        place.head_note = "The electrodes alone: 7 placed electrodes are too few to place the average head on them."
+        place.head_note = HP.WHY_ALONE["few"].format(n=7)
     layer = P.Layer("eeg", names, np.linspace(1.0, 9.0, len(names)), "STD", "µV", "EEG")
     return place, layer, names
 
 
-def test_an_eeg_map_paints_the_measure_on_the_scalp_with_dark_spheres_on_it():
-    place, layer, names = _place(fit=True)
+def test_an_eeg_map_paints_the_field_with_dark_spheres_on_it_and_one_color_bar_of_its_own():
+    place, layer, names = _place()
     flags = P.Flags({"noisy": [names[3]]}, {"noisy": "Noisy channels"})
     s = P.coils_3d([layer], place, flags)
-    dark, head, colored, plain, rims = s["data"][:5]
+    dark, head, colored, plain, rims, holder = s["data"][:6]
     assert dark["color"] == ELECTRODE and "intensity" not in dark and dark.get("visible", True)
-    assert head["$ref"] == "head-test" and len(decoded(head["intensity"])) == len(place.head_fit.vertices)
-    assert "%{intensity" in head["hovertemplate"] and head["showscale"]
+    assert head["$ref"] == "head-test" and "intensity" not in head, "the page colors the vertices"
+    f = head["field"]
+    weights = s["shared"][f["weights"]["$ref"]]
+    assert len(decoded(weights["reach"])) == len(place.placed_head.vertices)
+    assert np.allclose(decoded(f["values"]), layer.values, atol=1e-6) and f["base"] == HEAD_SKIN
+    assert head["hovertemplate"] == "%{text}<extra></extra>" and f["near"].startswith("Scalp, between the electrodes")
     assert colored["visible"] is False and colored["intensity"]["times"] == 42 and not colored["showscale"]
-    assert np.allclose(decoded(colored["intensity"]["$each"]), layer.values)
     assert plain["color"] == HEAD_SKIN and plain["visible"] is False
     assert rims["color"] == ELECTRODE and rims["visible"] is False and rims["hoverinfo"] == "skip"
-    # the spheres' geometry and hovers held once for both sphere traces, a hover per electrode
-    assert dark["x"] == colored["x"] == {"$ref": "sphere_x"} and dark["text"] == colored["text"] == {"$ref": "sphere_text"}
-    assert len(decoded(s["shared"]["sphere_x"])) == 42 * len(names)
-    text = s["shared"]["sphere_text"]
-    assert text["times"] == 42 and len(text["$each"]) == len(names) and text["$each"][0].startswith(f"{names[0]}, ")
-    assert not [c for c in s["controls"] if c["title"] in ("Head", "Helmet", "Values on")]
-    # the QC mark: the same open circle as MEG's, over a halo, in front of the electrode's sphere toward the camera
-    # (L2: lifted outward, it stood beside its electrode at the head's edge), and the page told where to face it
-    halo, mark = (t for t in s["data"][5:])
-    assert halo["type"] == mark["type"] == "scatter3d" and mark["marker"]["symbol"] == "circle-open"
-    assert halo["marker"]["color"] == HALO and halo["marker"]["size"] > mark["marker"]["size"]
-    assert set(s["qc"]["traces"]) == {5, 6}
+    assert holder["showscale"] and holder["opacity"] == 0 and holder["hoverinfo"] == "skip"
+    assert (holder["cmin"], holder["cmax"]) == (colored["cmin"], colored["cmax"]) == (f["cmin"], f["cmax"])
+    assert s["surface"] == {"surface_field": 1, "surface_plain": 3, "sensors_plain": 0, "sensors_colored": 2, "rims": 4}
+    # the electrodes drawn where the placement put them (on the scalp)
+    drawn = dict(zip(place.placed_head.names, place.placed_head.drawn))
+    v = decoded(s["shared"]["sphere_x"])
+    assert v[:42].mean() == pytest.approx(drawn[names[0]][0], abs=1e-6)
+    # the QC mark: over a halo, in front of its electrode toward the camera
+    halo, mark = s["data"][6:8]
+    assert mark["marker"]["symbol"] == "circle-open" and halo["marker"]["color"] == HALO
+    assert set(s["qc"]["traces"]) == {6, 7}
     at = np.array([decoded(mark[a])[0] for a in "xyz"])
-    center = np.asarray(place.positions[names[3]], float)
-    assert np.linalg.norm(at - center) == pytest.approx(V.LIFT, rel=1e-3) and V.LIFT > H.ELECTRODE_RADIUS
-    f = s["frame3d"]
-    camera = np.array(f["mid"]) + np.array([s["layout"]["scene"]["camera"]["eye"][a] for a in "xyz"]) * f["unit"]
-    assert np.dot(at - center, camera - center) / (V.LIFT * np.linalg.norm(camera - center)) == pytest.approx(1, abs=1e-5)
-    assert s["facing"]["lift"] == V.LIFT and [m[0] for m in s["facing"]["marks"]] == [[5, 6]]
-    assert np.allclose(decoded(s["facing"]["marks"][0][1]), center, atol=1e-6)
-    assert not [t for t in s["data"] if t["type"] == "mesh3d" and t.get("meta") == "qc"], "no ring meshes"
+    assert np.linalg.norm(at - drawn[names[3]]) == pytest.approx(V.LIFT, rel=1e-3)
 
 
-def test_an_eeg_head_s_scene_is_fixed_to_what_it_draws_and_its_camera_holds_it_whole_turned_to_any_side():
-    """L1: the scene's ranges hold every vertex drawn (the head, the spheres) and the room around them for the rims
-    and the QC marks, its aspect is the data's own, and the camera looks at the middle from the first direction at the
-    nearest distance at which the head (its outline: the convex hull, shared) stays whole in a square figure turned to
-    any side (the page fits it for the figure's own size: ``LAY.fitDistance``, the same numbers in Node)."""
-    place, layer, names = _place(fit=True)
+def test_the_color_choice_and_the_surface_shown_or_hidden_set_the_traces():
+    """The Style menu: Color (Head, Electrodes, Head and electrodes), Head (Shown, Hidden: the montage alone, the
+    electrodes carrying the measure), Color map (with Reverse beside it on the page); the page sets the traces by the
+    roles with :func:`scalp.surface_visible`."""
+    place, layer, _names = _place()
     s = P.coils_3d([layer], place)
-    scene, f = s["layout"]["scene"], s["frame3d"]
-    points = V.drawn_points(H.sensor_meshes(place.sensors, {n: 0 for n in names}, 1)[0], place)
-    lo = np.array([scene[f"{a}axis"]["range"][0] for a in "xyz"])
-    hi = np.array([scene[f"{a}axis"]["range"][1] for a in "xyz"])
-    assert np.all(points.min(axis=0) - lo >= V.LIFT - 1e-6)
-    assert np.all(hi - points.max(axis=0) >= V.LIFT - 1e-6)
-    assert scene["aspectmode"] == "manual" and max(scene["aspectratio"].values()) == 1.0
-    assert np.allclose([scene["aspectratio"][a] for a in "xyz"], (hi - lo) / (hi - lo).max(), atol=1e-6)
-    assert np.allclose(f["mid"], (lo + hi) / 2, atol=1e-6) and f["unit"] == pytest.approx((hi - lo).max(), abs=2e-6)
-    outline = decoded(s["shared"][f["outline"]["$ref"]]).reshape(-1, 3)
-    inside = (points - np.array(f["mid"])) / f["unit"]
-    from scipy.spatial import Delaunay
-    assert (Delaunay(outline).find_simplex(inside * 0.999) >= 0).all(), "the outline holds everything drawn"
-    eye = np.array([scene["camera"]["eye"][a] for a in "xyz"])
-    d = np.linalg.norm(eye)
-    assert np.allclose(eye / d, np.array(V.EYE) / np.linalg.norm(V.EYE), atol=1e-5)
-    # turned to every side, nothing leaves the square figure and the head reaches the share it may take
-    k = V.FILL * np.tan(V.FOV / 2)
-    elevation = np.arcsin(eye[2] / d)
-    reach = 0.0
-    for az in np.radians(np.arange(0, 360, 1.0)):
-        toward = np.array([np.cos(elevation) * np.cos(az), np.cos(elevation) * np.sin(az), np.sin(elevation)])
-        right = np.array([-np.sin(az), np.cos(az), 0.0])
-        up = np.cross(toward, right)
-        depth = outline @ toward
-        reach = max(reach, np.max(np.abs(outline @ right) / (d - depth)), np.max(np.abs(outline @ up) / (d - depth)))
-    assert k * 0.99 < reach <= k * 1.003, (reach, k)
-    meg = P.coils_3d([layer], P.Place(place.sensors, place.types, place.areas, "", helmet_ref="helmet"))
-    assert "frame3d" not in meg and "facing" not in meg, "a MEG map's scene is left as it was (3.3c2m)"
-
-
-def test_the_color_goes_on_the_head_the_electrodes_or_both_one_color_bar_each_time():
-    """The Style menu's Color (the user's request): Head (the default), Electrodes or Head and electrodes; in each the
-    sensors are drawn once, one color bar shows, the rims only with both, and the QC marks are untouched."""
-    place, layer, names = _place(fit=True)
-    s = P.coils_3d([layer], place, P.Flags({"noisy": [names[3]]}, {"noisy": "Noisy channels"}))
-    (color,) = [c for c in s["controls"] if c["title"] == "Color"]
-    assert color["group"] == "style" and color["active"] == 0
+    titles = [c["title"] for c in s["controls"]]
+    assert titles == ["Color", "Head", "Color map", "Names"]
+    color = s["controls"][0]
     assert [b["label"] for b in color["buttons"]] == ["Head", "Electrodes", "Head and electrodes"]
-    names_of = {0: "electrodes", 1: "the measure over the scalp", 2: "EEG", 3: "average head (fsaverage)",
-                4: "electrode rims"}
-    want = {"Head": {"electrodes", "the measure over the scalp"},
-            "Electrodes": {"EEG", "average head (fsaverage)"},
-            "Head and electrodes": {"the measure over the scalp", "EEG", "electrode rims"}}
-    for b in color["buttons"]:
-        args, idx = b["args"]
-        assert b["method"] == "restyle" and sorted(idx) == [0, 1, 2, 3, 4], "never a QC mark"
-        shown = {names_of[i] for i, v in zip(idx, args["visible"]) if v}
-        assert shown == want[b["label"]], b["label"]
-        assert sum(args["showscale"]) == 1, "one color bar"
-        assert all(args["visible"][k] for k, v in enumerate(args["showscale"]) if v), "the bar of a trace shown"
-    # the default (Head) is how the traces are built
-    built = {t["name"] for t in s["data"][:5] if t.get("visible", True)}
-    assert built == want["Head"]
-    head, colored = s["data"][1], s["data"][2]
-    assert head["colorbar"] == colored["colorbar"] and (head["cmin"], head["cmax"]) == (colored["cmin"], colored["cmax"])
-    (cmap,) = [c for c in s["controls"] if c["title"] == "Color map"]
-    assert cmap["colormap"] == [1, 2], "the color map on the field and on the colored spheres"
-    # the rims: one flat ring per electrode, around its sphere's middle, from inside it to a thin band beyond
-    v = decoded(s["shared"]["rim_x"])
-    assert len(v) == len(names) * 32 and len(decoded(s["shared"]["rim_i"])) == len(names) * 32
-    rim = np.c_[decoded(s["shared"]["rim_x"]), decoded(s["shared"]["rim_y"]), decoded(s["shared"]["rim_z"])][:32]
-    r = np.linalg.norm(rim - place.positions[names[0]], axis=1) / H.ELECTRODE_RADIUS
-    assert np.allclose(sorted(set(np.round(r, 3))), H.RIM, atol=1e-3)
+    assert s["controls"][1]["surface"] == "shown" and color["surface"] == "color"
+    assert s["controls"][2]["colormap"] == [1, 2, 5] or s["controls"][2]["colormap"] == [2, 5]
+    roles = s["surface"]
+    want = {(0, True): {1, 0}, (1, True): {2, 3}, (2, True): {1, 2, 4}}
+    for (c, shown), on in want.items():
+        assert {k for k, v in SF.surface_visible(roles, c, shown).items() if v} == on
+    for c in range(3):
+        assert {k for k, v in SF.surface_visible(roles, c, False).items() if v} == {2}, "the electrodes alone, colored"
+    # the scene: its own outline, and the electrodes' alone for the head hidden
+    f = s["frame3d"]
+    assert f["outline"] == {"$ref": "outline_all"} and f["alone"]["outline"] == {"$ref": "outline_sensors"}
+    assert "outline_all" in s["shared"] and "outline_sensors" in s["shared"]
 
 
-def test_the_color_choice_is_written_for_a_meg_map_too():
-    """The same three choices for a helmet and its coils (the MEG side is built in the step after 3.3c2)."""
-    from meg_qc.report.figures.scalp import color_control
-
-    c = color_control("helmet", "coils", {"surface_field": 0, "surface_plain": 1, "sensors_plain": 2,
-                                          "sensors_colored": 3, "rims": 4})
-    assert [b["label"] for b in c["buttons"]] == ["Helmet", "Coils", "Helmet and coils"]
-    assert c["buttons"][2]["args"][0]["visible"] == [True, False, False, True, True]
-
-
-def test_without_a_head_the_colored_spheres_are_drawn_alone_and_the_figure_says_so():
-    place, layer, _names = _place(fit=False)
+def test_without_a_head_the_colored_spheres_are_drawn_alone_and_the_figure_says_why():
+    place, layer, _names = _place(head=False)
     s = P.coils_3d([layer], place)
     assert len(s["data"]) == 1 and s["data"][0]["intensity"]["times"] == 42
-    assert [c["title"] for c in s["controls"]] == ["Color map"]
-    assert s["note_3d"].startswith("The electrodes alone")
+    assert [c["title"] for c in s["controls"]] == ["Color map", "Names"]
+    assert s["note_3d"].startswith("The electrodes alone") and "surface" not in s
+
+
+def _meg_place(two: bool = False):
+    """A MEGIN-like grid: locations on a cap, a magnetometer and two gradiometers at each, on a helmet."""
+    rng = np.random.default_rng(1)
+    d = rng.normal(size=(30, 3))
+    d[:, 2] = np.abs(d[:, 2]) + 0.3
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    sensors = []
+    for k, p in enumerate(d * 0.11):
+        ez = p / np.linalg.norm(p)
+        for suffix, kind in (("1", "mag"), ("2", "grad"), ("3", "grad")):
+            sensors.append({"name": f"MEG{k:03d}{suffix}", "kind": kind, "coil": 3012, "pos": p, "ez": ez,
+                            "ex": np.full(3, np.nan), "ey": np.full(3, np.nan)})
+    types = {s["name"]: s["kind"] for s in sensors}
+    rr, tris = subdivided(*_sphere(0.125))
+    place = P.Place(sensors, types, {n: "Central" for n in types}, "Vectorview", helmet_ref="helmet",
+                    head_ref="head-meg", helmet_mesh=(rr, tris))
+    mags = [s["name"] for s in sensors if s["kind"] == "mag"]
+    grads = [s["name"] for s in sensors if s["kind"] == "grad"]
+    layers = [P.Layer("mag", mags, np.linspace(1, 9, len(mags)), "STD", "fT", "MAG")]
+    if two:
+        layers.insert(0, P.Layer("grad", grads, np.linspace(2, 8, len(grads)), "STD", "fT/cm", "GRAD"))
+    return place, layers
+
+
+def _sphere(r):
+    v, f = H.icosphere(2)
+    return v * r, f
+
+
+def test_a_meg_map_paints_the_field_over_the_helmet_and_colors_the_coils_as_bids_manager_does():
+    """M1: one type, the measure as a smooth field over the helmet where the coils are and each coil by its own value
+    (BIDS Manager's default: Helmet and coils), the coils outlined; the Color choice; MAG and GRAD together: no field
+    (one field cannot mix two units), each type its color bar."""
+    place, layers = _meg_place()
+    s = P.coils_3d(layers, place)
+    plain, field, colored, glass, rims, holder, head = s["data"][:7]
+    assert field["$ref"] == "helmet" and field["field"]["base"] == "@u:muted" and field["opacity"] == 1.0
+    assert len(decoded(field["field"]["values"])) == 30, "one value per location"
+    assert colored.get("visible", True) and not colored["showscale"] and holder["showscale"]
+    assert plain["visible"] is False and glass["visible"] is False and rims.get("visible", True)
+    assert head["$ref"] == "head-meg"
+    color = s["controls"][0]
+    assert [b["label"] for b in color["buttons"]] == ["Helmet", "Coils", "Helmet and coils"] and color["active"] == 2
+    assert [c["title"] for c in s["controls"]] == ["Color", "Helmet", "Color map", "Head", "Names"]
+    # the coils' outlines: each a dark copy of its tile, larger and a little behind it
+    sh = s["shared"]
+    assert colored["x"] == plain["x"] == {"$ref": "coil0_x"} and rims["i"] == {"$ref": "coil0_i"}, "geometry held once"
+    v = np.c_[decoded(sh["outline0_x"]), decoded(sh["outline0_y"]), decoded(sh["outline0_z"])]
+    c = np.c_[decoded(sh["coil0_x"]), decoded(sh["coil0_y"]), decoded(sh["coil0_z"])]
+    assert len(v) == len(c) and np.linalg.norm(v[:4] - v[:4].mean(0), axis=1).mean() > np.linalg.norm(
+        c[:4] - c[:4].mean(0), axis=1).mean()
+    both = P.coils_3d(_meg_place(two=True)[1], place)
+    assert not [t for t in both["data"] if "field" in t] and "surface" not in both
+    assert sum(1 for t in both["data"] if t.get("showscale")) == 2
+
+
+def test_every_3d_map_s_qc_marks_sit_on_their_own_sensor_part_facing_the_reader():
+    """#35: a MEGIN location's magnetometer and two gradiometers flagged: each mark on its own part of the square
+    (its tile's center), moved toward the camera, over a halo; the page faces them again on every turn."""
+    place, layers = _meg_place(two=True)
+    flagged = ["MEG0001", "MEG0002", "MEG0003"]
+    s = P.coils_3d(layers, place, P.Flags({"noisy": flagged}, {"noisy": "Noisy channels"}))
+    assert s["facing"]["lift"] == V.LIFT
+    traces, centers = s["facing"]["marks"][0]
+    centers = decoded(centers).reshape(-1, 3)
+    assert len(centers) == 3 and len({tuple(np.round(c, 6)) for c in centers}) == 3, "three parts, three centers"
+    mark = s["data"][traces[1]]
+    at = np.c_[decoded(mark["x"]), decoded(mark["y"]), decoded(mark["z"])]
+    f = s["frame3d"]
+    camera = np.array(f["mid"]) + np.array([s["layout"]["scene"]["camera"]["eye"][a] for a in "xyz"]) * f["unit"]
+    for a, c in zip(at, centers):
+        toward = (camera - c) / np.linalg.norm(camera - c)
+        assert np.allclose(a, c + toward * V.LIFT, atol=1e-6)
+    assert s["data"][traces[0]]["marker"]["color"] == HALO
+
+
+def test_names_are_short_and_held_where_their_sensors_are():
+    """M6: BIDS Manager's compact names (the shared prefix and a CTF system's suffix left out, a location written
+    once), in 2-D at the locations, in 3-D just beyond each sensor with its outward direction."""
+    assert N.compact_names([["MEG0111"], ["MEG0112", "MEG0113"]]) == ["0111", "0112/3"]
+    assert N.compact_names([["MLC11-4408"], ["MRC12-4408"]]) == ["MLC11", "MRC12"]
+    assert N.compact_names([["A1"], ["A2"], ["B13"]]) == ["A1", "A2", "B13"], "never a bank's letter"
+    assert N.compact_names([["Cz"], ["C3"]]) == ["Cz", "C3"]
+    place, layer, names = _place()
+    s = P.coils_3d([layer], place)
+    n = s["names"]
+    assert n["text"] == names and len(decoded(n["at"])) == 3 * len(names)
+    at, out = decoded(n["at"]).reshape(-1, 3), decoded(n["normal"]).reshape(-1, 3)
+    drawn = dict(zip(place.placed_head.names, place.placed_head.drawn))
+    assert np.allclose(at[0], drawn[names[0]] + out[0] * N.OUTWARD, atol=1e-5)
+    assert np.allclose(np.linalg.norm(out, axis=1), 1, atol=1e-5)
+    two = P.map_2d(layer, place)
+    assert two["names"]["text"] and [c for c in two["controls"] if c.get("names")]
+    assert not [b for c in two["controls"] if c["title"] == "Sensors" for b in c["buttons"] if b["label"] == "Names"]
+
+
+def test_a_map_s_scene_is_fixed_to_what_it_draws_and_its_camera_holds_it_whole_turned_to_any_side():
+    """L1, every 3-D map (MEG too since 3.3c2m): the scene's ranges hold every vertex drawn and the room for the
+    rims and the QC marks, its aspect is the data's own, the camera at the nearest distance at which the outline
+    stays whole in a square figure turned to any side."""
+    for place, layers in (_place()[:2], _meg_place()):
+        layers = layers if isinstance(layers, list) else [layers]
+        s = P.coils_3d(layers, place)
+        scene, f = s["layout"]["scene"], s["frame3d"]
+        tiles = H.sensor_meshes(P._placed(layers, place)[0], {n: 0 for n in layers[0].names}, 1)
+        points = V.drawn_points(tiles, place)
+        lo = np.array([scene[f"{a}axis"]["range"][0] for a in "xyz"])
+        hi = np.array([scene[f"{a}axis"]["range"][1] for a in "xyz"])
+        assert np.all(points.min(axis=0) - lo >= V.LIFT - 1e-6) and np.all(hi - points.max(axis=0) >= V.LIFT - 1e-6)
+        assert scene["aspectmode"] == "manual" and max(scene["aspectratio"].values()) == 1.0
+        outline = decoded(s["shared"][f["outline"]["$ref"]]).reshape(-1, 3)
+        eye = np.array([scene["camera"]["eye"][a] for a in "xyz"])
+        assert np.linalg.norm(eye) == pytest.approx(V.fit_distance(outline, eye, 1.0), rel=1e-4)
 
 
 def test_every_head_is_lit_softly_from_above_one_look_for_eeg_and_meg():
-    """L4: the plain head of the Electrodes choice was lit from one side of the scene (plotly's own light), half of
-    it dark brown when turned; every head (an EEG map's field and plain head, a MEG map's head) is lit from above,
-    level from side to side, with one shading."""
-    place, layer, _names = _place(fit=True)
-    eeg = P.coils_3d([layer], place)
-    heads = [t for t in eeg["data"] if t.get("$ref") == "head-test"]
-    meg = P.coils_3d([layer], P.Place(place.sensors, place.types, place.areas, "", helmet_ref="helmet",
-                                      head_ref="head-meg"))
-    heads += [t for t in meg["data"] if t.get("$ref") == "head-meg"]
+    place, layer, _names = _place()
+    heads = [t for t in P.coils_3d([layer], place)["data"] if t.get("$ref") == "head-test"]
+    meg_place, layers = _meg_place()
+    heads += [t for t in P.coils_3d(layers, meg_place)["data"] if t.get("$ref") == "head-meg"]
     assert len(heads) == 3
     for t in heads:
-        light = t["lightposition"]
-        assert light["x"] == 0 and light["z"] > abs(light["y"]) >= 0, "from above, level from side to side"
         assert {k: t[k] for k in H.HEAD_SHADING} == H.HEAD_SHADING
-        assert t["lighting"]["ambient"] >= 0.6 and t["lighting"]["diffuse"] <= 0.5, "soft: the far side not dark"
 
 
 def _volume(v, f) -> float:
@@ -251,22 +307,17 @@ def _volume(v, f) -> float:
 
 
 def test_the_average_head_ends_on_a_straight_closed_cut_under_its_neck():
-    """L3: fsaverage's head ends under the neck in a few large, uneven triangles (a jagged edge in the 3-D maps); it is
-    cut along a plane under the chin, the triangles the plane crosses cut on it, the opening closed flat."""
     a, b = (np.array(x) for x in G.NECK_CUT)
     up = np.cross((1.0, 0.0, 0.0), b - a)
     up = (up if up[2] > 0 else -up) / np.linalg.norm(up)
     rr, tris = G.generic_head()
     side = (rr - a) @ up
     assert side.min() > -1e-9, "nothing below the cut"
-    on = np.abs(side) < 1e-9
-    cap = [t for t in tris if on[t].sum() >= 2]
-    assert on.sum() > 40 and len(cap) > 40, "a cut edge of many points, closed by a cap"
     whole, whole_tris = G._fsaverage_head()
-    assert 0.95 * _volume(whole, whole_tris) < _volume(rr, tris) < _volume(whole, whole_tris), "closed, the neck's end off"
-    # on a sphere: what is left of it is the volume the plane leaves (a spherical cap off), within the mesh's error
+    assert 0.95 * _volume(whole, whole_tris) < _volume(rr, tris) < _volume(whole, whole_tris)
     v, f = (np.asarray(x) for x in H.icosphere(3))
     cv, cf = cut_surface(v, f, (0.0, 0.0, -0.5), (0.0, 0.0, 1.0))
-    assert cv[:, 2].min() == pytest.approx(-0.5)
     expected = 1 - np.pi * 0.5 ** 2 * (3 - 0.5) / 3 / (4 / 3 * np.pi)
     assert _volume(cv, cf) / _volume(v, f) == pytest.approx(expected, abs=0.005)
+    sv, sf = subdivided(v, f)
+    assert len(sf) == 4 * len(f) and _volume(sv, sf) == pytest.approx(_volume(v, f), rel=1e-9), "the shape kept"

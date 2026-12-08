@@ -542,10 +542,11 @@ def _cem_spec(table_: pd.DataFrame, ch_type: str, family: Family, unit: str, dty
     layout = {
         "xaxis": {"domain": [0.0, 0.84], "anchor": "y", "showticklabels": False, "automargin": True},
         "yaxis": {"domain": [0.78, 1.0], "anchor": "x", "title": {"text": f"{family.short} ({unit})"},
-                  "automargin": True, "exponentformat": "e"},
+                  "automargin": True, "exponentformat": "none", "separatethousands": True},
         "xaxis3": {"domain": [0.0, 0.84], "anchor": "y3", "title": {"text": "Epoch"}, "matches": "x", "automargin": True},
         "yaxis3": {"domain": [0.0, 0.72], "anchor": "x3", "automargin": True},
-        "xaxis4": {"domain": [0.865, 1.0], "anchor": "y4", "showticklabels": True, "nticks": 3, "automargin": True},
+        "xaxis4": {"domain": [0.865, 1.0], "anchor": "y4", "showticklabels": True, "nticks": 3, "automargin": True,
+                   "title": {"text": f"{family.short} ({unit})"}},
         "yaxis4": {"domain": [0.0, 0.72], "anchor": "x4", "matches": "y3", "showticklabels": False},
         "margin": {"l": 10, "r": 86, "t": 10, "b": 10},
         "legend": {"orientation": "h", "x": 0, "y": 1.0, "yanchor": "bottom", "bgcolor": "rgba(0,0,0,0)"},

@@ -209,6 +209,7 @@ def test_the_zones_of_the_areas_cover_the_head_once():
     keys = ["Left" if x < 0 else "Right" for x in xy[:, 0]]
     zones = G.region_zones(xy, keys, G.circle(1.0, 64))
     assert set(zones) == {"Left", "Right"}
+    assert [len(zones[k]) for k in ("Left", "Right")] == [1, 1], "an area's cells joined into one outlined polygon"
 
     def area(poly):
         x, y = poly[:, 0], poly[:, 1]

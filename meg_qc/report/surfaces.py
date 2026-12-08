@@ -1,5 +1,6 @@
-"""A closed surface cut by a plane (M3.3c2, L3): the average head ends on a straight, closed cut under its neck
-(:func:`meg_qc.report.geometry.generic_head`), where fsaverage's own surface ends in a few large, uneven triangles.
+"""Surfaces made finer or cut (M3.3c2, L3; 3.3c2m): the average head ends on a straight, closed cut under its neck
+(:func:`meg_qc.report.geometry.generic_head`), where fsaverage's own surface ends in a few large, uneven triangles;
+a helmet carrying a field is divided finer (:func:`subdivided`), so the field's colors, given per vertex, are smooth.
 """
 from __future__ import annotations
 
@@ -66,4 +67,19 @@ def _capped(verts: np.ndarray, tris: np.ndarray, normal: np.ndarray) -> Tuple[np
     return np.vstack(out_v), np.vstack(out_t)
 
 
-__all__ = ["cut_surface"]
+def subdivided(rr, tris) -> Tuple[np.ndarray, np.ndarray]:
+    """Each triangle split in four at its edges' middles (the shape unchanged, each edge's middle shared by its two
+    triangles): vertices and triangles, in the surface's orientation."""
+    rr, tris = np.asarray(rr, float), np.asarray(tris, int)
+    # every edge once (its two ends in order), and each triangle's three edges as indexes into that list
+    edges, which = np.unique(np.sort(np.vstack([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0,
+                             return_inverse=True)
+    # the middles come after the surface's own vertices
+    ab, bc, ca = len(rr) + which.reshape(3, -1)
+    a, b, c = tris.T
+    # the three corner triangles and the middle one, each turning as its parent
+    out = np.vstack([np.c_[a, ab, ca], np.c_[b, bc, ab], np.c_[c, ca, bc], np.c_[ab, bc, ca]])
+    return np.vstack([rr, rr[edges].mean(axis=1)]), out
+
+
+__all__ = ["cut_surface", "subdivided"]

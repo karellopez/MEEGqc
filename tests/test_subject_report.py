@@ -218,6 +218,58 @@ def test_the_mains_map_is_the_value_the_recording_s_summary_holds_bit_for_bit(ma
     assert len(dots["customdata"]) == len(layer["names"])
 
 
+def test_the_std_and_ptp_maps_open_on_each_channel_s_median_over_the_epochs_the_other_values_one_choice_away(made, meg):
+    """G2: each channel's median over the epochs first (the dataset STD map's value), PtP's 95th percentile over the
+    epochs (the dataset PtP map's) and the whole recording's value on the same card, each in every view, each
+    figure's color bar and the card's title saying which; the values the stored tables'."""
+    factor, _unit = amplitude_scale_unit("mag", "TRIUX")
+    for measure, kind, col in (("std", "std_per_channel", "STD"), ("ptp", "ptp_per_channel", "PtP")):
+        table = _table(made[0], kind, REST1)
+        mags = table[table["Type"] == "mag"].set_index("Name")
+        epochs = mags[[c for c in mags.columns if str(c).startswith(f"{col} epoch_")]].to_numpy(float) * factor
+        want = {"": (np.nanmedian(epochs, axis=1), f"Median {col}"),
+                "q95": (np.nanpercentile(epochs, 95, axis=1), f"{col}, 95th percentile"),
+                "all": (mags[f"{col} all"].to_numpy(float) * factor, f"{col} of the recording")}
+        values = ("", "q95", "all") if measure == "ptp" else ("", "all")
+        card = meg.card(f"{measure}-map").html
+        assert re.findall(r'data-figvalue="([^"]*)" data-title', card) == list(values), measure
+        assert f"Median {col} of each channel over the epochs, on the head" in card
+        for v in values:
+            suffix = f".{v}" if v else ""
+            (layer,) = _key_spec(meg, f"{measure}-map", view="boxes" + suffix, rec=REST1, type="mag")["layers"]
+            got = dict(zip(layer["names"], decoded(layer["values"])))
+            assert np.allclose([got[n] for n in mags.index], want[v][0], rtol=1e-9), (measure, v)
+            assert layer["what"] == want[v][1], (measure, v)
+            for view in ("2d", "3d"):
+                assert json.dumps(_key_spec(meg, f"{measure}-map", view=view + suffix, rec=REST1, type="mag")).count(
+                    want[v][1]), (measure, v, view)
+        assert np.abs(want[""][0] - want["all"][0]).max() > 0, "the two values differ in the fixture"
+
+
+def test_no_number_of_a_figure_is_written_in_e_notation_where_plain_digits_fit(meg, made):
+    """H1: every hover and text template of both subject reports formats its numbers in plain digits with thousands
+    separators (``,.3~r``: 1,440 not 1.44e+3), and no text the report writes holds an e-notation number."""
+    formats, texts = set(), []
+
+    def walk(x, key=""):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, k)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, key)
+        elif isinstance(x, str):
+            if key in ("hovertemplate", "texttemplate"):
+                formats.update(re.findall(r"%\{[^}:]+:([^}]+)\}", x))
+            elif key in ("text", "hovertext", "name"):
+                texts.append(x)
+    for report in made[3].values():
+        for spec in report.specs.values():
+            walk(spec)
+    assert formats and not [f for f in formats if f[-1:] in ("g", "e")], sorted(formats)
+    assert not [t for t in texts if re.search(r"\d\.?\d*e[+]\d", t)][:5]
+
+
 def test_both_types_on_one_map_hold_each_type_with_its_own_scale(meg):
     s = _key_spec(meg, "std-map", view="boxes", rec=REST1, type="both")
     assert [layer["label"] for layer in s["layers"]] == ["GRAD", "MAG"]
@@ -260,11 +312,37 @@ def test_the_aperiodic_fit_line_is_the_calculation_s(made, meg):
     s = _key_spec(meg, "psd-apfit", rec=REST1, type="mag")
     simple = _table(made[0], "simple_metrics", REST1)
     block = simple["PSD"]["PSD_aperiodic"]["mag"]
-    (fit,) = [t for t in s["data"] if "fit" in t.get("name", "").lower() and t.get("line", {}).get("dash")]
+    (fit,) = [t for t in s["data"] if t.get("name", "").startswith("Fit:") and t.get("line", {}).get("dash")]
     x, y = decoded(fit["x"]), decoded(fit["y"])
     factor, _unit = amplitude_scale_unit("mag", "TRIUX")
     expected = 10 ** (block["offset"] + 2 * np.log10(factor) - block["exponent"] * np.log10(x))
     assert np.allclose(y, expected, rtol=1e-9)
+
+
+def test_the_aperiodic_view_lists_every_channel_s_fit_and_fits_the_geometric_mean_as_bids_manager(made, meg):
+    """S1 to S3: the whole stored spectrum from its first frequency, the fit range as two lines, a table of every
+    channel's exponent and R squared (the stored PSDAperiodic table's), and Show: the channels' geometric mean with
+    the mean of their fits (the fit of the mean of log power on the same bins)."""
+    s = _key_spec(meg, "psd-apfit", rec=REST1, type="mag")
+    table = _table(made[0], "psd_aperiodic", REST1)
+    mags = table[table["type"].astype(str) == "mag"].set_index("name")
+    t = s["channel_table"]
+    assert np.allclose(decoded(t["exponent"]), [mags.loc[n, "exponent"] for n in t["names"]], rtol=0, atol=0)
+    assert np.allclose(decoded(t["r2"]), [mags.loc[n, "r_squared"] for n in t["names"]], rtol=0, atol=0)
+    (geo,) = [x for x in s["data"] if x.get("name", "").startswith("Mean of the ")]
+    factor, _unit = amplitude_scale_unit("mag", "TRIUX")
+    gx, gy = decoded(geo["x"]), decoded(geo["y"])
+    e, o = mags["exponent"].to_numpy(float), mags["offset"].to_numpy(float) + 2 * np.log10(factor)
+    assert np.allclose(gy, 10 ** (o.mean() - e.mean() * np.log10(gx)), rtol=1e-9)
+    lines = [sh for sh in s["layout"]["shapes"] if sh["type"] == "line" and sh["line"]["color"] == "@p:line.fit"]
+    assert sorted(sh["x0"] for sh in lines) == [float(mags["fit_low_hz"].iloc[0]), float(mags["fit_high_hz"].iloc[0])], (
+        "the fit range as two lines")
+    psd = _table(made[0], "psd_per_channel", REST1)
+    stored = np.array([float(str(c)[7:]) for c in psd.columns if str(c).startswith("PSD_Hz_")])
+    freqs = decoded([t for t in s["data"] if t.get("meta")][0]["x"])
+    assert np.array_equal(freqs, stored[stored > 0]), "the whole stored spectrum from its first frequency"
+    show = [c for c in s["controls"] if c["title"] == "Show"][0]
+    assert [b["label"] for b in show["buttons"]] == ["Average power", "Geometric mean"]
 
 
 # --------------------------------------------------------------------------- #

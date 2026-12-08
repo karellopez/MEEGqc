@@ -151,7 +151,18 @@ h1.page-title { font-size: 29px; line-height: 1.2; margin: 4px 0 6px; letter-spa
 .vplot { min-width: 0; }
 .vplot.multi { display: grid; grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: 12px; }
 .vplot.multi.stack { grid-template-columns: minmax(0, 1fr); }
-.vcell { min-width: 0; }
+.vcell { min-width: 0; position: relative; }
+/* a 3-D map's reset button: in the scene's top left corner, in the room the scene leaves above itself for the mode
+   bar, never over what is drawn (BIDS Manager draws its own in the corner of its 3-D view) */
+.reset3d { position: absolute; top: 5px; left: 5px; z-index: 3; width: 26px; height: 26px; padding: 0; display: grid;
+  place-items: center; border-radius: 6px; border: 1px solid var(--border); background: var(--surface2); color: var(--fg2);
+  cursor: pointer; }
+.reset3d:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.reset3d svg { width: 16px; height: 16px; }
+/* channel names written over a map (page.js applyNames): each on a halo of the plot's color, never over another */
+.names-layer { position: absolute; pointer-events: none; overflow: hidden; z-index: 2; }
+.chname { position: absolute; white-space: nowrap; font-size: 10.5px; line-height: 1.25; color: var(--fg); padding: 0 2px;
+  border-radius: 3px; background: color-mix(in srgb, var(--plot, var(--surface)) 68%, transparent); }
 .plot { width: 100%; position: relative; }
 .plot.busy::after { content: "Drawing the figure"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
 .ctl-rows { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 2px; min-width: 0; max-width: 100%; }
@@ -198,6 +209,21 @@ table.t th { background: var(--surface2); position: sticky; top: 0; font-weight:
 table.t td.num { font-variant-numeric: tabular-nums; text-align: right; font-size: 12px; white-space: nowrap; }  /* a number and its unit on one line */
 table.t th.num { text-align: right; font-family: inherit; font-size: inherit; }  /* a number column's header aligns as its numbers, in the text face */
 .table-count { margin-top: 4px; }
+/* an aperiodic fit's table beside its plot (page.js channelTable): every channel's exponent and R squared, sorted by a
+   click on a header, a click on a row showing that channel's fit; under the plot when the card is narrow */
+.vcell.with-table { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; align-items: start; }
+.vcell.with-table > .plot { grid-column: 1; grid-row: 1; }
+.vcell.with-table > .ch-table { grid-column: 2; grid-row: 1; display: flex; flex-direction: column; min-height: 0; }
+.vcell.with-table > :not(.plot):not(.ch-table) { grid-column: 1 / -1; }
+.vcell.with-table.stack { grid-template-columns: minmax(0, 1fr); }
+.vcell.with-table.stack > .ch-table { grid-column: 1; grid-row: 2; max-height: 300px !important; margin-top: 8px; }
+.ch-table .table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; }
+.ch-table tbody tr { cursor: pointer; }
+.ch-table tbody tr:hover { background: var(--surface2); }
+.ch-table tbody tr.on { background: var(--accent-soft); font-weight: 600; }
+.ch-table th button.sort { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.ch-table th[aria-sort="ascending"] button.sort::after { content: " \2191"; }
+.ch-table th[aria-sort="descending"] button.sort::after { content: " \2193"; }
 table.t tr.qc-row td { background: var(--qc-soft); }
 table.kv td:first-child { color: var(--fg2); width: 45%; }
 .notes { display: grid; gap: 8px; }

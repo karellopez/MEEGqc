@@ -37,18 +37,20 @@
 
   function template(c) {
     const u = c.ui;
-    const axis = { gridcolor: u.grid, linecolor: u.axis, zerolinecolor: u.grid, tickcolor: u.axis, title: { font: { color: u.fg2 } }, tickfont: { color: u.fg2 } };
+    // numbers in plain digits (1,440, never 1.44e+3 or 1.44k), unless a figure asks for powers of ten (a log axis)
+    const plain = { exponentformat: "none", separatethousands: true };
+    const axis = Object.assign({ gridcolor: u.grid, linecolor: u.axis, zerolinecolor: u.grid, tickcolor: u.axis, title: { font: { color: u.fg2 } }, tickfont: { color: u.fg2 } }, plain);
+    const bar = Object.assign({ outlinewidth: 0, tickfont: { color: u.fg2 }, title: { font: { color: u.fg2 } } }, plain);
     const scene = { backgroundcolor: "rgba(0,0,0,0)", gridcolor: u.grid, linecolor: u.axis, zerolinecolor: u.grid };
     return { layout: {
       font: { family: "Inter, system-ui, sans-serif", color: u.fg, size: 12 }, paper_bgcolor: "rgba(0,0,0,0)", plot_bgcolor: "rgba(0,0,0,0)",
       colorway: Array.from({ length: 8 }, (_, i) => c.named["series." + i]),
       xaxis: axis, yaxis: axis, hoverlabel: { bgcolor: u.surface, bordercolor: u.border, font: { color: u.fg, family: "Inter, system-ui, sans-serif" } },
       legend: { font: { color: u.fg2 }, bgcolor: "rgba(0,0,0,0)", title: { font: { color: u.fg2 } } },
-      coloraxis: { colorbar: { outlinewidth: 0, tickfont: { color: u.fg2 }, title: { font: { color: u.fg2 } } } },
+      coloraxis: { colorbar: bar },
       scene: { xaxis: scene, yaxis: scene, zaxis: scene }, polar: { bgcolor: "rgba(0,0,0,0)" },
       annotationdefaults: { font: { color: u.fg2 } },
-    }, data: { heatmap: [{ colorbar: { outlinewidth: 0, tickfont: { color: u.fg2 }, title: { font: { color: u.fg2 } } } }],
-      mesh3d: [{ colorbar: { outlinewidth: 0, tickfont: { color: u.fg2 }, title: { font: { color: u.fg2 } } } }],
+    }, data: { heatmap: [{ colorbar: bar }], mesh3d: [{ colorbar: bar }], scatter: [{ marker: { colorbar: bar } }],
       pie: [{ textfont: { color: u.fg } }] } };
   }
 
@@ -68,6 +70,8 @@
     else f = { data: s.data, layout: s.layout, controls: s.controls || [], qc: s.qc || {} };
     const data = M.resolve(f.data, c, ref);
     const layout = M.resolve(JSON.parse(JSON.stringify(f.layout || {})), c, ref);
+    for (const tr of data) if (tr.field) { Object.assign(tr, fieldOf(tr.field, st, c)); delete tr.field; }
+    LAY.keepView(layout, L0.view);
     if (s.channel_fits) data.push({ type: "scatter", x: [], y: [], mode: "lines", name: "Fit of the channel under the pointer",
       line: { width: 2.4, dash: "dot", color: c.named["line.fit"] }, hoverinfo: "skip", showlegend: false });
     if (s.t === "cem") for (const tr of data) if (tr.type === "heatmap" && Array.isArray(tr.customdata) && typeof tr.customdata[0] === "string")
@@ -79,9 +83,31 @@
     // a 3-D scene starts under the mode bar, which never covers it
     if (s.three_d) layout.margin = Object.assign({}, layout.margin, { t: Math.max(36, (layout.margin || {}).t || 0) });
     if (!prefs.grids) gridsOff(layout);
-    const config = Object.assign({ displaylogo: false, responsive: false, modeBarButtonsToRemove: ["lasso2d", "select2d", "toImage"],
+    const config = Object.assign({ displaylogo: false, responsive: false, modeBarButtonsToRemove: ["lasso2d", "select2d", "toImage"]
+      .concat(s.frame3d ? ["resetCameraDefault3d", "resetCameraLastSave3d"] : []),
       scrollZoom: !!(s.config && s.config.scrollZoom) }, s.three_d ? {} : {});
     return { s, st, data, layout, config, controls: f.controls || [], qc: f.qc || s.qc || {}, keep: f.keep, regions: f.regions };
+  }
+  /** A field over a surface (the EEG head, a MEG helmet): its values at the sensors spread over the vertices with the
+      weights held once on the page (M.field), each vertex colored by the color map the reader chose (reversed when
+      asked), faded to the surface's own color beyond the sensors; the hover reads the field where it shows. */
+  function fieldOf(f, st, c) {
+    const v = M.field(f.weights, f.values), reach = M.dec(f.weights.reach);
+    const scale = st.colormap && c.colors.colormaps[st.colormap] ? c.colors.colormaps[st.colormap] : M.scale(c, f.scale);
+    const unit = f.unit ? " " + f.unit : "";
+    return { vertexcolor: M.fieldColors(v, reach, scale, f.cmin, f.cmax, f.base, !!st.reverse),
+      text: Array.from(v, (x, i) => (reach[i] >= 0.5 ? `${f.near} ${M.num(x)}${unit}` : f.far)) };
+  }
+  /** The fields of a drawn figure colored again (another color map, reversed or not). */
+  async function repaintFields(el) {
+    const L = live.get(el), c = ctx(), idx = [], colors = [];
+    (L.s.data || []).forEach((t, i) => { if (t.field) { idx.push(i); colors.push(fieldOf(M.resolve(t.field, c, ref), L.st, c).vertexcolor); } });
+    if (idx.length) await Plotly.restyle(el, { vertexcolor: colors }, idx);
+  }
+  /** The reader's turn and zoom kept through every redraw (LAY.keepView), as the reader leaves them (LAY.viewChange). */
+  function rememberView(el, ev) {
+    const L = live.get(el); if (!L || !ev) return;
+    L.view = LAY.viewChange(L.view || {}, el.layout, ev);
   }
   function gridsOff(L) {
     for (const k of Object.keys(L)) {
@@ -132,7 +158,10 @@
     hook(el, L);
     renderControls(el);
     await replay(el);
+    await applySurface(el);
     applyQC(el);
+    resetButton(el);
+    channelTable(el);
     const t1 = performance.now();
     if (window.__ff === null) window.__ff = t1;
     if (window.__switch && window.__switch.first === null) window.__switch.first = t1;
@@ -153,6 +182,8 @@
     for (const el of shown) { const h = heightOf(el) + "px"; if (el.style.height !== h) el.style.height = h; }
     const off = shown.filter((el) => Math.abs(el.clientWidth - el._fullLayout.width) > 1
       || Math.abs(el.clientHeight - el._fullLayout.height) > 1);
+    for (const el of shown) { const L = live.get(el), cell = el.closest(".vcell");
+      if (L && L.s.channel_table && cell) channelTable(el); }
     await Promise.all(off.map((el) => Plotly.Plots.resize(el)));
     for (const el of off) { await fitCamera(el); await fitTitles(el); }
   });
@@ -297,15 +328,54 @@
   async function fitCamera(el) {
     const L = live.get(el), f = L && L.s.frame3d, fl = el._fullLayout;
     if (!f || !fl || !fl._size || !fl._size.h) return;
-    const e = el.layout.scene.camera.eye, r = Math.hypot(e.x, e.y, e.z);
-    const d = LAY.fitDistance(M.dec(ref(f.outline.$ref)), [e.x, e.y, e.z], f.fov, f.fill, fl._size.w / fl._size.h, f.turn_step);
-    L.fitted = d;
-    if (r > 0 && Math.abs(r - d) > d * 0.005) {
+    const part = L.surfaceShown === false && f.alone ? f.alone : { outline: f.outline, center: [0, 0, 0] };
+    const cam = el.layout.scene.camera, e = cam.eye, c0 = cam.center || { x: 0, y: 0, z: 0 };
+    const rel = [e.x - c0.x, e.y - c0.y, e.z - c0.z], r = Math.hypot(...rel);
+    L.fitted = LAY.fitDistance(M.dec(ref(part.outline.$ref)), rel, f.fov, f.fill, fl._size.w / fl._size.h, f.turn_step);
+    const d = L.fitted * (L.zoom || 1), [cx, cy, cz] = part.center;
+    const moved = Math.abs(c0.x - cx) + Math.abs(c0.y - cy) + Math.abs(c0.z - cz) > 1e-6;
+    if (r > 0 && (Math.abs(r - d) > d * 0.005 || moved)) {
       L.fitting = true;
-      try { await Plotly.relayout(el, { "scene.camera.eye": { x: e.x * d / r, y: e.y * d / r, z: e.z * d / r } }); }
+      try { await Plotly.relayout(el, { "scene.camera.eye": { x: cx + rel[0] * d / r, y: cy + rel[1] * d / r, z: cz + rel[2] * d / r },
+        "scene.camera.center": { x: cx, y: cy, z: cz } }); }
       finally { L.fitting = false; }
     }
     await faceMarks(el, el.layout.scene.camera);
+  }
+  /** The camera back where the figure opened: its first direction, its fitted distance, the reader's zoom forgotten. */
+  async function resetCamera(el) {
+    const L = live.get(el); if (!L || !el._fullLayout) return;
+    const cam = L.s.layout.scene.camera;
+    L.zoom = 1; if (L.view) delete L.view.scene;
+    L.fitting = true;
+    try { await Plotly.relayout(el, { "scene.camera.eye": Object.assign({}, cam.eye), "scene.camera.up": Object.assign({}, cam.up),
+      "scene.camera.center": Object.assign({}, cam.center), "scene.dragmode": el.layout.scene.dragmode || "turntable" }); }
+    finally { L.fitting = false; }
+    await fitCamera(el);
+  }
+  /** A 3-D map's reset button: in the scene's top left corner, in the room the scene leaves above itself for the
+      mode bar, so it is never over what is drawn; in the theme's colors (report.css ``.reset3d``). */
+  function resetButton(el) {
+    if (!live.get(el).s.frame3d || el.parentElement.querySelector(":scope > .reset3d")) return;
+    const b = document.createElement("button"); b.type = "button"; b.className = "reset3d";
+    b.title = "Reset the view: turn and zoom back where they started"; b.setAttribute("aria-label", "Reset the view");
+    b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>';
+    b.addEventListener("click", () => { resetCamera(el).catch(fail); });
+    el.parentElement.insertBefore(b, el);
+  }
+  /** Which traces of a 3-D map show (the spec's ``surface`` roles): from its Color choice (the measure on the surface,
+      on the sensors, or on both) and whether its surface is shown; the surface hidden, the sensors carry the measure
+      and the Color choice offers only that. The camera fitted again to what is drawn when the surface comes or goes. */
+  async function applySurface(el) {
+    const L = live.get(el), roles = L && L.s.surface; if (!roles || !el._fullLayout) return;
+    const ctl = allControls(el), color = ctl.find((c) => c.surface === "color"), shown = ctl.find((c) => c.surface === "shown");
+    const on = !shown || shown.cur === 0, vis = LAY.surfaceVisible(color ? color.cur : 0, on);
+    const idx = Object.keys(roles).map((k) => roles[k]);
+    await Plotly.restyle(el, { visible: Object.keys(roles).map((k) => vis[k]) }, idx);
+    if (color) color.buttons.forEach((b, i) => { b.off = !on && i !== 1;
+      b.why = shown ? `With the ${shown.title.toLowerCase()} hidden, the ${String(color.buttons[1].label).toLowerCase()} carry the measure.` : ""; });
+    const was = L.surfaceShown; L.surfaceShown = on;
+    if (was !== undefined && was !== on) await fitCamera(el);
   }
   /** Each QC mark of an EEG head moved in front of its electrode, toward the camera (``LAY.facing``): a mark lifted
       outward stood beside its electrode where the head's edge is seen. */
@@ -318,6 +388,48 @@
       for (const i of traces) { upd.x.push(xs); upd.y.push(ys); upd.z.push(zs); idx.push(i); }
     }
     return Plotly.restyle(el, upd, idx);
+  }
+
+  // ------------------------------------------------------------------ channel names beside the sensors (M6)
+  /** Each name's anchor on the figure (px from its top left), its order (nearest first) and whether it is written at
+      all (a 3-D sensor facing away is not); and the area names stay inside (the plot, or the 3-D scene). */
+  function namePoints(el, n) {
+    const fl = el._fullLayout, s = fl._size, L = live.get(el);
+    if (n.at) {
+      const f = L.s.frame3d, d = fl.scene.domain, cam = el.layout.scene.camera;
+      const box = [s.l + s.w * d.x[0], s.t + s.h * (1 - d.y[1]), s.l + s.w * d.x[1], s.t + s.h * (1 - d.y[0])];
+      const W = box[2] - box[0], H = box[3] - box[1], at = M.dec(n.at), nor = M.dec(n.normal);
+      const p = LAY.project(at, f.mid, f.unit, cam, f.fov, W / H), eye = [0, 1, 2].map((a) => f.mid[a] + [cam.eye.x, cam.eye.y, cam.eye.z][a] * f.unit);
+      return { area: box, pts: p.map((q, i) => ({ x: box[0] + (q.x + 1) / 2 * W, y: box[1] + (1 - q.y) / 2 * H, depth: q.depth,
+        seen: q.front && [0, 1, 2].reduce((acc, a) => acc + nor[3 * i + a] * (eye[a] - at[3 * i + a]), 0) > 0 })) };
+    }
+    const xa = fl.xaxis, ya = fl.yaxis, xs = M.dec(n.x), ys = M.dec(n.y);
+    return { area: [s.l, s.t, s.l + s.w, s.t + s.h],
+      pts: Array.from(xs, (x, i) => ({ x: xa._offset + xa.l2p(x), y: ya._offset + ya.l2p(ys[i]), depth: i, seen: true })) };
+  }
+  /** The names written over a figure when its Names choice is Shown (a halo of the plot's color under each, beside its
+      sensor), nearest first, one that would overlap a name already written or leave the figure left out, and a line
+      under the figure saying how many are written (BIDS Manager's corner note). Again on every turn, zoom and size. */
+  function applyNames(el) {
+    const L = live.get(el), n = L && L.s.names, cell = el.closest(".vcell");
+    if (!n || !cell) return;
+    const ctl = (L.all || allControls(el)).find((c) => c.names);
+    let layer = cell.querySelector(":scope > .names-layer"), note = cell.querySelector(":scope > .names-note");
+    if (!ctl || ctl.cur !== 1 || !el._fullLayout || !el._fullLayout._size) { if (layer) layer.remove(); if (note) note.remove(); return; }
+    if (!layer) { layer = document.createElement("div"); layer.className = "names-layer"; layer.setAttribute("aria-hidden", "true"); el.parentElement.insertBefore(layer, el.nextSibling); }
+    Object.assign(layer.style, { left: el.offsetLeft + "px", top: el.offsetTop + "px", width: el.offsetWidth + "px", height: el.offsetHeight + "px" });
+    const { area, pts } = namePoints(el, n), order = pts.map((_p, i) => i).filter((i) => pts[i].seen).sort((a, b) => pts[a].depth - pts[b].depth);
+    layer.textContent = "";
+    const spans = order.map((i) => { const sp = document.createElement("span"); sp.className = "chname"; sp.textContent = n.text[i]; layer.appendChild(sp); return sp; });
+    // each name's box as drawn, to the fraction of a pixel (offsetWidth/offsetHeight round: two names stacked 13.125 px
+    // apart overlapped by a fraction of a pixel)
+    const boxes = order.map((i, k) => { const r = spans[k].getBoundingClientRect(), w = r.width, h = r.height, x = pts[i].x - w / 2, y = pts[i].y + 4; return [x, y, x + w, y + h]; });
+    const kept = new Set(LAY.placeLabels(boxes, area));
+    spans.forEach((sp, k) => { if (!kept.has(k)) { sp.remove(); return; } sp.style.left = boxes[k][0] + "px"; sp.style.top = boxes[k][1] + "px"; });
+    if (!note) { note = document.createElement("p"); note.className = "note names-note"; cell.appendChild(note); }
+    const all = order.length, where = n.at ? " of the sensors facing you" : "";
+    note.textContent = kept.size === all ? `Every name written (${all}${where}).`
+      : `${kept.size} of the ${all} names${where} written: the others would overlap a name or leave the figure; ${n.at ? "zoom in or turn the map" : "zoom in"} to read them.`;
   }
 
   // ------------------------------------------------------------------ hover labels: whole inside their card
@@ -350,15 +462,26 @@
   function unwatchHover(el) { const watch = hoverWatch.get(el); if (watch) { watch.disconnect(); hoverWatch.delete(el); } }
 
   function hook(el, L) {
-    el.on("plotly_afterplot", () => placeTitles(el));
-    // the head turned (or zoomed) by the reader: its QC marks faced to the new camera
-    // the head turned by the reader: fitted again for its new height (a turn keeps the distance; a zoom is the
-    // reader's and is kept), its QC marks faced to the new camera
+    el.on("plotly_afterplot", () => { placeTitles(el); applyNames(el); });
+    if (L.s.names) {
+      // the names follow a zoom, a pan or a turn (while the map is turned too, once a frame)
+      let pending = false;
+      const again = () => { if (pending) return; pending = true; requestAnimationFrame(() => { pending = false; applyNames(el); }); };
+      el.on("plotly_relayout", again);
+      el.on("plotly_relayouting", again);
+    }
+    // the map turned by the reader: fitted again for its new height (a turn keeps the distance), its QC marks faced
+    // to the new camera; a zoom is the reader's and is kept
     if (L.s.frame3d) el.on("plotly_relayout", (ev) => {
       if (L.fitting || !ev || !Object.keys(ev).some((k) => k.startsWith("scene.camera"))) return;
-      const e = (ev["scene.camera"] || el.layout.scene.camera).eye, turned = L.fitted && Math.abs(Math.hypot(e.x, e.y, e.z) - L.fitted) < L.fitted * 0.005;
-      (turned ? fitCamera(el) : faceMarks(el, ev["scene.camera"] || el.layout.scene.camera)).catch(fail);
+      const cam = el.layout.scene.camera, e = cam.eye, c = cam.center || { x: 0, y: 0, z: 0 };
+      const r = Math.hypot(e.x - c.x, e.y - c.y, e.z - c.z), was = (L.fitted || r) * (L.zoom || 1);
+      if (Math.abs(r - was) < was * 0.005) { fitCamera(el).catch(fail); return; }
+      // a zoom: the reader's, kept from now on (a fit for a new size or tilt keeps it)
+      if (L.fitted) L.zoom = r / L.fitted;
+      faceMarks(el, cam).catch(fail);
     });
+    el.on("plotly_relayout", (ev) => rememberView(el, ev));
     el.on("plotly_hover", () => watchHover(el));
     el.on("plotly_unhover", () => unwatchHover(el));
     if (L.s.t === "longtrace") el.on("plotly_relayout", (ev) => {
@@ -379,14 +502,79 @@
       return false;
     });
     if (L.s.channel_fits) {
-      const fits = L.s.channel_fits, xs = Array.from(M.dec(fits.x)), last = el.data.length - 1;
-      el.on("plotly_hover", (ev) => {
-        const p = ev.points && ev.points[0]; if (!p) return;
-        const f = fits.fits[p.data.name]; if (!f) return;
-        Plotly.restyle(el, { x: [xs], y: [xs.map((x) => Math.pow(10, f[1] - f[0] * Math.log10(x)))] }, [last]);
-      });
-      el.on("plotly_unhover", () => Plotly.restyle(el, { x: [[]], y: [[]] }, [last]));
+      // the fit of the channel under the pointer; the chosen channel's (the table beside the plot) otherwise
+      el.on("plotly_hover", (ev) => { const p = ev.points && ev.points[0]; if (p) showFit(el, p.data.meta || p.data.name); });
+      el.on("plotly_unhover", () => showFit(el, L.chosen));
     }
+  }
+  /** A channel's own fit drawn as the figure's last trace (none: hidden). */
+  function showFit(el, name) {
+    const L = live.get(el), fits = L.s.channel_fits, f = name && fits.fits[name], last = el.data.length - 1;
+    if (!f) return Plotly.restyle(el, { x: [[]], y: [[]] }, [last]);
+    const xs = Array.from(M.dec(fits.x));
+    return Plotly.restyle(el, { x: [xs], y: [xs.map((x) => Math.pow(10, f[1] - f[0] * Math.log10(x)))] }, [last]);
+  }
+  /** The table beside an aperiodic fit (S2): every channel's exponent and R squared, sorted by a click on a header (a
+      second click the other way), a click on a row showing that channel's spectrum bold and its fit (again: none). */
+  function channelTable(el) {
+    const L = live.get(el), t = L && L.s.channel_table, cell = el.closest(".vcell");
+    if (!t || !cell) return;
+    let box = cell.querySelector(":scope > .ch-table");
+    if (!box) {
+      box = document.createElement("div"); box.className = "ch-table";
+      box.innerHTML = '<div class="table-wrap"><table class="t"><thead><tr></tr></thead><tbody></tbody></table></div><p class="note table-count"></p>';
+      cell.appendChild(box); cell.classList.add("with-table");
+      const ex = M.dec(t.exponent), r2 = M.dec(t.r2);
+      L.tableRows = t.names.map((n, i) => ({ n, a: t.areas[i], e: ex[i], r: r2[i] }));
+      L.tableSort = L.tableSort || ["n", 1];
+      const head = $("thead tr", box);
+      for (const [k, label, num] of [["n", "Channel", false], ["e", "Exponent", true], ["r", "R\u00b2", true]]) {
+        const th = document.createElement("th"); if (num) th.className = "num";
+        const b = document.createElement("button"); b.type = "button"; b.className = "sort"; b.dataset.k = k; b.textContent = label;
+        b.addEventListener("click", () => { const [k0, d0] = L.tableSort; L.tableSort = [k, k0 === k ? -d0 : (k === "n" ? 1 : -1)]; fillTable(el); });
+        th.appendChild(b); head.appendChild(th);
+      }
+      $("tbody", box).addEventListener("click", (ev) => { const tr = ev.target.closest("tr[data-name]"); if (tr) chooseChannel(el, tr.dataset.name).catch(fail); });
+      $(".table-count", box).textContent = `${t.names.length} channels; a click on a row shows its spectrum and its fit.`;
+    }
+    placeTable(el, cell, box);
+    box.style.maxHeight = el.style.height;
+    fillTable(el);
+    if (L.chosen) { const name = L.chosen; L.chosen = null; chooseChannel(el, name).catch(fail); }
+  }
+  /** The channel table beside its figure while both fit, the figure at no less than its own least width (the spec's
+      ``size.min``) and the table at its own (LAY.sideBySide), else under it: a fixed 640 px let a 1024 px page squeeze
+      the aperiodic plot to 300 px beside the table. */
+  function placeTable(el, cell, box) {
+    const L = live.get(el), min = ((L.s.size || {}).min || [480])[0];
+    const was = box.style.width;
+    box.style.width = "max-content";
+    const own = box.offsetWidth;
+    box.style.width = was;
+    cell.classList.toggle("stack", !LAY.sideBySide(cell.clientWidth, min, own, 14));
+  }
+  function fillTable(el) {
+    const L = live.get(el), box = el.closest(".vcell").querySelector(":scope > .ch-table"), [k, d] = L.tableSort;
+    const rows = L.tableRows.slice().sort((p, q) => {
+      const a = p[k], b = q[k];
+      if (k === "n") return d * String(a).localeCompare(String(b), "en", { numeric: true });
+      if (!Number.isFinite(a)) return 1; if (!Number.isFinite(b)) return -1;
+      return d * (a - b);
+    });
+    $$("thead button.sort", box).forEach((b) => { const th = b.parentElement; th.setAttribute("aria-sort", b.dataset.k === k ? (d > 0 ? "ascending" : "descending") : "none"); });
+    $("tbody", box).innerHTML = rows.map((r) => `<tr data-name="${r.n.replace(/"/g, "&quot;")}"${r.n === L.chosen ? ' class="on"' : ""}><td>${r.n.replace(/</g, "&lt;")}</td>`
+      + `<td class="num">${fixed(r.e, 3)}</td><td class="num">${fixed(r.r, 2)}</td></tr>`).join("");
+  }
+  // a column of numbers to the same decimals (as BIDS Manager's table: the exponent to 3, R squared to 2)
+  const fixed = (v, d) => (Number.isFinite(v) ? v.toFixed(d) : "n/a");
+  async function chooseChannel(el, name) {
+    const L = live.get(el);
+    L.chosen = L.chosen === name ? null : name;
+    const lines = el.data.map((tr, i) => [tr, i]).filter(([tr]) => tr.meta && L.s.channel_fits.fits !== undefined && L.tableRows.some((r) => r.n === tr.meta)).map(([, i]) => i);
+    if (lines.length) await Plotly.restyle(el, { opacity: lines.map((i) => (el.data[i].meta === L.chosen ? 1 : 0.3)),
+      "line.width": lines.map((i) => (el.data[i].meta === L.chosen ? 2.6 : 0.8)) }, lines);
+    await showFit(el, L.chosen);
+    fillTable(el);
   }
   const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver((entries) => {
     for (const e of entries) if (live.has(e.target) && e.target._fullLayout && isShown(e.target)) resize(e.target);
@@ -400,7 +588,9 @@
     L.controls = f.controls; L.qc = f.qc; L.all = null;
     renderControls(el);
     await replay(el);
+    await applySurface(el);
     applyQC(el);
+    channelTable(el);
     await fitCamera(el);
     await fitTitles(el);
   }
@@ -445,18 +635,23 @@
       { label: "Orbit", method: "relayout", args: [Object.fromEntries(scenes.map((s) => [s + ".dragmode", "orbit"]))] }] });
     return out;
   }
+  /** A figure's Color map choice, and beside it whether the map runs the other way (Reverse). */
   function expand(c, el, L) {
-    if (!("colormap" in c)) return c;
+    if (!("colormap" in c)) return [c];
     const names = Object.keys(COLORS.colormaps), first = (ctx().pal.scales || {}).topo || "Red-Blue";
     const target = c.colormap;
-    return { title: "Color map", group: "style", active: Math.max(0, names.indexOf(L.st.colormap || first)), buttons: names.map((n) => (target === "boxes"
+    const map = { title: "Color map", group: "style", active: Math.max(0, names.indexOf(L.st.colormap || first)), buttons: names.map((n) => (target === "boxes"
       ? { label: n, rebuild: { colormap: n } }
       : { label: n, method: "restyle", args: [{ colorscale: [COLORS.colormaps[n]] }, target], also: { colormap: n } })) };
+    const rev = { title: "Reverse", group: "style", active: L.st.reverse ? 1 : 0, buttons: [false, true].map((on) => (target === "boxes"
+      ? { label: on ? "Yes" : "No", rebuild: { reverse: on } }
+      : { label: on ? "Yes" : "No", method: "restyle", args: [{ reversescale: on }, target], also: { reverse: on } })) };
+    return [map, rev];
   }
   function allControls(el) {
     const L = live.get(el);
     if (!L.all) {
-      const own = (L.controls || []).map((c) => expand(c, el, L)).map((c) => Object.assign({ group: "view" }, c));
+      const own = (L.controls || []).flatMap((c) => expand(c, el, L)).map((c) => Object.assign({ group: "view" }, c));
       const titles = new Set(own.map((c) => c.title));
       L.all = own.concat(genericStyle(el).filter((c) => !titles.has(c.title)));
       L.all.forEach((c) => { if (c.cur === undefined) c.cur = c.active || 0; });
@@ -478,9 +673,11 @@
     } else if (b.method && b.method !== "skip") {
       const args = (b.args || []).map((a) => (a && typeof a === "object" && !Array.isArray(a)) ? M.resolve(a, ctx(), ref) : a);
       await Plotly[b.method](el, ...args);
-      if (b.also) Object.assign(L.st, b.also);
+      if (b.also) { Object.assign(L.st, b.also); await repaintFields(el); }
     }
     c.cur = i;
+    if (c.surface) await applySurface(el);
+    if (c.names) applyNames(el);
     if (remember) { (mem.fig[figKey(el)] = mem.fig[figKey(el)] || {})[c.title] = { label: b.label, t: tick() }; saveMem(); }
     markButtons(el);
     await fitTitles(el);   // a larger axis text, another scale: the titles fitted again
@@ -625,14 +822,18 @@
   }
 
   // ------------------------------------------------------------------ the view buttons above a card's figure
+  /** A card's view (and, for a card whose figures can show more than one value, its value: the key's views of it are
+      named "<view>.<value>", the first value's plain), its buttons marked and its title saying the value shown. */
   function applyView(card) {
-    const view = card.dataset.view;
-    $$(".vbar button", card).forEach((b) => { const on = b.dataset.view === view; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
-    syncPicks($(".vbar", card));
+    const base = card.dataset.view, value = card.dataset.figvalue || "", view = value ? `${base}.${value}` : base;
+    $$(".vbar button[data-view]", card).forEach((b) => { const on = b.dataset.view === base; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
+    $$(".vbar button[data-figvalue]", card).forEach((b) => { const on = b.dataset.figvalue === value; b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
+      if (on && b.dataset.title) $(".card-title", card).firstChild.textContent = b.dataset.title; });
+    $$(".vbar", card).forEach(syncPicks);
     for (const key of $$(".key", card)) {
       const plots = $$(":scope > .vplot", key);
-      const has = plots.some((p) => p.dataset.v === view);
-      plots.forEach((p, i) => { p.hidden = has ? p.dataset.v !== view : i !== 0; });
+      const has = plots.some((p) => p.dataset.v === view), hasBase = plots.some((p) => p.dataset.v === base);
+      plots.forEach((p, i) => { p.hidden = has ? p.dataset.v !== view : hasBase ? p.dataset.v !== base : i !== 0; });
     }
   }
 
@@ -926,8 +1127,11 @@
       const t = document.createElement("div"); t.className = "pop-title"; t.textContent = c.title; g.appendChild(t);
       const seg = document.createElement("div"); seg.className = "seg";
       c.buttons.forEach((b, i) => { const x = document.createElement("button"); x.type = "button"; x.textContent = String(b.label); x.classList.toggle("on", c.cur === i);
+        if (b.off) { x.disabled = true; x.classList.add("off"); x.title = b.why || ""; }
         x.addEventListener("click", async () => { for (const p of plots) { const cc = allControls(p).find((y) => y.title === c.title); if (cc) { const j = cc.buttons.findIndex((y) => String(y.label) === String(b.label)); if (j >= 0) await runButton(p, cc, j); } }
-          $$("button", seg).forEach((y) => y.classList.toggle("on", y === x)); });
+          $$("button", seg).forEach((y) => y.classList.toggle("on", y === x));
+          // a surface shown or hidden changes which Color choices apply: the menu drawn again
+          if (c.surface) openStyle(card, btn); });
         seg.appendChild(x); });
       g.appendChild(seg); pop.appendChild(g);
     }
@@ -1046,6 +1250,9 @@
     if (cb) { const el = $(".plot", cb.closest(".vcell")); await runButton(el, allControls(el)[+cb.dataset.ci], +cb.dataset.bi); return; }
     const vb = t.closest(".vbar button[data-view]");
     if (vb) { const card = vb.closest(".card"); card.dataset.view = vb.dataset.view; mem.card[card.dataset.card] = vb.dataset.view; saveMem();
+      applyView(card); layoutPage(card.closest(".page")); drawShown(); return; }
+    const fv = t.closest(".vbar button[data-figvalue]");
+    if (fv) { const card = fv.closest(".card"); card.dataset.figvalue = fv.dataset.figvalue; mem.card[card.dataset.card + "|value"] = fv.dataset.figvalue; saveMem();
       applyView(card); layoutPage(card.closest(".page")); drawShown(); return; }
     if (t.closest("[data-style]")) { openStyle(t.closest(".card"), t.closest("[data-style]")); return; }
     if (t.closest("[data-large]")) { openLarge(t.closest(".card")); return; }
@@ -1176,6 +1383,8 @@
   root.dataset.mode = prefs.mode; root.dataset.read = prefs.read ? "read" : "dash"; root.dataset.palette = prefs.palette;
   body.classList.toggle("read", prefs.read); body.classList.toggle("qc-off", !prefs.qc);
   for (const card of $$(".card")) { if (mem.card[card.dataset.card] && $(`.vbar button[data-view="${CSS.escape(mem.card[card.dataset.card])}"]`, card)) card.dataset.view = mem.card[card.dataset.card];
+    const value = mem.card[card.dataset.card + "|value"];
+    if (value !== undefined && $(`.vbar button[data-figvalue="${CSS.escape(value)}"]`, card)) card.dataset.figvalue = value;
     if (card.dataset.view) applyView(card); }
   qcViews();
   if (window.innerWidth < 900) body.classList.add("menu-collapsed");
@@ -1185,5 +1394,5 @@
   foldAll($(".topbar"));
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => foldAll($(".topbar")));
   window.__api = { setMode, setRead, setQC, setGrids, setPalette, preset, live, specOf, allControls, runButton, prefs, mem, state, applySwitches,
-    openDrawer, closeDrawer, openLarge, closeLarge, layoutPage, drawShown, foldAll, heightOf, route, effectiveType, queue: () => queue };
+    openDrawer, closeDrawer, openLarge, closeLarge, layoutPage, drawShown, foldAll, heightOf, route, effectiveType, resetCamera, applySurface, queue: () => queue };
 })();

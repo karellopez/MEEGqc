@@ -124,6 +124,44 @@ check("boxes color each cell by its value and group their outlines by area", () 
   assert.strictEqual(cells[PY.expect.lowest_cell].fillcolor, M.scaleColor(PY.colors.colormaps["Red-Blue"], 0));
   for (const area of PY.boxes.areas) assert.ok(fig.regions[area].length >= 1, area);
   assert.ok(fig.data.some((t) => t.meta === "area"), "one legend entry per area");
+  assert.deepStrictEqual(K.boxes(Object.assign({}, PY.boxes, { controls: [{ title: "Color map", colormap: "boxes" }] }), {}, ctx).controls,
+    [{ title: "Color map", colormap: "boxes" }], "the boxes keep their Color map (the page puts Reverse beside it)");
+  const rev = K.boxes(PY.boxes, { reverse: true }, ctx).layout.shapes.filter((x) => x.type === "rect" && x.line.color === "@u:surface");
+  assert.strictEqual(rev[PY.expect.lowest_cell].fillcolor, M.scaleColor(PY.colors.colormaps["Red-Blue"], 1), "Reverse: the lowest the top color");
+  const marked = K.boxes(Object.assign({}, PY.boxes, { marks: [{ key: "noisy", shape: "circle", color: "@p:qc.noisy", cells: PY.boxes.layers[0].cells, names: ["A", "B", "C"] }] }), {}, ctx);
+  const c = M.dec(PY.boxes.layers[0].cells), marks = marked.qc.shapes.map((i) => marked.layout.shapes[i]);
+  assert.strictEqual(marks.length, 6, "a mark and its halo per channel");
+  marks.forEach((m, i) => { const k = Math.floor(i / 2);
+    assert.ok(m.x0 >= c[4 * k] && m.x1 <= c[4 * k + 2] && m.y0 >= c[4 * k + 1] && m.y1 <= c[4 * k + 3], `mark ${k} inside its own cell`); });
+});
+
+check("the bands of the middle 90 % and 50 % are two colors, each palette's own, in every theme", () => {
+  for (const name of Object.keys(PY.colors.palettes)) for (const read of ["dash", "read"]) for (const mode of ["light", "dark"]) {
+    const ctx = M.colorContext(PY.colors, name, read, mode), pal = PY.colors.palettes[name];
+    const b90 = M.token(ctx, "@p:band90"), b50 = M.token(ctx, "@p:band50");
+    assert.strictEqual(b90, pal.band90, `${name} ${read} ${mode}`);
+    assert.strictEqual(b50, pal.band50, `${name} ${read} ${mode}`);
+    assert.notStrictEqual(b90, b50, "two states that read as two");
+  }
+});
+
+check("a channel table stands beside its figure only while the figure keeps its least width", () => {
+  assert.ok(L.sideBySide(1100, 480, 370, 14));
+  assert.ok(!L.sideBySide(700, 480, 370, 14), "a 1024 px page's card: the table under the figure");
+  assert.ok(L.sideBySide(864, 480, 370, 14) && !L.sideBySide(863, 480, 370, 14));
+});
+
+check("a reader's turn and zoom are kept through every redraw", () => {
+  const cam = { eye: { x: 1, y: 2, z: 0.5 }, center: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } };
+  const figure = { scene: { camera: cam }, xaxis: { range: [2, 9] } };
+  const view = L.viewChange({}, figure, { "scene.camera": cam, "xaxis.range[0]": 2, "xaxis.range[1]": 9 });
+  assert.deepStrictEqual(view, { scene: cam, xaxis: [2, 9] });
+  const rebuilt = L.keepView({ scene: { camera: { eye: { x: 0, y: -2, z: 0 } }, aspectmode: "data" }, xaxis: { title: "f" } }, view);
+  assert.strictEqual(rebuilt.uirevision, "reader", "plotly keeps what the reader changed by hand");
+  assert.deepStrictEqual(rebuilt.scene, { camera: cam, aspectmode: "data" }, "the camera the reader left, the rest the figure's");
+  assert.deepStrictEqual(rebuilt.xaxis, { title: "f", range: [2, 9], autorange: false });
+  assert.deepStrictEqual(L.viewChange(view, figure, { "xaxis.autorange": true }), { scene: cam }, "an axis given back to its own range");
+  assert.strictEqual(L.keepView({}, undefined).uirevision, "reader");
 });
 
 check("a card takes the columns its figures need, side by side or stacked", () => {
@@ -195,21 +233,42 @@ check("a pick steps to the next or previous choice there is, and its keys move t
   assert.ok(L.SEARCH_FROM > 1 && L.SEARCH_FROM <= L.MAX_BUTTONS);
 });
 
-check("a 3-D map's Color puts the measure on the head, the electrodes or both, one color bar each time", () => {
-  const c = PY.color.control, idx = PY.color.idx;
-  assert.strictEqual(c.group, "style", "in the Style menu, beside Color map, Head and Helmet");
-  assert.deepStrictEqual(c.buttons.map((b) => b.label), ["Head", "Electrodes", "Head and electrodes"]);
-  const shown = c.buttons.map((b) => {
-    const [args, traces] = M.resolve(b.args, null, () => null);
-    assert.strictEqual(b.method, "restyle");
-    assert.strictEqual(args.visible.length, traces.length); assert.strictEqual(args.showscale.length, traces.length);
-    assert.strictEqual(args.showscale.filter(Boolean).length, 1, b.label + ": one color bar");
-    args.showscale.forEach((s, k) => assert.ok(!s || args.visible[k], b.label + ": the bar of a trace shown"));
-    const on = new Set(traces.filter((_t, k) => args.visible[k]));
-    return Object.keys(idx).filter((part) => on.has(idx[part])).sort();
-  });
-  assert.deepStrictEqual(shown, [["sensors_plain", "surface_field"], ["sensors_colored", "surface_plain"],
-    ["rims", "sensors_colored", "surface_field"]], "the rims only where the spheres meet a field of their colors");
+check("a 3-D map's Color and its surface shown or hidden set its traces as Python's rule sets them", () => {
+  const roles = PY.color.roles;
+  for (const [color, shown, want] of PY.color.visible) {
+    const got = L.surfaceVisible(color, shown);
+    for (const role of Object.keys(roles)) assert.strictEqual(got[role], want[String(roles[role])], `${color} ${shown} ${role}`);
+  }
+  assert.deepStrictEqual(L.surfaceVisible(0, false), L.surfaceVisible(2, false), "hidden: the sensors alone, whatever the Color");
+  assert.ok(L.surfaceVisible(1, false).sensors_colored && !L.surfaceVisible(1, false).rims);
+});
+
+check("a field over a surface is spread as Python spreads it and fades to the surface's color beyond the sensors", () => {
+  const f = PY.field, got = M.field(f.weights, f.values);
+  assert.strictEqual(got.length, f.spread.length);
+  got.forEach((v, i) => assert.ok(close(v, f.spread[i], 1e-5), String(i)));
+  const scale = [[0, "#000000"], [1, "#ffffff"]], reach = M.dec(f.weights.reach);
+  const colors = M.fieldColors(Float64Array.from([0, 1, 0.5]), Float32Array.from([1, 0, 0.5]), scale, 0, 1, "#ff0000", false);
+  assert.deepStrictEqual(colors, ["rgb(0,0,0)", "rgb(255,0,0)", "rgb(192,64,64)"], "full, the surface's own, half way");
+  assert.deepStrictEqual(M.fieldColors(Float64Array.from([0]), Float32Array.from([1]), scale, 0, 1, "#ff0000", true), ["rgb(255,255,255)"],
+    "reversed");
+  reach.forEach((v, i) => assert.ok(close(v, f.reach[i], 1e-6)));
+});
+
+check("numbers are written in plain digits as Python writes them", () => {
+  for (const [v, want] of PY.num) assert.strictEqual(M.num(v), want, String(v));
+});
+
+check("points of a 3-D scene land on the screen where plotly's camera shows them, and labels never overlap", () => {
+  const mid = [0.01, -0.02, 0.03], unit = 0.2, cam = { eye: { x: 0, y: -2, z: 0 }, center: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } };
+  const p = L.project([mid[0], mid[1], mid[2], mid[0] + 0.1, mid[1], mid[2], mid[0], mid[1], mid[2] + 0.1, mid[0], mid[1] - 0.8, mid[2]], mid, unit, cam, Math.PI / 4, 1);
+  assert.ok(close(p[0].x, 0, 1e-12) && close(p[0].y, 0, 1e-12) && close(p[0].depth, 2, 1e-12), "the middle in the middle");
+  assert.ok(p[1].x > 0 && close(p[1].y, 0, 1e-12), "x to the right, seen from the front");
+  assert.ok(p[2].y > 0 && close(p[2].x, 0, 1e-12), "z up");
+  assert.ok(close(p[1].x, 0.5 / Math.tan(Math.PI / 8) / 2, 1e-12), "perspective: half a unit at two units' depth");
+  assert.ok(!p[3].front, "behind the camera");
+  assert.deepStrictEqual(L.placeLabels([[0, 0, 10, 5], [5, 2, 15, 7], [20, 0, 30, 5], [95, 0, 105, 5], null], [0, 0, 100, 100]), [0, 2],
+    "nearest first; one over another, or out of the figure, left out");
 });
 
 check("a hover label is moved back inside its card", () => {

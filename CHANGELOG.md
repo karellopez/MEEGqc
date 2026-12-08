@@ -8,6 +8,10 @@ Updates page.
 
 ### Fixed
 
+- Numbers in the reports' hovers, axes and color bars are written in plain digits with thousands separators ("STD
+  1,440 µV"; it said "1.44e+3 µV"), scientific only below 0.001 or from a million.
+- The channel x epoch map's legend tells its two bands apart, the middle 90 % of the channels lighter than the middle
+  50 % (both were drawn in one gray), and its right profile names its axis.
 - A hover label stays whole inside its card, in every view of every figure: plotly placed a long one (a channel's
   name, kind, brain area and value) beside a point in the middle of a narrow card, and the card's edge cut it ("AF4,
   EEG electrode (Right Frontal): S"). Each label drawn is moved back inside its card, and a window resize takes
@@ -448,21 +452,67 @@ Updates page.
 
 ### Changed
 
-- An EEG recording's 3-D map is drawn as BIDS Manager draws one: MNE's average head (fsaverage) placed by the
-  fiducials (the recording's own, else its montage's) and scaled along each axis so the electrodes sit on its scalp
-  (on the test data's caps the median electrode 1.5 to 2.0 mm above it), the measure painted over the scalp between
-  the electrodes, and every electrode a small dark lit sphere, 4 mm in radius. The Style menu's Color puts the
+- An EEG recording's 3-D map is drawn as BIDS Manager draws one: MNE's average head (fsaverage) with every electrode
+  a small dark lit sphere, 4 mm in radius, on its scalp. The head is placed by anatomy, never slid until the
+  electrodes touch it: by the recording's fiducials (the drawn nasion and ears are the recorded ones; its height
+  adjusted within 10 percent so the electrodes reach the scalp), else by its electrodes' 10-20 names (their places
+  on the same head, MNE's `standard_1005`; the cap turned, moved and scaled onto them, never warped), else by its
+  cap's own layout (MNE's template of the cap matched by its electrodes' names: BioSemi, EGI, Easycap and every cap
+  MNE ships; a spherical template carried onto the head through BioSemi 64's 10-20 places). Fiducials that lie on
+  one circle with the electrodes (a spherical template's, as EEGLAB writes them) are not taken for a head's. A cap
+  nothing places (Face13's own layout: no landmarks, no 10-20 names, not a layout MNE ships) is drawn alone and the
+  figure says why; an electrode more than 30 mm from the scalp (an ECG electrode on the chest, EOG electrodes) is
+  drawn where it was recorded, said under the figure. Every montage MNE ships, and every dataset of the test data,
+  is checked by the 10-20 rule: the vertex and the equator (Fpz, T7, Oz, T8) at their places, no electrode by the
+  eyes or the ear openings but the ear and mastoid electrodes. The measure is painted over the scalp where the
+  electrodes are, each point the weighted mean of its nearest electrodes, and fades smoothly to the skin beyond them
+  (from 0.7 to 1.2 of the electrodes' spacing away from the nearest, and beyond the outline the electrodes draw, as
+  MNE's topographic maps end), so the face and the neck stay skin, also under a sparse cap of 19 electrodes. The Style menu: Color puts the
   measure on the Head (the default), on the Electrodes (each sphere by its own value, on the plain head) or on both
-  (each sphere then rimmed in dark, so it stays outlined on a field of its own color), with one color bar in each.
-  Hover an electrode for its name, area and value, the scalp for the value there. The QC marks are the MEG maps'
-  rings and squares over a white halo, each on its electrode's middle seen from any side (kept in front of it,
-  toward the reader, as the head is turned). The head fills its card at every size and stays whole however it is
-  turned about its vertical axis (the camera set for the card's own size, again after a resize or a tilt), ends on a
-  straight, closed cut under the chin (fsaverage's own surface ended in a few large, uneven triangles) and is lit
-  softly from above, as every head in the report (the light came from one side, which left half of a head turned
-  toward the reader dark). The map was an egg-shaped surface fitted to the electrodes, with flat discs on it; the
-  digitization draws the electrodes as spheres too. A recording whose electrodes are too few for the head shows them
-  alone and says so.
+  (each sphere then rimmed in dark, so it stays outlined on a field of its own color), with one color bar in each;
+  Head Hidden shows the montage alone, the electrodes carrying the measure, the camera fitted to them; Names writes
+  each electrode's name beside it. Hover an electrode for its name, area and value, the scalp for the value there.
+  The QC marks are the MEG maps' rings and squares over a white halo, each on its electrode's middle seen from any
+  side (kept in front of it, toward the reader, as the head is turned). The head fills its card at every size and
+  stays whole however it is turned about its vertical axis (the camera set for the card's own size, again after a
+  resize or a tilt), ends on a straight, closed cut under the chin (fsaverage's own surface ended in a few large,
+  uneven triangles) and is lit softly from above, as every head in the report (the light came from one side, which
+  left half of a head turned toward the reader dark). The map was an egg-shaped surface fitted to the electrodes,
+  with flat discs on it; the digitization draws the electrodes as spheres too. A recording whose electrodes are too
+  few for the head shows them alone and says so.
+- A MEG recording's 3-D map paints the measure over the helmet where the coils are, a smooth field fading to the
+  helmet's own color beyond them, each coil in its own color and outlined (BIDS Manager's map); the Style menu's
+  Color puts it on the Helmet, the Coils or both (the default), Helmet Hidden shows the coils alone, Head shows or
+  hides the average head inside. That head is placed by the recording's fiducials and its height fitted to the
+  digitized head points: it was scaled as a whole from the fiducials and drawn 8 to 23 mm inside the digitized scalp
+  (now 4 to 13 mm, the median of each dataset's points; the drawn head keeps the fiducials' width and length, so a
+  head wider than the average one still stands a little outside it).
+- Every map of a value per channel has Names in its Style menu: each sensor's name beside it (a MEGIN location's
+  channels once, "0112/3"; the prefix every name shares left out), on the 2-D map and in 3-D (only the sensors
+  facing the reader), none over another or past the figure, and a line under the figure saying how many are written
+  and, when some are left out, to zoom in or turn the map to read them. Reverse, beside the Color map, turns the
+  colors around. A 3-D map has a button in its top left corner, in the theme's colors and never over what is drawn,
+  that turns and zooms it back to where it opened (plotly's own reset buttons are gone from its mode bar).
+- The subject report's STD and PtP maps open on each channel's median over the epochs (what the dataset report's STD
+  map draws); the whole recording's value, and for PtP the 95th percentile over the epochs (the dataset report's PtP
+  map's value), are one click away (the card's Value buttons, remembered with the layout; the title and the color
+  bar say which). The whole recording's value holds every slow drift the data keep, so it reads higher.
+- A turned 3-D map, a zoomed plot and the zoom of a 3-D map stay as the reader left them through a change of theme,
+  reading mode or palette (the figure was drawn again from its first view).
+- The aperiodic figure draws the whole stored spectrum, from its first frequency to its last (it stopped a little past
+  the fit range), marks the fit range with two lines, and lists every channel's exponent and R squared in a table
+  beside it (under it when the card is too narrow for both at their own widths), sorted by a click on a header; a
+  click on a row shows that channel's spectrum and its fit. Show offers
+  the type's average power with the calculation's fit (the exponent the report states) or the channels' geometric
+  mean with the mean of their fits (as BIDS Manager fits it). Its area legend is under the plot, which is taller.
+- Boxes by brain area: each area is one outlined zone with its color in the legend (each sensor's cell was outlined
+  apart), the zones ending on the boxes' rounded hull, and every QC mark inside its own cell (marks stood over the
+  neighbor boxes in MEGIN's dense frontal rows). Their Style menu offers the Color map and Reverse (the boxes'
+  colors could not be chosen: the page dropped their Color map).
+- With these maps the subject reports of the 21 datasets of the test data take 6.9 GB (6.6 GB before: the STD and
+  PtP maps' other values, each in three views) and the dataset reports 527 MB (513 before); the reports build as
+  fast as before (MOUS's subject reports 42 s, ds_meg_example_1's 18 s; a sensor layout's boxes and their zones are
+  made once).
 - A choice with more options than buttons can show is one dropdown: a top bar switch with more than 12 values (a
   dataset's 60 runs, a multi-dataset report's hundreds of datasets), and any row of buttons that would not fit on one
   line of the top bar, or on two of a card. It shows the current choice whole and steps to the previous and the next
@@ -522,8 +572,8 @@ Updates page.
   Dashboard or Read, light or dark, the Plot settings (a palette for color vision deficiencies among them),
   grids, the layout and printing. Every figure is in a card that can be resized, moved, hidden or opened large,
   with a Style menu and its "How to read this"; the layout is remembered and can be saved as a file. Each map
-  shows a measure on the head three ways: the sensors in 3-D on MNE's helmet with an average head inside (or a
-  head fitted to the EEG electrodes), the field interpolated in 2-D with contour lines, and boxes by brain area;
+  shows a measure on the head three ways: the sensors in 3-D on MNE's helmet with an average head inside (or
+  MNE's average head under the EEG electrodes), the field interpolated in 2-D with contour lines, and boxes by brain area;
   every brain area has a color of its own, the midline areas too (the channel tables give a midline area its left
   neighbor's color).
   The channel x epoch maps, the long traces and the boxes are drawn by the page from their values, which the page

@@ -90,20 +90,20 @@
       band(ep, pr.top.q5, "@p:band90", "Middle 90% of channels", "band90", true, T, "tonexty"),
       band(ep, pr.top.q75, null, "Middle 50% of channels", "band50", false, T),
       band(ep, pr.top.q25, "@p:band50", "Middle 50% of channels", "band50", true, T, "tonexty"),
-      line(ep, pr.top.q50, "@p:line.median", "Median across channels", `Epoch %{x}<br>Median %{y:.3g} ${unit}<extra></extra>`, true, T, 2.4),
-      line(ep, pr.top.mean, "@p:line.mean", "Mean across channels", `Epoch %{x}<br>Mean %{y:.3g} ${unit}<extra></extra>`, false, T, 2.4),
-      line(ep, pr.top.q95, "@p:line.q95", "Upper tail (q95) across channels", `Epoch %{x}<br>Upper tail (q95) %{y:.3g} ${unit}<extra></extra>`, false, T, 2.4),
+      line(ep, pr.top.q50, "@p:line.median", "Median across channels", `Epoch %{x}<br>Median %{y:,.3~r} ${unit}<extra></extra>`, true, T, 2.4),
+      line(ep, pr.top.mean, "@p:line.mean", "Mean across channels", `Epoch %{x}<br>Mean %{y:,.3~r} ${unit}<extra></extra>`, false, T, 2.4),
+      line(ep, pr.top.q95, "@p:line.q95", "Upper tail (q95) across channels", `Epoch %{x}<br>Upper tail (q95) %{y:,.3~r} ${unit}<extra></extra>`, false, T, 2.4),
       { type: "heatmap", z: rows, x: ep, y: idx, customdata: labels, colorscale: s.colorscale || "@cs:cem", zmin: v.zmin, zmax: v.zmax,
         colorbar: { title: { text: v.title, side: "top" }, x: 1.02, len: 0.7, y: 0, yanchor: "bottom", thickness: 12, outlinewidth: 0 },
-        hovertemplate: `%{customdata}<br>Epoch %{x}<br>${s.measure} %{z:.4g} ${unit}<extra></extra>`, name: s.heat_name,
+        hovertemplate: `%{customdata}<br>Epoch %{x}<br>${s.measure} %{z:,.4~r} ${unit}<extra></extra>`, name: s.heat_name,
         showscale: true, xaxis: "x3", yaxis: "y3" },
       band(pr.right.q95, idx, null, "Middle 90% of epochs", null, false, R),
       band(pr.right.q5, idx, "@p:band90", "Middle 90% of epochs", null, false, R, "tonextx"),
       band(pr.right.q75, idx, null, "Middle 50% of epochs", null, false, R),
       band(pr.right.q25, idx, "@p:band50", "Middle 50% of epochs", null, false, R, "tonextx"),
-      Object.assign(line(pr.right.q50, idx, "@p:line.right_median", "Median across epochs", `%{customdata}<br>Median across epochs %{x:.3g} ${unit}<extra></extra>`, true, R, 2.1), { customdata: labels, showlegend: false }),
-      Object.assign(line(pr.right.mean, idx, "@p:line.mean", "Mean across epochs", `%{customdata}<br>Mean across epochs %{x:.3g} ${unit}<extra></extra>`, false, R, 2.1), { customdata: labels, showlegend: false }),
-      Object.assign(line(pr.right.q95, idx, "@p:line.q95", "Upper tail (q95) across epochs", `%{customdata}<br>Upper tail (q95) across epochs %{x:.3g} ${unit}<extra></extra>`, false, R, 2.1), { customdata: labels, showlegend: false }),
+      Object.assign(line(pr.right.q50, idx, "@p:line.right_median", "Median across epochs", `%{customdata}<br>Median across epochs %{x:,.3~r} ${unit}<extra></extra>`, true, R, 2.1), { customdata: labels, showlegend: false }),
+      Object.assign(line(pr.right.mean, idx, "@p:line.mean", "Mean across epochs", `%{customdata}<br>Mean across epochs %{x:,.3~r} ${unit}<extra></extra>`, false, R, 2.1), { customdata: labels, showlegend: false }),
+      Object.assign(line(pr.right.q95, idx, "@p:line.q95", "Upper tail (q95) across epochs", `%{customdata}<br>Upper tail (q95) across epochs %{x:,.3~r} ${unit}<extra></extra>`, false, R, 2.1), { customdata: labels, showlegend: false }),
     ];
     const qc = { traces: [], shapes: [], annotations: [] };
     const shapes = [];
@@ -201,13 +201,15 @@
   // ------------------------------------------------------------------ boxes by brain area
   K.boxes = function boxes(s, st, ctx) {
     const scaleName = st.colormap || (ctx.pal.scales || {}).topo || "Red-Blue";
-    const scale = ctx.colors.colormaps[scaleName] || ctx.colors.colormaps["Red-Blue"];
+    const named = ctx.colors.colormaps[scaleName] || ctx.colors.colormaps["Red-Blue"];
+    // the Reverse choice: the same colors the other way
+    const scale = st.reverse ? named.map(([p, c]) => [1 - p, c]).reverse() : named;
     const shapes = [], data = [], regions = {};
     for (const area of s.areas) {
       for (const poly of s.zones[area]) {
         const p = dec(poly); let path = "M";
         for (let k = 0; k < p.length; k += 2) path += `${k ? " L" : ""} ${p[k].toFixed(5)},${p[k + 1].toFixed(5)}`;
-        shapes.push({ type: "path", path: path + " Z", fillcolor: `@p:area.${area}/0.14`, line: { color: `@p:area.${area}/0.4`, width: 0.8 }, layer: "below" });
+        shapes.push({ type: "path", path: path + " Z", fillcolor: `@p:area.${area}/0.14`, line: { color: `@p:area.${area}/0.75`, width: 1.2 }, layer: "below" });
         (regions[area] = regions[area] || []).push(shapes.length - 1);
       }
     }
@@ -242,8 +244,9 @@
     for (const mark of (s.marks || [])) {
       const c = dec(mark.cells);
       for (let k = 0; k < mark.names.length; k++) {
-        const x0 = c[4 * k], y0 = c[4 * k + 1], x1 = c[4 * k + 2], y1 = c[4 * k + 3], pad = (x1 - x0) * 0.18;
-        for (const [color, width] of [["@u:halo", 5], [mark.color, 2.4]]) {
+        // inside its own cell (a cell of a MAG and GRAD box too), so no mark ever overlaps another or a neighbor box
+        const x0 = c[4 * k], y0 = c[4 * k + 1], x1 = c[4 * k + 2], y1 = c[4 * k + 3], pad = -Math.min(x1 - x0, y1 - y0) * 0.12;
+        for (const [color, width] of [["@u:halo", 4.4], [mark.color, 2]]) {
           shapes.push({ type: mark.shape, x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad, line: { color, width }, fillcolor: "rgba(0,0,0,0)", name: "qc" });
           qc.shapes.push(shapes.length - 1);
         }
@@ -255,7 +258,9 @@
     const L = JSON.parse(JSON.stringify(s.layout));
     L.shapes = shapes;
     L.margin = Object.assign({}, L.margin, { r: 10 + 74 * s.layers.length });
-    return { data, layout: L, controls: [], qc, regions };
+    // the spec's own controls (its Color map, and Reverse beside it: page.js expand), kept: they were dropped here,
+    // so a reader could never choose the boxes' colors
+    return { data, layout: L, controls: s.controls || [], qc, regions };
   };
 
   // ------------------------------------------------------------------ a distribution by task (the dataset report)
@@ -317,7 +322,7 @@
     const n = g.dots.y.length, x = [];
     for (let k = 0; k < n; k++) x.push(i + (side ? 0.34 : 0) + (((k * 0.618034) % 1) - 0.5) * 0.22);
     return { type: "scatter", x, y: g.dots.y.map((v) => (Number.isFinite(v) ? v : null)), mode: "markers", name: g.label + ": recordings",
-      legendgroup: g.label, showlegend: false, text: g.dots.text, hovertemplate: "%{text}<br>%{y:.4g}<extra></extra>",
+      legendgroup: g.label, showlegend: false, text: g.dots.text, hovertemplate: "%{text}<br>%{y:,.4~r}<extra></extra>",
       marker: { size: 7, color: g.color, opacity: 0.85, line: { width: 0.6, color: "@u:surface" } } };
   }
   /** The most groups a distribution names in its legend; with more (a dataset's 12 tasks and All tasks) the axis
@@ -337,15 +342,15 @@
       const name = `${g.label} (n=${n})`;
       names.push(name);
       if (st.form === "box") data.push({ type: "box", x0: i, y: vals, name, legendgroup: g.label, boxpoints: false, width: 0.5,
-        marker: { color }, line: { color, width: 1.6 }, fillcolor: color + "/0.18", hovertemplate: `${g.label}: %{y:.4g}<extra></extra>` });
+        marker: { color }, line: { color, width: 1.6 }, fillcolor: color + "/0.18", hovertemplate: `${g.label}: %{y:,.4~r}<extra></extra>` });
       else if (st.form === "violin") data.push({ type: "violin", x0: i, y: vals, name, legendgroup: g.label, points: false, spanmode: "soft",
         box: { visible: true, width: 0.12 }, meanline: { visible: true }, line: { color, width: 1.4 }, fillcolor: color + "/0.22", width: 0.75 });
       else if (st.form === "histogram") data.push({ type: "histogram", x: vals, name, legendgroup: g.label, opacity: 0.55, marker: { color },
         hovertemplate: `${g.label}: %{x}<br>%{y} values<extra></extra>` });
       else if (st.form === "density") { const d = K.kde(g.values); if (d) data.push({ type: "scatter", mode: "lines", x: d[0], y: d[1], name, legendgroup: g.label,
-        line: { color, width: 2.2 }, fill: "tozeroy", fillcolor: color + "/0.10", hovertemplate: `${g.label}: %{x:.4g}<br>density %{y:.3g}<extra></extra>` }); }
+        line: { color, width: 2.2 }, fill: "tozeroy", fillcolor: color + "/0.10", hovertemplate: `${g.label}: %{x:,.4~r}<br>density %{y:,.3~r}<extra></extra>` }); }
       else { const e = K.ecdf(g.values); data.push({ type: "scatter", mode: "lines", x: e[0], y: e[1], name, legendgroup: g.label, line: { color, width: 2.2, shape: "hv" },
-        hovertemplate: `${g.label}: %{x:.4g}<br>%{y:.0%} at or below<extra></extra>` }); }
+        hovertemplate: `${g.label}: %{x:,.4~r}<br>%{y:.0%} at or below<extra></extra>` }); }
       if (categorical && g.dots && st.dots !== "off") data.push(dotTrace(g, i, st.dots === "beside"));
     });
     if (categorical) {

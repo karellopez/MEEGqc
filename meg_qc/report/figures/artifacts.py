@@ -96,7 +96,7 @@ def reference_trace(ref: Reference, *, dtype: str = "f8", envelope: bool = False
     ev = ref.events[(ref.events >= 0) & (ref.events < len(y))]
     events = [{"x": ev / ref.fs, "y": y[ev], "name": f"{one} found ({len(ev)})", "color": "@p:line.events",
                "size": 6}] if len(ev) else []
-    return long_trace(y, fs=ref.fs, name=ref.channel, hover=f"%{{x:.3f}} s: %{{y:.4g}} {unit}<extra>{ref.channel}</extra>",
+    return long_trace(y, fs=ref.fs, name=ref.channel, hover=f"%{{x:.3f}} s: %{{y:,.4~r}} {unit}<extra>{ref.channel}</extra>",
                       x_title="Time (s)", y_title=f"{ref.channel} ({unit})", dtype=dtype, envelope=envelope,
                       events=events, help=help)
 
@@ -112,12 +112,12 @@ def mean_wave(ref: Reference, *, help: Optional[str] = None) -> Optional[dict]:
         shifted = None if ref.wave_shifted is None else (ref.wave_shifted - np.nanmean(ref.wave_shifted)) * factor
     data = [{"type": "scatter", "x": arr(ref.wave_time), "y": arr(wave), "mode": "lines",
              "line": {"width": 2.2, "color": "@p:line.trace"}, "name": f"Mean {one} of {ref.channel}",
-             "hovertemplate": f"%{{x:.3f}} s: %{{y:.4g}} {unit}<extra>mean {one}</extra>"}]
+             "hovertemplate": f"%{{x:.3f}} s: %{{y:,.4~r}} {unit}<extra>mean {one}</extra>"}]
     if ref.wave_shifted is not None and np.isfinite(ref.wave_shifted).any():
         data.append({"type": "scatter", "x": arr(ref.wave_time), "y": arr(shifted), "mode": "lines",
                      "line": {"width": 2.2, "color": "@p:line.trace2", "dash": "dash"},
                      "name": f"Shifted to the MEG channels' {many}",
-                     "hovertemplate": f"%{{x:.3f}} s: %{{y:.4g}} {unit}<extra>shifted</extra>"})
+                     "hovertemplate": f"%{{x:.3f}} s: %{{y:,.4~r}} {unit}<extra>shifted</extra>"})
     s = spec(data, {"xaxis": axis(f"Time from the {one} (s)"),
                     "yaxis": axis(f"Amplitude, its mean removed ({unit})", exponentformat="power"),
                     "margin": {"l": 10, "r": 10, "t": 10, "b": 10}, "showlegend": True,
@@ -177,7 +177,7 @@ def _group_waves(c: Correlated, waves: np.ndarray, members, g: int) -> List[dict
             data.append({"type": "scatter", "x": {"$ref": "wave_time"}, "y": arr(waves[i], "f4"), "mode": "lines",
                          "line": {"width": 1.2, "color": f"@p:area.{area}"}, "name": name if k else area,
                          "legendgroup": f"{g}-{area}", "showlegend": k == 0, "visible": g == 0,
-                         "hovertemplate": (f"<b>{name}</b> ({area})<br>%{{x:.3f}} s: %{{y:.3g}} {c.unit}<br>"
+                         "hovertemplate": (f"<b>{name}</b> ({area})<br>%{{x:.3f}} s: %{{y:,.3~r}} {c.unit}<br>"
                                            f"r {num(c.corr[i], 2)}, p {num(c.pval[i], 2)}, amplitude ratio "
                                            f"{num(c.amp_ratio[i], 2)}, similarity {num(c.similarity[i], 2)}"
                                            "<extra></extra>")})
@@ -243,7 +243,7 @@ def muscle(df: pd.DataFrame, threshold: Optional[float], *, band=(110.0, 140.0),
                "size": 9}] if len(ev_t) else []
     thresholds = [{"y": float(threshold), "label": f"threshold z {num(threshold)}"}] if threshold is not None else []
     return long_trace(z, fs=fs, t0=float(t[0]), x=None if regular else t, name="Muscle z score",
-                      hover="%{x:.3f} s: z %{y:.3g}<extra>muscle</extra>", x_title="Time (s)",
+                      hover="%{x:.3f} s: z %{y:,.3~r}<extra>muscle</extra>", x_title="Time (s)",
                       y_title=f"z score ({num(band[0])} to {num(band[1])} Hz envelope)", dtype=dtype, envelope=envelope, events=events,
                       thresholds=thresholds, help=help)
 

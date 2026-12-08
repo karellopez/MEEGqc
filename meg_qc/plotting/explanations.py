@@ -409,22 +409,23 @@ _ALL: Tuple[Explanation, ...] = (
 #: How every map of a value per channel is read: its three views.
 _MAPS_READ = ("The 3-D view (where a map opens) shows each MEG sensor as a flat tile where it sits (a square for a "
               "MEGIN location, split by its two gradiometers; a disc for a CTF, KIT or 4D coil) on MNE's helmet of "
-              "the system with MNE's average head (fsaverage, scaled to the recording's landmarks) inside it; for "
-              "EEG the same head is placed by the fiducials and scaled so the electrodes, small dark spheres, sit "
-              "on its scalp, the value painted over the scalp between them (each point the weighted mean of its "
-              "nearest electrodes, as BIDS Manager paints it; the Style menu's Color puts it on the electrodes "
-              "instead, or on both); "
-              "drag to turn it, scroll to zoom. "
-              "The 2-D map shows the head from above, nose up, the value interpolated between the sensors "
+              "the system, the value also painted over the helmet where the coils are, with MNE's average head "
+              "(fsaverage) inside it placed by the recording's fiducials; for EEG the same head placed by anatomy "
+              "(the recording's fiducials, else its electrodes' 10-20 names, else its cap's own layout; a cap that "
+              "nothing places is drawn alone, said under the figure), the electrodes small dark spheres on its "
+              "scalp and the value painted over the scalp where the electrodes are, fading to the skin beyond them; "
+              "the Style menu's Color puts the value on the surface, on the sensors or on both, Head (Helmet) hides "
+              "the surface, Names writes the sensors' names, the corner button turns the view back, and a drag turns "
+              "it. The 2-D map shows the head from above, nose up, the value interpolated between the sensors "
               "(Clough-Tocher, as MNE's maps) with contour lines and a gradiometer pair as one value (the root mean "
               "square of the two), and Boxes by brain area show each location as a box and each channel as a cell "
-              "in its area's zone (click an area in the legend to hide or show it). "
-              "Colors run from blue (the lowest value) to red (the highest) on a scale from the 2nd to the 98th "
-              "percentile, MAG and GRAD together each with a color bar of its own; hover over a sensor for its name, "
+              "in its area's zone (click an area in the legend to hide or show it). Colors run from blue (the "
+              "lowest value) to red (the highest) on a scale from the 2nd to the 98th percentile (Reverse turns it "
+              "around), MAG and GRAD together each with a color bar of its own; hover over a sensor for its name, "
               "type, brain area and value.")
 _MAPS = (_FIG + "maps.coils_3d", _FIG + "maps.map_2d", _FIG + "maps.boxes", "meg_qc.report.geometry.layout_2d",
-         "meg_qc.report.geometry.TopoGrid", "meg_qc.report.head3d.fit_head", "meg_qc.report.head3d.sensor_meshes",
-         "meg_qc.report.head3d.scalp_field", _FIG + "scalp.electrodes")
+         "meg_qc.report.geometry.TopoGrid", "meg_qc.report.head_place.place_head", "meg_qc.report.head3d.sensor_meshes",
+         "meg_qc.report.head3d.field_weights", _FIG + "scalp.electrodes")
 
 
 def _map(id: str, shows: str, problem: str, settings: str, *computed_by: str) -> Explanation:
@@ -433,7 +434,10 @@ def _map(id: str, shows: str, problem: str, settings: str, *computed_by: str) ->
 
 _ALL_REPORT: Tuple[Explanation, ...] = (
     _map("std_map",
-         "The standard deviation (STD) of every channel over the whole recording, on the head, in " + _UNITS
+         "The standard deviation (STD) of every channel on the head, in " + _UNITS + ": first each channel's median "
+         "over the epochs (what the dataset report's map draws), its STD over the whole recording one click away "
+         "(the Value buttons; the title and the color bar say which). The whole recording's STD holds every slow "
+         "drift the data keep, so it reads higher than the epochs' median"
          + ". With QC on, the channels the calculation flags are ringed (noisy) or framed (flat), each over a "
            "bright halo.",
          "A channel much redder than its neighbors is noisy, one much bluer may be flat or disconnected. A large "
@@ -442,7 +446,10 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
          _STD_DATA + " [STD] std_lvl sets which channels are flagged.",
          _STD + "get_std_all_data"),
     _map("ptp_map",
-         "The peak-to-peak amplitude (PtP) of every channel over the whole recording, on the head, in " + _UNITS
+         "The peak-to-peak amplitude (PtP) of every channel on the head, in " + _UNITS + ": first each channel's "
+         "median over the epochs; its 95th percentile over the epochs (what the dataset report's map draws) and "
+         "its PtP over the whole recording one click away (the Value buttons; the title and the color bar say "
+         "which)"
          + ". " + _PTP_METHOD + " With QC on, the channels the calculation flags are ringed (noisy) or framed "
            "(flat).",
          "A channel much redder than its neighbors swings much more than they do (noise, jumps); one much bluer "
@@ -491,13 +498,15 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
     _subject(
         "aperiodic_fit",
         "The power spectrum of every channel (the square of its stored amplitude spectrum) in log-log axes, in "
-        "Hz, faint and colored by brain area, the type's average power bold, and the straight line the "
-        "calculation fitted to the type's average power spectrum (its own spectrum in 0.25 Hz bins, [PSD] "
-        "slope_freq_min to [PSD] slope_freq_max, the bins near the mains and its harmonics left out), over the "
-        "shaded fit range.",
+        "Hz, from its first frequency to its last, faint and colored by brain area; the type's average power bold "
+        "with the straight line the calculation fitted to it (its own spectrum in 0.25 Hz bins, [PSD] "
+        "slope_freq_min to [PSD] slope_freq_max, the bins near the mains and its harmonics left out), or (Show) "
+        "the channels' geometric mean with the mean of their fits, as BIDS Manager fits it; two lines mark the "
+        "fit range. Beside it, every channel's exponent and R squared.",
         "On log-log axes a 1/f spectrum is a straight line; its slope is minus the exponent. The dashed line is "
-        "the fit; hover over a channel to see its own fit, and click an area in the legend to hide or show its "
-        "channels. The Channels buttons show the channels faint, or only the average and its fit.",
+        "the fit; hover over a channel to see its own fit, or click its row in the table (a click on a header "
+        "sorts the table), and click an area in the legend to hide or show its channels. The Channels buttons "
+        "show the channels faint, or only the average and its fit.",
         "Peaks far above the line (alpha, beta, line noise) pull the fit; a line that misses the average at both "
         "ends (R squared low) means the spectrum bends and its exponent describes it poorly.",
         "[PSD] slope_freq_min, [PSD] slope_freq_max, [PSD] slope_method, [PSD] slope_step_size; [PSD] freq_min, "

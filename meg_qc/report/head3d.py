@@ -4,21 +4,18 @@
   MEG coils as their tiles (:func:`~meg_qc.report.geometry.coil_tiles`: MEGIN squares, CTF, KIT and 4D round
   coils), every EEG electrode a sphere of :data:`ELECTRODE_RADIUS` (an icosphere, :func:`icosphere`), as BIDS
   Manager draws them (``bidsmgr/viz/meeg3d.py``, ``Points``: 4 mm for EEG; read, never imported).
-* :func:`fit_head`: fsaverage's head (:func:`~meg_qc.report.geometry.generic_head`, MNE's average head) in the
-  recording's head frame, which its fiducials define as fsaverage's do (so it is placed by them), scaled along each
-  axis so the electrodes sit on its scalp: the scales start from the fiducials (the distance between the ears and
-  from their middle to the nasion, against fsaverage's; its own size without fiducials) and are fitted so each
-  electrode's center lies :data:`ABOVE_SCALP` above the scalp, along the line from the head frame's origin (between
-  the ears). The fit's distances (each electrode center's distance to the drawn scalp, :func:`surface_distances`)
-  are kept with it. Too few electrodes, or a fit whose electrodes stay far from the scalp, give no head: the
-  electrodes are drawn alone, and the figure says so. Never a surface fitted to the electrodes.
-* :func:`scalp_field`: a measure painted over that head, as BIDS Manager paints it (``FieldSpread``): each vertex
-  the Gaussian-weighted mean of its :data:`FIELD_NEIGHBORS` nearest electrodes, the weights' width a share
-  (:data:`FIELD_WIDTH`) of the electrodes' spacing, so the field is smooth and has no bullseye at an electrode.
+* The average head they sit on is placed by anatomy: :mod:`meg_qc.report.head_place`; :func:`surface_distances`
+  measures each electrode's distance to its scalp.
+* :func:`field_weights`: how a measure is painted over a surface (the EEG head, a MEG helmet), as BIDS Manager
+  paints it (``FieldSpread``): each vertex the Gaussian-weighted mean of its :data:`FIELD_NEIGHBORS` nearest
+  sensors, the weights' width a share (:data:`FIELD_WIDTH`) of the sensors' spacing, so the field is smooth and has
+  no bullseye at a sensor; the field fades to the surface's own color beyond the sensors' reach
+  (:data:`FIELD_REACH`) and, on an EEG head, beyond the outline its electrodes draw (:data:`FIELD_OUTLINE`). The
+  weights are worked out once per surface and sensor layout; the page spreads each map's
+  values with them (:func:`spread` is the same arithmetic, for the tests).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
@@ -27,14 +24,6 @@ from meg_qc.report import geometry as G
 
 #: An EEG electrode's sphere radius (m), as BIDS Manager draws them.
 ELECTRODE_RADIUS = 0.004
-#: Each electrode's center this far above the drawn scalp (m): half its sphere's radius, so three quarters of it
-#: show on the head.
-ABOVE_SCALP = 0.002
-#: The fewest electrodes a head is fitted to (three scales need a cap's spread).
-MIN_ELECTRODES = 8
-#: The scalp the electrodes must reach: a fit whose median electrode lies farther from it than this (m) gives no
-#: head.
-FIT_LIMIT = 0.008
 #: How an electrode's sphere is shaded: smooth and lit from above and in front, so it reads as round.
 SPHERE_SHADING = {"flatshading": False, "lightposition": {"x": 1000, "y": 600, "z": 2000},
                   "lighting": {"ambient": 0.45, "diffuse": 0.75, "specular": 0.35, "roughness": 0.35, "fresnel": 0.15}}
@@ -43,11 +32,6 @@ SPHERE_SHADING = {"flatshading": False, "lightposition": {"x": 1000, "y": 600, "
 #: the other half of a head turned toward the reader dark), so the measure's colors read as they are from every side.
 HEAD_SHADING = {"flatshading": False, "lightposition": {"x": 0, "y": 600, "z": 2000},
                 "lighting": {"ambient": 0.65, "diffuse": 0.45, "specular": 0.05, "roughness": 0.9}}
-#: The scales a fit may take, around those it starts from.
-SCALE_RANGE = (0.6, 1.5)
-#: The shift a fit may take along each axis (m): a cap given on a sphere around its frame's origin (some recordings'
-#: templates) sits about 40 mm lower on a real head, whose frame's origin is between the ears.
-SHIFT_RANGE = 0.045
 
 
 @lru_cache(maxsize=4)
@@ -153,105 +137,6 @@ def _sphere(t, owner: int, center: np.ndarray, radius: float) -> None:
     t.k += list(o + tris[:, 2])
 
 
-# ----------------------------------------------------------------------------------- the average head on EEG
-
-
-@dataclass
-class HeadFit:
-    """fsaverage's head placed on a recording's electrodes: its vertices and triangles (head frame, m), its scale
-    along each axis and its shift (m), whether the fiducials placed it, and each electrode center's distance to its
-    scalp (m)."""
-
-    vertices: np.ndarray
-    triangles: np.ndarray
-    scale: np.ndarray
-    shift: np.ndarray
-    from_fiducials: bool
-    distances: np.ndarray
-
-
-def fiducials(digitization) -> dict:
-    """The anatomical landmarks (NAS, LPA, RPA) the Digitization table holds, by name (head frame, m)."""
-    if digitization is None or digitization.empty:
-        return {}
-    rows = digitization[digitization["kind"].astype(str) == "landmark"]
-    out = {}
-    for _i, r in rows.iterrows():
-        p = np.array([G._float(r[c]) for c in "xyz"])
-        if np.all(np.isfinite(p)):
-            out[str(r["name"])] = p
-    return out
-
-
-def start_scale(marks: dict) -> tuple:
-    """The scales the fit starts from: the fiducials' against fsaverage's (x from the ears, y from the nasion, z
-    their mean); fsaverage's own size without them. Returns (scale, from_fiducials)."""
-    if {"LPA", "RPA", "NAS"} <= set(marks):
-        ears = float(np.linalg.norm(marks["RPA"] - marks["LPA"]))
-        nose = float(np.linalg.norm(marks["NAS"] - (marks["RPA"] + marks["LPA"]) / 2))
-        if ears > 0.05 and nose > 0.05:
-            sx, sy = ears / G._FSAVERAGE_EARS, nose / G._FSAVERAGE_NOSE
-            return np.array([sx, sy, (sx + sy) / 2]), True
-    return np.ones(3), False
-
-
-#: The fits made, by electrodes and fiducials (a dataset's recordings share a cap): one fit each.
-_FITS: dict = {}
-
-
-def fit_head(electrodes, marks: dict) -> HeadFit | None:
-    """fsaverage's head on the electrodes (see the module's text); None for fewer than :data:`MIN_ELECTRODES` or a
-    fit whose median electrode lies more than :data:`FIT_LIMIT` from the scalp."""
-    e = np.asarray(electrodes, float).reshape(-1, 3)
-    key = (np.round(e, 5).tobytes(), tuple(sorted((k, np.round(v, 5).tobytes()) for k, v in marks.items())))
-    if key not in _FITS:
-        _FITS[key] = _fit(e, marks)
-    return _FITS[key]
-
-
-def _fit(e: np.ndarray, marks: dict) -> HeadFit | None:
-    """The fit of :func:`fit_head`, made: three scales and a shift (the shift starts at none: the fiducials define
-    both head frames alike; it absorbs a cap whose frame is off theirs)."""
-    from scipy.optimize import least_squares
-
-    if len(e) < MIN_ELECTRODES:
-        return None
-    rr, tris = G.generic_head()
-    start, placed = start_scale(marks)
-
-    def residuals(x):
-        d = e - x[3:]
-        r = np.linalg.norm(d, axis=1)
-        return r - _radii(d / r[:, None] / x[:3], rr, tris) - ABOVE_SCALP
-    lo = np.r_[start * SCALE_RANGE[0], -SHIFT_RANGE, -SHIFT_RANGE, -SHIFT_RANGE]
-    hi = np.r_[start * SCALE_RANGE[1], SHIFT_RANGE, SHIFT_RANGE, SHIFT_RANGE]
-    fit = least_squares(residuals, np.r_[start, 0.0, 0.0, 0.0], bounds=(lo, hi), loss="soft_l1", f_scale=0.005)
-    vertices = rr * fit.x[:3] + fit.x[3:]
-    distances = surface_distances(e, vertices, tris)
-    if not np.isfinite(distances).all() or float(np.median(distances)) > FIT_LIMIT:
-        return None
-    return HeadFit(vertices, tris, fit.x[:3], fit.x[3:], placed, distances)
-
-
-def _radii(dirs: np.ndarray, rr: np.ndarray, tris: np.ndarray) -> np.ndarray:
-    """Along each ray from the origin (``dirs``, any length), the farthest crossing of the mesh, in multiples of
-    the ray's own length (Moller-Trumbore); 0 where a ray crosses nothing."""
-    v0 = rr[tris[:, 0]]
-    e1 = rr[tris[:, 1]] - v0
-    e2 = rr[tris[:, 2]] - v0
-    p = np.cross(dirs[:, None, :], e2[None, :, :])
-    det = np.einsum("mk,nmk->nm", e1, p)
-    ok = np.abs(det) > 1e-12
-    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
-    s = -v0
-    u = np.einsum("mk,nmk->nm", s, p) * inv
-    q = np.cross(s, e1)
-    w = (dirs @ q.T) * inv
-    t = np.einsum("mk,mk->m", e2, q)[None, :] * inv
-    hit = ok & (u >= 0) & (w >= 0) & (u + w <= 1) & (t > 0)
-    return np.where(hit, t, 0.0).max(axis=1)
-
-
 def surface_distances(points, vertices: np.ndarray, tris: np.ndarray, near: int = 24) -> np.ndarray:
     """Each point's distance to the mesh (the nearest point of the ``near`` triangles whose centers are nearest)."""
     from scipy.spatial import cKDTree
@@ -296,35 +181,104 @@ def _closest_on_triangle(p, a, b, c) -> np.ndarray:
     return out
 
 
-# ----------------------------------------------------------------------------------- a measure over the scalp
+# ----------------------------------------------------------------------------------- a measure over a surface
 
-#: The electrodes each scalp vertex takes its value from, and the weights' width as a share of the electrodes'
-#: spacing (BIDS Manager's ``FIELD_NEIGHBOURS`` and ``FIELD_WIDTH``).
+#: The sensors each surface vertex takes its value from, and the weights' width as a share of the sensors' spacing
+#: (BIDS Manager's ``FIELD_NEIGHBOURS`` and ``FIELD_WIDTH``).
 FIELD_NEIGHBORS = 8
 FIELD_WIDTH = 0.7
+#: How far beyond the sensors a field is painted (G1), in the sensors' spacing (the median distance from each to its
+#: nearest): in full where the nearest sensor is at most the first share away, the surface's own color from the
+#: second, a smooth step between. MNE's topographic maps mask a field half a sensor distance beyond the sensors'
+#: outline (``extrapolate="local"``), with a hard edge; BIDS Manager's EEG head is a cap that ends just under the
+#: lowest electrodes. Inside a cap no point is farther than about 0.6 of the spacing from an electrode (the middle of
+#: a gap in a square grid is 0.71 of it from four), so the field covers the cap whole and ends about one spacing
+#: beyond its edge.
+FIELD_REACH = (0.7, 1.2)
+#: On an EEG head the field also ends beyond the outline its electrodes draw around themselves (their convex hull seen
+#: from the head's center, projected about their middle direction as a topographic map projects them: MNE's mask,
+#: which ends half a spacing beyond it): in full up to the first share of the spacing beyond it (so an electrode on
+#: the outline has its field all around it), the surface's own color from the second. A sparse cap (19 electrodes,
+#: 60 to 70 mm apart) otherwise painted the face: a spacing below Fp1 and Fp2 is the eyes.
+FIELD_OUTLINE = (0.15, 0.45)
 
 
-def scalp_field(vertices, positions, values) -> np.ndarray | None:
-    """The values at the electrodes (``positions``, ``values``) spread over the head's ``vertices``: each vertex the
-    mean of its nearest electrodes with a value, weighted by a Gaussian of how much farther each is than the
-    nearest (and, alike for all, of how far the nearest is, so a vertex far from every electrode still takes a
-    mean). None when no electrode has a value."""
+def field_weights(vertices, positions, center=None) -> dict:
+    """What the page paints a field over a surface with, worked out once per surface and sensor layout (a shared
+    value): each vertex's :data:`FIELD_NEIGHBORS` nearest sensors (``index``, one row per vertex) and their Gaussian
+    weights (``weight``: BIDS Manager's ``FieldSpread``: a width a share of the sensors' spacing, relative to the
+    nearest, so a vertex far from every sensor still takes a mean, and no bullseye at a sensor), and how much of the
+    field shows at the vertex (``reach``: 1 to 0 by :data:`FIELD_REACH`; with the head's ``center``, also 0 beyond the
+    sensors' outline: :data:`FIELD_OUTLINE`)."""
     from scipy.spatial import cKDTree
 
     p = np.asarray(positions, float).reshape(-1, 3)
-    v = np.asarray(values, float).reshape(-1)
-    known = np.isfinite(v)
-    if not known.any():
-        return None
-    p, v = p[known], v[known]
     k = min(FIELD_NEIGHBORS, len(p))
-    width = FIELD_WIDTH * G.spacing_of(p)
+    spacing = G.spacing_of(p)
+    width = FIELD_WIDTH * spacing
     dist, idx = cKDTree(p).query(np.asarray(vertices, float), k=k)
     dist, idx = np.asarray(dist, float).reshape(-1, k), np.asarray(idx).reshape(-1, k)
     weights = np.maximum(np.exp(-((dist - dist[:, :1]) / width) ** 2 - (dist[:, :1] / (4 * width)) ** 2), 1e-12)
-    return (weights * v[idx]).sum(axis=1) / weights.sum(axis=1)
+    near, far = FIELD_REACH
+    t = np.clip((dist[:, 0] / spacing - near) / (far - near), 0.0, 1.0)
+    reach = 1.0 - t * t * (3.0 - 2.0 * t)
+    if center is not None:
+        reach = np.minimum(reach, outline_reach(vertices, p, center, spacing))
+    return {"k": int(k), "index": idx.astype(np.int32), "weight": weights.astype(np.float32),
+            "reach": reach.astype(np.float32)}
 
 
-__all__ = ["ABOVE_SCALP", "ELECTRODE_RADIUS", "FIELD_NEIGHBORS", "FIELD_WIDTH", "FIT_LIMIT", "HEAD_SHADING", "HeadFit",
-           "MIN_ELECTRODES", "RIM", "SPHERE_SHADING", "fiducials", "fit_head", "icosphere", "scalp_field", "sensor_meshes",
-           "sensor_rims", "sphere_owners", "sphere_vertices", "start_scale", "surface_distances"]
+def outline_reach(vertices, positions, center, spacing: float) -> np.ndarray:
+    """How much of a field shows at each vertex by the sensors' outline (:data:`FIELD_OUTLINE`): 1 inside it and up
+    to the first share of the spacing beyond it, 0 from the second, a smooth step between; every vertex 1 when the
+    sensors draw no outline."""
+    from scipy.spatial import ConvexHull, QhullError
+
+    c = np.asarray(center, float)
+    p, v = np.asarray(positions, float).reshape(-1, 3), np.asarray(vertices, float).reshape(-1, 3)
+    axis = _unit(_unit(p - c).mean(axis=0)[None])[0]
+    pe, pv = _flat(_unit(p - c), axis), _flat(_unit(v - c), axis)
+    try:
+        lines = ConvexHull(pe).equations
+    except (QhullError, ValueError):
+        return np.ones(len(v))
+    beyond = np.maximum((pv @ lines[:, :2].T + lines[:, 2]).max(axis=1), 0.0) * np.median(np.linalg.norm(p - c, axis=1))
+    near, far = FIELD_OUTLINE
+    t = np.clip((beyond / spacing - near) / (far - near), 0.0, 1.0)
+    return 1.0 - t * t * (3.0 - 2.0 * t)
+
+
+def _unit(d: np.ndarray) -> np.ndarray:
+    return d / np.where(np.linalg.norm(d, axis=1, keepdims=True) > 0, np.linalg.norm(d, axis=1, keepdims=True), 1.0)
+
+
+def _flat(u: np.ndarray, axis: np.ndarray) -> np.ndarray:
+    """Unit directions in the plane of a topographic map about ``axis`` (the angle from it, in radians, as the
+    distance from the middle: the azimuthal equidistant projection)."""
+    e1 = np.cross(axis, [0.0, 0.0, 1.0] if abs(axis[2]) < 0.9 else [1.0, 0.0, 0.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(axis, e1)
+    theta = np.arccos(np.clip(u @ axis, -1.0, 1.0))
+    phi = np.arctan2(u @ e2, u @ e1)
+    return np.column_stack([theta * np.cos(phi), theta * np.sin(phi)])
+
+
+def spread(weights: dict, values) -> np.ndarray | None:
+    """The field at each vertex (what the page computes, core.js ``M.field``): the mean of its nearest sensors with a
+    value by their weights; a vertex whose nearest sensors all lack one takes the mean of every sensor's value (as BIDS
+    Manager's ``FieldSpread.spread``). None when no sensor has a value."""
+    v = np.asarray(values, float).reshape(-1)
+    if not np.isfinite(v).any():
+        return None
+    near = v[weights["index"]]
+    known = np.isfinite(near)
+    w = np.where(known, weights["weight"].astype(float), 0.0)
+    total = w.sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        out = (w * np.where(known, near, 0.0)).sum(axis=1) / total
+    out[total <= 0] = float(np.nanmean(v))
+    return out
+
+
+__all__ = ["ELECTRODE_RADIUS", "FIELD_NEIGHBORS", "FIELD_OUTLINE", "FIELD_WIDTH", "HEAD_SHADING", "FIELD_REACH", "RIM",
+           "SPHERE_SHADING", "field_weights", "outline_reach", "icosphere", "spread", "sensor_meshes", "sensor_rims", "sphere_owners", "sphere_vertices", "surface_distances"]

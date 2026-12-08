@@ -35,7 +35,7 @@ def spectra(sp: Spectra, areas: dict, system: str, *, dtype: str = "f8", help: O
         return {"type": "scatter", "x": {"$ref": "freqs"}, "y": arr(sp.asd[i], dtype), "mode": "lines",
                 "line": {"width": 1.1, "color": f"@p:area.{area}"}, "name": name, "legendgroup": area,
                 "showlegend": first, "hovertemplate": (f"{hover_line(name, sp.ch_type, area, '', None, '', system).split(':')[0]}"
-                                                       f"<br>%{{x}} Hz: %{{y:.3g}} {unit}<extra></extra>")}
+                                                       f"<br>%{{x}} Hz: %{{y:,.3~r}} {unit}<extra></extra>")}
 
     data = _area_lines(sp.names, areas, line)
     s = spec(data, {"xaxis": axis("Frequency (Hz)"), "yaxis": axis(f"Amplitude spectral density ({unit})",

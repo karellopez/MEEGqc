@@ -16,8 +16,9 @@ rounds 2 to 6), the bar the reports' maps are held to:
   lines.
 * **Boxes by brain area** (:func:`box_layout`, :func:`region_zones`): one box per
   sensor location (a MEGIN location's two gradiometers above its magnetometer),
-  moved apart until none overlaps, and the head divided into the brain areas'
-  zones (each location's Voronoi cell, clipped to the head).
+  moved apart until none overlaps, and the map divided into the brain areas'
+  zones (each location's Voronoi cell, clipped to the boxes' rounded hull, an
+  area's cells joined into one outlined polygon).
 * **3-D** (:func:`helmet`, :func:`generic_head`, :func:`coil_tiles`): MNE's
   helmet for the system, fsaverage's head (MNE's average head, not the
   participant's) in the head frame, and each MEG coil as a tile lying flat in its
@@ -33,6 +34,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -423,12 +425,57 @@ def zone_cells(points, clip) -> List[np.ndarray]:
 
 
 def region_zones(points, keys, clip) -> Dict[str, List[np.ndarray]]:
-    """The map divided by area: for each key the clipped Voronoi cells of its points."""
-    out: Dict[str, List[np.ndarray]] = {}
+    """The map divided by area: for each key the outline of its points' clipped Voronoi cells joined (one polygon per
+    piece, :func:`outlines`), as BIDS Manager joins a region's cells."""
+    cells: Dict[str, List[np.ndarray]] = {}
     for cell, key in zip(zone_cells(points, clip), keys):
         if key and len(cell) >= 3:
-            out.setdefault(key, []).append(cell)
-    return out
+            cells.setdefault(key, []).append(cell)
+    return {key: outlines(c) for key, c in cells.items()}
+
+
+def outlines(cells) -> List[np.ndarray]:
+    """The outline of cells that share edges (each a polygon): every edge no two cells share, chained into loops
+    (an outer one counterclockwise, a hole clockwise)."""
+    edges: Dict[tuple, tuple] = {}
+    for cell in cells:
+        c = _ccw(np.asarray(cell, dtype=float))
+        for a, b in zip(c, np.roll(c, -1, axis=0)):
+            ka, kb = tuple(np.round(a, 7)), tuple(np.round(b, 7))
+            if ka == kb:
+                continue
+            if (kb, ka) in edges:
+                del edges[(kb, ka)]
+            else:
+                edges[(ka, kb)] = (a, b)
+    nxt = {ka: kb for ka, kb in edges}
+    loops = []
+    while nxt:
+        start, pts = next(iter(nxt)), []
+        k = start
+        while k in nxt:
+            pts.append(k)
+            k = nxt.pop(k)
+        if len(pts) >= 3:
+            loops.append(np.array(pts, dtype=float))
+    return loops
+
+
+def rounded_hull(xy, margin: float, points: int = RING_POINTS) -> np.ndarray:
+    """The points' convex hull widened by ``margin`` with rounded corners (BIDS Manager's ``hull``: the hull of a disc
+    of that radius around each point), ``points`` vertices evenly spaced along it: where a map's zones end."""
+    from scipy.spatial import ConvexHull
+
+    xy = np.asarray(xy, dtype=float).reshape(-1, 2)
+    if len(xy) < 3:
+        return circle(1.0, points)
+    corners = xy[ConvexHull(xy).vertices]
+    disc = margin * circle(1.0, 24)
+    cloud = (corners[:, None, :] + disc[None, :, :]).reshape(-1, 2)
+    closed = np.vstack([cloud[ConvexHull(cloud).vertices], cloud[ConvexHull(cloud).vertices][:1]])
+    at = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(closed, axis=0), axis=1))])
+    wanted = np.linspace(0.0, at[-1], points, endpoint=False)
+    return np.column_stack([np.interp(wanted, at, closed[:, 0]), np.interp(wanted, at, closed[:, 1])])
 
 
 # ----------------------------------------------------------------------------------- 3-D
@@ -465,7 +512,14 @@ NECK_CUT = ((0.0, -0.085, -0.078), (0.0, 0.025, -0.112))
 
 def generic_head() -> Tuple[np.ndarray, np.ndarray]:
     """fsaverage's head (MNE's average head, shipped with MNE) in MNE's head frame, cut under its neck
-    (:data:`NECK_CUT`, :func:`meg_qc.report.surfaces.cut_surface`): vertices (m) and triangles."""
+    (:data:`NECK_CUT`, :func:`meg_qc.report.surfaces.cut_surface`): vertices (m) and triangles (copies of the ones
+    made once)."""
+    rr, tris = _cut_head()
+    return rr.copy(), tris.copy()
+
+
+@lru_cache(maxsize=1)
+def _cut_head() -> Tuple[np.ndarray, np.ndarray]:
     rr, tris = _fsaverage_head()
     from meg_qc.report.surfaces import cut_surface
 
@@ -719,5 +773,5 @@ __all__ = ["BOX_SHARE", "Box", "DISC_RADIUS", "LAYOUT_EDGE", "Layout2D", "MAG_HA
            "ROUND_COILS", "Tiles", "TopoGrid", "apply", "box_layout", "circle", "clip_convex", "coil_tiles",
            "combine_rms", "contours", "device_to_head", "fit_in_head", "generic_head",
            "head_outline", "head_scale", "helmet", "inside_head", "layout_2d", "layout_name", "location_mag", "locations",
-           "project", "region_zones", "sensors_of", "separate", "spacing_of", "sphere_center", "value_range",
+           "outlines", "project", "region_zones", "rounded_hull", "sensors_of", "separate", "spacing_of", "sphere_center", "value_range",
            "zone_cells"]

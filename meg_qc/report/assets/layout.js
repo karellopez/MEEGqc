@@ -195,6 +195,71 @@
     }
     return out;
   };
+  /** Which traces of a 3-D map show (meg_qc.report.figures.surface.surface_visible, by the spec's ``surface`` roles):
+      its Color choice (0: the measure on the surface, the sensors plain; 1: on the sensors, the surface plain; 2: on
+      both, the sensors rimmed) and whether the surface is shown (hidden: the sensors alone carry the measure). */
+  L.surfaceVisible = function surfaceVisible(color, shown) {
+    const [field, colored] = shown ? [[true, false], [false, true], [true, true]][color] : [false, true];
+    return { surface_field: shown && field, surface_plain: shown && !field, sensors_plain: !colored, sensors_colored: colored,
+      rims: shown && field && colored };
+  };
+  /** Points of a 3-D map's scene on the screen, as plotly's perspective camera shows them: ``points`` (data, m, x y z
+      after each other) in the camera's units around ``mid`` (``unit``), seen from ``camera`` (eye, center, up, the
+      camera's units) with the vertical field of view ``fov`` in a scene ``aspect`` (width over height) wide: per point
+      [x, y] from -1 to 1 across the scene (y up) and its distance along the view (nearer first), and whether it is in
+      front of the camera. */
+  L.project = function project(points, mid, unit, camera, fov, aspect) {
+    const e = camera.eye, c = camera.center || { x: 0, y: 0, z: 0 }, up = camera.up || { x: 0, y: 0, z: 1 };
+    const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const unitv = (a) => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n]; };
+    const eye = [e.x, e.y, e.z], f = unitv(sub([c.x, c.y, c.z], eye)), r = unitv(cross(f, [up.x, up.y, up.z])), u = cross(r, f);
+    const k = 1 / Math.tan(fov / 2), out = [];
+    for (let i = 0; i + 2 < points.length; i += 3) {
+      const d = sub([(points[i] - mid[0]) / unit, (points[i + 1] - mid[1]) / unit, (points[i + 2] - mid[2]) / unit], eye);
+      const z = dot(d, f);
+      out.push({ x: k * dot(d, r) / (z * aspect), y: k * dot(d, u) / z, depth: z, front: z > 0 });
+    }
+    return out;
+  };
+  /** Labels laid out without overlap: each label's box (``boxes``: [left, top, right, bottom], in the order to try:
+      nearest first) kept when it lies inside ``area`` and meets no box kept before; the kept ones' indexes. */
+  L.placeLabels = function placeLabels(boxes, area) {
+    const kept = [], taken = [];
+    boxes.forEach((b, i) => {
+      if (!b || b[0] < area[0] || b[1] < area[1] || b[2] > area[2] || b[3] > area[3]) return;
+      if (taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) return;
+      taken.push(b); kept.push(i);
+    });
+    return kept;
+  };
+  /** Whether a figure and a box beside it both fit a width ``avail``: the figure at no less than ``figMin``, the box at
+      its own width ``other``, ``gap`` between (a channel table beside its spectrum). */
+  L.sideBySide = function sideBySide(avail, figMin, other, gap) { return avail >= figMin + other + gap; };
+  /** The reader's turn and zoom (G3), kept by every redraw that rebuilds a figure (a theme, a reading mode, a
+      palette, a rebuilt view): ``layout`` gets plotly's ``uirevision`` (what the reader changed by hand stays) and the
+      cameras and axis ranges the reader left (``view``, from :func:`L.viewChange`). */
+  L.keepView = function keepView(layout, view) {
+    layout.uirevision = "reader";
+    if (!view) return layout;
+    for (const [k, v] of Object.entries(view)) {
+      if (/^scene\d*$/.test(k)) { if (layout[k]) layout[k] = Object.assign({}, layout[k], { camera: JSON.parse(JSON.stringify(v)) }); }
+      else layout[k] = Object.assign({}, layout[k], { range: v.slice(), autorange: false });
+    }
+    return layout;
+  };
+  /** What a reader's change of a figure (``change``: plotly's relayout event) leaves in ``view``: a scene's camera as
+      the figure now holds it (``layout``), an axis' range, or an axis given back to its own range. */
+  L.viewChange = function viewChange(view, layout, change) {
+    for (const k of Object.keys(change || {})) {
+      const sc = /^(scene\d*)(\.camera|$)/.exec(k);
+      if (sc && layout[sc[1]] && layout[sc[1]].camera) view[sc[1]] = JSON.parse(JSON.stringify(layout[sc[1]].camera));
+      const ax = /^([xy]axis\d*)\.(range|autorange)/.exec(k);
+      if (ax && ax[2] === "autorange") delete view[ax[1]];
+      else if (ax && layout[ax[1]] && Array.isArray(layout[ax[1]].range)) view[ax[1]] = layout[ax[1]].range.slice();
+    }
+    return view;
+  };
   /** Asks gathered into steps: ``ask(x)`` puts x in the next step and returns that step's promise; every x asked
       before the step runs is given to ``run`` together, once (asked again meanwhile, still once); one asked while a
       step runs goes to a new one. ``chain(fn)`` appends a step to its queue and returns its promise (the page's

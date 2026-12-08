@@ -26,13 +26,15 @@ from meg_qc.plotting.meg_qc_dataset_plots import _kde_curve
 from meg_qc.report.figures import groups
 from meg_qc.report.figures.common import arr
 from meg_qc.report.figures import scene3d
-from meg_qc.report.figures.scalp import color_control
+from meg_qc.report import head3d
+from meg_qc.report.figures.common import num
+from meg_qc.report.figures.surface import surface_visible
 from meg_qc.report.measures import Amplitude
 from meg_qc.summaries import robust_normalize
 
 _NODE = shutil.which("node")
-#: An EEG 3-D map's traces, by part (meg_qc.report.figures.scalp.electrodes builds them in this order).
-COLOR_IDX = {"sensors_plain": 0, "surface_field": 1, "sensors_colored": 2, "surface_plain": 3, "rims": 4}
+#: A 3-D map's traces, by role (meg_qc.report.figures.scalp.electrodes builds them in this order).
+ROLES = {"sensors_plain": 0, "surface_field": 1, "sensors_colored": 2, "surface_plain": 3, "rims": 4}
 SCRIPT = Path(__file__).resolve().parent / "js" / "report_assets.test.js"
 pytestmark = pytest.mark.skipif(_NODE is None, reason="needs Node.js to run the page's script")
 
@@ -98,11 +100,31 @@ def _inputs() -> dict:
         "dist": {"spec": dist, "kde_x": x.tolist(), "kde_y": y.tolist(), "rest": rest.tolist(),
                  "rest_robust": robust_normalize(rest).tolist(), "smt_n": 9},
         "max_buttons": page.MAX_BUTTONS,
-        "color": {"control": color_control("head", "electrodes", COLOR_IDX), "idx": COLOR_IDX},
+        "color": {"roles": ROLES, "visible": [[c, shown, {str(k): v for k, v in surface_visible(ROLES, c, shown).items()}]
+                                              for c in range(3) for shown in (True, False)]},
+        "field": _field(),
+        "num": [[v, num(v)] for v in (1440.0, 1.44, 0.0123, 0.000456, 123456.7, -2.5, 0.0, 7.0, 3_456_789.0, 99.95)],
         "each": {"spec": {"$each": arr(np.array([1.5, -2.25, 7.0]), "f4"), "times": 42}, "values": [1.5, -2.25, 7.0],
                  "times": 42, "text": ["Fp1, EEG electrode", "Fp2, EEG electrode", "Cz, EEG electrode"]},
         "camera": _camera(),
     }
+
+
+def _field() -> dict:
+    """A field over a surface: the weights worked out once (meg_qc.report.head3d.field_weights), the values spread as
+    Python spreads them (with sensors without a value), and the reach."""
+    rng = np.random.default_rng(3)
+    sensors = rng.normal(size=(30, 3))
+    sensors /= np.linalg.norm(sensors, axis=1, keepdims=True)
+    vertices = rng.normal(size=(200, 3)) * 1.3
+    w = head3d.field_weights(vertices * 0.1, sensors * 0.1)
+    values = rng.lognormal(0, 1, 30)
+    values[[2, 7]] = np.nan
+    return {"weights": {"k": w["k"], "index": arr(w["index"].ravel(), "i2"), "weight": arr(w["weight"].ravel(), "f4"),
+                        "reach": arr(w["reach"], "f4")},
+            "values": arr(values, "f4"), "spread": head3d.spread(
+                {"k": w["k"], "index": w["index"], "weight": w["weight"]}, values.astype(np.float32)).tolist(),
+            "reach": w["reach"].astype(float).tolist()}
 
 
 def _camera() -> dict:
@@ -110,7 +132,8 @@ def _camera() -> dict:
     heights and the QC marks faced to three cameras, as Python computes them."""
     rng = np.random.default_rng(5)
     points = rng.normal(size=(400, 3)) * [0.07, 0.09, 0.1] + [0.0, 0.01, -0.02]
-    scene, frame3d, hull = scene3d.frame(points)
+    scene, frame3d, shared = scene3d.frame(points, points[:40])
+    hull = scene3d._outline(points, np.array(frame3d["mid"]), frame3d["unit"])
     centers = points[:6]
     eyes = [[1.2, 1.1, 0.7], [-2.0, 0.1, 0.3], [0.0, 0.0, 2.4]]
     outline = hull.ravel().astype(np.float32).astype(float)

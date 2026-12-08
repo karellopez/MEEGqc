@@ -76,6 +76,9 @@ class Card:
     empty: str = ""
     qa_only: bool = False
     view_label: str = "View"
+    #: The values a card's figures can show, one choice away (``(suffix, label, title)``: a key's views for the value
+    #: are named ``<view>.<suffix>``, the first value's have no suffix; the card's title then says which).
+    values: Sequence[Tuple[str, str, str]] = ()
 
     @property
     def qc(self) -> bool:
@@ -229,11 +232,13 @@ def card_html(card: Card) -> str:
              '</details>' if card.help else "")
     sub = f'<p class="card-sub">{card.sub}</p>' if card.sub else ""
     first_view = f' data-view="{E(views[0][0])}"' if views else ""
+    first_view += ' data-figvalue=""' if card.values else ""
     return (f'<article class="card" id="card-{E(card.id)}" data-card="{E(card.id)}" data-part="{E(card.part)}" '
             f'data-w="{card.width}"{first_view}{qc}{qa}>'
             f'<div class="card-head"><div class="card-titles"><div class="fig-no"></div><h3 class="card-title">'
             f'{E(card.title)}{_chips(card)}</h3></div><div class="card-icons">'
             f'{_card_icons(any(key.views for key in card.keys))}</div></div>{sub}{_view_bar(views, card.view_label)}'
+            f'{_value_bar(card.values)}'
             f'<div class="keys"{empty}>{"".join(keys)}</div>{help_}'
             '<div class="resize-grip" aria-hidden="true" title="Resize: drag"></div></article>')
 
@@ -277,6 +282,17 @@ def _view_bar(views, label: str = "View") -> str:
                       f'{_QC_ATTR if len(v) > 2 and v[2] else ""}>{E(v[1])}</button>' for v in views)
     return (f'<div class="vbar"><span class="ctl-label">{E(label)}</span><div class="seg" role="radiogroup" '
             f'aria-label="{E(label)}">{buttons}</div></div>')
+
+
+def _value_bar(values) -> str:
+    """The card's Value buttons (the values its figures can show: :attr:`Card.values`), each with the card's title for
+    it; "" for a card of one value."""
+    if len(values) <= 1:
+        return ""
+    buttons = "".join(f'<button type="button" role="radio" data-figvalue="{E(v[0])}" data-title="{E(v[2])}">{E(v[1])}'
+                      '</button>' for v in values)
+    return (f'<div class="vbar"><span class="ctl-label">Value</span><div class="seg" role="radiogroup" '
+            f'aria-label="Value">{buttons}</div></div>')
 
 
 _QC_ATTR = ' data-qc="1"'

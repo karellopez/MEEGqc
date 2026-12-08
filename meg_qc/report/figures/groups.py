@@ -119,7 +119,7 @@ def _task_points(mine, i: int, task: str, x_title: str, y_title: str) -> dict:
             "marker": {"size": 10, "symbol": SYMBOLS[i % len(SYMBOLS)], "color": task_color(i), "opacity": 0.85,
                        "line": {"width": 1, "color": "@u:fg/0.55"}},
             "customdata": [p[3] for p in mine],
-            "hovertemplate": f"%{{customdata}}<br>{x_title}: %{{x:.4g}}<br>{y_title}: %{{y:.4g}}<extra></extra>"}
+            "hovertemplate": f"%{{customdata}}<br>{x_title}: %{{x:,.4~r}}<br>{y_title}: %{{y:,.4~r}}<extra></extra>"}
 
 
 def recording_map(rows: Sequence[str], columns: Sequence[str], values: np.ndarray, units: Sequence[str], *,
@@ -224,7 +224,7 @@ def _profile_traces(x, prof: Dict[str, np.ndarray], unit: str, xa: str, ya: str,
                     "hoverinfo": "skip", "xaxis": xa, "yaxis": ya})
     out.append({"type": "scatter", "x": xs, "y": arr(prof["q50"]), "mode": "lines", "name": "Median",
                 "legendgroup": "median", "showlegend": legend, "line": {"width": 2, "color": "@p:line.median"},
-                "hovertemplate": f"{xword} %{{x}}<br>median %{{y:.4g}} {unit}<extra></extra>", "xaxis": xa, "yaxis": ya})
+                "hovertemplate": f"{xword} %{{x}}<br>median %{{y:,.4~r}} {unit}<extra></extra>", "xaxis": xa, "yaxis": ya})
     return out
 
 
@@ -273,12 +273,12 @@ def _measure_lines(m: dict, tasks: Sequence[str], visible: bool) -> list:
         data.append({"type": "scatter", "x": list(tasks), "y": arr(y), "mode": "lines+markers",
                      "name": f"sub-{subject}", "visible": visible, "showlegend": False,
                      "line": {"width": 1, "color": "@u:fg2/0.35"}, "marker": {"size": 5, "color": "@u:fg2/0.5"},
-                     "hovertemplate": f"sub-{subject}<br>%{{x}}: %{{y:.4g}} {m['unit']}<extra></extra>"})
+                     "hovertemplate": f"sub-{subject}<br>%{{x}}: %{{y:,.4~r}} {m['unit']}<extra></extra>"})
     med = [_subjects_median(m, t) for t in tasks]
     data.append({"type": "scatter", "x": list(tasks), "y": arr(med), "mode": "lines+markers",
                  "name": "Median of the subjects", "visible": visible, "showlegend": True,
                  "line": {"width": 3, "color": "@p:line.median"}, "marker": {"size": 8, "color": "@p:line.median"},
-                 "hovertemplate": f"median %{{x}}: %{{y:.4g}} {m['unit']}<extra></extra>"})
+                 "hovertemplate": f"median %{{x}}: %{{y:,.4~r}} {m['unit']}<extra></extra>"})
     return data
 
 
@@ -333,7 +333,7 @@ def power_loglog(prof: Dict[str, np.ndarray], fit: Optional[Tuple[float, float, 
         data.append({"type": "scatter", "x": arr(xf), "y": arr(10 ** (off + shift - exp * np.log10(xf))),
                      "mode": "lines", "line": {"width": 3, "dash": "dash", "color": "@p:line.fit"},
                      "name": f"Median fit of {n} recordings: exponent {num(exp)}",
-                     "hovertemplate": f"fit: %{{y:.3g}} {punit} at %{{x:.2f}} Hz<extra></extra>"})
+                     "hovertemplate": f"fit: %{{y:,.3~r}} {punit} at %{{x:.2f}} Hz<extra></extra>"})
     low = min(float(power["x"][0]), lo or float(power["x"][0]))
     s = spec(data, {"xaxis": axis("Frequency (Hz)", type="log", **_hz_ticks(low, float(power["x"][-1]))),
                     "yaxis": axis(f"Power spectral density ({punit})", type="log", exponentformat="power", dtick=1),

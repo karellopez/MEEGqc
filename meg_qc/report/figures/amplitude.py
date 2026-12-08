@@ -6,6 +6,8 @@
   shows its channels; with QC on, the calculation's two thresholds (the mean of
   the channels plus and minus ``std_lvl`` times their standard deviation) and
   the noisy and flat channels ringed and framed.
+* :func:`over_epochs`: each channel's median (or 95th percentile) over the epochs, as the calculation's summaries
+  compute it: what the subject maps open on (and what the dataset maps draw).
 * :func:`channel_epoch_map`: every channel in every epoch, as data the page draws
   (``t``: "cem", :file:`assets/kinds.js`): the matrix in the channels' natural
   order, which the page sorts by each channel's median over the epochs, with the
@@ -28,6 +30,15 @@ from meg_qc.report.palette import area_order
 #: What each measure is called on its figures.
 WORDS = {"std": ("STD", "Standard deviation"), "ptp": ("PtP", "Peak-to-peak amplitude")}
 BOX_WIDTH = 0.4
+
+
+def over_epochs(amp: Amplitude, q: float = 0.5) -> np.ndarray:
+    """Each channel's quantile ``q`` of its values over the epochs (NaN for a channel with none), with the
+    summaries' own quantile (:func:`meg_qc.summaries.nan_quantile`, numpy's, bit for bit): the median (0.5) is the
+    dataset STD map's value, the 95th percentile the dataset PtP map's."""
+    from meg_qc.summaries import nan_quantile
+
+    return np.asarray(nan_quantile(amp.matrix, q, axis=1), float)
 
 
 def thresholds(amp: Amplitude):
@@ -54,7 +65,7 @@ def distribution(amp: Amplitude, areas: dict, system: str, *, help: Optional[str
     values = amp.values[ok]
     data = [{"type": "box", "x": arr(values), "y0": 0, "orientation": "h", "name": "channels", "boxpoints": False,
              "width": BOX_WIDTH, "line": {"width": 1, "color": "@u:fg2"}, "fillcolor": "@u:fg2/0.08",
-             "showlegend": False, "hovertemplate": f"{short}: %{{x:.3g}} {amp.unit}<extra>channels</extra>"}]
+             "showlegend": False, "hovertemplate": f"{short}: %{{x:,.3~r}} {amp.unit}<extra>channels</extra>"}]
     data += _area_dots(amp, names, values, areas, system)
     s = spec(data, {"xaxis": axis(f"{long} over the recording ({amp.unit})"),
                     "yaxis": {"visible": False, "range": [-0.5, 0.5], "fixedrange": True},
@@ -123,11 +134,12 @@ def channel_epoch_map(amp: Amplitude, areas: dict, *, dtype: str = "f8", help: O
     layout = {
         "xaxis": {"domain": [0.0, 0.84], "anchor": "y", "showticklabels": False, "automargin": True},
         "yaxis": {"domain": [0.78, 1.0], "anchor": "x", "title": {"text": f"{short} ({amp.unit})"},
-                  "automargin": True, "exponentformat": "e"},
+                  "automargin": True, "exponentformat": "none", "separatethousands": True},
         "xaxis3": {"domain": [0.0, 0.84], "anchor": "y3", "title": {"text": "Epoch"}, "matches": "x",
                    "automargin": True},
         "yaxis3": {"domain": [0.0, 0.72], "anchor": "x3", "automargin": True},
-        "xaxis4": {"domain": [0.865, 1.0], "anchor": "y4", "showticklabels": True, "nticks": 3, "automargin": True},
+        "xaxis4": {"domain": [0.865, 1.0], "anchor": "y4", "showticklabels": True, "nticks": 3, "automargin": True,
+                   "title": {"text": f"{short} ({amp.unit})"}},
         "yaxis4": {"domain": [0.0, 0.72], "anchor": "x4", "matches": "y3", "showticklabels": False},
         "margin": {"l": 10, "r": 86, "t": 10, "b": 10},
         "legend": {"orientation": "h", "x": 0, "y": 1.0, "yanchor": "bottom", "bgcolor": "rgba(0,0,0,0)"},
@@ -228,4 +240,4 @@ def _epoch_rows(amp: Amplitude) -> List[List[str]]:
     return rows
 
 
-__all__ = ["WORDS", "channel_epoch_map", "distribution", "numbers_rows", "thresholds"]
+__all__ = ["WORDS", "channel_epoch_map", "distribution", "numbers_rows", "over_epochs", "thresholds"]

@@ -16,6 +16,31 @@ from meg_qc.report.page import Card, Key, Page, Section
 from meg_qc.report.reading import TYPE_LABEL
 
 
+def _value_layers(amps, value_words):
+    """A map's layers for each value (``value_words``: (key, what) per value; "" each channel's median over the epochs,
+    "q95" its 95th percentile, "all" the whole recording's value): the first value's layers, and the others' by their
+    views' suffix (".q95", ".all"); without epochs, the whole recording's alone."""
+    epochs = all(a.matrix is not None and a.matrix.size for a in amps)
+    sets = {key: [P.Layer(a.ch_type, a.names, _value_of(a, key), what, a.unit, TYPE_LABEL[a.ch_type]) for a in amps]
+            for key, what in value_words if key == "all" or epochs}
+    if "" not in sets:
+        return sets["all"], {}
+    return sets[""], {f".{k}": v for k, v in sets.items() if k}
+
+
+def _said(alt, short: str) -> str:
+    """The sentence under a map whose recording was not cut into epochs (no other value: ``alt`` empty)."""
+    return "" if alt else f"Not cut into epochs: each channel's {short} over the whole recording."
+
+
+def _value_of(a, key: str):
+    """A channel type's value of each channel: the whole recording's ("all"), else its quantile over the epochs (the
+    95th percentile for "q95", the median otherwise)."""
+    if key == "all":
+        return a.values
+    return A.over_epochs(a, 0.95 if key == "q95" else 0.5)
+
+
 class MeasurePages:
     """The STD, PtP and PSD pages of :class:`meg_qc.report.subject.Builder`."""
 
@@ -26,17 +51,18 @@ class MeasurePages:
         noisy_label, flat_label = f"noisy by {short}", f"flat by {short}"
 
         def map_key(r, t):
+            # G2: each channel's median over the epochs first, the other values one choice away on the card (its
+            # Value bar): PtP's 95th percentile over the epochs (what the dataset PtP map draws) and the whole
+            # recording's value
             types = ["grad", "mag"] if t == "both" else [t]
-            layers, flags = [], P.Flags(labels={"noisy": noisy_label, "flat": flat_label})
-            for tt in types:
-                a = self.amp(r, measure, tt)
-                if a is None:
-                    return None
-                layers.append(P.Layer(tt, a.names, a.values, short, a.unit, TYPE_LABEL[tt]))
-                flags.names.setdefault("noisy", []).extend(a.noisy)
-                flags.names.setdefault("flat", []).extend(a.flat)
-            return self.map_key(r, layers, flags, (f"{measure}_map",) * 3,
-                                "MAG and GRAD" if t == "both" else TYPE_LABEL[t])
+            amps = [self.amp(r, measure, tt) for tt in types]
+            if any(a is None for a in amps):
+                return None
+            flags = P.Flags({"noisy": [n for a in amps for n in a.noisy], "flat": [n for a in amps for n in a.flat]},
+                            {"noisy": noisy_label, "flat": flat_label})
+            first, alt = _value_layers(amps, value_words)
+            return self.map_key(r, first, flags, (f"{measure}_map",) * 3,
+                                "MAG and GRAD" if t == "both" else TYPE_LABEL[t], alt=alt, said=_said(alt, short))
 
         def dist_key(r, t):
             a = self.amp(r, measure, t)
@@ -53,14 +79,22 @@ class MeasurePages:
             a = self.amp(r, measure, t)
             return Key(html=kv(A.numbers_rows(a))) if a else None
 
+        values = ((("", "Median over the epochs", f"Median {short} of each channel over the epochs, on the head"),)
+                  + ((("q95", "95th percentile over the epochs",
+                       f"95th percentile of each channel's {short} over the epochs, on the head"),) if measure == "ptp"
+                     else ())
+                  + (("all", "Whole recording", f"{short} of each channel over the whole recording, on the head"),))
+        value_words = tuple((k, w) for k, w in (("", f"Median {short}"), ("q95", f"{short}, 95th percentile"),
+                                                 ("all", f"{short} of the recording")) if k in {v[0] for v in values})
         section = "STD" if measure == "std" else "PTP_MANUAL"
         note = self.note_card(f"{fam}.map", f"{measure}-note", section)
         sections = [
             Section("Over the recording", f"{measure}-over", [
                 note,
-                self.card(f"{fam}.map", f"{measure}-map", f"{short} of each channel on the head",
+                self.card(f"{fam}.map", f"{measure}-map", f"Median {short} of each channel over the epochs, on the head",
                           self.keys_for(map_key, both=True), views=P.VIEWS, width="half", help=f"{measure}_map",
-                          empty="No channel of this type has a position: nothing to draw on a head."),
+                          empty="No channel of this type has a position: nothing to draw on a head.",
+                          values=values),
                 self.card(f"{fam}.distribution", f"{measure}-dist", f"{short} of each channel over the recording",
                           self.keys_for(dist_key), width="half", help=f"{measure}_distribution")]),
             Section("In each epoch", f"{measure}-epochs", [

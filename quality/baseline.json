@@ -286,13 +286,17 @@
   "meg_qc/report/figures/digitization.py": 49.06,
   "meg_qc/report/figures/events.py": 36.33,
   "meg_qc/report/figures/groups.py": 38.4,
+  "meg_qc/report/figures/helmet.py": 53.39,
   "meg_qc/report/figures/maps.py": 26.67,
+  "meg_qc/report/figures/names.py": 63.01,
   "meg_qc/report/figures/scalp.py": 67.17,
   "meg_qc/report/figures/scene3d.py": 58.64,
   "meg_qc/report/figures/spectra.py": 38.85,
   "meg_qc/report/figures/stimulus.py": 46.61,
+  "meg_qc/report/figures/surface.py": 76.02,
   "meg_qc/report/geometry.py": 13.59,
   "meg_qc/report/head3d.py": 43.56,
+  "meg_qc/report/head_place.py": 32.79,
   "meg_qc/report/info.py": 50.14,
   "meg_qc/report/markup.py": 73.95,
   "meg_qc/report/measures.py": 24.56,
@@ -954,7 +958,8 @@
   "meg_qc/report/figures/amplitude.py": [
    "meg_qc.report.figures.common",
    "meg_qc.report.measures",
-   "meg_qc.report.palette"
+   "meg_qc.report.palette",
+   "meg_qc.summaries"
   ],
   "meg_qc/report/figures/aperiodic.py": [
    "meg_qc.report.figures.amplitude",
@@ -987,16 +992,29 @@
    "meg_qc.report.figures.common",
    "meg_qc.summaries"
   ],
+  "meg_qc/report/figures/helmet.py": [
+   "meg_qc.report.figures.common",
+   "meg_qc.report.figures.surface",
+   "meg_qc.report.geometry",
+   "meg_qc.report.head3d",
+   "meg_qc.report.palette"
+  ],
   "meg_qc/report/figures/maps.py": [
    "meg_qc.report.figures.common",
+   "meg_qc.report.figures.helmet",
+   "meg_qc.report.figures.names",
    "meg_qc.report.figures.scalp",
    "meg_qc.report.figures.scene3d",
    "meg_qc.report.geometry",
    "meg_qc.report.head3d",
    "meg_qc.report.palette"
   ],
+  "meg_qc/report/figures/names.py": [
+   "meg_qc.report.figures.common"
+  ],
   "meg_qc/report/figures/scalp.py": [
    "meg_qc.report.figures.common",
+   "meg_qc.report.figures.surface",
    "meg_qc.report.geometry",
    "meg_qc.report.head3d",
    "meg_qc.report.palette"
@@ -1013,12 +1031,21 @@
   "meg_qc/report/figures/stimulus.py": [
    "meg_qc.report.figures.common"
   ],
+  "meg_qc/report/figures/surface.py": [
+   "meg_qc.report.figures.common",
+   "meg_qc.report.head3d"
+  ],
   "meg_qc/report/geometry.py": [
    "meg_qc.calculation.positions",
    "meg_qc.report.surfaces"
   ],
   "meg_qc/report/head3d.py": [
    "meg_qc.report.geometry"
+  ],
+  "meg_qc/report/head_place.py": [
+   "meg_qc.calculation.positions",
+   "meg_qc.report.geometry",
+   "meg_qc.report.head3d"
   ],
   "meg_qc/report/info.py": [
    "meg_qc.report.markup"
@@ -1103,10 +1130,11 @@
    "meg_qc.report.figures.common",
    "meg_qc.report.figures.maps",
    "meg_qc.report.geometry",
-   "meg_qc.report.head3d",
+   "meg_qc.report.head_place",
    "meg_qc.report.markup",
    "meg_qc.report.page",
-   "meg_qc.report.reading"
+   "meg_qc.report.reading",
+   "meg_qc.report.surfaces"
   ],
   "meg_qc/report/reading.py": [
    "meg_qc.outputs",
@@ -1182,7 +1210,7 @@
   "meg_qc/calculation/metrics/physio_leads.py": 18,
   "meg_qc/calculation/metrics/summary_report_GQI.py": 5,
   "meg_qc/calculation/objects.py": 29,
-  "meg_qc/calculation/positions.py": 42,
+  "meg_qc/calculation/positions.py": 45,
   "meg_qc/calculation/recording_progress.py": 6,
   "meg_qc/calculation/recording_size.py": 7,
   "meg_qc/calculation/references.py": 6,
@@ -1290,17 +1318,21 @@
   "meg_qc/report/figures/amplitude.py": 19,
   "meg_qc/report/figures/aperiodic.py": 18,
   "meg_qc/report/figures/artifacts.py": 12,
-  "meg_qc/report/figures/common.py": 33,
+  "meg_qc/report/figures/common.py": 36,
   "meg_qc/report/figures/digitization.py": 12,
   "meg_qc/report/figures/events.py": 15,
   "meg_qc/report/figures/groups.py": 12,
+  "meg_qc/report/figures/helmet.py": 20,
   "meg_qc/report/figures/maps.py": 19,
+  "meg_qc/report/figures/names.py": 20,
   "meg_qc/report/figures/scalp.py": 20,
   "meg_qc/report/figures/scene3d.py": 20,
   "meg_qc/report/figures/spectra.py": 19,
   "meg_qc/report/figures/stimulus.py": 15,
-  "meg_qc/report/geometry.py": 25,
-  "meg_qc/report/head3d.py": 24,
+  "meg_qc/report/figures/surface.py": 22,
+  "meg_qc/report/geometry.py": 28,
+  "meg_qc/report/head3d.py": 27,
+  "meg_qc/report/head_place.py": 12,
   "meg_qc/report/info.py": 23,
   "meg_qc/report/markup.py": 25,
   "meg_qc/report/measures.py": 29,
@@ -1311,16 +1343,16 @@
   "meg_qc/report/pages_measures.py": 11,
   "meg_qc/report/pages_overview.py": 11,
   "meg_qc/report/pages_quality.py": 14,
-  "meg_qc/report/palette.py": 31,
+  "meg_qc/report/palette.py": 32,
   "meg_qc/report/parts.py": 35,
   "meg_qc/report/parts_dataset.py": 36,
   "meg_qc/report/parts_note.py": 9,
   "meg_qc/report/places.py": 11,
   "meg_qc/report/reading.py": 23,
   "meg_qc/report/subject.py": 10,
-  "meg_qc/report/surfaces.py": 26,
+  "meg_qc/report/surfaces.py": 29,
   "meg_qc/summaries.py": 42,
-  "meg_qc/systems.py": 58,
+  "meg_qc/systems.py": 61,
   "meg_qc/test.py": 2,
   "meg_qc/timing.py": 77
  },

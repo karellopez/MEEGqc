@@ -1,11 +1,16 @@
-"""The aperiodic slope of a recording's power spectrum (M3.3; its axes and its notes since 3.3c2).
+"""The aperiodic slope of a recording's power spectrum (M3.3; its axes and its notes since 3.3c2; BIDS Manager's
+aperiodic tab since 3.3c2m: S1 to S3).
 
 * :func:`aperiodic_fit`: the power spectrum in log-log axes in Hz, as BIDS
-  Manager draws it: every channel thin and faint (each a click away in the
-  legend), the type's average power bold, the calculation's straight-line fit of
-  it clearly visible over the fit range, which is shaded; a channel's own fit
-  shown when its line is. Its frequency axis is labeled plainly (0.5, 1, 2, 5,
-  10, 20, 40 Hz) and its note says when the spectrum drawn is not the one fitted
+  Manager draws it: the whole stored spectrum from its first frequency, every
+  channel thin and faint (each a click away in the legend), the type's average
+  power bold with the calculation's straight-line fit of it clearly visible, or
+  (Show) the channels' geometric mean with the mean of their fits, as BIDS
+  Manager fits it; the fit range as two lines at its ends; beside it a table of
+  every channel's exponent and R squared, sorted by a click on a header, a click
+  on a row showing that channel's spectrum and fit (the page: page.js
+  ``channelTable``). Its frequency axis is labeled plainly (0.5, 1, 2, 5, 10, 20,
+  40 Hz) and its note says when the spectrum drawn is not the one fitted
   (:func:`drawn_and_fitted`).
 * :func:`aperiodic_distribution`: every channel's exponent by brain area over
   the box of the channels, R squared in the hover, the poor fits framed.
@@ -17,8 +22,8 @@ from typing import List, Optional
 
 import numpy as np
 
-from meg_qc.report.figures.common import (add_annotation, add_shape, arr, axis, hover_line, num, qc_marks,
-                                          spec)
+from meg_qc.report.figures.common import (add_annotation, add_shape, arr, axis, hover_line, legend_below, num,
+                                          qc_marks, spec)
 from meg_qc.report.figures.spectra import _area_lines
 from meg_qc.report.measures import Aperiodic, Spectra
 from meg_qc.report.palette import area_order
@@ -30,15 +35,17 @@ def power_unit(unit: str) -> str:
 
 def aperiodic_fit(ap: Aperiodic, sp: Optional[Spectra], areas: dict, system: str, *,
                   help: Optional[str] = None) -> Optional[dict]:
-    """See the module's text. The power is the square of the stored amplitude spectrum (the channels' and their
-    average); the fit lines are the calculation's (its own 0.25 Hz spectrum from the fit's low to its high
-    frequency): log10 power = offset - exponent x log10 frequency."""
+    """See the module's text. The power is the square of the stored amplitude spectrum (the channels', their average
+    and their geometric mean), drawn whole from its first frequency (S1); the fit lines are the calculation's (its own
+    0.25 Hz spectrum from the fit's low to its high frequency): log10 power = offset - exponent x log10 frequency. The
+    geometric mean's fit is the mean of the channels' fits (a straight line in log-log axes: the fit of the mean of
+    log power, on the same bins, is the mean of the fits), so every number drawn is a stored one."""
     g = ap.summary or {}
     exp, off = g.get("exponent"), g.get("offset")
     if sp is None or exp is None or off is None:
         return None
     lo, hi = float(ap.fit_low), float(ap.fit_high)
-    band = (sp.freqs > 0) & (sp.freqs <= max(hi * 1.6, hi + 20))  # a log axis: no 0 Hz
+    band = sp.freqs > 0  # a log axis: no 0 Hz
     freqs = sp.freqs[band]
     power = (sp.asd[:, band] ** 2)
     unit = power_unit(sp.unit)
@@ -48,44 +55,84 @@ def aperiodic_fit(ap: Aperiodic, sp: Optional[Spectra], areas: dict, system: str
     # SI to the display unit: the stored offset is log10 of power in SI (T²/Hz, (T/m)²/Hz, V²/Hz)
     from meg_qc.summaries import amplitude_scale_unit
 
-    factor = amplitude_scale_unit(sp.ch_type, system)[0]
-    shift = 2 * np.log10(factor)
+    shift = 2 * np.log10(amplitude_scale_unit(sp.ch_type, system)[0])
     xf = np.geomspace(lo, hi, 60)
 
     def line(i, name, area, first):
         e, r2 = exponent_of.get(name, np.nan), r2_of.get(name, np.nan)
         return {"type": "scatter", "x": {"$ref": "fit_freqs"}, "y": arr(power[i], "f4"), "mode": "lines",
                 "line": {"width": 0.8, "color": f"@p:area.{area}"}, "opacity": 0.3, "name": name, "legendgroup": area,
-                "showlegend": first,
-                "hovertemplate": (f"{name} ({area}): exponent {num(e)}, R² {num(r2, 2)}<br>%{{x}} Hz: %{{y:.3g}} {unit}"
+                "showlegend": first, "meta": name,
+                "hovertemplate": (f"{name} ({area}): exponent {num(e)}, R² {num(r2, 2)}<br>%{{x}} Hz: %{{y:,.3~r}} {unit}"
                                   "<extra></extra>")}
 
     data = _area_lines(sp.names, areas, line)
-    mean_power = np.nanmean(power, axis=0)
-    data.append({"type": "scatter", "x": {"$ref": "fit_freqs"}, "y": arr(mean_power), "mode": "lines",
-                 "line": {"width": 3.2, "color": "@p:line.average"}, "name": "Average power of the channels",
-                 "legendgroup": "fit",
-                 "hovertemplate": f"average: %{{y:.3g}} {unit} at %{{x}} Hz<extra></extra>"})
-    yf = 10 ** (off + shift - exp * np.log10(xf))
-    data.append({"type": "scatter", "x": arr(xf), "y": arr(yf), "mode": "lines",
-                 "line": {"width": 3.2, "color": "@p:line.fit", "dash": "dash"}, "legendgroup": "fit",
-                 "name": f"Fit: exponent {num(exp)}, R² {num(g.get('r_squared'), 2)}",
-                 "hovertemplate": f"fit: %{{y:.3g}} {unit} at %{{x:.2f}} Hz<extra></extra>"})
+    n = len(data)
+    data += _summary_lines(power, xf, (exp, off + shift, g.get("r_squared")), _mean_fit(sp.names, exponent_of,
+                                                                                       offset_of, shift), unit)
     s = spec(data, {"xaxis": axis("Frequency (Hz)", type="log", **_hz_ticks(min(lo, float(freqs[0])), float(freqs[-1]))),
                     "yaxis": axis(f"Power spectral density ({unit})", type="log", exponentformat="power", dtick=1),
                     "margin": {"l": 10, "r": 10, "t": 30, "b": 10}, "showlegend": True,
-                    "legend": {"groupclick": "toggleitem", "bgcolor": "rgba(0,0,0,0)", "tracegroupgap": 4},
+                    "legend": dict(legend_below(), groupclick="toggleitem", tracegroupgap=4),
                     "hovermode": "closest"},
-             kind="Line / spectrum", size=((480, 400), (980, 520)), help=help, shared={"fit_freqs": arr(freqs)})
+             kind="Line / spectrum", size=((480, 460), (980, 600)), help=help, shared={"fit_freqs": arr(freqs)})
     _fit_range(s, lo, hi, ap.block.get("line_frequencies_left_out") or [])
     s["note"] = drawn_and_fitted(freqs, lo, hi, ap.block.get("bins"))
-    # each channel's own fit, drawn when its line is shown (the legend's click)
+    # each channel's own fit, drawn when its line is shown (the legend's click) or chosen in the table
     s["channel_fits"] = {"x": arr(xf), "fits": _channel_fits(sp.names, exponent_of, offset_of, shift)}
-    s["controls"] = [{"title": "Channels", "group": "view", "active": 0, "buttons": [
-        {"label": "Shown faint", "method": "restyle", "args": [{"visible": True}, list(range(len(sp.names)))]},
-        {"label": "Average and fit only", "method": "restyle",
-         "args": [{"visible": "legendonly"}, list(range(len(sp.names)))]}]}]
+    s["channel_table"] = _channel_table(ap, sp.names, areas)
+    s["controls"] = [
+        {"title": "Show", "group": "view", "active": 0, "buttons": [
+            {"label": "Average power", "method": "restyle", "args": [{"visible": [True, True, False, False]},
+                                                                     [n, n + 1, n + 2, n + 3]]},
+            {"label": "Geometric mean", "method": "restyle", "args": [{"visible": [False, False, True, True]},
+                                                                      [n, n + 1, n + 2, n + 3]]}]},
+        {"title": "Channels", "group": "view", "active": 0, "buttons": [
+            {"label": "Shown faint", "method": "restyle", "args": [{"visible": True}, list(range(n))]},
+            {"label": "Average and fit only", "method": "restyle", "args": [{"visible": "legendonly"}, list(range(n))]}]}]
     return s
+
+
+def _summary_lines(power: np.ndarray, xf: np.ndarray, fit, mean_fit, unit: str) -> List[dict]:
+    """The type's average power and its fit (the calculation's global value: shown first), and its geometric mean and
+    the mean of the channels' fits (BIDS Manager's: hidden until chosen)."""
+    exp, off, r2 = fit
+    geo_exp, geo_off, fitted = mean_fit
+    with np.errstate(divide="ignore", invalid="ignore"):
+        geo = 10 ** np.nanmean(np.log10(np.where(power > 0, power, np.nan)), axis=0)
+    # a spectrum over the stored frequencies, bold; a fit over the fit's range, dashed (each named in its hover)
+    spectrum = {"type": "scatter", "mode": "lines", "x": {"$ref": "fit_freqs"},
+                "line": {"width": 3.2, "color": "@p:line.average"},
+                "hovertemplate": f"%{{y:,.3~r}} {unit} at %{{x}} Hz"}
+    line = dict(spectrum, x=arr(xf), line={"width": 3.2, "color": "@p:line.fit", "dash": "dash"},
+                hovertemplate=f"%{{y:,.3~r}} {unit} at %{{x:.2f}} Hz")
+    # the calculation's global value first; BIDS Manager's geometric mean one click away (Show)
+    return [dict(spectrum, y=arr(np.nanmean(power, axis=0)), name="Average power of the channels", legendgroup="fit"),
+            dict(line, y=arr(10 ** (off - exp * np.log10(xf))), name=f"Fit: exponent {num(exp)}, R² {num(r2, 2)}",
+                 legendgroup="fit"),
+            dict(spectrum, y=arr(geo), name="Geometric mean of the channels", legendgroup="geo", visible=False),
+            dict(line, y=arr(10 ** (geo_off - geo_exp * np.log10(xf))), legendgroup="geo", visible=False,
+                 name=f"Mean of the {fitted} channels' fits: exponent {num(geo_exp)}")]
+
+
+def _mean_fit(names, exponent_of: dict, offset_of: dict, shift: float):
+    """The geometric mean's fit: the mean of the fitted channels' exponents and offsets (display unit), and how many."""
+    fits = _channel_fits(names, exponent_of, offset_of, shift)
+    if not fits:
+        return float("nan"), float("nan"), 0
+    e = np.array([v[0] for v in fits.values()])
+    o = np.array([v[1] for v in fits.values()])
+    return float(e.mean()), float(o.mean()), len(fits)
+
+
+def _channel_table(ap: Aperiodic, names, areas: dict) -> dict:
+    """Every channel's exponent and R squared (the stored PSDAperiodic table's), for the page's table beside the plot
+    (sorted by a click on a header; a click on a row shows that channel's spectrum and fit)."""
+    exponent_of = dict(zip(ap.names, ap.exponent))
+    r2_of = dict(zip(ap.names, ap.r_squared))
+    return {"names": list(names), "areas": [areas.get(nm, "") or "Extra" for nm in names],
+            "exponent": arr([exponent_of.get(nm, np.nan) for nm in names]),
+            "r2": arr([r2_of.get(nm, np.nan) for nm in names])}
 
 
 def _hz_ticks(low: float, high: float) -> dict:
@@ -118,10 +165,12 @@ def drawn_and_fitted(freqs: np.ndarray, lo: float, hi: float, bins) -> str:
 
 
 def _fit_range(s: dict, lo: float, hi: float, left_out) -> None:
-    """The fit's range shaded and named, and each mains frequency the fit left out dotted (on a log axis plotly
-    places a shape by its values and an annotation by the log10 of its value)."""
-    add_shape(s, {"type": "rect", "xref": "x", "x0": float(lo), "x1": float(hi), "yref": "paper",
-                  "y0": 0, "y1": 1, "fillcolor": "@p:line.fit/0.09", "line": {"width": 0}, "layer": "below"})
+    """The fit's range as two lines at its ends (as BIDS Manager draws it), named above the plot, and each mains
+    frequency the fit left out dotted (on a log axis plotly places a shape by its values and an annotation by the
+    log10 of its value)."""
+    for f in (lo, hi):
+        add_shape(s, {"type": "line", "xref": "x", "x0": float(f), "x1": float(f), "yref": "paper", "y0": 0, "y1": 1,
+                      "line": {"color": "@p:line.fit", "width": 1.2}, "layer": "below"})
     add_annotation(s, {"xref": "x", "x": float(np.log10(np.sqrt(lo * hi))), "yref": "paper", "y": 1.0,
                        "yanchor": "bottom", "text": f"fit range {num(lo)} to {num(hi)} Hz", "showarrow": False,
                        "font": {"size": 11, "color": "@p:line.fit"}})
@@ -149,7 +198,7 @@ def aperiodic_distribution(ap: Aperiodic, areas: dict, system: str, poor_r2: flo
     e, r2 = ap.exponent[ok], ap.r_squared[ok]
     data = [{"type": "box", "x": arr(e), "y0": 0, "orientation": "h", "boxpoints": False, "width": 0.4,
              "line": {"width": 1, "color": "@u:fg2"}, "fillcolor": "@u:fg2/0.08", "showlegend": False,
-             "name": "channels", "hovertemplate": "exponent %{x:.3g}<extra>channels</extra>"}]
+             "name": "channels", "hovertemplate": "exponent %{x:,.3~r}<extra>channels</extra>"}]
     data += _exponent_dots(ap, names, e, r2, areas, system)
     s = spec(data, {"xaxis": axis("Aperiodic exponent"), "yaxis": {"visible": False, "range": [-0.5, 0.5],
                                                                     "fixedrange": True},
