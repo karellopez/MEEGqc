@@ -253,7 +253,7 @@ PALETTES: Dict[str, dict] = {
         "flag": {"noisy": "#D62728", "flat": "#1F77B4", "high": "#D62728", "epoch": "#D62728", "threshold": "#D62728",
                  "poor_fit": "#1F77B4"},
         "line": {"median": "#0B3D91", "mean": "#D35400", "q95": "#8E44AD", "right_median": "#17A589",
-                 "fit": "#D1495B", "average": "#132132", "trace": "#636EFA", "events": "#EF553B",
+                 "fit": "#D1495B", "trace": "#636EFA", "events": "#EF553B",
                  "trace2": "#00CC96", "trace3": "#AB63FA"},
         "type": {"mag": "#2A6FBB", "grad": "#2B9348", "eeg": "#7B5CC4"},
         "area": _TODAY_AREAS,
@@ -269,7 +269,7 @@ PALETTES: Dict[str, dict] = {
         "flag": {"noisy": "#D55E00", "flat": "#0072B2", "high": "#D55E00", "epoch": "#D55E00", "threshold": "#D55E00",
                  "poor_fit": "#0072B2"},
         "line": {"median": "#0072B2", "mean": "#D55E00", "q95": "#CC79A7", "right_median": "#009E73",
-                 "fit": "#D55E00", "average": "#132132", "trace": "#0072B2", "events": "#D55E00",
+                 "fit": "#D55E00", "trace": "#0072B2", "events": "#D55E00",
                  "trace2": "#009E73", "trace3": "#CC79A7"},
         "type": {"mag": "#0072B2", "grad": "#009E73", "eeg": "#CC79A7"},
         "area": _TOL_AREAS,
@@ -377,8 +377,7 @@ def resolved(palette: str, mode: str) -> Dict[str, str]:
     """Every named color of ``palette`` as ``mode`` ("light" or "dark") draws it."""
     flat = _flat(PALETTES[palette])
     if mode == "light":
-        return {k: light_variant(v) if k.split(".")[0] in OWN_GROUPS and k != "line.average" else hex_of(rgb_of(v))
-                for k, v in flat.items()}
+        return {k: light_variant(v) if k.split(".")[0] in OWN_GROUPS else hex_of(rgb_of(v)) for k, v in flat.items()}
     return {k: dark_variant(v) for k, v in flat.items()}
 
 

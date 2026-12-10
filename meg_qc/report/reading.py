@@ -151,7 +151,17 @@ class RecordingData(MeasureReading):
         return types
 
     def unit(self, ch_type: str) -> Tuple[float, str]:
-        return amplitude_scale_unit(ch_type, self.system)
+        """``ch_type``'s display unit (fT, fT/cm, µV) and its factor from the stored SI values; for EEG after a
+        Laplacian reference the data's own unit (V/m², so µV/m²: :func:`eeg_unit`)."""
+        factor, unit = amplitude_scale_unit(ch_type, self.system)
+        return factor, eeg_unit(self.simple) if ch_type == "eeg" and eeg_unit(self.simple) else unit
+
+    @property
+    def eeg_reference(self) -> dict:
+        """The EEG reference the calculation applied, as it stored it (SimpleMetrics ``EEG``/``reference``: the
+        setting, the method applied, the recorded reference, the channels, pairs and electrodes left out, the unit;
+        {} for outputs without it)."""
+        return eeg_reference(self.simple)
 
     def area_of(self) -> Dict[str, str]:
         ch = self.channels
@@ -185,6 +195,20 @@ class RecordingData(MeasureReading):
     def notes(self, section: str) -> List[str]:
         """The calculation's notes of a measure (ReportStrings), as plain lines."""
         return note_lines(self.strings.get(section, "") or "")
+
+
+def eeg_reference(simple: dict) -> dict:
+    """The EEG reference block of a recording's simple metrics ({} without it)."""
+    block = simple.get("EEG") if isinstance(simple, dict) else None
+    ref = block.get("reference") if isinstance(block, dict) else None
+    return ref if isinstance(ref, dict) else {}
+
+
+def eeg_unit(simple: dict) -> str:
+    """The display unit of a recording's EEG values when its reference changed their unit ("" otherwise): a surface
+    Laplacian's V/m² is shown as µV/m² (the values scaled as volts are, by a million)."""
+    unit = str(eeg_reference(simple).get("unit") or "")
+    return "µ" + unit if unit.startswith("V/") else ""
 
 
 def note_lines(text: str) -> List[str]:
@@ -312,5 +336,5 @@ def json_text(value) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-__all__ = ["RecordingData", "SWITCH_ENTITIES", "SubjectData", "TYPES", "TYPE_LABEL", "TYPE_WORDS", "ini_values",
-           "note_lines", "recording_order", "subject_data", "subject_modalities"]
+__all__ = ["RecordingData", "SWITCH_ENTITIES", "SubjectData", "TYPES", "TYPE_LABEL", "TYPE_WORDS", "eeg_reference",
+           "eeg_unit", "ini_values", "note_lines", "recording_order", "subject_data", "subject_modalities"]

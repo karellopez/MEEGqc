@@ -76,7 +76,7 @@ def surface_visible(roles: Dict[str, int], color: int, shown: bool) -> Dict[int,
     if not shown:
         field, colored = False, True
     visible = {"surface_field": shown and field, "surface_plain": shown and not field, "sensors_plain": not colored,
-               "sensors_colored": colored, "rims": shown and field and colored}
+               "sensors_colored": colored, "rims": shown and field and colored, "surface_fade": shown and field}
     return {roles[k]: v for k, v in visible.items() if k in roles}
 
 

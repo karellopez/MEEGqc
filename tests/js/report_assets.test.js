@@ -252,6 +252,9 @@ check("a field over a surface is spread as Python spreads it and fades to the su
   assert.deepStrictEqual(colors, ["rgb(0,0,0)", "rgb(255,0,0)", "rgb(192,64,64)"], "full, the surface's own, half way");
   assert.deepStrictEqual(M.fieldColors(Float64Array.from([0]), Float32Array.from([1]), scale, 0, 1, "#ff0000", true), ["rgb(255,255,255)"],
     "reversed");
+  // a see-through surface (a MEG helmet's glass, V2): the field opaque where it shows, fading to the glass's own alpha
+  assert.deepStrictEqual(M.fieldColors(Float64Array.from([0, 1, 0.5]), Float32Array.from([1, 0, 0.5]), scale, 0, 1, "rgba(255,0,0,0.24)", false),
+    ["rgba(0,0,0,1)", "rgba(255,0,0,0.24)", "rgba(192,64,64,0.62)"], "full and opaque, the glass, half way");
   reach.forEach((v, i) => assert.ok(close(v, f.reach[i], 1e-6)));
 });
 
@@ -364,24 +367,11 @@ check("the figures asked to resize before their step runs are resized in one ste
   assert.strictEqual(ask("e"), "step 3", "after the steps ran: a new one");
 });
 
-check("an EEG head's camera holds it whole turned to any side, and its QC marks face the camera", () => {
+check("an EEG head's camera holds it whole turned to any side", () => {
   const c = PY.camera, f = c.frame, outline = M.dec(c.outline);
   for (const [eye, aspect, d] of c.distances) assert.ok(close(L.fitDistance(outline, eye, f.fov, f.fill, aspect, f.turn_step), d, 1e-9), `${eye} ${aspect}`);
   assert.ok(close(Math.hypot(...c.eye), L.fitDistance(outline, c.eye, f.fov, f.fill, 1, f.turn_step), 1e-5), "the figure's own camera: a square figure's");
   // a wider figure lets the camera nearer, never farther; a narrow one keeps it back
   const at = (a) => L.fitDistance(outline, c.eye, f.fov, f.fill, a, f.turn_step);
   assert.ok(at(0.5) > at(1) && at(1) >= at(2.5) && at(2.5) === at(4), "the height decides once the figure is wide");
-  for (const [eye, want] of c.faced) {
-    const got = L.facing(c.centers, f.mid, f.unit, eye, c.lift);
-    got.forEach((axis, a) => axis.forEach((v, k) => assert.ok(close(v, want[a][k], 1e-9), `${eye} ${a} ${k}`)));
-    // each mark the lift away from its electrode's center, on the line to the camera
-    const cam = [0, 1, 2].map((a) => f.mid[a] + eye[a] * f.unit);
-    for (let k = 0; k < 6; k++) {
-      const p = [0, 1, 2].map((a) => c.centers[3 * k + a]), m = [0, 1, 2].map((a) => got[a][k]);
-      const pm = m.map((v, a) => v - p[a]), pc = cam.map((v, a) => v - p[a]);
-      assert.ok(close(Math.hypot(...pm), c.lift, 1e-9));
-      const cos = (pm[0] * pc[0] + pm[1] * pc[1] + pm[2] * pc[2]) / (Math.hypot(...pm) * Math.hypot(...pc));
-      assert.ok(close(cos, 1, 1e-12), "toward the camera");
-    }
-  }
 });

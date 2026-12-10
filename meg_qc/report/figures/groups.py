@@ -249,7 +249,7 @@ def across_tasks(measures: Sequence[dict], tasks: Sequence[str], *, help: Option
                     "margin": {"l": 10, "r": 10, "t": 10, "b": 10}, "showlegend": True, "hovermode": "closest",
                     "legend": {"orientation": "h", "x": 0, "y": 1.02, "yanchor": "bottom", "bgcolor": "rgba(0,0,0,0)"}},
              kind="Line / profile", size=((380, 360), (720, 420)), help=help)
-    s["controls"] = [{"title": "Measure", "group": "view", "active": 0, "buttons": buttons}]
+    s["controls"] = [{"title": "Quality metric", "group": "view", "active": 0, "buttons": buttons}]
     return s
 
 

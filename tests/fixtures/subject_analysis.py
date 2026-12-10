@@ -14,8 +14,11 @@ files are where the layout puts them), for subject 01:
   and components, the muscle z score, head motion and head positions, the
   stimulus channels and the event summary, the calculation's notes, its
   SimpleMetrics, the recording's information and its digitization (sensors,
-  landmarks, head coils, head-shape points and the device);
-* one EEG recording (task oddball, 8 electrodes of the 10-20 system);
+  landmarks, head coils, head-shape points and the device), and its drift (the
+  Drift table and the DRIFT block; ``NO_DRIFT`` says why a recording has none);
+* one EEG recording (task oddball, 8 electrodes of the 10-20 system) with its
+  reference (a robust average, one channel left out of it, one electrode
+  without a position: ``EEG_REFERENCE``);
 
 then the summaries (:func:`meg_qc.summaries.summarize`), two GQI attempts
 and the settings the calculation used. ``LACKING`` names what the task smt
@@ -47,6 +50,22 @@ AREA_COLORS = dict(zip(AREAS, ("#1f77b4", "#ff7f0e", "#2ca02c", "#d62728")))
 LACKING = {"sub-01_task-smt_meg.fif": ("ECGs",)}
 #: The noisy channel the SimpleMetrics name, by type.
 NOISY = {"mag": "MEG0111", "grad": "MEG0212", "eeg": "Fp1"}
+#: The recording without drift and its DRIFT block (the calculation's note: too short).
+NO_DRIFT = ("sub-01_task-smt_meg.fif", {"description": "Drift not measured: the recording is 24.0 s long, shorter "
+                                                       "than three periods of [Drift] freq_max = 0.1 Hz (30 s)."})
+#: The drift's settings as the calculation stores them.
+DRIFT_SETTINGS = {"freq_max": 0.1, "drift_lvl": 1.0, "high_pass": 0.1, "block_seconds": 1.0,
+                  "trace_step_seconds": 2.0, "trace_points": 12}
+#: The EEG recording's reference block (SimpleMetrics EEG).
+EEG_REFERENCE = {"setting": "robust_average", "method": "robust_average", "applied": "robust_average",
+                 "not_possible": "", "recorded": "FCz", "recorded_from": "sub-01_task-oddball_eeg.json",
+                 "manufacturer": "n/a", "channels": list(EEG_NAMES), "excluded": {"O2": ["correlates with no other "
+                                                                                         "channel"]},
+                 "pairs": [], "left_out": [], "unplaced": ["O1"], "unit": "V", "details": {"iterations": 2},
+                 "description": "EEG reference: the robust average (PREP) of 7 of the 8 EEG channels, applied to the "
+                                "data before every measure (recorded against FCz); left out of it: O2."}
+EEG_POSITIONS = {"electrodes": 8, "placed": 7, "unplaced": ["O1"], "sources": {"recording": 7},
+                 "description": "EEG positions from the recording itself (7/8 channels)."}
 
 
 def _cap(n: int, radius: float, z0: float, phase: float = 0.0):
@@ -247,6 +266,9 @@ def contents(raw_name: str, seed: int) -> dict:
             simple[metric][f"all_channels_ranked_by_{metric}_contamination_level"][ch_type] = {
                 "details": {n: [float(rng.uniform(-1, 1)), 0.0] for n in rows["Name"]}}
         out.update(_psd_tables(ch_type))
+    _drift(out, simple, base, present, raw_name, rng)
+    if modality == "eeg":
+        simple["EEG"] = {"reference": EEG_REFERENCE, "positions": EEG_POSITIONS}
     out["STDs"] = pd.DataFrame(std_rows)
     out["PtPsManual"] = pd.DataFrame(ptp_rows)
     out["PSDs"] = pd.DataFrame(psd_rows)
@@ -318,6 +340,34 @@ def contents(raw_name: str, seed: int) -> dict:
         out["ECGs"] = pd.DataFrame([r for r in ecg_rows if r["Type"] == "mag"])
         out["ECGsmegnet"] = out["ECGs"]
     return out
+
+
+def _drift(out: dict, simple: dict, base: pd.DataFrame, present, raw_name: str, rng) -> None:
+    """A recording's drift as the calculation writes it (meg_qc.calculation.metrics.drift_meg_qc): the Drift table
+    (each channel's size, range, trend and slow part every 2 s) and the DRIFT block (the drifting channels above the
+    type's mean plus one standard deviation); :data:`NO_DRIFT`'s recording only its note."""
+    if raw_name == NO_DRIFT[0]:
+        simple["DRIFT"] = dict(NO_DRIFT[1])
+        return
+    times = np.arange(0.5, SECONDS, 2.0)
+    rows, block = [], {"description": "Drift: the slow part of every channel's signal."}
+    for ch_type in present:
+        part = base[base["Type"] == ch_type]
+        sizes = rng.lognormal(0.0, 0.2, len(part)) * SCALE[ch_type] * 0.5
+        sizes[1] *= 6.0  # one channel drifting
+        for (_i, row), size in zip(part.iterrows(), sizes):
+            slow = size * np.sqrt(2) * np.sin(2 * np.pi * times / SECONDS) + 3.0 * SCALE[ch_type]
+            rows.append({**row.to_dict(), "Drift": float(size), "Drift range": float(np.ptp(slow)),
+                         "Drift trend": float(size * 0.1), **{f"Drift_sec_{x:g}": v for x, v in zip(times, slow)}})
+        limit = float(sizes.mean() + sizes.std())
+        drifting = {n: float(s) for n, s in zip(part["Name"], sizes) if s > limit}
+        block[ch_type] = {"number_of_drifting_ch": len(drifting), "percent_of_drifting_ch":
+                          round(100 * len(drifting) / len(sizes), 1), "drift_lvl": 1.0, "threshold": limit,
+                          "median_drift": float(np.median(sizes)), "details": {"drifting_ch": drifting}}
+    out["Drift"] = pd.DataFrame(rows)
+    simple["DRIFT"] = {"measurement_unit_mag": "Tesla", "measurement_unit_grad": "Tesla/m",
+                       "measurement_unit_eeg": "Volts", "DRIFT_all_time_series": block,
+                       "settings": dict(DRIFT_SETTINGS, trace_points=len(times))}
 
 
 def _write_one(analysis: Analysis, raw_name: str, files: dict) -> None:

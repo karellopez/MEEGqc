@@ -31,11 +31,11 @@ def dataset_parts(p: Callable, family_keys: Sequence[str]) -> list:
            "commands and the report options.",
            role="context", required=True, views=("about-info", "about-options"), reads=("run_log",)),
         p(f"{d}.overview.facts", "In short",
-           "Is the dataset fine: its subjects, recordings and tasks, the measures computed and what the "
+           "Is the dataset fine: its subjects, recordings and tasks, the quality metrics computed and what the "
            "thresholds flag, in a few sentences and key numbers.",
            role="context", views=("ov-short", "ov-facts"), reads=recs + ("simple_metrics",)),
-        p(f"{d}.overview.summary_strip", "Each measure, one dot per recording",
-           "Every measure family's value of each recording, by task: STD, PtP, the mains share of the spectrum, "
+        p(f"{d}.overview.summary_strip", "Each quality metric, one dot per recording",
+           "Every quality metric's value of each recording, by task: STD, PtP, the mains share of the spectrum, "
            "the aperiodic exponent, the correlation with the heartbeats and the blinks, the muscle score and "
            "head motion.",
            views=("ov-strip",), explanations=("dataset_summary_strip",), reads=recs),
@@ -46,11 +46,11 @@ def dataset_parts(p: Callable, family_keys: Sequence[str]) -> list:
         p(f"{d}.overview.guide", "How to read this report",
            "What each page of the report holds and how to move through it.", role="context", views=("ov-guide",)),
         p(f"{d}.findings.ranking", "Ranking",
-           "The subjects ranked by the GQI (with QC on), or by any measure or flag, each with its highest "
+           "The subjects ranked by the GQI (with QC on), or by any quality metric or flag, each with its highest "
            "recording, its mean and median.",
            views=("fd-ranking",), reads=recs + ("gqi_table", "simple_metrics")),
-        p(f"{d}.findings.recording_map", "Recordings by measure",
-           "Every recording (or subject) by every measure, each measure as a robust z score; with QC on, by "
+        p(f"{d}.findings.recording_map", "Recordings by quality metric",
+           "Every recording (or subject) by every quality metric, each as a robust z score; with QC on, by "
            "what the thresholds flag too.",
            views=("fd-map",), explanations=("dataset_recording_map",), reads=recs + ("simple_metrics",)),
         p(f"{d}.findings.epoch_profiles", "Epoch profiles that stand out",
@@ -58,7 +58,7 @@ def dataset_parts(p: Callable, family_keys: Sequence[str]) -> list:
            "their channels in every epoch.",
            views=("fd-epochs",), explanations=("dataset_epoch_profiles",), reads=("epoch_summary",)),
         p(f"{d}.findings.across_tasks", "Across tasks",
-           "Each subject's value in each task, with the subjects' median, by measure (and by flag with QC on); "
+           "Each subject's value in each task, with the subjects' median, by quality metric (and by flag with QC on); "
            "with two tasks or more.",
            views=("fd-tasks",), explanations=("dataset_across_tasks",), reads=recs + ("simple_metrics",)),
     ]
@@ -66,7 +66,7 @@ def dataset_parts(p: Callable, family_keys: Sequence[str]) -> list:
         if key != "events":
             parts += _family_parts(p, key)
     parts.append(p(f"{d}.gqi.values", "The GQI, its penalties and what it scored",
-                    "The GQI of every recording by task, the points each part took away and the measures it "
+                    "The GQI of every recording by task, the points each part took away and the quality metrics it "
                     "scored, in every attempt found, and every attempt's table.",
                     role="gqi", attempt=True, views=("gqi-dist", "gqi-table"), explanations=("dataset_gqi_values",),
                     reads=("gqi_table", "gqi_settings")))
@@ -77,6 +77,7 @@ def dataset_parts(p: Callable, family_keys: Sequence[str]) -> list:
 _WORDS = {
     "std": ("the median STD over the epochs of each channel", "STD"),
     "ptp": ("the upper tail (95th percentile) of each channel's PtP over the epochs", "PtP"),
+    "drift": ("each channel's drift size", "the drift"),
     "psd": ("each channel's mains share of its amplitude spectrum", "the mains share of the spectrum"),
     "ecg": ("each channel's correlation with the heartbeats (|r|)", "the correlation with the heartbeats"),
     "eog": ("each channel's correlation with the blinks (|r|)", "the correlation with the blinks"),
@@ -87,6 +88,7 @@ _WORDS = {
 _FLAGS = {
     "std": "the shares of noisy and flat channels and epochs by STD",
     "ptp": "the shares of noisy and flat channels and epochs by PtP",
+    "drift": "the share of drifting channels",
     "psd": "the share of the average spectrum in the noise peaks the calculation found",
     "ecg": "the share of channels following the heartbeats closely",
     "eog": "the share of channels following the blinks closely",
@@ -95,11 +97,19 @@ _FLAGS = {
 }
 
 
+#: What a family's parts read where it is not what the dataset summaries hold (the drift: each recording's own
+#: Drift table and simple metrics, which the summaries do not gather): (the map's, the distribution's, the numbers').
+_READS = {"drift": (("drift_per_channel", "digitization", "channel_table"), ("simple_metrics", "drift_per_channel"),
+                    ("simple_metrics",))}
+
+
 def _family_parts(p: Callable, key: str) -> list:
     """A measure family's parts of the dataset report."""
     e = f"dataset.{key}"
     on_head, words = _WORDS[key]
     recs = ("dataset_recordings", "recording_summary")
+    map_reads, dist_reads, number_reads = _READS.get(key, (("dataset_channels", "digitization", "channel_table"),
+                                                           recs + ("channel_summary", "epoch_summary"), recs))
     out = []
     if key == "ecg" or key == "eog":
         out.append(p(f"{e}.provenance", "Where the references came from",
@@ -109,8 +119,7 @@ def _family_parts(p: Callable, key: str) -> list:
         out.append(p(f"{e}.map", "On the head",
                       f"The dataset's mean over its recordings of {on_head}, on the head, by task: 3-D, a 2-D map "
                       "and boxes by brain area.",
-                      views=(f"{key}-map",), explanations=(f"dataset_{key}_map",),
-                      reads=("dataset_channels", "digitization", "channel_table")))
+                      views=(f"{key}-map",), explanations=(f"dataset_{key}_map",), reads=map_reads))
     if key == "muscle":
         out.append(p(f"{e}.envelope", "Over the recording",
                       "Each second's highest muscle z score over the recordings of each task: the median and the "
@@ -124,8 +133,7 @@ def _family_parts(p: Callable, key: str) -> list:
     out.append(p(f"{e}.distribution", "Distribution",
                   f"{words[0].upper() + words[1:]} of every recording (and, where stored, every channel and epoch) by "
                   "task, as a box, violin, histogram, density or cumulative distribution, raw or normalized.",
-                  views=(f"{key}-dist",), explanations=(f"dataset_{key}_distribution",),
-                  reads=recs + ("channel_summary", "epoch_summary")))
+                  views=(f"{key}-dist",), explanations=(f"dataset_{key}_distribution",), reads=dist_reads))
     if key in ("std", "ptp"):
         out.append(p(f"{e}.channel_epoch_map", "Channel x epoch map",
                       "Every channel in every epoch, the median, mean or upper tail over the task's recordings, with "
@@ -144,7 +152,7 @@ def _family_parts(p: Callable, key: str) -> list:
                views=("psd-apdist",), explanations=("dataset_aperiodic_distribution",),
                reads=recs + ("channel_summary",)),
         ]
-    if key not in ("head",):
+    if key not in ("head", "drift"):
         out.append(p(f"{e}.fingerprint", "Fingerprint",
                       "Each recording's central value against its upper tail, colored by subject.",
                       views=(f"{key}-fp",), explanations=("dataset_fingerprint",), reads=recs))
@@ -152,9 +160,9 @@ def _family_parts(p: Callable, key: str) -> list:
                   f"{_FLAGS[key][0].upper() + _FLAGS[key][1:]} of every recording, by task.",
                   role="flag", views=(f"{key}-flags",), explanations=("dataset_flags",),
                   reads=("simple_metrics", "recording_summary")))
-    out.append(p(f"{e}.numbers", "The numbers",
+    out.append(p(f"{e}.numbers", "QC results",
                   f"Each task's recordings: {words}'s median and spread and the recording furthest from it.",
-                  family=key, views=(f"{key}-numbers",), reads=recs))
+                  role="flag", family=key, views=(f"{key}-numbers",), reads=number_reads))
     return out
 
 

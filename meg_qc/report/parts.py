@@ -117,6 +117,7 @@ class Entry:
 FAMILIES: Tuple[Tuple[str, str, str], ...] = (
     ("std", "STD", "The standard deviation of each channel, over the recording and per epoch."),
     ("ptp", "PtP", "The peak-to-peak amplitude of each channel, over the recording and per epoch."),
+    ("drift", "Drift", "The slow part of each channel's signal, below the high-pass: its size, range and trend."),
     ("psd", "PSD", "The spectra: the amplitude spectral density, the noise frequencies, the frequency bands and "
                    "the aperiodic slope."),
     ("ecg", "ECG", "Heartbeats: the ECG reference, the mean heartbeat and the channels correlated with it."),
@@ -133,6 +134,7 @@ FAMILY_KEYS: Tuple[str, ...] = tuple(key for key, _label, _tip in FAMILIES)
 FAMILY_TITLES: Dict[str, str] = {
     "std": "STD (standard deviation)",
     "ptp": "PtP (peak-to-peak amplitude)",
+    "drift": "Drift",
     "psd": "PSD (power spectral density)",
     "ecg": "ECG (heartbeats)",
     "eog": "EOG (blinks and eye movements)",
@@ -173,9 +175,30 @@ def _amplitude_parts(level_entry: str) -> List[Part]:
            f"The {words} of every channel in every epoch, with profiles along the top and the right and the "
            "flagged cells and epochs outlined when QC is on.",
            views=(f"{key}-cem",), explanations=(f"{key}_channel_epoch_map",), reads=(table,) + flags),
-        _p(f"{level_entry}.numbers", "The numbers",
+        _p(f"{level_entry}.numbers", "QC results",
            f"The {words}'s summary values, the thresholds and the channels and epochs they flag.",
            role="flag", views=(f"{key}-numbers",), reads=("simple_metrics",)),
+    ]
+
+
+def _drift_parts(level_entry: str) -> List[Part]:
+    """The subject report's drift parts (its page is built like the STD page)."""
+    reads = ("drift_per_channel", "simple_metrics")
+    return [
+        _p(f"{level_entry}.map", "Drift on the head",
+           "Each channel's drift size (the standard deviation of its slow part) on the head: an interpolated map, "
+           "boxes by brain area and the sensors in 3-D, the drifting channels marked when QC is on.",
+           views=("drift-map",), explanations=("drift_map",), reads=reads + ("channel_table", "digitization")),
+        _p(f"{level_entry}.distribution", "Drift of each channel",
+           "Every channel's drift size by brain area, with the threshold and the drifting channels when QC is on.",
+           views=("drift-dist",), explanations=("drift_distribution",), reads=reads),
+        _p(f"{level_entry}.traces", "Slow part over time",
+           "Each channel's slow part over the recording with the channels' median, the drifting channels drawn "
+           "over them when QC is on.",
+           views=("drift-traces",), explanations=("drift_traces",), reads=("drift_per_channel",)),
+        _p(f"{level_entry}.numbers", "QC results",
+           "The drift's values, the threshold, the drifting channels and how the drift was measured.",
+           role="flag", views=("drift-numbers",), reads=reads),
     ]
 
 
@@ -206,7 +229,7 @@ def _artifact_parts(level_entry: str) -> List[Part]:
         _p(f"{level_entry}.components", "MEGnet components",
            f"When MEGnet gave the {word} reference: the class probabilities of each ICA component.",
            views=(f"{key}-ica",), explanations=("reference_components",), reads=("reference_components",)),
-        _p(f"{level_entry}.numbers", "The numbers",
+        _p(f"{level_entry}.numbers", "QC results",
            f"How many {word}s were found, the channels above the correlation threshold and their share.",
            role="flag", views=(f"{key}-numbers",), reads=("simple_metrics",)),
     ]
@@ -236,7 +259,7 @@ def _subject_parts() -> List[Part]:
            role="context", required=True, views=("about-info", "about-options"), reads=("run_log",)),
         # Overview
         _p(f"{s}.overview.summary", "In short",
-           "Is the recording fine: a plain summary of its measures and what the thresholds flag.",
+           "Is the recording fine: a plain summary of its quality metrics and what the thresholds flag.",
            role="context", views=("ov-short",), reads=("recording_summary", "simple_metrics")),
         _p(f"{s}.overview.gqi", "Quality index",
            "The Global Quality Index of every attempt, colored by its value.",
@@ -245,22 +268,23 @@ def _subject_parts() -> List[Part]:
            "The key numbers of each channel type, each leading to its page.",
            role="context", views=("ov-kpi",), reads=("recording_summary", "simple_metrics")),
         _p(f"{s}.overview.recordings", "Recordings",
-           "Each recording of the subject: its task, run, duration, channels and the measures computed.",
+           "Each recording of the subject: its task, run, duration, channels and the quality metrics computed.",
            role="context", views=("ov-recs",), reads=("recording_summary",)),
         _p(f"{s}.overview.notes", "What the calculation noted",
-           "The calculation's notes and warnings, gathered from every measure.",
+           "The calculation's notes and warnings, gathered from every quality metric.",
            role="context", views=("ov-notes",), reads=("report_texts",)),
         # What to look at
         _p(f"{s}.findings.flags", "Flags, largest share first",
-           "Every flag the thresholds gave this recording, largest share first, each leading to its measure.",
+           "Every flag the thresholds gave this recording, largest share first, each leading to its quality metric.",
            role="flag", views=("fd-ranked",), reads=("simple_metrics",)),
         _p(f"{s}.findings.outliers", "Channels that stand out",
-           "The channels whose values stand furthest from their type's median, by measure, each leading to its "
+           "The channels whose values stand furthest from their type's median, by quality metric, each leading to its "
            "page.",
            views=("fd-outliers",), reads=("channel_summary",)),
     ]
     parts += _amplitude_parts(f"{s}.std")
     parts += _amplitude_parts(f"{s}.ptp")
+    parts += _drift_parts(f"{s}.drift")
     parts += [
         _p(f"{s}.psd.spectra", "Spectra",
            "The amplitude spectrum of every channel by brain area, with the noise frequencies marked when QC is "
@@ -286,7 +310,7 @@ def _subject_parts() -> List[Part]:
         _p(f"{s}.psd.aperiodic_distribution", "Aperiodic exponent of each channel",
            "Every channel's aperiodic exponent by brain area, R squared in the hover, the poor fits marked.",
            views=("psd-apdist",), explanations=("aperiodic_distribution",), reads=("psd_aperiodic",)),
-        _p(f"{s}.psd.numbers", "The numbers",
+        _p(f"{s}.psd.numbers", "QC results",
            "The noise frequencies and their shares, and the aperiodic values of each channel type.",
            role="flag", views=("psd-numbers",), reads=("psd_noise", "simple_metrics")),
     ]
@@ -297,7 +321,7 @@ def _subject_parts() -> List[Part]:
            "Muscle activity over the recording as a z score, with the threshold and the events above it when QC "
            "is on.",
            views=("muscle-z",), explanations=("muscle_zscore",), reads=("muscle",)),
-        _p(f"{s}.muscle.numbers", "The numbers",
+        _p(f"{s}.muscle.numbers", "QC results",
            "The muscle events and their rate.", role="flag", views=("muscle-num",), reads=("simple_metrics",)),
         _p(f"{s}.head.displacement", "Displacement",
            "How far the head moved from its first position, and from one second to the next, with the threshold "
@@ -309,7 +333,7 @@ def _subject_parts() -> List[Part]:
         _p(f"{s}.head.fit_quality", "Localization quality",
            "How well the head coils were localized over the recording.",
            views=("head-fit",), explanations=("head_fit_quality",), reads=("head_positions",)),
-        _p(f"{s}.head.numbers", "The numbers",
+        _p(f"{s}.head.numbers", "QC results",
            "The largest displacement and rotation and the time above the threshold.",
            role="flag", views=("head-num",), reads=("head_motion",)),
         _p(f"{s}.events.epochs", "Epoching",
@@ -335,7 +359,7 @@ def _subject_parts() -> List[Part]:
            "The GQI of every attempt and the points each part of it took away.",
            role="gqi", attempt=True, views=("gqi-bar",), explanations=("gqi_attempts",), reads=("gqi_recording",)),
         _p(f"{s}.gqi.scored", "What the GQI scored",
-           "The measures each attempt scored and the attempt's settings.",
+           "The quality metrics each attempt scored and the attempt's settings.",
            role="gqi", attempt=True, views=("gqi-table",), reads=("gqi_recording", "gqi_settings")),
     ]
     return parts
@@ -401,8 +425,8 @@ def _overview_and_about(level: str) -> List[Part]:
 
 
 def _gqi_part(level: str) -> Part:
-    return _p(f"{level}.gqi.values", "The GQI and its parts", "The GQI by task, its penalties and scored measures.",
-              role="gqi", attempt=True)
+    return _p(f"{level}.gqi.values", "The GQI and its parts",
+              "The GQI by task, its penalties and scored quality metrics.", role="gqi", attempt=True)
 
 
 #: Every part of every report, in menu order within each level.
@@ -424,29 +448,32 @@ _ENTRY_TEXT: Dict[str, Tuple[str, str, Optional[str]]] = {
                  "what the calculation noted.", None),
     "findings": ("What to look at", "What stands out, ranked, each line leading to its page.", None),
     "std": (FAMILY_TITLES["std"], "How much each channel varies over the recording and in each epoch, with what the "
-            "thresholds flag drawn on the values when QC is on.", "Measures"),
+            "thresholds flag drawn on the values when QC is on.", "Quality metrics"),
     "ptp": (FAMILY_TITLES["ptp"], "The amplitude of each channel from its lowest to its highest peaks, over the "
-            "recording and in each epoch, with what the thresholds flag when QC is on.", "Measures"),
+            "recording and in each epoch, with what the thresholds flag when QC is on.", "Quality metrics"),
+    "drift": (FAMILY_TITLES["drift"], "How far each channel's level wanders slowly, below the high-pass the other "
+              "quality metrics read: the drift on the head and over the channels, with the drifting channels when QC "
+              "is on.", "Quality metrics"),
     "psd": (FAMILY_TITLES["psd"], "The spectrum of every channel, the noise frequencies the calculation found, "
-            "where the amplitude is, the mains on the head and the aperiodic (1/f) slope.", "Measures"),
+            "where the amplitude is, the mains on the head and the aperiodic (1/f) slope.", "Quality metrics"),
     "ecg": (FAMILY_TITLES["ecg"], "The heartbeats MEEGqc found and how closely each channel follows them.",
-            "Measures"),
+            "Quality metrics"),
     "eog": (FAMILY_TITLES["eog"], "The blinks and eye movements MEEGqc found and how closely each channel follows "
-            "them.", "Measures"),
+            "them.", "Quality metrics"),
     "muscle": (FAMILY_TITLES["muscle"], "Muscle activity over the recording as a z score, with the threshold and the "
-               "events above it when QC is on.", "Measures"),
+               "events above it when QC is on.", "Quality metrics"),
     "head": (FAMILY_TITLES["head"], "How far the head moved in the helmet, with the framewise displacement "
-             "threshold when QC is on.", "Measures"),
+             "threshold when QC is on.", "Quality metrics"),
     "events": (FAMILY_TITLES["events"], "The stimulus events: what the calculation epoched by, the events per code, "
-               "when they happened and the stimulus channels.", "Measures"),
+               "when they happened and the stimulus channels.", "Quality metrics"),
     "gqi": (FAMILY_TITLES["gqi"], "The Global Quality Index (GQI) of every attempt found, the points each part of it "
-            "took away and the measures it scored.", None),
+            "took away and the quality metrics it scored.", None),
 }
 
 
 def entries(level: str) -> List[Entry]:
     """The menu entries of ``level`` in menu order: About this report first,
-    then Overview, What to look at, the Measures and the Quality index."""
+    then Overview, What to look at, the Quality metrics and the Quality index."""
     seen: List[str] = []
     for part in PARTS:
         if part.level == level and part.entry not in seen:

@@ -1,5 +1,6 @@
-"""The subject report's About this report (M3.3): the recording and its facts, its digitization, the settings, the
-sources and how the report was built."""
+"""The subject report's About this report (M3.3): the recording and its facts (its filters by kind of measure, the
+drift's cutoff or why there is no drift, and for EEG the recorded and the applied reference with its details: since
+3.3c2o), its digitization, the settings, the sources and how the report was built."""
 from __future__ import annotations
 
 import numpy as np
@@ -63,14 +64,14 @@ class AboutPages:
 
     def recording_facts(self, r: RecordingData) -> str:
         rows = [("Recording", r.key), ("Task and run", r.label), ("System", r.system or "n/a")]
-        rows.append(("Channels", _channel_words(r.summary.get("channel_types") or {})))
+        rows.append(("Channels", _channel_words(r.summary.get("channel_types") or {}, r)))
         if r.duration is not None:
             rows.append(("Duration", f"{r.duration:.1f} s ({r.duration / 60:.1f} minutes)"))
         if r.info is not None:
             rows += _header_rows(r.info, r.digitization)
-        filtering = _filtering(self.settings.get("Filtering") or {})
-        if filtering:
-            rows.append(("Filtering for the measures", filtering))
+        rows += filter_rows(self.settings, "DRIFT" in r.simple, r.info["sfreq"] if r.info is not None else None)
+        rows.append(("Drift", drift_words(self.settings, r)))
+        rows += reference_rows(r.eeg_reference, r.simple)
         out = "<dl class='facts'>" + "".join(f"<dt>{E(k)}</dt><dd>{E(str(v))}</dd>" for k, v in rows) + "</dl>"
         return out + _noted(r.notes("INITIAL_INFO"))
 
@@ -112,10 +113,13 @@ class AboutPages:
                 f"<dt>Parts</dt><dd>{E(self.parts_note or 'every part')}</dd></dl>")
 
 
-def _channel_words(cts) -> str:
-    """The recording's channels by type, with their units ("n/a" for none)."""
-    return ", ".join(f"{v.get('n_channels')} {TYPE_WORDS[t]} ({v.get('units')})"
-                     for t, v in cts.items() if t in TYPE_WORDS) or "n/a"
+def _channel_words(cts, r=None) -> str:
+    """The recording's channels by type, with their units ("n/a" for none; the recording's own display unit when its
+    reference changed it: µV/m² after a Laplacian)."""
+    def unit(t, v):
+        return r.unit(t)[1] if r is not None and t == "eeg" and r.eeg_reference.get("unit", "V") != "V" else v.get("units")
+    return ", ".join(f"{v.get('n_channels')} {TYPE_WORDS[t]} ({unit(t, v)})" for t, v in cts.items()
+                     if t in TYPE_WORDS) or "n/a"
 
 
 def _header_rows(info, digitization):
@@ -135,25 +139,140 @@ def _header_rows(info, digitization):
     return rows
 
 
-def _filtering(f) -> str:
-    """The [Filtering] settings in words ("" without the section)."""
-    if not f:
-        return ""
-    on = str(f.get("apply_filtering", "")).strip().lower() in ("true", "1", "yes")
+def _float_of(value) -> float:
     try:
-        high = float(f.get("l_freq") or 0)
-    except ValueError:
-        high = 0.0
-    # Since 3.3c2n the high-pass is every measure's but ECG, EOG and head
-    # motion's, the low-pass the STD's and PtP's only.
-    band = ((f"high-passed at {f['l_freq']} Hz" if high > 0 else "no high-pass (the drift kept)")
-            + (f", low-passed at {f['h_freq']} Hz for the STD and PtP only" if f.get("h_freq") else
-               ", no low-pass")
-            + (f" ({f['method']})" if f.get("method") else "")) if on else "not filtered"
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _resampled(f) -> str:
     down = str(f.get("downsample_to_hz", "")).strip()
-    resampled = ("not resampled" if down.lower() in ("", "false", "0", "none")
-                 else f"resampled to {down} Hz at most")
-    return f"{band}; {resampled} ([Filtering] in the settings)"
+    return "not resampled" if down.lower() in ("", "false", "0", "none") else f"resampled to {down} Hz at most"
+
+
+def filter_rows(settings, split: bool, sfreq=None) -> list:
+    """The filters by kind of measure, as facts ([] without a [Filtering] section). Outputs since the filters were
+    split (``split``, 3.3c2n: a recording's simple metrics hold a DRIFT block) read the high-pass in every measure but
+    ECG, EOG and head motion, the low-pass and the resampling in the amplitude measures only; older outputs read one
+    band in every measure but those three. With the recording's sampling rate ``sfreq`` the low-pass is the edge it
+    was filtered at (one above its Nyquist frequency less 1 Hz is lowered to that, as the calculation does)."""
+    f = settings.get("Filtering") or {}
+    if not f:
+        return []
+    if str(f.get("apply_filtering", "")).strip().lower() not in ("true", "1", "yes"):
+        return [("Filters", "none ([Filtering] apply_filtering is False): every quality metric reads the recording "
+                            "as recorded")]
+    high, low = _float_of(f.get("l_freq")), _low_pass(f.get("h_freq"), sfreq)
+    how = f" ({f['method']})" if f.get("method") else ""
+    if not split:
+        return [("Filtering for the quality metrics", f"{_one_band(high, low)}{how}, {_resampled(f)}, for every "
+                                                      "metric but ECG, EOG and head motion ([Filtering] in the "
+                                                      "settings)")]
+    hp = f"high-passed at {num(high)} Hz" if high > 0 else "no high-pass (the drift kept)"
+    return [("Amplitude band (STD, PtP and their epochs)", f"{hp}, " + (f"low-passed at {low}" if low else
+                                                                         "no low-pass") + f"{how}, {_resampled(f)}"),
+            ("Spectral high-pass (PSD, aperiodic slope, muscle)", f"{hp}, no low-pass (their own frequency settings "
+                                                                  "decide their range)"),
+            ("ECG, EOG and head motion", "read as recorded, unfiltered")]
+
+
+def _low_pass(h_freq, sfreq) -> str:
+    """The low-pass edge in words ("" for none): the setting's, or the recording's own when the setting lies above
+    its Nyquist frequency less 1 Hz (``sfreq`` given)."""
+    asked = _float_of(h_freq)
+    if not asked:
+        return ""
+    edge = float(sfreq) / 2 - 1 if sfreq else None
+    if edge is not None and asked > edge:
+        return f"{num(edge)} Hz ([Filtering] h_freq {num(asked)} Hz is above this recording's Nyquist frequency)"
+    return f"{num(asked)} Hz"
+
+
+def _one_band(high: float, low: str) -> str:
+    """The one band older outputs filtered every measure with."""
+    if low:
+        return f"{num(high)} to {low}" if high > 0 else f"up to {low} (no high-pass)"
+    return f"from {num(high)} Hz (no low-pass)" if high > 0 else "no filter"
+
+
+def drift_words(settings, r) -> str:
+    """The drift's cutoff and threshold as the calculation measured it, else why the recording has no drift."""
+    why = r.drift_absent()
+    if why:
+        return why
+    d = (r.simple.get("DRIFT") or {}).get("settings") or settings.get("Drift") or {}
+    return (f"the slow part below {d.get('freq_max', 'n/a')} Hz ([Drift] freq_max), a channel drifting above its "
+            f"type's mean plus {d.get('drift_lvl', 'n/a')} standard deviations ([Drift] drift_lvl)")
+
+
+#: How the reference's own details are said (its ``details`` keys), the others by their key.
+_DETAIL_WORDS = {"iterations": "Robust average: stable after {} iterations", "pairs_from": "Pairs: {} ([EEG] "
+                 "bipolar_pairs)"}
+
+
+def reference_rows(ref: dict, simple: dict) -> list:
+    """An EEG recording's reference as facts: the one recorded (eeg.json), the one applied and its details (the
+    channels left out of a robust average and why, the bipolar pairs, the electrodes left out or without a position,
+    the head model, the unit of the values); [] for MEG or outputs without it."""
+    if not ref:
+        return []
+    rows = [("Recorded reference", recorded_words(ref)),
+            ("Reference applied", str(ref.get("description") or ref.get("applied") or "n/a"))]
+    rows += _channel_rows(ref) + _detail_rows(ref.get("details") or {})
+    if str(ref.get("unit") or "V") != "V":
+        rows.append(("Unit of the EEG values", f"µ{ref['unit']} (the reference's {ref['unit']}, scaled as volts are)"))
+    return rows + _positions_row(simple)
+
+
+def _positions_row(simple: dict) -> list:
+    """Where the recording's electrode positions came from (the calculation's sentence; [] without it)."""
+    block = simple.get("EEG") if isinstance(simple.get("EEG"), dict) else {}
+    pos = block.get("positions") or {}
+    return [("Electrode positions", str(pos["description"]))] if pos.get("description") else []
+
+
+def recorded_words(ref: dict) -> str:
+    """The reference the dataset states the recording was made against (eeg.json's EEGReference), in words."""
+    recorded = str(ref.get("recorded") or "n/a")
+    src = ref.get("recorded_from") or "eeg.json"
+    return f"{recorded} ({src}, EEGReference)" if recorded != "n/a" else \
+        f"not stated by the dataset ({src} has no EEGReference)"
+
+
+def _channel_rows(ref: dict) -> list:
+    """The reference's channels: those left out of a robust average and why, the bipolar pairs, the electrodes left
+    out of every quality metric and those without a position (none of them: no row)."""
+    rows = []
+    if ref.get("excluded"):
+        rows.append(("Left out of the reference", "; ".join(f"{n} ({', '.join(why)})" for n, why in
+                                                            ref["excluded"].items())))
+    if ref.get("pairs"):
+        rows.append((f"Bipolar pairs ({len(ref['pairs'])})", ", ".join(ref["pairs"])))
+    for key, word in (("left_out", "Electrodes left out of every quality metric"),
+                      ("unplaced", "Electrodes without a position")):
+        if ref.get(key):
+            rows.append((word, ", ".join(map(str, ref[key]))))
+    return rows
+
+
+def _detail_rows(details: dict) -> list:
+    """The reference's details in words: the head model's sphere (radius and center in mm), the robust average's
+    iterations, where the pairs came from and those lacking; any other by its key."""
+    rows = []
+    sphere = details.get("sphere_radius_m")
+    if sphere is not None:
+        center = ", ".join(num(1000 * float(c)) for c in details.get("sphere_center_m") or [])
+        how = f"{details.get('sphere', 'fitted to the electrodes')}, radius {num(1000 * float(sphere))} mm" + (
+            f", center ({center}) mm" if center else "")
+        rows.append(("Head model", f"a sphere {how}"))
+    for key, value in details.items():
+        if key.startswith("sphere") or value in (None, [], ""):
+            continue
+        text = ", ".join(map(str, value)) if isinstance(value, list) else str(value)
+        rows.append(tuple(_DETAIL_WORDS[key].format(text).split(": ", 1)) if key in _DETAIL_WORDS else
+                    (key.replace("_", " ").capitalize(), text))
+    return rows
 
 
 def _noted(notes) -> str:
@@ -186,4 +305,4 @@ def head_pose(dev_head) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
-__all__ = ["AboutPages", "head_pose"]
+__all__ = ["AboutPages", "drift_words", "filter_rows", "head_pose", "reference_rows"]

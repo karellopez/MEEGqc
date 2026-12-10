@@ -22,7 +22,9 @@ button, select, input { font: inherit; color: inherit; }
 .brand:hover { text-decoration: none; }
 .logo { width: 34px; height: 34px; border-radius: 8px; display: block; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
-.brand-name { font-weight: 650; font-size: 15px; letter-spacing: -.01em; }
+.brand-name { font-weight: 650; font-size: 15px; letter-spacing: -.01em; white-space: nowrap; }
+/* the version of MEEGqc that wrote the report, always beside the name */
+.brand-version { font-weight: 500; font-size: 12.5px; color: var(--muted); letter-spacing: 0; margin-left: 2px; }
 .brand-kind { font-size: 12px; color: var(--muted); }
 .report-about { font-size: 13px; color: var(--fg2); min-width: 0; max-width: 40ch; }
 .switches { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; flex: 1 1 260px; min-width: 0; }
@@ -161,9 +163,21 @@ h1.page-title { font-size: 29px; line-height: 1.2; margin: 4px 0 6px; letter-spa
 .reset3d svg { width: 16px; height: 16px; }
 /* channel names written over a map (page.js applyNames): each on a halo of the plot's color, never over another */
 .names-layer { position: absolute; pointer-events: none; overflow: hidden; z-index: 2; }
-.chname { position: absolute; white-space: nowrap; font-size: 10.5px; line-height: 1.25; color: var(--fg); padding: 0 2px;
-  border-radius: 3px; background: color-mix(in srgb, var(--plot, var(--surface)) 68%, transparent); }
-.plot { width: 100%; position: relative; }
+/* each name placed by a transform (a turn moves them without making them again), one that does not fit hidden */
+.chname { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 10.5px; line-height: 1.25; color: var(--fg); padding: 0 2px;
+  border-radius: 3px; background: color-mix(in srgb, var(--plot, var(--surface)) 68%, transparent); will-change: transform; }
+.chname.off { visibility: hidden; }
+.plot { width: 100%; position: relative; border-radius: 8px; }
+/* a figure the wheel zooms (clicked in, page.js zoomGate): its outline the accent until the pointer leaves or Esc */
+.plot.zoom-on { box-shadow: 0 0 0 1.5px var(--accent); }
+.zoom-hint { position: absolute; z-index: 4; transform: translateX(-50%); pointer-events: none; width: max-content; max-width: calc(100% - 16px); text-align: center;
+  font-size: 12px; line-height: 1.3; padding: 4px 10px; border-radius: 999px; color: var(--fg); background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--border); box-shadow: 0 4px 14px rgba(0,0,0,.14); }
+/* a 3-D map's QC marks while it is turned (page.js drawMarks): each over its halo, as the scene draws them */
+.marks-layer { position: absolute; pointer-events: none; z-index: 2; overflow: hidden; }
+.marks-layer > svg { display: block; width: 100%; height: 100%; }
+/* a channel's aperiodic fit written over the figure (page.js drawFit) */
+.fit-layer { position: absolute; pointer-events: none; z-index: 2; overflow: hidden; }
 .plot.busy::after { content: "Drawing the figure"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
 .ctl-rows { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 2px; min-width: 0; max-width: 100%; }
 .empty-key { color: var(--muted); font-size: 13px; padding: 14px 4px; margin: 0; }
@@ -283,6 +297,8 @@ h4 { font-size: 13.5px; margin: 14px 0 6px; }
   padding: 12px; max-width: min(380px, 94vw); min-width: 220px; max-height: 70vh; overflow: auto; }
 .pop-group { margin-bottom: 10px; }
 .pop-note { font-size: 11.5px; color: var(--muted); margin: 6px 0 0; }
+.pop-sub { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; margin: 8px 9px 2px; }
+.dl-pop { max-width: min(320px, calc(100vw - 16px)); }
 .pop-sep { height: 1px; background: var(--border); margin: 6px 0; }
 .menu-pop button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 9px; border-radius: 8px; cursor: pointer; font-size: 13px; }
 .menu-pop button:hover, .menu-pop button.on { background: var(--surface2); }

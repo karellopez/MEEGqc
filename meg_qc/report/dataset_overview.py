@@ -19,12 +19,13 @@ from meg_qc.report.reading import TYPE_WORDS
 #: The summary strip's value of each family (the one the dataset reports always drew), then the aperiodic
 #: exponent and head motion.
 STRIP = (("std", Stat("std_mean", "STD, mean of the channels")), ("ptp", Stat("ptp_mean", "PtP, mean of the channels")),
+         ("drift", Stat("drift_median", "Drift, median of the channels")),
          ("psd", Stat("mains_ratio", "Mains share of the spectrum", 100.0)),
          ("psd", Stat("aperiodic_exponent", "Aperiodic exponent of the average spectrum")), ("ecg", Stat("ecg_mean_abs_corr", "ECG: mean |r| of the channels")),
          ("eog", Stat("eog_mean_abs_corr", "EOG: mean |r| of the channels")),
          ("muscle", Stat("muscle_mean", "Muscle score, mean over the recording")))
 #: The flags the key numbers show, and a share above which a tile is marked.
-KEY_FLAGS = ("std_noisy_ch", "ecg_high", "eog_high", "muscle_rate")
+KEY_FLAGS = ("std_noisy_ch", "drift_ch", "ecg_high", "eog_high", "muscle_rate")
 MARKED_SHARE = 25
 
 
@@ -41,8 +42,8 @@ class OverviewPages:
                           empty="No GQI attempt holds a recording of this dataset."),
                 self.card("dataset.overview.facts", "ov-facts", "Key numbers", self.per_type(self.key_numbers),
                           width="half")]),
-            Section("Each measure, one dot per recording", "ov-strip", strip,
-                    text="Every recording's value of each measure family, by task; a dot is a recording (hover for "
+            Section("Each quality metric, one dot per recording", "ov-strip", strip,
+                    text="Every recording's value of each quality metric, by task; a dot is a recording (hover for "
                          "which). Open a family in the menu for its channels, epochs and maps."),
             Section("How to read this report", "ov-guide", [
                 self.card("dataset.overview.guide", "ov-guide", "How to read this report", [Key(html=GUIDE)])])],
@@ -134,13 +135,13 @@ _FLAG_FAMILY = {key: fam for key, fam, _w, _u in FLAGS}
 GUIDE = ("<ul class='guide'>"
          "<li><b>About this report</b> first: the dataset, the settings the recordings were computed with (and each "
          "GQI attempt's), the files read and how the report was built.</li>"
-         "<li><b>Overview</b> (this page): the dataset in short, its Global Quality Index (GQI) and every measure "
-         "of every recording, one dot each.</li>"
-         "<li><b>What to look at</b>: the subjects ranked, every recording by every measure, the epochs of the "
-         "recordings that stand out and each subject across the tasks.</li>"
-         "<li><b>Measures</b>: one page per family, in the same order: the values on the head, their distribution "
-         "over recordings, channels and epochs, the channel x epoch maps, each recording's fingerprint, then what "
-         "the thresholds flag and the numbers.</li>"
+         "<li><b>Overview</b> (this page): the dataset in short, its Global Quality Index (GQI) and every quality "
+         "metric of every recording, one dot each.</li>"
+         "<li><b>What to look at</b>: the subjects ranked, every recording by every quality metric, the epochs of "
+         "the recordings that stand out and each subject across the tasks.</li>"
+         "<li><b>Quality metrics</b>: one page per family, in the same order: the values on the head, their "
+         "distribution over recordings, channels and epochs, the channel x epoch maps, each recording's "
+         "fingerprint, then what the thresholds flag and the QC results.</li>"
          "<li><b>Quality index</b>: the GQI of every recording by task, its penalties and what it scored, every "
          "attempt.</li></ul>"
          "<p class='note'>The top bar chooses the task, the channel type (MAG and GRAD: the two types side by side) "

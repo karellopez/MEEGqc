@@ -64,7 +64,7 @@ _INIT = "meg_qc.calculation.initial_meg_qc."
 _STD_DATA = ("[Filtering] apply_filtering, [Filtering] l_freq (the high-pass that removes the slow drift), "
              "[Filtering] h_freq (the low-pass) and [Filtering] downsample_to_hz set the data it is computed on, "
              "[GENERAL] data_crop_tmin and [GENERAL] data_crop_tmax the part of the recording, and [EEG] "
-             "reference_method the reference applied to the EEG channels' data before every measure.")
+             "reference_method the reference applied to the EEG channels' data before every quality metric.")
 _PTP_METHOD = ("Within each stretch, peaks are the points that stand out from the signal around them by at least "
                "(largest value minus smallest value) divided by [PTP_manual] ptp_thresh_lvl; each positive peak "
                "is paired with the nearest negative peak at most [PTP_manual] max_pair_dist_sec / 2 seconds away, "
@@ -296,7 +296,7 @@ _ALL: Tuple[Explanation, ...] = (
         "system recorded: above, how far the head's origin (between the ears) is from where it was at the start; "
         "below, the framewise displacement (FD), the summed changes of the three translations and the three "
         "rotations from one second to the next, rotations as arcs on a sphere of [Head_movement] fd_radius_mm "
-        "(MRIQC's measure).",
+        "(MRIQC's quality metric).",
         "Both are in mm. The dashed lines are the thresholds the QC summary counts against: the share of the "
         "recording above the displacement threshold, and the seconds whose FD is above its threshold.",
         "A displacement that grows steadily is a slow drift of the head; steps are sudden movements, which FD "
@@ -418,8 +418,8 @@ _MAPS_READ = ("The 3-D view (where a map opens) shows each MEG sensor as a flat 
               "nothing places is drawn alone, said under the figure), the electrodes small dark spheres on its "
               "scalp and the value painted over the scalp where the electrodes are, fading to the skin beyond them; "
               "the Style menu's Color puts the value on the surface, on the sensors or on both, Head (Helmet) hides "
-              "the surface, Names writes the sensors' names, the corner button turns the view back, and a drag turns "
-              "it. The 2-D map shows the head from above, nose up, the value interpolated between the sensors "
+              "the surface, Names writes the sensors' names, the corner button turns the view back, a drag turns "
+              "it, and after a click in it the mouse wheel zooms it. The 2-D map shows the head from above, nose up, the value interpolated between the sensors "
               "(Clough-Tocher, as MNE's maps) with contour lines and a gradiometer pair as one value (the root mean "
               "square of the two), and Boxes by brain area show each location as a box and each channel as a cell "
               "in its area's zone (click an area in the legend to hide or show it). Colors run from blue (the "
@@ -435,12 +435,62 @@ def _map(id: str, shows: str, problem: str, settings: str, *computed_by: str) ->
     return _subject(id, shows, _MAPS_READ, problem, settings, *(computed_by + _MAPS))
 
 
+_DRIFT = "meg_qc.calculation.metrics.drift_meg_qc."
+#: What drift is, how it is measured and what a drifting channel usually means: said once for every drift figure.
+_DRIFT_WHAT = ("Drift is the slow part of a channel's signal, how far its level wanders over tens of seconds and "
+               "minutes, below the high-pass the other quality metrics read ([Filtering] l_freq, 0.1 Hz by default). "
+               "It is each channel's mean over one-second blocks low-passed at [Drift] freq_max (zero phase), measured "
+               "before that high-pass: the drift size is its standard deviation, the range its highest minus its lowest "
+               "value and the trend the slope of a straight line through it (per minute), in " + _UNITS + " (µV/m² "
+               "after a Laplacian EEG reference).")
+_DRIFT_MEANS = ("On EEG a drifting electrode usually has a poor or changing contact (gel drying or spreading, sweat "
+                "under it, a cable that moves or pulls), and neighbors drifting together point to sweat or a shared "
+                "contact. On MEG drift is mostly a sensor's own (its offset creeping, a jump) or a slow change of the "
+                "field around the system (a door, a lift, a vehicle nearby); a high-pass removes most of it, but a "
+                "large drift can still leak into the lowest frequencies of the spectrum.")
+_DRIFT_SETTINGS = ("[GENERAL] Drift switches it on, [Drift] freq_max sets the slow part's cutoff, [Drift] drift_lvl "
+                   "the threshold (the type's mean plus drift_lvl times the standard deviation of its channels' "
+                   "drift sizes), [GENERAL] data_crop_tmin and data_crop_tmax the part of the recording (at least "
+                   "three periods of freq_max: 30 s at 0.1 Hz), and [EEG] reference_method the reference applied "
+                   "before it.")
+
 _ALL_REPORT: Tuple[Explanation, ...] = (
+    _map("drift_map",
+         "Each channel's drift size on the head (the standard deviation of its slow part), the drifting channels "
+         "ringed over a bright halo with QC on. " + _DRIFT_WHAT,
+         "A channel much redder than its neighbors drifts more than they do. " + _DRIFT_MEANS,
+         _DRIFT_SETTINGS, _DRIFT + "DRIFT_meg_qc", _DRIFT + "drift_measures"),
+    _subject(
+        "drift_distribution",
+        "Every channel's drift size, one dot per channel colored by its brain area, over a box of all the channels "
+        "of the type. " + _DRIFT_WHAT,
+        "Read the dots along the horizontal axis only: their height is random, to keep them apart. The box spans the "
+        "middle half of the channels, with their median as its line; hover over a dot for its channel and value, "
+        "and click a brain area in the legend to hide or show its channels.",
+        "Dots far to the right of the box drift more than the others; with QC on, the dashed line is the "
+        "calculation's threshold and the channels beyond it are ringed. " + _DRIFT_MEANS,
+        _DRIFT_SETTINGS, _DRIFT + "DRIFT_meg_qc", _DRIFT + "flagged", "meg_qc.report.figures.drift.distribution"),
+    _subject(
+        "drift_traces",
+        "Each channel's slow part over the recording (its one-second means low-passed at [Drift] freq_max), as the "
+        "calculation kept it (four points per period of freq_max, every 2 s at 0.1 Hz), each centered on its own "
+        "mean: a channel's offset, thousands of microvolts on EEG, would hide its wander. One thin line per channel "
+        "colored by its brain area, the channels' median bold; with QC on, the drifting channels drawn over them, "
+        "wider, in the flag's color.",
+        "Time runs from the start of the analyzed recording. A flat band around zero is a quiet channel; a line that "
+        "climbs or falls steadily is a trend, one that wanders back and forth a slow oscillation, a step a sudden "
+        "change of level. Click a brain area in the legend to hide or show its channels; hover over a line for its "
+        "channel, its drift size and the value at that time.",
+        "One channel or a few that wander far from the others drift on their own (a contact, a sensor), and all the "
+        "channels moving together are a change of the whole recording (a reference, the field around the system, "
+        "the person moving). " + _DRIFT_MEANS,
+        _DRIFT_SETTINGS, _DRIFT + "slow_part", _DRIFT + "kept_points", "meg_qc.report.figures.drift.traces"),
     _map("std_map",
-         "The standard deviation (STD) of every channel on the head, in " + _UNITS + ": first each channel's median "
-         "over the epochs (what the dataset report's map draws), its STD over the whole recording one click away "
-         "(the Value buttons; the title and the color bar say which). The whole recording's STD holds every slow "
-         "drift the data keep, so it reads higher than the epochs' median"
+         "The standard deviation (STD) of every channel on the head, in " + _UNITS + ": first each channel's STD "
+         "over the whole recording, the value the noisy and flat flags are decided on; its median over the epochs "
+         "(what the dataset report's map draws) one click away (the Value buttons; the title, the color bar and the "
+         "line under the map say which). The whole recording's STD holds every slow change the data keep after the "
+         "high-pass, so it can read higher than the epochs' median"
          + ". With QC on, the channels the calculation flags are ringed (noisy) or framed (flat), each over a "
            "bright halo.",
          "A channel much redder than its neighbors is noisy, one much bluer may be flat or disconnected. A large "
@@ -450,9 +500,9 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
          _STD + "get_std_all_data"),
     _map("ptp_map",
          "The peak-to-peak amplitude (PtP) of every channel on the head, in " + _UNITS + ": first each channel's "
-         "median over the epochs; its 95th percentile over the epochs (what the dataset report's map draws) and "
-         "its PtP over the whole recording one click away (the Value buttons; the title and the color bar say "
-         "which)"
+         "PtP over the whole recording, the value the noisy and flat flags are decided on; its median and its 95th "
+         "percentile over the epochs (the 95th percentile is what the dataset report's map draws) one click away "
+         "(the Value buttons; the title, the color bar and the line under the map say which)"
          + ". " + _PTP_METHOD + " With QC on, the channels the calculation flags are ringed (noisy) or framed "
            "(flat).",
          "A channel much redder than its neighbors swings much more than they do (noise, jumps); one much bluer "
@@ -549,8 +599,8 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
         "the EEG electrodes as small spheres, colored by brain area, MNE's helmet for the system placed by the "
         "recording's device-to-head transform, the digitized head-shape points, the landmarks (NAS, LPA, RPA) and "
         "the head-position coils. No head surface is drawn: the points are what was measured.",
-        "Drag to turn it around its vertical axis, scroll to zoom; click an entry of the legend to hide or show "
-        "it. The facts under the figure say how many points of each kind there are and where they came from (the "
+        "Drag to turn it around its vertical axis, click in it and then scroll to zoom; click an entry of the legend "
+        "to hide or show it. The facts under the figure say how many points of each kind there are and where they came from (the "
         "recording, the dataset's files, a standard montage).",
         "Head-shape points far from the sensors, landmarks on the wrong side, or sensors outside the helmet mean "
         "the digitization or the device-to-head transform is wrong, and so is every map placed by it.",
@@ -565,7 +615,7 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
         "value, from red (poor) to green (very good), and always given with its number and a word.",
         "The bar's length is the GQI; the hatched segments after it are the points lost, which add up to 100 with "
         "it. The attempt switch in the top bar shows another attempt.",
-        "Many points lost to one part point to its measure page; a GQI that changes between attempts reflects "
+        "Many points lost to one part point to its quality metric's page; a GQI that changes between attempts reflects "
         "their settings, not the data.",
         "The weights of the parts ([GlobalQualityIndex] bad_ch_weight, correlation_weight, muscle_weight and "
         "psd_noise_weight), the ranges each part is scored on and [GlobalQualityIndex] correlation_threshold, "

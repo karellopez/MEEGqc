@@ -1,6 +1,6 @@
-"""A 3-D map's scene and QC marks (M3.3c2, the lead's L1 and L2; every 3-D map since 3.3c2m, #35): the scene fixed to
-what it draws, its camera near enough for the head or the helmet to fill its card and to stay whole turned to any side,
-and each QC mark in front of its sensor, toward the reader.
+"""A 3-D map's scene and QC marks (M3.3c2, the lead's L1 and L2; every 3-D map since 3.3c2m, #35; the marks drawn by
+the page since 3.3c2o, R4): the scene fixed to what it draws, its camera near enough for the head or the helmet to fill
+its card and to stay whole turned to any side, and each QC mark on its sensor, facing the reader.
 
 * :func:`frame`: the scene's ranges and aspect from what is drawn (the head or the helmet and the sensors), and the
   camera at the nearest distance at which it stays whole however it is turned about its vertical axis (the
@@ -8,11 +8,11 @@ and each QC mark in front of its sensor, toward the reader.
   for a map whose surface is hidden). The page sets that distance again for the figure's own size, after the reader
   tilts it and when the surface is shown or hidden (``frame3d``, assets/layout.js ``fitDistance``), keeping the
   reader's zoom.
-* :func:`facing`: each QC mark on the line from its sensor's center (an electrode's sphere, a coil's own tile: a
-  MEGIN location's magnetometer and gradiometers each their part of the square) to the camera, so it is drawn on the
-  sensor's middle from any side (a mark lifted outward stood beside its sensor at the edge); again by the page each
-  time the map is turned (``LAY.facing``).
-* :func:`flag_marks`: every 3-D map's QC marks, each over a bright halo.
+* :func:`flag_marks`: every 3-D map's QC marks as data the page draws over the scene (``marks3d``): each flagged
+  channel's center (an electrode's sphere, a coil's own tile: a MEGIN location's magnetometer and gradiometers each
+  their part of the square) and its outward direction, the ring or the square and its color. The page projects them
+  with the camera the reader sees, on every frame of a turn (a mark in the scene moved with a restyle stopped the
+  turn: plotly draws a scene again from its own camera), only those facing the reader, each over a bright halo.
 """
 from __future__ import annotations
 
@@ -23,7 +23,8 @@ import numpy as np
 
 from meg_qc.report import geometry as G
 from meg_qc.report import head3d as H
-from meg_qc.report.figures.common import HALO, MARKS, add_trace, arr
+from meg_qc.report.figures.common import MARKS, arr
+from meg_qc.report.figures.names import outward
 
 #: plotly's field of view in 3-D (its camera's, vertical, radians) and the share of the figure's width and height the
 #: head may take at most, turned to any side (the rest: a margin).
@@ -33,9 +34,7 @@ FILL = 0.92
 TURN_STEP = 5
 #: The direction the head is seen from at first: in front, to its right, from above.
 EYE = (1.35, 1.2, 0.75)
-#: A QC mark's distance from its electrode's center toward the reader (m), on the line to the camera (so it is drawn on
-#: the electrode's middle): clear of its own sphere and of the scalp rising beside an electrode on a slope (at 1.25
-#: radii the scalp hid half a ring seen from above).
+#: The room the scene leaves around what it draws (m): the electrodes' rims.
 LIFT = 2.5 * H.ELECTRODE_RADIUS
 
 
@@ -113,48 +112,24 @@ def fit_distance(hull: np.ndarray, eye, aspect: float, fov: float = FOV, fill: f
     return need
 
 
-def facing(centers: np.ndarray, frame3d: dict, eye, lift: float = LIFT) -> np.ndarray:
-    """Each QC mark's place: its electrode's center moved ``lift`` toward the camera at ``eye`` (the camera's
-    units; its place in the data is the middle and ``eye`` times the unit), so the mark is drawn on its electrode from
-    any side; the page's ``LAY.facing``."""
-    camera = np.asarray(frame3d["mid"], float) + np.asarray(eye, float) * frame3d["unit"]
-    toward = camera - centers
-    return centers + toward / np.linalg.norm(toward, axis=1, keepdims=True) * lift
-
-
-
 def flag_marks(s: dict, sensors: List[dict], flags, tiles: List[G.Tiles]) -> None:
-    """A 3-D map's QC marks (``flags``, :class:`meg_qc.report.figures.maps.Flags`): a ring or square over each flagged
-    channel, over a bright halo (:func:`_mark_traces`), where :func:`_marks_at` puts it."""
-    center_of, place_marks = _marks_at(s, sensors, tiles)
+    """A 3-D map's QC marks (``flags``, :class:`meg_qc.report.figures.maps.Flags`) as data the page draws (``marks3d``,
+    see the module's text): per flag its channels, their centers and outward directions (m), the mark's shape and
+    color and its label."""
+    center_of = sensor_centers(tiles, sensors)
+    middle = sensor_points(tiles).mean(axis=0)
+    by_name = {x["name"]: x for x in sensors}
+    marks = []
     for key, symbol, color in MARKS:
         flagged = [n for n in (flags.names.get(key) or []) if n in center_of]
         if not flagged:
             continue
         centers = np.array([center_of[n] for n in flagged])
-        traces = _mark_traces(s, place_marks(flagged, centers), flagged, symbol, color, flags.labels.get(key, key))
-        s["facing"]["marks"].append([traces, arr(centers.ravel(), "f4")])
-
-
-def _marks_at(s: dict, sensors: List[dict], tiles: List[G.Tiles]):
-    """Each channel's center (its own tile's or sphere's: a MEGIN location's magnetometer and gradiometers each their
-    part of the square) and where its marks go: in front of it toward the reader (:func:`facing` for the figure's
-    camera; the page faces them again each time the map is turned: ``facing``), so a mark is drawn on its sensor's
-    middle from every side."""
-    frame3d = s["frame3d"]
-    s["facing"] = {"lift": LIFT, "marks": []}
-    eye = [s["layout"]["scene"]["camera"]["eye"][a] for a in "xyz"]
-    return sensor_centers(tiles, sensors), lambda names, centers: facing(centers, frame3d, eye)
-
-
-def _mark_traces(s: dict, p: np.ndarray, flagged: List[str], symbol: str, color: str, label: str) -> List[int]:
-    """One flag's marks at ``p`` (a halo, then the ring or square naming its channel in the hover): their traces."""
-    common = {"type": "scatter3d", "x": arr(p[:, 0], "f4"), "y": arr(p[:, 1], "f4"), "z": arr(p[:, 2], "f4"),
-              "mode": "markers", "showlegend": False, "name": label}
-    halo = {"symbol": symbol, "size": 11, "color": HALO, "line": {"width": 6, "color": HALO}}
-    mark = {"symbol": symbol, "size": 9, "color": color, "line": {"width": 3, "color": color}}
-    return [add_trace(s, dict(common, hoverinfo="skip", marker=halo), qc=True),
-            add_trace(s, dict(common, text=[f"{n}: {label}" for n in flagged], hoverinfo="text", marker=mark), qc=True)]
+        normals = np.array([outward(by_name[n], c, middle) for n, c in zip(flagged, centers)])
+        marks.append({"key": key, "shape": "square" if symbol.startswith("square") else "circle", "color": color,
+                      "label": flags.labels.get(key, key), "names": flagged, "at": arr(centers.ravel(), "f4"),
+                      "normal": arr(normals.ravel(), "f4")})
+    s["marks3d"] = marks
 
 
 def sensor_centers(tiles: List[G.Tiles], sensors: List[dict]) -> Dict[str, np.ndarray]:
@@ -170,4 +145,5 @@ def sensor_centers(tiles: List[G.Tiles], sensors: List[dict]) -> Dict[str, np.nd
     return center_of
 
 
-__all__ = ["EYE", "FILL", "FOV", "LIFT", "TURN_STEP", "drawn_points", "facing", "fit_distance", "flag_marks", "frame", "sensor_centers", "sensor_points"]
+__all__ = ["EYE", "FILL", "FOV", "LIFT", "TURN_STEP", "drawn_points", "fit_distance", "flag_marks", "frame",
+           "sensor_centers", "sensor_points"]

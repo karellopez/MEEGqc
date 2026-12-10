@@ -5,7 +5,7 @@ resources put back, the channel x epoch map sorted and profiled as numpy would, 
 boxes, and the layout's rules (a card's columns, the heights, when a row of buttons becomes a pick (3.3c2, A15:
 the markup's rule the same), what a pick's search and steps find, where a hover label is moved back inside its
 card (A14), what leaves its panel), a value per sphere given to each of its vertices and the Color choice of
-a 3-D EEG map (A13), its camera's distance for a figure's size and its QC marks faced to the camera (L1, L2).
+a 3-D EEG map (A13), its camera's distance for a figure's size (L1, L2).
 The dataset report's (3.3c2): a distribution by task in each of its forms (its density the reports' own
 curve, its normalization meg_qc.summaries'), a channel x epoch map whose equal variants are held once, and the rows
 of a page filled."""
@@ -128,19 +128,16 @@ def _field() -> dict:
 
 
 def _camera() -> dict:
-    """An EEG head's frame (an elongated cloud of points), the camera's distance for figures of several shapes and
-    heights and the QC marks faced to three cameras, as Python computes them."""
+    """An EEG head's frame (an elongated cloud of points) and the camera's distance for figures of several shapes and
+    heights, as Python computes them."""
     rng = np.random.default_rng(5)
     points = rng.normal(size=(400, 3)) * [0.07, 0.09, 0.1] + [0.0, 0.01, -0.02]
     scene, frame3d, shared = scene3d.frame(points, points[:40])
     hull = scene3d._outline(points, np.array(frame3d["mid"]), frame3d["unit"])
-    centers = points[:6]
     eyes = [[1.2, 1.1, 0.7], [-2.0, 0.1, 0.3], [0.0, 0.0, 2.4]]
     outline = hull.ravel().astype(np.float32).astype(float)
     return {"frame": frame3d, "eye": [scene["camera"]["eye"][a] for a in "xyz"], "outline": arr(hull.ravel(), "f4"),
-            "distances": [[e, a, scene3d.fit_distance(outline, e, a)] for e in eyes[:2] for a in (0.5, 1.0, 1.3, 2.5)],
-            "centers": centers.ravel().tolist(), "lift": scene3d.LIFT,
-            "faced": [[e, scene3d.facing(centers, frame3d, e).T.tolist()] for e in eyes]}
+            "distances": [[e, a, scene3d.fit_distance(outline, e, a)] for e in eyes[:2] for a in (0.5, 1.0, 1.3, 2.5)]}
 
 
 def test_the_page_script_computes_what_python_computes(tmp_path):

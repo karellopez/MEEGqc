@@ -18,6 +18,7 @@ from meg_qc.report.page import Key, Page, Section
 #: The measures the ranking and the recording map hold: (family, column, label, scale).
 RANKED = (("std", "std_upper_tail", "STD, upper tail of the channels", 1.0),
           ("ptp", "ptp_upper_tail", "PtP, upper tail of the channels", 1.0),
+          ("drift", "drift_median", "Drift, median of the channels", 1.0),
           ("psd", "mains_ratio", "Mains share of the spectrum", 100.0),
           ("psd", "aperiodic_exponent", "Aperiodic exponent", 1.0),
           ("ecg", "ecg_p95_abs_corr", "ECG: upper tail of |r|", 1.0),
@@ -36,12 +37,14 @@ class FindingsPages:
             Section("Ranked", "fd-ranked", [
                 self.card("dataset.findings.ranking", "fd-ranking", "The subjects ranked", self.rankings(),
                           views=self.ranking_views(), view_label="Ranked by",
-                          sub="Each subject by its recordings' highest value of the chosen measure (largest first; the "
-                              "GQI lowest first), with their mean and median and the recording it comes from.")]),
-            Section("Every recording by every measure", "fd-map", [
-                self.card("dataset.findings.recording_map", "fd-map", "Recordings by measure",
+                          sub="Each subject by its recordings' highest value of the chosen quality metric (largest "
+                              "first; the GQI lowest first), with their mean and median and the recording it comes "
+                              "from.")]),
+            Section("Every recording by every quality metric", "fd-map", [
+                self.card("dataset.findings.recording_map", "fd-map", "Recordings by quality metric",
                           self.per_type(self.recording_map_key), help="dataset_recording_map",
-                          views=(("rec-values", "Recordings: measures"), ("sub-values", "Subjects: measures"),
+                          views=(("rec-values", "Recordings: quality metrics"),
+                                 ("sub-values", "Subjects: quality metrics"),
                                  ("rec-flags", "Recordings: flags", True), ("sub-flags", "Subjects: flags", True)),
                           view_label="Rows and values")]),
             Section("Epochs and tasks", "fd-epochs", [
@@ -50,7 +53,7 @@ class FindingsPages:
                           views=(("std", "By STD"), ("ptp", "By PtP"))),
                 self.card("dataset.findings.across_tasks", "fd-tasks", "Each subject across the tasks",
                           self.per_type(self.across_key), help="dataset_across_tasks",
-                          views=(("values", "Measures"), ("flags", "Flags", True)),
+                          views=(("values", "Quality metrics"), ("flags", "Flags", True)),
                           empty="One task: nothing to compare across tasks.")])], uses=("type", "attempt"))
 
     def ranking_views(self) -> tuple:

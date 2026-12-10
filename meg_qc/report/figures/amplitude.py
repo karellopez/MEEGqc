@@ -63,25 +63,31 @@ def distribution(amp: Amplitude, areas: dict, system: str, *, help: Optional[str
         return None
     names = [n for n, k in zip(amp.names, ok) if k]
     values = amp.values[ok]
-    data = [{"type": "box", "x": arr(values), "y0": 0, "orientation": "h", "name": "channels", "boxpoints": False,
-             "width": BOX_WIDTH, "line": {"width": 1, "color": "@u:fg2"}, "fillcolor": "@u:fg2/0.08",
-             "showlegend": False, "hovertemplate": f"{short}: %{{x:,.3~r}} {amp.unit}<extra>channels</extra>"}]
-    data += _area_dots(amp, names, values, areas, system)
-    s = spec(data, {"xaxis": axis(f"{long} over the recording ({amp.unit})"),
-                    "yaxis": {"visible": False, "range": [-0.5, 0.5], "fixedrange": True},
-                    "margin": {"l": 10, "r": 10, "t": 10, "b": 10}, "showlegend": True,
-                    "legend": {"orientation": "h", "x": 0, "y": 1.02, "yanchor": "bottom", "groupclick": "togglegroup",
-                               "bgcolor": "rgba(0,0,0,0)"},
-                    "hovermode": "closest"},
-             kind="Distribution", size=((360, 330), (620, 390)), help=help)
+    s = channel_dots(names, values, areas, system, amp.ch_type, short, amp.unit,
+                     f"{long} over the recording ({amp.unit})", help=help)
     _threshold_lines(s, amp)
     _flag_rings(s, amp, dict(zip(names, values)))
     return s
 
 
-def _area_dots(amp: Amplitude, names, values, areas: dict, system: str) -> List[dict]:
+def channel_dots(names, values, areas: dict, system: str, ch_type: str, what: str, unit: str, title: str, *,
+                 help: Optional[str] = None) -> dict:
+    """Every channel's value as a dot by brain area over the box of the channels (a distribution figure: the STD's,
+    the PtP's, the drift's), the axis titled ``title``; the thresholds and flags are the caller's."""
+    data = [{"type": "box", "x": arr(values), "y0": 0, "orientation": "h", "name": "channels", "boxpoints": False,
+             "width": BOX_WIDTH, "line": {"width": 1, "color": "@u:fg2"}, "fillcolor": "@u:fg2/0.08",
+             "showlegend": False, "hovertemplate": f"{what}: %{{x:,.3~r}} {unit}<extra>channels</extra>"}]
+    data += _area_dots(ch_type, what, unit, names, values, areas, system)
+    return spec(data, {"xaxis": axis(title), "yaxis": {"visible": False, "range": [-0.5, 0.5], "fixedrange": True},
+                       "margin": {"l": 10, "r": 10, "t": 10, "b": 10}, "showlegend": True,
+                       "legend": {"orientation": "h", "x": 0, "y": 1.02, "yanchor": "bottom",
+                                  "groupclick": "togglegroup", "bgcolor": "rgba(0,0,0,0)"},
+                       "hovermode": "closest"},
+                kind="Distribution", size=((360, 330), (620, 390)), help=help)
+
+
+def _area_dots(ch_type: str, short: str, unit: str, names, values, areas: dict, system: str) -> List[dict]:
     """The channels' dots, one trace per brain area (in the areas' order), each a legend entry."""
-    short = WORDS[amp.measure][0]
     by_area = {}
     for n, v in zip(names, values):
         by_area.setdefault(areas.get(n, "") or "Extra", []).append((n, v))
@@ -92,7 +98,7 @@ def _area_dots(amp: Amplitude, names, values, areas: dict, system: str) -> List[
                      "mode": "markers", "marker": {"size": 6, "color": f"@p:area.{area}",
                                                    "line": {"width": 0.5, "color": "@u:plot"}},
                      "name": area, "legendgroup": area,
-                     "customdata": [hover_line(n, amp.ch_type, area, short, v, amp.unit, system) for n, v in members],
+                     "customdata": [hover_line(n, ch_type, area, short, v, unit, system) for n, v in members],
                      "hovertemplate": "%{customdata}<extra></extra>"})
     return data
 
@@ -240,4 +246,4 @@ def _epoch_rows(amp: Amplitude) -> List[List[str]]:
     return rows
 
 
-__all__ = ["WORDS", "channel_epoch_map", "distribution", "numbers_rows", "over_epochs", "thresholds"]
+__all__ = ["WORDS", "channel_dots", "channel_epoch_map", "distribution", "numbers_rows", "over_epochs", "thresholds"]

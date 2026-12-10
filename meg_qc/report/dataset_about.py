@@ -1,8 +1,11 @@
 """The dataset report's About this report (M3.3c2): the dataset (its subjects, recordings, tasks, channel types and
-systems, the MEEGqc versions and settings that computed them, every recording), the settings (the calculation's and
+systems, the MEEGqc versions and settings that computed them, the filters by kind of measure, the drift and the EEG
+reference: since 3.3c2o; every recording), the settings (the calculation's and
 each GQI attempt's), the columns of the GQI tables, the files read and how the report was built.
 """
 from __future__ import annotations
+
+from collections import Counter
 
 import numpy as np
 
@@ -10,13 +13,38 @@ from meg_qc.report import info as INFO
 from meg_qc.report.dataset_measures import FAMILIES, unit_of
 from meg_qc.report.dataset_reading import ALL_TASKS
 from meg_qc.report.markup import E, table
+from meg_qc.report.measures import drift_reason
+from meg_qc.report.pages_about import filter_rows
 from meg_qc.report.page import Card, Key, Page, Section
 from meg_qc.report.parts import BY_ID
-from meg_qc.report.reading import TYPE_LABEL, TYPE_WORDS
+from meg_qc.report.reading import TYPE_LABEL, TYPE_WORDS, eeg_reference
 from meg_qc.summaries import provenance_note
 
 #: The first subjects the dataset's facts name (the others counted).
 SUBJECTS_NAMED = 60
+
+
+def _reference_counts(refs) -> list:
+    """The recordings' EEG references counted: the one applied (and set), where it was not possible and why, the one
+    recorded, the unit when a reference changed it."""
+    def recorded(x):
+        value = str(x.get("recorded") or "n/a")
+        return "not stated by the dataset" if value == "n/a" else value
+    units = sorted({str(x.get("unit")) for x in refs if x.get("unit") not in (None, "V")})
+    return [("EEG reference applied", _counted((f"{x.get('applied')} (set: {x.get('setting')})" for x in refs),
+                                               f" of {len(refs)} recordings", "in ")),
+            ("Not possible", _counted(str(x.get("not_possible")) for x in refs if x.get("not_possible"))),
+            ("Recorded reference", _counted(recorded(x) for x in refs)),
+            ("Unit of the EEG values", ", ".join(f"µ{u} (the reference's {u})" for u in units))]
+
+
+def _counted(values, of: str = " recordings", lead: str = "") -> str:
+    """Each distinct value with how many recordings say it ("" for none): "average (set: average) in 16 of 16
+    recordings", "CMS (16 recordings)"."""
+    counts = Counter(values)
+    if lead:
+        return "; ".join(f"{k} {lead}{v}{of}" for k, v in counts.items())
+    return "; ".join(f"{k} ({v}{of})" for k, v in counts.items())
 
 
 class AboutPages:
@@ -45,8 +73,11 @@ class AboutPages:
                 ("Systems", self.systems_words()), ("Subjects", self.subjects_words()),
                 ("Recordings", f"{len(d.recordings)}: " + ", ".join(f"{len(d.of_task(t))} of task {t}" for t in d.tasks)),
                 ("Channel types", self.channel_words()),
-                ("Measures computed", self.measures_words()),
+                ("Quality metrics computed", self.measures_words()),
                 ("Computed by", self.versions_words())]
+        rows += filter_rows(self.settings, any("DRIFT" in r.simple for r in d.recordings))
+        rows.append(("Drift", self.drift_words()))
+        rows += self.reference_words()
         if d.attempts:
             rows.append(("GQI attempts", ", ".join(f"{a.label} ({len(a.rows)} recordings)" for a in d.attempts)))
         return "<dl class='facts'>" + "".join(f"<dt>{E(k)}</dt><dd>{E(v)}</dd>" for k, v in rows) + "</dl>"
@@ -83,6 +114,21 @@ class AboutPages:
         out.append(f"head motion {head}")
         return ", ".join(out) + f" of {len(recs)} recordings"
 
+    def drift_words(self) -> str:
+        """How many recordings have drift, and why the others have none (their outputs, their settings, their
+        length), each reason with its count."""
+        recs = self.data.recordings
+        n = sum(1 for r in recs if r.drift_found is not None)
+        reasons = Counter(drift_reason(r.simple) for r in recs if r.drift_found is None)
+        why = "; ".join(f"{text.rstrip('.')} ({k} recording{'s' if k != 1 else ''})" for text, k in reasons.items())
+        return f"measured in {n} of {len(recs)} recordings" + (f". {why}." if why else "")
+
+    def reference_words(self) -> list:
+        """The EEG reference as the recordings say it (none for MEG): the one set and applied, in how many
+        recordings, where it was not possible and why, the references the dataset recorded, the unit."""
+        refs = [x for x in (eeg_reference(r.simple) for r in self.data.recordings) if x]
+        return [(k, v) for k, v in _reference_counts(refs) if v] if refs else []
+
     def versions_words(self) -> str:
         """The MEEGqc versions that computed the recordings, and the note when they differ in version or settings."""
         versions = sorted({str(r.summary.get("meegqc_version")) for r in self.data.recordings
@@ -99,7 +145,8 @@ class AboutPages:
                               if np.isfinite(r.value(t, "n_channels")))
             rows.append([E(r.key), E(r.label), f"{dur:.1f}&#160;s" if np.isfinite(dur) else "n/a", E(chans),
                          E(r.text("metrics").replace(",", ", ")), E(str(r.summary.get("meegqc_version") or "n/a"))])
-        return table(["Recording", "Subject, task and run", "Duration", "Channels", "Measures computed", "MEEGqc"],
+        return table(["Recording", "Subject, task and run", "Duration", "Channels", "Quality metrics computed",
+                      "MEEGqc"],
                      rows, num_cols=(2,))
 
     def settings_section(self) -> Section:

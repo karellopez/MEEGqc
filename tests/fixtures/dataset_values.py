@@ -14,7 +14,10 @@ Checks, for every channel type and task the report shows:
 * the GQI figure: each attempt's table, recording by recording;
 * the channel x epoch maps: Dataset{STDs,PtPsManual}'s median, mean and q95 rows of the task, channel by channel;
 * the maps (boxes view): DatasetChannels' <value>_mean of the task (x100 for the mains share);
-* the muscle envelope: DatasetMuscleProfile's quantiles of the task.
+* the muscle envelope: DatasetMuscleProfile's quantiles of the task;
+* the drift (3.3c2o: the summaries do not gather it): each recording's median drift and share of drifting channels
+  from its SimpleMetrics DRIFT block, every channel's drift from its Drift table, the map's value of a channel the
+  mean of its drift over the task's recordings, all in the display units (fT, fT/cm, µV).
 """
 from __future__ import annotations
 
@@ -82,7 +85,7 @@ class Data:
         self.folder, self.modality = Path(folder), modality
         self.files = {}
         for f in calc.rglob(f"*_{modality}.*"):
-            m = re.match(r"(.*)_desc-(ChannelSummary|EpochSummary|SimpleMetrics|Summary)_" + modality, f.name)
+            m = re.match(r"(.*)_desc-(ChannelSummary|EpochSummary|SimpleMetrics|Summary|Drift)_" + modality, f.name)
             if m:
                 self.files[(m.group(1), m.group(2))] = f
         self.gqi = {}
@@ -339,13 +342,56 @@ def check_muscle(specs, cards, data):
             same(f"muscle-env {task} {t}", "muscle envelope", dec(med[0]["y"]), rows["q50"].to_numpy(float))
 
 
+#: The display units' factor from SI (fT, fT/cm for a TRIUX's planar gradiometers, µV): the drift is stored in SI.
+DRIFT_FACTOR = {"mag": 1e15, "grad": 1e13, "eeg": 1e6}
+
+
+def _drift_block(data, key, t):
+    return (((data.table(key, "SimpleMetrics") or {}).get("DRIFT") or {}).get("DRIFT_all_time_series") or {}).get(t) or {}
+
+
+def drift_values(data, t, what):
+    """A recording's median drift ("rec"), its share of drifting channels ("flag"), or every channel's drift
+    ("chan"), by task, read with pandas and json alone."""
+    def get(task):
+        if what == "chan":
+            out = [pd.to_numeric(d[d["Type"] == t]["Drift"], errors="coerce").to_numpy(float) * DRIFT_FACTOR[t]
+                   for d in (data.table(k, "Drift") for k in data.keys(task, t)) if d is not None]
+            return np.concatenate(out) if out else np.array([])
+        key = "median_drift" if what == "rec" else "percent_of_drifting_ch"
+        scale = DRIFT_FACTOR[t] if what == "rec" else 1.0
+        return np.array([_number(_drift_block(data, k, t).get(key)) * scale for k in data.keys(task, t)], dtype=float)
+    return get
+
+
+def check_drift(specs, cards, data):
+    """The drift's distributions, flags and map against the stored files."""
+    labels = {"Median drift of the channels": "rec", "Each channel's drift size": "chan", "Drifting channels": "flag"}
+    for cid in ("drift-dist", "drift-flags"):
+        for attrs, views, _h in cards.get(cid, []):
+            t = attrs.get("type")
+            for sid in [x for v in views.values() for x in v]:
+                check_dist(f"{cid} {t}", specs[sid], data, t,
+                           lambda label, t=t: drift_values(data, t, labels[label]) if label in labels else None)
+    for attrs, views, _h in cards.get("drift-map", []):
+        task, t = attrs.get("rec"), attrs.get("type")
+        if t == "both":
+            continue
+        for sid in views.get("boxes", []):
+            (layer,) = specs[sid]["layers"]
+            tables = [d[d["Type"] == t] for d in (data.table(k, "Drift") for k in data.keys(task, t)) if d is not None]
+            means = pd.concat(tables).groupby("Name")["Drift"].mean() * DRIFT_FACTOR[t]
+            same(f"drift-map {task} {t}", "drift map values", dec(layer["values"]),
+                 means.reindex(layer["names"]).to_numpy(float))
+
+
 def check(report, folder, modality) -> dict:
     """Every check above of one report (its file) against the analysis folder it was built from."""
     done.clear()
     failures.clear()
     specs, cards, _meta = page(report)
     data = Data(folder, modality)
-    for fn in (check_family_dists, check_gqi, check_cem, check_maps, check_muscle):
+    for fn in (check_family_dists, check_gqi, check_cem, check_maps, check_muscle, check_drift):
         try:
             fn(specs, cards, data)
         except Exception as exc:  # a crash is a failure, said

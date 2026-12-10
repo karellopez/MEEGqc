@@ -3,7 +3,7 @@
 One report per subject and modality (MEG, EEG), built from the calculation's
 outputs (:mod:`meg_qc.report.reading`) into the pages the approved structure
 gives (:mod:`meg_qc.report.parts`): About this report, Overview, What to look at,
-the Measures (STD, PtP, PSD, ECG, EOG, Muscle, Head motion, Events) and the
+the Quality metrics (STD, PtP, Drift, PSD, ECG, EOG, Muscle, Head motion, Events) and the
 Quality index. What the thresholds flag (QC) is drawn on the measures' own
 figures and tagged, so the page's QC switch hides it and leaves the QA.
 :func:`build` returns the report (:class:`meg_qc.report.page.Report`); the
@@ -11,7 +11,7 @@ driver (:mod:`meg_qc.report.build`) writes it. The :class:`Builder` holds what
 every page uses (the cards, the switches, the maps' places); its pages are
 written by the classes it is made of: :mod:`meg_qc.report.pages_about`,
 :mod:`~meg_qc.report.pages_overview` (Overview, What to look at),
-:mod:`~meg_qc.report.pages_measures` (STD, PtP, PSD),
+:mod:`~meg_qc.report.pages_measures` (STD, PtP, Drift, PSD),
 :mod:`~meg_qc.report.pages_artifacts` (ECG, EOG, Muscle, Head motion) and
 :mod:`~meg_qc.report.pages_quality` (Events, Quality index); where its maps put
 the channels, by :mod:`meg_qc.report.places`.
@@ -138,7 +138,7 @@ class Builder(Pages, MapPlaces):
         """Each page's writer, by the page's name in :mod:`meg_qc.report.parts`."""
         return {"about": self.page_about, "overview": self.page_overview, "findings": self.page_findings,
                 "std": lambda e: self.page_amplitude(e, "std"), "ptp": lambda e: self.page_amplitude(e, "ptp"),
-                "psd": self.page_psd, "ecg": lambda e: self.page_artifact(e, "ecg"),
+                "drift": self.page_drift, "psd": self.page_psd, "ecg": lambda e: self.page_artifact(e, "ecg"),
                 "eog": lambda e: self.page_artifact(e, "eog"), "muscle": self.page_muscle,
                 "head": self.page_head, "events": self.page_events, "gqi": self.page_gqi}
 
@@ -156,7 +156,7 @@ class Builder(Pages, MapPlaces):
         if attempts:
             switches.append({"id": "attempt", "label": "GQI attempt", "options": [[a, f"Attempt {a}"] for a in attempts]})
         self.r.meta = {
-            "about": self.r.about, "switches": switches,
+            "about": self.r.about, "switches": switches, "names": {"dataset": self.data.dataset_name},
             "recordings": [{"key": r.key, "ent": {d["id"]: r.entity(d["id"]) for d in dims}, "types": r.types,
                             "attempts": [str(a) for a, _f in r.gqi], "label": r.label} for r in recs],
             "default_type": _default_type(recs, types),

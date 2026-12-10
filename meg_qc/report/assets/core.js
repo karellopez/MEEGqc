@@ -151,22 +151,26 @@
     return out;
   };
   /** Each vertex's color: the scale's color of its field value (between cmin and cmax, reversed when asked), mixed
-      toward ``base`` (the surface's own color) as the field's reach fades (0: the surface alone). */
+      toward ``base`` (the surface's own color) as the field's reach fades (0: the surface alone). A see-through
+      ``base`` (rgba: a MEG helmet's glass) fades the alpha too, from the field's opaque color to the glass's. */
   M.fieldColors = function fieldColors(values, reach, scale, cmin, cmax, base, reverse) {
     const r = M.dec(reach), b = parseRgb(base), out = new Array(values.length);
     for (let i = 0; i < values.length; i++) {
       let t = cmax > cmin ? (values[i] - cmin) / (cmax - cmin) : 0.5;
       if (reverse) t = 1 - t;
-      const c = parseRgb(M.scaleColor(scale, t)), a = r[i];
-      out[i] = `rgb(${Math.round(b[0] + a * (c[0] - b[0]))},${Math.round(b[1] + a * (c[1] - b[1]))},${Math.round(b[2] + a * (c[2] - b[2]))})`;
+      const c = parseRgb(M.scaleColor(scale, t)), a = r[i], rgb = [0, 1, 2].map((k) => Math.round(b[k] + a * (c[k] - b[k]))).join(",");
+      out[i] = b[3] < 1 ? `rgba(${rgb},${+(b[3] + a * (1 - b[3])).toFixed(3)})` : `rgb(${rgb})`;
     }
     return out;
   };
+  /** A color as [r, g, b, alpha] (hex, rgb or rgba). */
   function parseRgb(c) {
     const s = String(c).trim();
-    if (s[0] === "#") { const h = s.slice(1); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+    if (s[0] === "#") { const h = s.slice(1); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), 1]; }
     const m = s.match(/rgba?\(([^)]+)\)/);
-    return m ? m[1].split(",").slice(0, 3).map(Number) : [128, 128, 128];
+    if (!m) return [128, 128, 128, 1];
+    const v = m[1].split(",").map(Number);
+    return [v[0], v[1], v[2], v.length > 3 && Number.isFinite(v[3]) ? v[3] : 1];
   }
 
   // ------------------------------------------------------------------ shared resources and the walk that resolves a spec

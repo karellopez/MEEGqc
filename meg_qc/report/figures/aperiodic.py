@@ -29,6 +29,10 @@ from meg_qc.report.measures import Aperiodic, Spectra
 from meg_qc.report.palette import area_order
 
 
+#: How faint a channel's line is (the color's alpha): the type's average and fit stand out over them.
+CHANNEL_ALPHA = 0.3
+
+
 def power_unit(unit: str) -> str:
     return f"{unit}²/Hz" if "/" not in unit else f"({unit})²/Hz"
 
@@ -60,8 +64,10 @@ def aperiodic_fit(ap: Aperiodic, sp: Optional[Spectra], areas: dict, system: str
 
     def line(i, name, area, first):
         e, r2 = exponent_of.get(name, np.nan), r2_of.get(name, np.nan)
+        # faint by its color's own alpha, never the trace's opacity: an opacity is a group the browser composites
+        # line by line, 102 of them on every hover (R6)
         return {"type": "scatter", "x": {"$ref": "fit_freqs"}, "y": arr(power[i], "f4"), "mode": "lines",
-                "line": {"width": 0.8, "color": f"@p:area.{area}"}, "opacity": 0.3, "name": name, "legendgroup": area,
+                "line": {"width": 0.8, "color": f"@p:area.{area}/{CHANNEL_ALPHA}"}, "name": name, "legendgroup": area,
                 "showlegend": first, "meta": name,
                 "hovertemplate": (f"{name} ({area}): exponent {num(e)}, R² {num(r2, 2)}<br>%{{x}} Hz: %{{y:,.3~r}} {unit}"
                                   "<extra></extra>")}
@@ -101,8 +107,9 @@ def _summary_lines(power: np.ndarray, xf: np.ndarray, fit, mean_fit, unit: str) 
     with np.errstate(divide="ignore", invalid="ignore"):
         geo = 10 ** np.nanmean(np.log10(np.where(power > 0, power, np.nan)), axis=0)
     # a spectrum over the stored frequencies, bold; a fit over the fit's range, dashed (each named in its hover)
+    # the average in the theme's ink (as prominent in dark as in light), the fit in the palette's fit color
     spectrum = {"type": "scatter", "mode": "lines", "x": {"$ref": "fit_freqs"},
-                "line": {"width": 3.2, "color": "@p:line.average"},
+                "line": {"width": 3.2, "color": "@u:fg"},
                 "hovertemplate": f"%{{y:,.3~r}} {unit} at %{{x}} Hz"}
     line = dict(spectrum, x=arr(xf), line={"width": 3.2, "color": "@p:line.fit", "dash": "dash"},
                 hovertemplate=f"%{{y:,.3~r}} {unit} at %{{x:.2f}} Hz")

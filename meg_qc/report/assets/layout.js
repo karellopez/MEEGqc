@@ -184,24 +184,13 @@
     }
     return need;
   };
-  /** Each QC mark's place in an EEG head's scene: its electrode's center (``centers``, x y z after each other, m)
-      moved ``lift`` toward the camera at ``eye`` (the camera's units: in the data, ``mid`` plus ``eye`` times
-      ``unit``), so the mark is drawn on its electrode from any side (meg_qc.report.figures.scene3d.facing): [xs, ys, zs]. */
-  L.facing = function facing(centers, mid, unit, eye, lift) {
-    const cam = [0, 1, 2].map((a) => mid[a] + eye[a] * unit), out = [[], [], []];
-    for (let k = 0; k + 2 < centers.length; k += 3) {
-      const d = [0, 1, 2].map((a) => cam[a] - centers[k + a]), n = Math.hypot(d[0], d[1], d[2]) || 1;
-      for (let a = 0; a < 3; a++) out[a].push(centers[k + a] + d[a] / n * lift);
-    }
-    return out;
-  };
   /** Which traces of a 3-D map show (meg_qc.report.figures.surface.surface_visible, by the spec's ``surface`` roles):
       its Color choice (0: the measure on the surface, the sensors plain; 1: on the sensors, the surface plain; 2: on
       both, the sensors rimmed) and whether the surface is shown (hidden: the sensors alone carry the measure). */
   L.surfaceVisible = function surfaceVisible(color, shown) {
     const [field, colored] = shown ? [[true, false], [false, true], [true, true]][color] : [false, true];
     return { surface_field: shown && field, surface_plain: shown && !field, sensors_plain: !colored, sensors_colored: colored,
-      rims: shown && field && colored };
+      rims: shown && field && colored, surface_fade: shown && field };
   };
   /** Points of a 3-D map's scene on the screen, as plotly's perspective camera shows them: ``points`` (data, m, x y z
       after each other) in the camera's units around ``mid`` (``unit``), seen from ``camera`` (eye, center, up, the

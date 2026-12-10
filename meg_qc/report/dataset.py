@@ -4,7 +4,7 @@ One report per dataset and modality (MEG, EEG), built from the calculation's
 summaries, each recording's SimpleMetrics and every GQI attempt found
 (:mod:`meg_qc.report.dataset_reading`), into the pages the approved structure
 gives (:mod:`meg_qc.report.parts`, level ``dataset``): About this report,
-Overview, What to look at, the Measures (STD, PtP, PSD, ECG, EOG, Muscle, Head
+Overview, What to look at, the Quality metrics (STD, PtP, PSD, ECG, EOG, Muscle, Head
 motion) and the Quality index. It is the subject report's page (the same shell,
 menu, top bar, cards, layout, Style menus, palettes and explanations,
 :mod:`meg_qc.report.page`); its top bar switches the task (and "All tasks" with
@@ -18,7 +18,7 @@ driver (:func:`meg_qc.report.dataset_build.make_dataset_reports`) writes it. The
 :class:`Builder` holds what every page uses; its pages are written by the
 classes it is made of: :mod:`meg_qc.report.dataset_about` (About this report),
 :mod:`meg_qc.report.dataset_overview` (Overview), :mod:`meg_qc.report.dataset_findings`
-(What to look at), :mod:`meg_qc.report.dataset_measures` (the Measures) and
+(What to look at), :mod:`meg_qc.report.dataset_measures` (the Quality metrics) and
 :mod:`meg_qc.report.dataset_quality` (the Quality index); its maps are placed by :mod:`meg_qc.report.places`, at one
 recording of each task.
 """
@@ -129,7 +129,7 @@ class Builder(AboutPages, OverviewPages, FindingsPages, MeasurePages, QualityPag
         """Each page's writer, by the page's name in :mod:`meg_qc.report.parts`."""
         out = {"about": self.page_about, "overview": self.page_overview, "findings": self.page_findings,
                "gqi": self.page_gqi}
-        for family in ("std", "ptp", "psd", "ecg", "eog", "muscle", "head"):
+        for family in ("std", "ptp", "drift", "psd", "ecg", "eog", "muscle", "head"):
             out[family] = (lambda e, f=family: self.page_family(e, f))
         return out
 
@@ -149,7 +149,8 @@ class Builder(AboutPages, OverviewPages, FindingsPages, MeasurePages, QualityPag
                              "options": [[a.key, a.label] for a in self.data.attempts]})
         self.r.meta = {"about": self.r.about, "switches": switches, "recordings": recs,
                        "default_type": _default_type([_Types(recs[0]["types"])], types) if recs else "",
-                       "attempts": [a.key for a in self.data.attempts], "default_attempt": self.data.first_attempt}
+                       "attempts": [a.key for a in self.data.attempts], "default_attempt": self.data.first_attempt,
+                       "names": {"dataset": self.data.name}}
 
     def page(self, entry, sections: list[Section], uses=("rec", "type"), absent: str = "") -> Page:
         sections = [Section(s.title, s.anchor, [c for c in s.cards if c is not None], s.text) for s in sections]

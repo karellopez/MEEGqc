@@ -45,7 +45,7 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
     return (
         make(
             "dataset_summary_strip",
-            "One value of each recording for a measure family, by task: the mean standard deviation (STD) and "
+            "One value of each recording for a quality metric, by task: the mean standard deviation (STD) and "
             "peak-to-peak amplitude (PtP) of its channels, the share of its spectrum at the mains frequency, the "
             "aperiodic exponent of its average power spectrum, the mean correlation of its channels with the "
             "heartbeats of the electrocardiogram (ECG) and the blinks of the electrooculogram (EOG), its mean muscle "
@@ -77,10 +77,10 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             "Every recording's Global Quality Index (GQI) in one attempt by task, the points each of its four parts took away (the noisy and "
             "flat channels, the heartbeats and blinks, muscle, the noise peaks of the amplitude spectrum from the power "
             "spectral density (PSD)), and the "
-            "seven measures it scored, as the attempt's table holds them.",
+            "seven quality metrics it scored, as the attempt's table holds them.",
             "The Value buttons choose what is drawn; a dot is a recording (hover for which). The attempt switch in "
             "the top bar shows another attempt; the table under the figure lists every recording.",
-            "A part that takes many points from many recordings points to its measure page; a GQI that changes between "
+            "A part that takes many points from many recordings points to its quality metric's page; a GQI that changes between "
             "attempts reflects their settings, not the data.",
             "[GlobalQualityIndex] bad_ch_weight, correlation_weight, muscle_weight, psd_noise_weight, the ranges each "
             "part is scored on and correlation_threshold, as the attempt used them.",
@@ -88,15 +88,15 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             ds + "dataset_quality.QualityPages"),
         make(
             "dataset_recording_map",
-            "Every recording (or subject, the median of its recordings) by every measure: each column one measure, "
+            "Every recording (or subject, the median of its recordings) by every quality metric: each column one quality metric, "
             "colored by its robust z score over the rows (the value minus the median, divided by the interquartile "
-            "range), so measures of different units compare. With QC on, the Flags view shows what the thresholds flag "
+            "range), so quality metrics of different units compare. With QC on, the Flags view shows what the thresholds flag "
             "instead.",
             "Red cells stand above the dataset's middle, blue ones below; hover for the value and its unit. A row "
             "that is red in many columns is a recording to look at.",
-            "A whole column of extreme cells means a few recordings differ a lot from the rest in that measure; check "
+            "A whole column of extreme cells means a few recordings differ a lot from the rest in that quality metric; check "
             "them on its page.",
-            "No setting changes it: the z score is the measures' own values, rescaled.",
+            "No setting changes it: the z score is the quality metrics' own values, rescaled.",
             ds + "dataset_findings._recording_map", fig + "groups.recording_map", "meg_qc.summaries.robust_normalize"),
         make(
             "dataset_epoch_profiles",
@@ -114,18 +114,39 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
         make(
             "dataset_across_tasks",
             "Each subject's value in each task (the mean of its recordings of the task) as a thin line, and the median "
-            "of the subjects bold, for the measure the buttons choose; with QC on, the Flags view does the same for what "
+            "of the subjects bold, for the quality metric the buttons choose; with QC on, the Flags view does the same for what "
             "the thresholds flag.",
-            "Lines that run together mean the task changes the measure for everyone; a line far from the others is a "
+            "Lines that run together mean the task changes the quality metric for everyone; a line far from the others is a "
             "subject that differs in every task.",
             "One subject jumping in one task points to that recording; a shift of every line between tasks is the "
             "tasks' own difference, not a fault.",
-            "No setting changes it: it shows the measures as the calculation computed them.",
+            "No setting changes it: it shows the quality metrics as the calculation computed them.",
             ds + "dataset_findings.FindingsPages", fig + "groups.across_tasks"),
         ds_map("std", "The standard deviation (STD) of each channel: the dataset's mean over the task's recordings of "
                        "its median over the epochs, on the head, in " + units + ".",
                 "A channel redder than its neighbors in the mean of the recordings is noisy in many of them; check the "
                 "channel x epoch map.", std_data),
+        make("dataset_drift_map",
+             "Each channel's drift size (the standard deviation of its slow part below [Drift] freq_max, measured "
+             "before the high-pass the other quality metrics read), the dataset's mean over the task's recordings "
+             "(each recording's Drift table), on the head, in " + units + " (µV/m² after a Laplacian EEG reference).",
+             map_read,
+             "A channel redder than its neighbors drifts in many recordings: on EEG an electrode whose contact is poor "
+             "or changing (gel, sweat, a moving cable), on MEG a sensor whose offset creeps; an area that drifts "
+             "together points to sweat or a shared contact.",
+             "[GENERAL] Drift, [Drift] freq_max and [Drift] drift_lvl; [EEG] reference_method on EEG.",
+             ds + "dataset_measures.MeasurePages", "meg_qc.calculation.metrics.drift_meg_qc.DRIFT_meg_qc"),
+        make("dataset_drift_distribution",
+             "The drift of every recording (the median of its channels' drift sizes, as its simple metrics hold it) "
+             "and of every channel of every recording (each recording's Drift table), by task, in " + units + ". The "
+             "drift size is the standard deviation of a channel's slow part below [Drift] freq_max, measured before "
+             "the high-pass the other quality metrics read.",
+             dist_read,
+             "A recording far above the others of its task drifts as a whole (a reference, the person sweating, slow "
+             "changes of the field around the system); a long upper tail of the channels points to single electrodes "
+             "or sensors drifting.",
+             "[GENERAL] Drift, [Drift] freq_max and [Drift] drift_lvl; [EEG] reference_method on EEG.",
+             *(dist_of + ("meg_qc.calculation.metrics.drift_meg_qc.DRIFT_meg_qc",))),
         ds_map("ptp", "The peak-to-peak amplitude (PtP) of each channel: the dataset's mean over the task's recordings "
                        "of its 95th percentile over the epochs, on the head, in " + units + ".",
                 "A channel redder than its neighbors swings more than they do in many recordings.",
@@ -193,13 +214,13 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             ds + "dataset_measures._cem_spec", "meg_qc.summaries.dataset_matrices"),
         make(
             "dataset_fingerprint",
-            "One point per recording: its central value of the measure (the median or the mean of its channels) "
+            "One point per recording: its central value of the quality metric (the median or the mean of its channels) "
             "against its upper tail, a color and a symbol per task.",
             "Points along a line are recordings that differ in level only; a point high above the line has a few "
             "channels far above its others.",
             "A point alone in a corner is a recording to open (its hover names it); a task whose points all sit apart "
             "from the others is a task to check.",
-            "No setting changes it beyond those of its measure: [Filtering] l_freq changes every value but those of "
+            "No setting changes it beyond those of its quality metric: [Filtering] l_freq changes every value but those of "
             "the heartbeats and blinks, [Filtering] h_freq the standard deviation and peak-to-peak amplitude.",
             ds + "dataset_measures.MeasurePages", fig + "groups.fingerprint"),
         make(
@@ -212,7 +233,7 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             "per minute, the share of seconds above the head motion threshold. Read from each recording's own "
             "results: the same values the Global Quality Index (GQI) copies.",
             "The Flag buttons choose what is drawn; a dot is a recording in its group's color (hover for which).",
-            "Recordings whose shares are far above their task's are those whose measures to check first; a share high "
+            "Recordings whose shares are far above their task's are those whose quality metrics to check first; a share high "
             "in every recording points to the thresholds rather than the data.",
             "[STD] std_lvl, [PTP_manual] std_lvl, [GlobalQualityIndex] correlation_threshold, [Muscle] "
             "threshold_muscle and [Head_movement] fd_threshold_mm.",

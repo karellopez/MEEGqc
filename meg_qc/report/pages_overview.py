@@ -107,8 +107,8 @@ class OverviewPages:
                         "its parts</a></p>")
 
     def kpis(self, r: RecordingData, t: str) -> Optional[Key]:
-        tiles = (self._amplitude_tiles(r, t) + self._spectrum_tiles(r, t) + self._artifact_tiles(r, t)
-                 + self._muscle_head_tiles(r, t))
+        tiles = (self._amplitude_tiles(r, t) + _drift_tiles(r, t) + self._spectrum_tiles(r, t)
+                 + self._artifact_tiles(r, t) + self._muscle_head_tiles(r, t))
         if not tiles:
             return None
         return Key(html=f"<div class='kpis'>{''.join(tiles)}</div>")
@@ -184,7 +184,8 @@ class OverviewPages:
             rows.append([E(r.key), E(r.label), f"{r.duration:.1f}&#160;s" if r.duration is not None else "n/a",
                          E(", ".join(f"{cts[t].get('n_channels')} {TYPE_LABEL[t]}" for t in r.types if t in cts)),
                          E(", ".join(measures))])
-        return table(["Recording", "Task and run", "Duration", "Channels", "Measures computed"], rows, num_cols=(2,))
+        return table(["Recording", "Task and run", "Duration", "Channels", "Quality metrics computed"], rows,
+                     num_cols=(2,))
 
     def notes_html(self, r: RecordingData) -> Optional[Key]:
         boxes, said = [], set()
@@ -211,8 +212,8 @@ class OverviewPages:
                       self.keys_for(self.outliers))])])
 
     def ranked(self, r: RecordingData, t: str) -> Optional[Key]:
-        items = (self._amplitude_items(r, t) + self._following_items(r, t) + self._spectrum_items(r, t)
-                 + _muscle_head_items(r, t))
+        items = (self._amplitude_items(r, t) + _drift_items(r, t) + self._following_items(r, t)
+                 + self._spectrum_items(r, t) + _muscle_head_items(r, t))
         if not items:
             return None
         items.sort(key=lambda x: (x[0] is None, -(x[0] or 0.0), -(x[5] if len(x) > 5 else 0.0)))
@@ -252,7 +253,7 @@ class OverviewPages:
                             "STD, PtP or the aperiodic exponent.</p>")
         return Key(html="<p class='note'>Channels 3 or more interquartile ranges from their type's median (the robust "
                         "z score MEEGqc's summaries use), largest first.</p>"
-                        + table(["Measure", "Channel", "Brain area", "Value", "Robust z"], rows, num_cols=(3, 4)))
+                        + table(["Quality metric", "Channel", "Brain area", "Value", "Robust z"], rows, num_cols=(3, 4)))
 
     def _amplitude_outliers(self, r: RecordingData, t: str):
         from meg_qc.summaries import robust_normalize
@@ -296,6 +297,27 @@ def _flag_items(a, measure: str, fam: str, n: int):
 RANK_RULE = ("Ranked by the share each flag takes of its whole (the channels, the epochs, the average spectrum or the "
              "seconds), largest first; muscle events are counted, not a share of anything: they follow the shares, "
              "with their rate per minute.")
+
+
+def _drift_tiles(r: RecordingData, t: str):
+    """The drift's key numbers: the channels' median drift size and (QC) the drifting channels."""
+    d = r.drift(t)
+    if d is None or not np.isfinite(d.size).any():
+        return []
+    n = len(d.names)
+    return [_tile("Drift, median of the channels", num(float(np.nanmedian(d.size))), d.unit,
+                  f"slow part below {num(d.settings.get('freq_max'))} Hz", "#drift"),
+            _tile("Drifting channels", str(len(d.drifting)), f"of {n}",
+                  percent(100 * len(d.drifting) / n if n else 0), "#drift", True, bool(d.drifting))]
+
+
+def _drift_items(r: RecordingData, t: str):
+    """What the drift threshold flags, as a ranked item: the share of drifting channels."""
+    d = r.drift(t)
+    if d is None or not d.names:
+        return []
+    n = len(d.names)
+    return [(100 * len(d.drifting) / n, f"{len(d.drifting)} of {n} channels drifting", "#drift", d.drifting, "Drift")]
 
 
 def _muscle_head_items(r: RecordingData, t: str):

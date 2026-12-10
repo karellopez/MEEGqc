@@ -5,7 +5,7 @@ EOG; :mod:`meg_qc.report.dataset_quality`), its values on the head (by task),
 over time (the PSD profile, the muscle envelope), their distribution (every
 recording, and where stored every channel and epoch), the channel x epoch maps
 (STD, PtP), the aperiodic slope (PSD), the recordings' fingerprint, then what
-the thresholds flag (QC, one dot per recording) and the numbers. The Quality
+the thresholds flag (QC, one dot per recording) and the QC results. The Quality
 index: :mod:`meg_qc.report.dataset_quality`.
 """
 from __future__ import annotations
@@ -73,6 +73,10 @@ FAMILIES: Dict[str, Family] = {f.key: f for f in (
             Stat("ptp_q99", "Each channel's 99th percentile over the epochs")),
            "ptp_", "ptp_q95", "95th percentile of the PtP over the epochs", True, "",
            ("ptp_noisy_ch", "ptp_flat_ch", "ptp_noisy_ep", "ptp_flat_ep")),
+    # drift: what each recording's SimpleMetrics DRIFT block and Drift table hold (the summaries do not gather it)
+    Family("drift", "Drift", "Drift", (Stat("drift_median", "Median drift of the channels"),),
+           ("drift_median", "drift_median"), (Stat("drift_size", "Each channel's drift size"),), "", "drift_size",
+           "drift size", True, "", ("drift_ch",)),
     Family("psd", "PSD", "Mains share of the spectrum", (Stat("mains_ratio", "Mains share, mean of the channels", 100.0),
                                                        Stat("mains_harmonics_ratio", "Harmonics share, mean of the "
                                                             "channels", 100.0)),
@@ -102,7 +106,7 @@ FAMILIES: Dict[str, Family] = {f.key: f for f in (
            ("head_fd_mean", "head_max_displacement"), (), "", "", "", False, "", ("head_fd",)),
 )}
 #: The families in the reports' order.
-ORDER = ("std", "ptp", "psd", "ecg", "eog", "muscle", "head")
+ORDER = ("std", "ptp", "drift", "psd", "ecg", "eog", "muscle", "head")
 #: The aperiodic values of a recording (the PSD page's third panel and the Overview's strip).
 APERIODIC = (Stat("aperiodic_exponent", "Fit of the average power spectrum"),
              Stat("aperiodic_exponent_median", "The channels' median"))
@@ -110,12 +114,33 @@ APERIODIC = (Stat("aperiodic_exponent", "Fit of the average power spectrum"),
 
 def unit_of(family: Family, ch_type: str, recs: Sequence[Recording]) -> str:
     """The unit of a family's values of ``ch_type`` (an amplitude's: the recordings' own, fT for axial
-    gradiometers)."""
+    gradiometers; µV/m² for EEG after a Laplacian reference, which the summaries' units column does not say)."""
     if not family.amplitude:
         return family.unit
+    return eeg_unit_of(ch_type, recs) or _stored_unit(ch_type, recs)
+
+
+def _channel_means(parts) -> tuple[list[str], np.ndarray, np.ndarray] | None:
+    """Each channel's mean drift over the recordings' tables ``parts`` (name, drift) and how many it is the mean of;
+    None without one."""
+    if not parts:
+        return None
+    g = pd.concat(parts).groupby("name", sort=False)["drift"]
+    means, counts = g.mean(), g.count()
+    return means.index.astype(str).tolist(), means.to_numpy(dtype=float), counts.to_numpy(dtype=float)
+
+
+def _stored_unit(ch_type: str, recs: Sequence[Recording]) -> str:
+    """The unit the recordings' summaries hold for ``ch_type`` (fT for axial gradiometers), else the reports'."""
     units = [str((r.rows.get(ch_type) or {}).get("units") or "") for r in recs if ch_type in r.rows]
     units = [u for u in units if u and u != "n/a"]
     return units[0] if units else amplitude_scale_unit(ch_type)[1]
+
+
+def eeg_unit_of(ch_type: str, recs: Sequence[Recording]) -> str:
+    """The recordings' EEG display unit when their reference changed it (µV/m² after a Laplacian; "" otherwise, and
+    for every other type)."""
+    return next((r.eeg_unit for r in recs if r.eeg_unit), "") if ch_type == "eeg" else ""
 
 
 def _dots(recs: Sequence[Recording], values: np.ndarray):
@@ -191,8 +216,8 @@ class MeasurePages:
     def page_family(self, entry, key: str) -> Page:
         family = FAMILIES[key]
         if not any(_has_values(r, family) for r in self.data.recordings):
-            return self.page(entry, [Section("No data", f"{key}-none", [])], uses=(),
-                             absent=_absent_words(family))
+            # outputs without drift (older ones, or Drift off) have no drift page: About this report says why
+            return self.page(entry, [], uses=(), absent="" if key == "drift" else _absent_words(family))
         e = f"dataset.{key}"
         sections = [Section("Over the recordings", f"{key}-values", self.values_cards(e, family))]
         if key in ("std", "ptp"):
@@ -210,12 +235,12 @@ class MeasurePages:
                 self.psd_profile_card() if family.key == "psd" else None]
 
     def recordings_section(self, e: str, family: Family) -> Section:
-        """Each recording: its fingerprint, what the thresholds flag, where its references came from and the
-        numbers."""
+        """Each recording: its fingerprint, what the thresholds flag, where its references came from and the QC
+        results."""
         key = family.key
         provenance = self.provenance_card(key) if key in ("ecg", "eog") else None
         return Section("Recordings", f"{key}-recordings", [
-            self.fingerprint_card(e, family) if key != "head" else None, self.flags_card(e, family),
+            self.fingerprint_card(e, family) if key not in ("head", "drift") else None, self.flags_card(e, family),
             provenance, self.numbers_card(e, family, "half" if provenance is not None else "full")])
 
     def distribution_card(self, e: str, family: Family):
@@ -273,7 +298,7 @@ class MeasurePages:
                 return None
             return Key(html=table(["Task", "Recordings", f"{st.label}: median", "Middle half of the recordings",
                                    "Furthest from the median"], rows, num_cols=(1, 2, 3)))
-        return self.card(f"{e}.numbers", f"{family.key}-numbers", f"The numbers: {family.stats[0].label.lower()}",
+        return self.card(f"{e}.numbers", f"{family.key}-numbers", f"QC results: {family.stats[0].label.lower()}",
                          self.per_type(key_of), width=width)
 
     # ------------------------------------------------------------------ maps, channel x epoch maps, profiles
@@ -319,6 +344,8 @@ class MeasurePages:
         """Each channel's mean over a task's recordings of a DatasetChannels value (over every task, each task's
         mean weighted by its recordings, for "All tasks") and the number of recordings it is the mean of; None
         without one."""
+        if value == "drift_size":
+            return self.drift_means(task, ch_type)
         dc = self.data.view.channels
         if dc is None or f"{value}_mean" not in dc.columns:
             return None
@@ -333,6 +360,13 @@ class MeasurePages:
         weighted = part.assign(_w=part[f"{value}_mean"].to_numpy(dtype=float) * n, _n=n)
         g = weighted.groupby("name", sort=False)[["_w", "_n"]].sum()
         return g.index.astype(str).tolist(), (g["_w"] / g["_n"]).to_numpy(dtype=float), g["_n"].to_numpy()
+
+    def drift_means(self, task: str, ch_type: str) -> tuple[list[str], np.ndarray, np.ndarray] | None:
+        """Each channel's mean drift size over the task's recordings (over every recording for "All tasks") and the
+        number of recordings it is the mean of, from each recording's Drift table; None without one."""
+        parts = [r.drift_sizes[r.drift_sizes["type"] == ch_type] for r in self.recs(task, ch_type)
+                 if r.drift_sizes is not None]
+        return _channel_means([x for x in parts if len(x)])
 
     def cem_card(self, e: str, family: Family):
         matrix = "STDs" if family.key == "std" else "PtPsManual"
@@ -351,13 +385,19 @@ class MeasurePages:
         def key_of(task, t):
             bands = {tk: p for tk in ([task] if task != ALL_TASKS else self.tasks)
                      for p in [self.psd_profile(tk, t)] if p is not None}
-            unit = amplitude_scale_unit(t, self._system(t))[1]
+            unit = self.display_unit(t)[1]
             sid = self.add(Gr.band_profile(bands, list(bands), "Frequency (Hz)", f"Amplitude spectral density "
                                            f"({unit}/√Hz)", f"{unit}/√Hz", help="dataset_psd_profile",
                                            kind="Line / spectrum")) if bands else None
             return Key(views={"p": [sid]}) if sid else None
         return self.card("dataset.psd.profile", "psd-profile", "Spectrum profile over the recordings",
                          self.per_task_type(key_of), help="dataset_psd_profile")
+
+    def display_unit(self, ch_type: str) -> tuple[float, str]:
+        """A channel type's display unit and its factor from SI (fT, fT/cm, µV; µV/m² for EEG after a Laplacian
+        reference: :func:`unit_of`)."""
+        factor, unit = amplitude_scale_unit(ch_type, self._system(ch_type))
+        return factor, eeg_unit_of(ch_type, self.recs(ALL_TASKS, ch_type)) or unit
 
     def _system(self, ch_type: str) -> str:
         recs = self.recs(ALL_TASKS, ch_type)
@@ -397,7 +437,7 @@ class MeasurePages:
             lo, hi = recs[0].value(t, "aperiodic_fit_low_hz"), recs[0].value(t, "aperiodic_fit_high_hz")
             fit = ((float(np.nanmedian(exp)), float(np.nanmedian(off)), lo, hi, int(np.isfinite(exp).sum()))
                    if np.isfinite(exp).any() else None)
-            factor, unit = amplitude_scale_unit(t, self._system(t))
+            factor, unit = self.display_unit(t)
             sid = self.add(Gr.power_loglog(prof, fit, unit, 2 * np.log10(factor), help="dataset_aperiodic_fit"))
             return Key(views={"l": [sid]}) if sid else None
 
@@ -477,6 +517,9 @@ def _views_key(views: Dict[str, List[str]]) -> Optional[Key]:
 
 
 def _channel_values(r: Recording, ch_type: str, column: str) -> np.ndarray:
+    if column == "drift_size":
+        part = r.drift_sizes[r.drift_sizes["type"] == ch_type] if r.drift_sizes is not None else None
+        return part["drift"].to_numpy(dtype=float) if part is not None else np.array([])
     if r.channels is None or column not in r.channels.columns:
         return np.array([])
     part = r.channels[r.channels["type"] == ch_type]

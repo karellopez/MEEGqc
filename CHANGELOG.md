@@ -8,6 +8,22 @@ Updates page.
 
 ### Fixed
 
+- A 3-D map's channel names and QC marks follow a turn while it is made: they moved only when the drag ended. The
+  page now draws them from the camera the turn reports, once a frame, and the marks are drawn over the scene by the
+  page (a mark moved inside the scene during a drag stopped the turn: plotly draws a scene again from its own camera).
+  Their own drawing takes under a millisecond a frame; the names are made once and moved, never written again.
+- The aperiodic view no longer freezes the report. Every channel the pointer crossed redrew the whole figure (102 to
+  306 lines, about 75 ms each, for every hover and every leave), and a click in the table redrew every line: six
+  sweeps of the pointer over a MEGIN recording's spectrum took 2.8 to 40 s, the page not painting for up to 6 s. The
+  channel's fit is now drawn over the figure (a straight line in log-log axes, two points), a click restyles only the
+  line chosen before and the one chosen now, and the channels are faint by their color's own transparency (a faint
+  trace drawn with an opacity made the browser composite each line on its own at every hover).
+- The aperiodic view's "Average power" line is the theme's ink in dark mode too (it was a slate gray lost among the
+  channels, lightened from the light theme's ink only to 3:1).
+- A MEG helmet's part below its coils is see-through glass in the theme's ink, as BIDS Manager draws it: on a CTF
+  helmet in the light theme it was an opaque dark gray (a text color at full opacity) that hid the face. The field
+  fades from the coils into that glass, its transparency too.
+
 - The EEG reference is applied to the data, before every measure reads them. Earlier versions added the average
   reference (`[EEG] reference_method = average`, the default) as an MNE projector that only the epochs applied: the
   whole-recording STD and PtP (and the noisy and flat channels flagged from them), the PSD, the aperiodic slope and
@@ -465,6 +481,25 @@ Updates page.
 
 ### Changed
 
+- The subject report's STD and PtP maps open on each channel's value over the whole recording, the value the noisy
+  and flat flags are decided on (`[STD] std_lvl`, `[PTP_manual] std_lvl`); each channel's median over the epochs
+  (and for PtP its 95th percentile) is one click away. The choices say what they are ("STD of the whole recording",
+  "Median STD of the epochs", "95th percentile PtP of the epochs"), the title and the color bar follow the choice, and
+  the line under the map says which value the flags use.
+- "QC results" replaces "The numbers" as the name of the sections holding the thresholds, the flagged channels and
+  epochs and the values they are read from; with QC off these sections are not shown at all. "Quality metrics"
+  replaces "Measures" where a reader sees it: the side menu's group, the section titles, "Quality metrics computed",
+  the What to look at views and switch, the Overview's table, How to read this and the part descriptions
+  (`--list-parts`, the app).
+- The report's brand says which MEEGqc wrote it: its version beside the name ("MEEGqc 1.2.0"), "Subject report" or
+  "Dataset report" under it, in every theme and at every width.
+- The mouse wheel zooms a figure only after a click in it, 2-D and 3-D (3-D figures zoomed by the wheel at all now:
+  the wheel was off for every figure without its own setting). Until then the wheel scrolls the page over the figure
+  and a hint in the theme says "Click to zoom with the scroll wheel"; once clicked the figure is outlined in the accent
+  and zooms until the pointer leaves it or Esc is pressed.
+- A 3-D figure's rotation is chosen in the figure only (plotly's own buttons): the figure settings' "Rotation"
+  (Turntable, Orbit) is gone.
+
 - A 0.1 Hz high-pass by default (`[Filtering] l_freq = 0.1`; it was 0, no high-pass). Without it the slow drift
   of a recording (electrode potentials settling, sweat, a sensor's offset creeping) dominated its whole-recording
   STD and PtP: in four of six EEG datasets of the test data the whole-recording STD was 10 to 1,000 times the typical
@@ -486,34 +521,34 @@ Updates page.
   longer bends the top of the spectrum (it kept 90 % of the power at 100 Hz, 64 % at 120, 25 % at 140, where the PSD
   ends and MEG muscle is scored). ECG, EOG and head motion read the recording unfiltered, as before. Still two
   temporary copies, as before.
-- An EEG recording's 3-D map is drawn as BIDS Manager draws one: MNE's average head (fsaverage) with every electrode
-  a small dark lit sphere, 4 mm in radius, on its scalp. The head is placed by anatomy, never slid until the
-  electrodes touch it: by the recording's fiducials (the drawn nasion and ears are the recorded ones; its height
-  adjusted within 10 percent so the electrodes reach the scalp), else by its electrodes' 10-20 names (their places
-  on the same head, MNE's `standard_1005`; the cap turned, moved and scaled onto them, never warped), else by its
-  cap's own layout (MNE's template of the cap matched by its electrodes' names: BioSemi, EGI, Easycap and every cap
-  MNE ships; a spherical template carried onto the head through BioSemi 64's 10-20 places). Fiducials that lie on
-  one circle with the electrodes (a spherical template's, as EEGLAB writes them) are not taken for a head's. A cap
-  nothing places (Face13's own layout: no landmarks, no 10-20 names, not a layout MNE ships) is drawn alone and the
-  figure says why; an electrode more than 30 mm from the scalp (an ECG electrode on the chest, EOG electrodes) is
-  drawn where it was recorded, said under the figure. Every montage MNE ships, and every dataset of the test data,
-  is checked by the 10-20 rule: the vertex and the equator (Fpz, T7, Oz, T8) at their places, no electrode by the
-  eyes or the ear openings but the ear and mastoid electrodes. The measure is painted over the scalp where the
-  electrodes are, each point the weighted mean of its nearest electrodes, and fades smoothly to the skin beyond them
-  (from 0.7 to 1.2 of the electrodes' spacing away from the nearest, and beyond the outline the electrodes draw, as
-  MNE's topographic maps end), so the face and the neck stay skin, also under a sparse cap of 19 electrodes. The Style menu: Color puts the
+- An EEG recording's 3-D map is drawn as BIDS Manager draws one: MNE's average head (fsaverage) with every electrode a
+  small dark lit sphere, 4 mm in radius, on its scalp. The head is placed by anatomy, never slid until the electrodes
+  touch it: by the recording's fiducials (the drawn nasion and ears are the recorded ones; its height adjusted within
+  10 percent so the electrodes reach the scalp), else by its electrodes' 10-20 names (their places on the same head,
+  MNE's `standard_1005`; the cap turned, moved and scaled onto them, never warped), else by its cap's own layout
+  (MNE's template of the cap matched by its electrodes' names: BioSemi, EGI, Easycap and every cap MNE ships; a
+  spherical template carried onto the head through BioSemi 64's 10-20 places). Fiducials that lie on one circle with
+  the electrodes (a spherical template's, as EEGLAB writes them) are not taken for a head's. A cap nothing places
+  (Face13's own layout: no landmarks, no 10-20 names, not a layout MNE ships) is drawn alone and the figure says why;
+  an electrode more than 30 mm from the scalp (an ECG electrode on the chest, EOG electrodes) is drawn where it was
+  recorded, said under the figure. Every montage MNE ships, and every dataset of the test data, is checked by the
+  10-20 rule: the vertex and the equator (Fpz, T7, Oz, T8) at their places, no electrode by the eyes or the ear
+  openings but the ear and mastoid electrodes. The measure is painted over the scalp where the electrodes are, each
+  point the weighted mean of its nearest electrodes, and fades smoothly to the skin beyond them (from 0.7 to 1.2 of
+  the electrodes' spacing away from the nearest, and beyond the outline the electrodes draw, as MNE's topographic maps
+  end), so the face and the neck stay skin, also under a sparse cap of 19 electrodes. The Style menu: Color puts the
   measure on the Head (the default), on the Electrodes (each sphere by its own value, on the plain head) or on both
   (each sphere then rimmed in dark, so it stays outlined on a field of its own color), with one color bar in each;
   Head Hidden shows the montage alone, the electrodes carrying the measure, the camera fitted to them; Names writes
-  each electrode's name beside it. Hover an electrode for its name, area and value, the scalp for the value there.
-  The QC marks are the MEG maps' rings and squares over a white halo, each on its electrode's middle seen from any
-  side (kept in front of it, toward the reader, as the head is turned). The head fills its card at every size and
-  stays whole however it is turned about its vertical axis (the camera set for the card's own size, again after a
-  resize or a tilt), ends on a straight, closed cut under the chin (fsaverage's own surface ended in a few large,
-  uneven triangles) and is lit softly from above, as every head in the report (the light came from one side, which
-  left half of a head turned toward the reader dark). The map was an egg-shaped surface fitted to the electrodes,
-  with flat discs on it; the digitization draws the electrodes as spheres too. A recording whose electrodes are too
-  few for the head shows them alone and says so.
+  each electrode's name beside it. Hover an electrode for its name, area and value, the scalp for the value there. The
+  QC marks are the MEG maps' rings and squares over a white halo, each on its electrode's middle seen from any side
+  (kept in front of it, toward the reader, as the head is turned). The head fills its card at every size and stays
+  whole however it is turned about its vertical axis (the camera set for the card's own size, again after a resize or
+  a tilt), ends on a straight, closed cut under the chin (fsaverage's own surface ended in a few large, uneven
+  triangles) and is lit softly from above, as every head in the report (the light came from one side, which left half
+  of a head turned toward the reader dark). The map was an egg-shaped surface fitted to the electrodes, with flat
+  discs on it; the digitization draws the electrodes as spheres too. A recording whose electrodes are too few for the
+  head shows them alone and says so.
 - A MEG recording's 3-D map paints the measure over the helmet where the coils are, a smooth field fading to the
   helmet's own color beyond them, each coil in its own color and outlined (BIDS Manager's map); the Style menu's
   Color puts it on the Helmet, the Coils or both (the default), Helmet Hidden shows the coils alone, Head shows or
@@ -847,6 +882,33 @@ Updates page.
   described could not run any more (its Sphinx sources were removed earlier).
 
 ### Added
+
+- A Download control in every figure's corner: PNG at the screen's resolution, twice and four times it, and SVG for
+  the 2-D figures (3-D only PNG). The image is the figure as the reader sees it, in the current theme, with its view
+  and its choices, the card's title above it and what the page writes over it (the channel names, a 3-D map's QC
+  marks, a channel's aperiodic fit). Its file name says what it is: the dataset, the recording (or the task), the
+  figure, its view and channel type, and the resolution (`ds_camcan_sub-CC320904_task-smt_meg_std-map_3d_mag_2x.png`).
+- A Drift page in the subject report, under Quality metrics, built like the STD page: each channel's drift size on
+  the head (3-D, the 2-D map and boxes by brain area, EEG and every MEG channel type), its distribution over the
+  channels with the threshold, each channel's slow part over the recording (centered on its own mean, the channels'
+  median bold, the drifting channels drawn over them with QC on) and the QC results; How to read this says what drift
+  is, how it is computed and what a drifting channel usually means (EEG: contact, gel, sweat, cable; MEG: a sensor's
+  offset, slow field changes). Drift is in the Overview's key numbers and in What to look at. The dataset report has a
+  Drift page too (each channel's mean drift over the task's recordings on the head, the recordings' median drift and
+  every channel's drift by task, the share of drifting channels, the QC results), a Drift card in its Overview and
+  drift in its rankings and recording map. Outputs without drift (MEEGqc 1.2.0's, or `[GENERAL] Drift = False`) have
+  no Drift page, and About this report says why.
+- About this report states each recording's filters by kind of quality metric (the amplitude band of STD, PtP and
+  their epochs, with the low-pass the recording was filtered at when the setting lies above its Nyquist frequency; the
+  spectral high-pass of the PSD, the aperiodic slope and muscle; ECG, EOG and head motion unfiltered), the drift's
+  cutoff, and for EEG the reference recorded (eeg.json's EEGReference) and the one applied with its details:
+  the channels left out of a robust average and why, the bipolar pairs, the electrodes left out or without a
+  position, the head model of REST and the surface Laplacian, the unit of the values. The dataset report says the
+  same over its recordings. Outputs from before the filters were split are described as they were filtered.
+- Maps say when electrodes have no position ("10 of 58 electrodes have no position, so they are not on the map: ..."),
+  a bipolar reference's pairs are drawn at the midpoints of their electrodes with their names written, and after a
+  surface Laplacian every EEG figure and table is in µV/m² (the data's own unit, V/m²; the summaries' units column
+  still says µV).
 
 - Drift, a measure of its own (`[GENERAL] Drift = True`): the slow part of every channel's signal, below `[Drift]
   freq_max` (0.1 Hz, the high-pass: drift is what the high-pass removes from the other measures), measured on the

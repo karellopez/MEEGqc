@@ -4,6 +4,7 @@ The dataset report draws what the calculation's summaries hold
 (:func:`meg_qc.summaries.read_dataset`: the DatasetRecordings table, each
 recording's ChannelSummary, EpochSummary, PSDProfile and MuscleProfile, the
 DatasetChannels means, the task matrices and the muscle profile per second),
+each recording's drift (its SimpleMetrics DRIFT block and its Drift table: the summaries do not gather drift),
 what each recording's SimpleMetrics file says the thresholds flag (read here
 with the functions the Global Quality Index (GQI) reads them with, so a flag is
 never taken from a GQI attempt), the GQI table and settings of every attempt
@@ -11,7 +12,8 @@ found (:func:`meg_qc.outputs.gqi_of`), and, for the maps, where one recording of
 each task put its sensors (:class:`meg_qc.report.reading.RecordingData`).
 Nothing is read from a report page and nothing is computed from the metric
 tables: every number is one the calculation stored, or a share of two stored
-counts. Amplitudes are in the display units every report uses
+counts (a drift map's value of a channel: the mean of its stored drift sizes over the recordings, as the
+DatasetChannels means are). Amplitudes are in the display units every report uses
 (:func:`meg_qc.summaries.amplitude_scale_unit`).
 """
 from __future__ import annotations
@@ -27,14 +29,17 @@ import pandas as pd
 
 from meg_qc.outputs import Analysis, Found, Inventory, read, select
 from meg_qc.outputs.files import gqi_of
-from meg_qc.report.reading import TYPES, RecordingData, ini_values, recording_order
-from meg_qc.summaries import (CORRELATION_THRESHOLD, DatasetView, high_correlations, noise_power_percent,
-                              read_dataset)
+from meg_qc.report.reading import TYPES, RecordingData, eeg_unit, ini_values, recording_order
+from meg_qc.summaries import (CORRELATION_THRESHOLD, DatasetView, amplitude_scale_unit, high_correlations,
+                              noise_power_percent, read_dataset)
 
 #: Every task's label when a recording names none (the summaries' "condition_label").
 NO_TASK = "all recordings"
 #: The switch value that shows every task together.
 ALL_TASKS = "all"
+#: A recording's values the dataset report reads from its SimpleMetrics DRIFT block (beside its DatasetRecordings
+#: columns): the report's column name and the block's key, in the display unit.
+DRIFT_VALUES = {"drift_median": "median_drift", "drift_threshold": "threshold"}
 
 
 @dataclass
@@ -54,6 +59,7 @@ class Recording:
     muscle: Optional[Tuple[str, int, np.ndarray]] = None
     simple_found: Optional[Found] = None
     extra: Dict[str, float] = field(default_factory=dict)
+    drift_found: Optional[Found] = None
 
     @property
     def types(self) -> List[str]:
@@ -70,7 +76,10 @@ class Recording:
         return ", ".join(parts)
 
     def value(self, ch_type: str, column: str) -> float:
-        """A number of its DatasetRecordings row of ``ch_type`` (NaN when not written)."""
+        """A number of its DatasetRecordings row of ``ch_type`` (NaN when not written); a drift value
+        (:data:`DRIFT_VALUES`) from its SimpleMetrics, in the display unit."""
+        if column in DRIFT_VALUES:
+            return self.drift_value(ch_type, DRIFT_VALUES[column])
         try:
             return float((self.rows.get(ch_type) or {}).get(column))
         except (TypeError, ValueError):
@@ -106,6 +115,36 @@ class Recording:
             return {}
         return data if isinstance(data, dict) else {}
 
+    def unit_factor(self, ch_type: str) -> float:
+        """The factor from the stored SI values to the display unit (fT, fT/cm, µV)."""
+        return amplitude_scale_unit(ch_type, self.text("system"))[0]
+
+    def drift_value(self, ch_type: str, key: str) -> float:
+        """A value of the recording's drift of ``ch_type`` (its SimpleMetrics DRIFT block), in the display unit (NaN
+        without drift)."""
+        part = _section(self.simple, "DRIFT", "DRIFT_all_time_series", ch_type)
+        return _num(part.get(key)) * self.unit_factor(ch_type) if part else float("nan")
+
+    @cached_property
+    def drift_sizes(self) -> Optional[pd.DataFrame]:
+        """Each channel's drift size (name, type, drift in the display unit) from the recording's Drift table (None
+        without one)."""
+        if self.drift_found is None:
+            return None
+        try:
+            df = read(self.drift_found, columns=["Name", "Type", "Drift"])
+        except Exception:  # a broken file is said absent, never a reason to fail the report
+            return None
+        out = pd.DataFrame({"name": df["Name"].astype(str), "type": df["Type"].astype(str),
+                            "drift": pd.to_numeric(df["Drift"], errors="coerce").astype(float)})
+        out["drift"] *= out["type"].map(self.unit_factor)
+        return out
+
+    @property
+    def eeg_unit(self) -> str:
+        """The display unit of its EEG values when its reference changed it (µV/m² after a Laplacian; "" otherwise)."""
+        return eeg_unit(self.simple)
+
     @property
     def threshold(self) -> float:
         """The |r| above which a channel follows the heartbeats or blinks closely, as its summary was made with."""
@@ -123,6 +162,7 @@ FLAGS = (("std_noisy_ch", "std", "Noisy channels by STD", "%"), ("std_flat_ch", 
          ("std_noisy_ep", "std", "Noisy epochs by STD", "%"), ("std_flat_ep", "std", "Flat epochs by STD", "%"),
          ("ptp_noisy_ch", "ptp", "Noisy channels by PtP", "%"), ("ptp_flat_ch", "ptp", "Flat channels by PtP", "%"),
          ("ptp_noisy_ep", "ptp", "Noisy epochs by PtP", "%"), ("ptp_flat_ep", "ptp", "Flat epochs by PtP", "%"),
+         ("drift_ch", "drift", "Drifting channels", "%"),
          ("psd_noise", "psd", "Spectrum in noise peaks", "%"),
          ("ecg_high", "ecg", "Channels following the heartbeats", "%"),
          ("eog_high", "eog", "Channels following the blinks", "%"),
@@ -175,6 +215,8 @@ def flags_of(simple: dict, ch_type: str, threshold: float, summary: dict) -> Dic
     for prefix, block, whole, epoch in (("std", "STD", "STD_all_time_series", "STD_epoch"),
                                         ("ptp", "PTP_MANUAL", "ptp_manual_all", "ptp_manual_epoch")):
         out.update(_amplitude_flags(simple, ch_type, prefix, block, whole, epoch))
+    drift = _section(simple, "DRIFT", "DRIFT_all_time_series", ch_type)
+    out["drift_ch"] = _num(drift.get("percent_of_drifting_ch")) if drift else float("nan")
     noise = noise_power_percent(_section(simple, "PSD", "PSD_global"), ch_type)
     out["psd_noise"] = float(noise) if noise is not None else float("nan")
     for kind, key in (("ecg", "ECG"), ("eog", "EOG")):
@@ -298,8 +340,7 @@ def _recording_data(inventory: Inventory, stem: str, modality: str) -> Optional[
 
 def _recordings(view: DatasetView, inventory: Inventory, modality: str) -> List[Recording]:
     """The recordings of the summaries, in their order, with their rows, summaries and SimpleMetrics."""
-    simple = {f.recording.stem: f for f in select(inventory, "simple_metrics")
-              if f.recording is not None and f.recording.modality == modality}
+    simple, drift = (_by_recording(inventory, kind, modality) for kind in ("simple_metrics", "drift_per_channel"))
     rows: Dict[str, Dict[str, dict]] = {}
     for row in view.recordings.to_dict("records"):
         rows.setdefault(str(row["run_key"]), {})[str(row["channel_type"])] = row
@@ -312,8 +353,15 @@ def _recordings(view: DatasetView, inventory: Inventory, modality: str) -> List[
         first = next(iter(by_type.values()))
         task = str(first.get("condition_label") or NO_TASK)
         out.append(Recording(key, entities.get("sub") or str(first.get("subject")), task, entities, rv.summary,
-                             by_type, rv.channels, rv.epochs, rv.psd, rv.muscle, simple.get(key)))
+                             by_type, rv.channels, rv.epochs, rv.psd, rv.muscle, simple.get(key),
+                             drift_found=drift.get(key)))
     return out
+
+
+def _by_recording(inventory: Inventory, kind: str, modality: str) -> Dict[str, Found]:
+    """The files of a kind by their recording's name (the modality's recordings)."""
+    return {f.recording.stem: f for f in select(inventory, kind)
+            if f.recording is not None and f.recording.modality == modality}
 
 
 def _entities(summary: dict) -> Dict[str, str]:
@@ -483,6 +531,6 @@ def numbers_of(recs: Sequence[Recording], ch_type: str, column: str) -> np.ndarr
     return np.array([r.value(ch_type, column) for r in recs], dtype=float)
 
 
-__all__ = ["ALL_TASKS", "Attempt", "DatasetData", "FLAGS", "FLAG_UNITS", "FLAG_WORDS", "NO_TASK", "Recording",
+__all__ = ["ALL_TASKS", "Attempt", "DRIFT_VALUES", "DatasetData", "FLAGS", "FLAG_UNITS", "FLAG_WORDS", "NO_TASK", "Recording",
            "attempts_of", "dataset_data", "first_attempt", "flags_of", "head_from_usual", "numbers_of",
            "plugin_agreements"]

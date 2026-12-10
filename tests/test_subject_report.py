@@ -82,8 +82,8 @@ def test_one_report_per_subject_and_modality_at_the_name_it_always_had(made):
 
 def test_the_pages_are_in_the_menu_s_order_about_first(made):
     for report in made[3].values():
-        assert report.pages == ["about", "overview", "findings", "std", "ptp", "psd", "ecg", "eog", "muscle", "head",
-                                "events", "gqi"]
+        assert report.pages == ["about", "overview", "findings", "std", "ptp", "drift", "psd", "ecg", "eog", "muscle",
+                                "head", "events", "gqi"]
         page = next(iter(report.texts.values()))
         menu = page[page.index('<nav class="menu"'):page.index("</nav>", page.index('<nav class="menu"'))]
         assert menu.index("About this report") < menu.index("Overview") < menu.index("What to look at")
@@ -218,22 +218,28 @@ def test_the_mains_map_is_the_value_the_recording_s_summary_holds_bit_for_bit(ma
     assert len(dots["customdata"]) == len(layer["names"])
 
 
-def test_the_std_and_ptp_maps_open_on_each_channel_s_median_over_the_epochs_the_other_values_one_choice_away(made, meg):
-    """G2: each channel's median over the epochs first (the dataset STD map's value), PtP's 95th percentile over the
-    epochs (the dataset PtP map's) and the whole recording's value on the same card, each in every view, each
-    figure's color bar and the card's title saying which; the values the stored tables'."""
+def test_the_std_and_ptp_maps_open_on_the_whole_recording_the_flags_value_the_others_one_choice_away(made, meg):
+    """R1 (3.3c2o, reversing G2): each channel's value over the whole recording first (the noisy and flat flags are
+    decided on it), its median over the epochs and PtP's 95th percentile (the dataset PtP map's) on the same card,
+    each in every view; the choices, the card's title and each figure's color bar say which, and the line under the
+    map which value the flags use (tagged QC); the values the stored tables'."""
     factor, _unit = amplitude_scale_unit("mag", "TRIUX")
     for measure, kind, col in (("std", "std_per_channel", "STD"), ("ptp", "ptp_per_channel", "PtP")):
         table = _table(made[0], kind, REST1)
         mags = table[table["Type"] == "mag"].set_index("Name")
         epochs = mags[[c for c in mags.columns if str(c).startswith(f"{col} epoch_")]].to_numpy(float) * factor
-        want = {"": (np.nanmedian(epochs, axis=1), f"Median {col}"),
-                "q95": (np.nanpercentile(epochs, 95, axis=1), f"{col}, 95th percentile"),
-                "all": (mags[f"{col} all"].to_numpy(float) * factor, f"{col} of the recording")}
-        values = ("", "q95", "all") if measure == "ptp" else ("", "all")
+        want = {"": (mags[f"{col} all"].to_numpy(float) * factor, f"{col} of the recording"),
+                "med": (np.nanmedian(epochs, axis=1), f"Median {col} of the epochs"),
+                "q95": (np.nanpercentile(epochs, 95, axis=1), f"95th percentile {col} of the epochs")}
+        values = ("", "med", "q95") if measure == "ptp" else ("", "med")
         card = meg.card(f"{measure}-map").html
         assert re.findall(r'data-figvalue="([^"]*)" data-title', card) == list(values), measure
-        assert f"Median {col} of each channel over the epochs, on the head" in card
+        buttons = re.findall(r'data-figvalue="[^"]*" data-title="[^"]*">([^<]+)</button>', card)
+        assert buttons[:2] == [f"{col} of the whole recording", f"Median {col} of the epochs"], buttons
+        assert f"{col} of each channel over the whole recording, on the head" in card
+        flags = re.findall(r"<span data-qc-inline='1'>([^<]+)</span>", card)
+        assert flags and all("flagged" in f and "whole recording" in f for f in flags), flags
+        assert any("on this value" in f for f in flags) and any("not on this value" in f for f in flags)
         for v in values:
             suffix = f".{v}" if v else ""
             (layer,) = _key_spec(meg, f"{measure}-map", view="boxes" + suffix, rec=REST1, type="mag")["layers"]
@@ -243,7 +249,101 @@ def test_the_std_and_ptp_maps_open_on_each_channel_s_median_over_the_epochs_the_
             for view in ("2d", "3d"):
                 assert json.dumps(_key_spec(meg, f"{measure}-map", view=view + suffix, rec=REST1, type="mag")).count(
                     want[v][1]), (measure, v, view)
-        assert np.abs(want[""][0] - want["all"][0]).max() > 0, "the two values differ in the fixture"
+        assert np.abs(want[""][0] - want["med"][0]).max() > 0, "the two values differ in the fixture"
+
+
+def test_every_figure_card_offers_a_download_and_no_style_menu_offers_rotation(made):
+    """R8: every card holding a figure has the Download button (page.js openDownload: PNG at three qualities, SVG for
+    a 2-D figure), a card of text or numbers alone has none; R7: no Style menu offers Rotation (the camera is the
+    reader's, turned by hand)."""
+    for report in made[3].values():
+        cards = re.findall(r'<article class="card"[^>]*>(.*?)</article>', "".join(report.texts.values()), re.S)
+        figures = [c for c in cards if 'data-spec="' in c]
+        button = "data-download aria-haspopup"   # the figure's (the settings card's .ini download is another)
+        assert figures and all(button in c for c in figures)
+        assert not any(button in c for c in cards if 'data-spec="' not in c)
+    page_js = (Path(PARTS.__file__).parent / "assets" / "page.js").read_text(encoding="utf-8")
+    assert 'title: "Rotation"' not in page_js
+
+
+def test_qc_results_and_quality_metrics_are_the_words_and_qc_results_hide_with_qc(made):
+    """R2: "QC results" for "The numbers" (a section of QC cards only: its heading, its grid and its index link
+    tagged QC, so QC off leaves nothing of it), "Quality metrics" for "Measures" (the menu's group, the recordings
+    table); R3: the brand says the version of MEEGqc that wrote the report."""
+    from meg_qc.report.info import meegqc_version
+
+    for report in made[3].values():
+        text = "".join(report.texts.values())
+        assert "The numbers" not in text and ">Measures<" not in text and "Measures computed" not in text
+        assert '<button type="button" aria-expanded="true">Quality metrics</button>' in text
+        heads = re.findall(r'<div class="section-head" id="([a-z]+-numbers)"( data-qc="1")?><h2>([^<]+)</h2>', text)
+        assert heads and all(qc and title == "QC results" for _id, qc, title in heads), heads
+        for anchor, _qc, _t in heads:
+            assert re.search(rf'<a href="#{anchor}" data-anchor="{anchor}" data-qc="1">QC results</a>', text) or \
+                f'data-anchor="{anchor}"' not in text, anchor
+        version = meegqc_version()
+        if version != "unknown":
+            assert f'<span class="brand-name">MEEGqc <span class="brand-version">{version}</span></span>' in text
+
+
+def test_the_drift_page_draws_the_stored_drift_and_flags_the_drifting_channels(made, meg):
+    """R9: the drift size on the head (every view, each type and MAG and GRAD), its distribution with the threshold
+    and the drifting channels (QC), the slow parts over time (each centered on its mean, the drifting ones again over
+    them, QC), the QC results; every value the stored Drift table's and DRIFT block's."""
+    factor, unit = amplitude_scale_unit("grad", "TRIUX")
+    table = _table(made[0], "drift_per_channel", REST1)
+    block = _table(made[0], "simple_metrics", REST1)["DRIFT"]["DRIFT_all_time_series"]["grad"]
+    grads = table[table["Type"] == "grad"].set_index("Name")
+    (layer,) = _key_spec(meg, "drift-map", view="boxes", rec=REST1, type="grad")["layers"]
+    got = dict(zip(layer["names"], decoded(layer["values"])))
+    assert np.allclose([got[n] for n in grads.index], grads["Drift"].to_numpy(float) * factor, rtol=1e-9)
+    assert layer["what"] == "Drift" and layer["unit"] == unit == "fT/cm"
+    marks = [m for m in _key_spec(meg, "drift-map", view="boxes", rec=REST1, type="grad")["marks"]]
+    assert [m["names"] for m in marks] == [list(block["details"]["drifting_ch"])]
+    three = _key_spec(meg, "drift-map", view="3d", rec=REST1, type="grad")
+    assert three["marks3d"][0]["names"] == list(block["details"]["drifting_ch"]) and three["marks3d"][0]["key"] == "high"
+    dist = _key_spec(meg, "drift-dist", rec=REST1, type="grad")
+    (line,) = [s for s in dist["layout"]["shapes"] if s.get("name") == "qc"]
+    assert line["x0"] == pytest.approx(block["threshold"] * factor, rel=1e-12)
+    traces = _key_spec(meg, "drift-traces", rec=REST1, type="grad")
+    cols = [c for c in grads.columns if str(c).startswith("Drift_sec_")]
+    slow = grads[cols].to_numpy(float) * factor
+    lines = {t["meta"]: decoded(t["y"]) for t in traces["data"] if t.get("meta") and t.get("meta") != "qc"}
+    for name, row in zip(grads.index, slow):
+        assert np.allclose(lines[name], row - row.mean(), atol=1e-9 * np.abs(row).max()), name
+    assert [t["name"] for t in traces["data"] if t.get("meta") == "qc"][:1] == [f"drifting ({len(block['details']['drifting_ch'])})"]
+    assert np.allclose(decoded(traces["shared"]["drift_times"]) if "drift_times" in traces.get("shared", {}) else
+                       decoded(traces["data"][0]["x"]), [float(c[10:]) for c in cols])
+    numbers = meg.card("drift-numbers")
+    assert numbers.qc and f"{len(block['details']['drifting_ch'])} (" in numbers.html
+    assert "below 0.1 Hz ([Drift] freq_max)" in numbers.html
+
+
+def test_a_recording_without_drift_has_no_drift_figure_and_about_says_why(made, meg):
+    """R9: the recording whose outputs hold no drift (too short: the calculation's note) has no key on the drift
+    page, and its facts on About this report say why; the others say how their drift was measured."""
+    smt = "sub-01_task-smt"
+    for cid in ("drift-map", "drift-dist", "drift-traces", "drift-numbers"):
+        assert not [k for k in meg.card(cid).keys if k.get("rec") == smt], cid
+    facts = meg.card("about-facts").html
+    assert SA.NO_DRIFT[1]["description"].replace("[", "[") in facts.replace("&#x27;", "'")
+    assert "the slow part below 0.1 Hz ([Drift] freq_max)" in facts
+
+
+def test_about_states_the_filters_and_the_eeg_reference_recorded_and_applied(made):
+    """R10: the filters by kind of measure, and for EEG the reference recorded (eeg.json) and applied with its
+    details (the channel left out of the robust average and why, the electrode without a position, the iterations);
+    a map says which electrode has no position."""
+    eeg = made[3]["eeg"]
+    facts = eeg.card("about-facts").html.replace("&#x27;", "'")
+    for row in ("Amplitude band (STD, PtP and their epochs)", "Spectral high-pass (PSD, aperiodic slope, muscle)",
+                "ECG, EOG and head motion", "Recorded reference", "FCz (sub-01_task-oddball_eeg.json, EEGReference)",
+                "Reference applied", SA.EEG_REFERENCE["description"], "Left out of the reference",
+                "O2 (correlates with no other channel)", "Electrodes without a position", "Robust average",
+                "stable after 2 iterations", "Electrode positions", SA.EEG_POSITIONS["description"]):
+        assert row in facts, row
+    note = re.findall(r'<p class="note">([^<]*electrodes? (?:has|have) no position[^<]*)', eeg.card("std-map").html)
+    assert note and "1 of 8 electrodes has no position, so it is not on the map: O1." in note[0], note
 
 
 def test_no_number_of_a_figure_is_written_in_e_notation_where_plain_digits_fit(meg, made):
@@ -343,6 +443,12 @@ def test_the_aperiodic_view_lists_every_channel_s_fit_and_fits_the_geometric_mea
     assert np.array_equal(freqs, stored[stored > 0]), "the whole stored spectrum from its first frequency"
     show = [c for c in s["controls"] if c["title"] == "Show"][0]
     assert [b["label"] for b in show["buttons"]] == ["Average power", "Geometric mean"]
+    # V1: the average in the theme's ink (as prominent in dark as in light); R6: each channel faint by its color's
+    # alpha, never by a trace opacity (a group of translucent lines the browser composes on every hover)
+    (avg,) = [x for x in s["data"] if x.get("name", "").startswith("Average power")]
+    assert avg["line"]["color"] == "@u:fg"
+    channels = [x for x in s["data"] if x.get("meta")]
+    assert channels and all(x["line"]["color"].endswith("/0.3") and "opacity" not in x for x in channels)
 
 
 # --------------------------------------------------------------------------- #
@@ -363,10 +469,12 @@ def test_every_qc_mark_is_tagged_and_listed_so_the_switch_hides_it(meg):
 
 def test_the_noisy_channel_is_ringed_on_every_view_of_its_measure(meg):
     noisy = SA.NOISY["mag"]
-    for view in ("2d", "3d"):
-        s = _key_spec(meg, "std-map", view=view, rec=REST1, type="mag")
-        rings = [t for t in s["data"] if t.get("meta") == "qc" and t.get("text")]
-        assert rings and any(noisy in str(t["text"]) for t in rings), view
+    s = _key_spec(meg, "std-map", view="2d", rec=REST1, type="mag")
+    rings = [t for t in s["data"] if t.get("meta") == "qc" and t.get("text")]
+    assert rings and any(noisy in str(t["text"]) for t in rings)
+    # in 3-D the page draws the marks over the scene (R4): data the spec holds, never a trace of the scene
+    three = _key_spec(meg, "std-map", view="3d", rec=REST1, type="mag")
+    assert any(noisy in m["names"] for m in three["marks3d"]) and not three["qc"]["traces"]
     boxes = _key_spec(meg, "std-map", view="boxes", rec=REST1, type="mag")
     assert any(noisy in json.dumps(m) for m in boxes["marks"])
 

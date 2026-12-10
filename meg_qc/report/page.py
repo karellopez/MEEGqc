@@ -29,6 +29,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from meg_qc.plotting.payload_json import payload_text
 from meg_qc.report import palette
+from meg_qc.report.info import meegqc_version
 from meg_qc.report.parts import BY_ID
 
 E = html.escape
@@ -174,6 +175,7 @@ ICON = {
     "menu": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
     "print": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2"/><rect x="6" y="14" width="12" height="7"/></svg>',
     "grid": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>',
+    "download": '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></svg>',
 }
 
 
@@ -259,10 +261,12 @@ def _chips(card: Card) -> str:
 
 
 def _card_icons(has_plot: bool) -> str:
-    """A card's corner icons: Style and Open large (a card with a figure), the card menu and the grip."""
+    """A card's corner icons: Style, Download and Open large (a card with a figure), the card menu and the grip."""
     icons = ""
     if has_plot:
         icons += f'<button type="button" class="icon-btn" data-style aria-label="Style" title="Style">{ICON["style"]}</button>'
+        icons += (f'<button type="button" class="icon-btn" data-download aria-haspopup="menu" aria-label="Download the '
+                  f'figure as an image" title="Download">{ICON["download"]}</button>')
         icons += (f'<button type="button" class="icon-btn" data-large aria-label="Open large" title="Open large">'
                   f'{ICON["large"]}</button>')
     icons += (f'<button type="button" class="icon-btn" data-card-menu aria-label="Card layout" title="Card layout">'
@@ -331,18 +335,26 @@ def page_html(page: Page, number: str) -> str:
 
 
 def _page_index(sections: List[Section]) -> str:
-    """The links to a page's sections when it has more than one ("" otherwise)."""
+    """The links to a page's sections when it has more than one ("" otherwise); a section of QC cards only is tagged
+    QC (hidden with QC off, as its section)."""
     if len(sections) <= 1:
         return ""
-    links = "".join(f'<a href="#{E(s.anchor)}" data-anchor="{E(s.anchor)}">{E(s.title)}</a>' for s in sections)
+    links = "".join(f'<a href="#{E(s.anchor)}" data-anchor="{E(s.anchor)}"{_section_qc(s)}>{E(s.title)}</a>'
+                    for s in sections)
     return f'<nav class="page-index" aria-label="On this page">{links}</nav>'
+
+
+def _section_qc(s: Section) -> str:
+    """The QC tag of a section whose cards are all QC (its QC results): the QC switch hides the whole section."""
+    return _QC_ATTR if s.cards and all(c.qc for c in s.cards) else ""
 
 
 def _section_html(s: Section) -> str:
     """A section's heading (and text) and its grid of cards."""
     text = f'<p>{s.text}</p>' if s.text else ""
-    return (f'<div class="section-head" id="{E(s.anchor)}"><h2>{E(s.title)}</h2>{text}</div>'
-            f'<div class="grid">{"".join(card_html(c) for c in s.cards)}</div>')
+    qc = _section_qc(s)
+    return (f'<div class="section-head" id="{E(s.anchor)}"{qc}><h2>{E(s.title)}</h2>{text}</div>'
+            f'<div class="grid"{qc}>{"".join(card_html(c) for c in s.cards)}</div>')
 
 
 def menu_html(report: Report, link_of=None) -> str:
@@ -410,6 +422,12 @@ def switches_html(meta: dict) -> str:
     return "".join(out)
 
 
+def _brand_version() -> str:
+    """The version of MEEGqc that wrote the report, beside its name in the brand ("" when the version is not known)."""
+    version = meegqc_version()
+    return f' <span class="brand-version">{E(version)}</span>' if version and version != "unknown" else ""
+
+
 def topbar_html(report: Report) -> str:
     qc = ('<button type="button" class="tool qc-switch" data-qc-toggle aria-pressed="true" '
           'title="Show or hide what the thresholds flag (QC): thresholds, flagged channels and epochs, noise and '
@@ -418,7 +436,8 @@ def topbar_html(report: Report) -> str:
         '<header class="topbar"><div class="brandline" aria-hidden="true"></div><div class="topbar-row">'
         f'<button type="button" class="tool icon menu-btn" data-menu-toggle aria-label="Show or hide the menu">{ICON["menu"]}</button>'
         f'<a class="brand" href="#about" title="About this report"><img class="logo" src="{logo_uri()}" alt="MEEGqc logo">'
-        f'<span class="brand-text"><span class="brand-name">MEEGqc</span><span class="brand-kind">{E(report.title)}</span></span></a>'
+        f'<span class="brand-text"><span class="brand-name">MEEGqc{_brand_version()}</span>'
+        f'<span class="brand-kind">{E(report.title)}</span></span></a>'
         f'<div class="report-about">{E(report.about)}</div>'
         f'<div class="switches">{switches_html(report.meta)}</div>'
         '<div class="tools">' + qc +

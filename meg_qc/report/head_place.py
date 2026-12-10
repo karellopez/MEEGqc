@@ -451,7 +451,7 @@ def _off_words(p: HeadPlacement) -> str:
     mm = sorted(round(float(d) * 1000) for n, d in zip(p.names, p.distances) if n in p.off_scalp)
     if not mm:
         return ""
-    then = ("; the measure is painted on the scalp from the electrodes on it" if len(mm) < len(p.names) else
+    then = ("; the values are painted on the scalp from the electrodes on it" if len(mm) < len(p.names) else
             ", each colored by its value")
     if len(mm) == 1:
         return f"{p.off_scalp[0]} lies {mm[0]} mm from the scalp, not on the head: it is drawn where it was recorded{then}."
@@ -548,7 +548,9 @@ def _rule_place(p: HeadPlacement, target: str, alts, drawn: dict, on) -> Optiona
     return target, pick, round(to_target, 1), round(to_own, 1)
 
 
-__all__ = ["ABOVE_SCALP", "EQUIVALENT", "ON_A_SPHERE", "SPHERE_FIDUCIALS", "BY_DESIGN_PLAY", "EAR_ELECTRODES", "EQUATOR", "FIDUCIALS_LIMIT", "FIDUCIAL_RESIDUAL", "HeadPlacement",
-           "MIN_ANCHORS", "MIN_ELECTRODES", "NAMES_LIMIT", "OFF_SCALP", "SCALE_BOUNDS", "WHY_ALONE", "axis_scales", "caps", "crossing",
-           "fiducials", "fsaverage_eyes", "fsaverage_marks", "meg_head", "montage", "on_a_sphere", "on_scalp", "place_by_fiducials", "place_by_names",
-           "place_head", "placed_words", "places_of", "rule_check", "sphere_fiducials", "sphere_warp", "ten_twenty"]
+__all__ = ["ABOVE_SCALP", "BY_DESIGN_PLAY", "EAR_ELECTRODES", "EQUATOR", "EQUIVALENT", "FIDUCIALS_LIMIT",
+           "FIDUCIAL_RESIDUAL", "MIN_ANCHORS", "MIN_ELECTRODES", "NAMES_LIMIT", "OFF_SCALP", "ON_A_SPHERE",
+           "SCALE_BOUNDS", "SPHERE_FIDUCIALS", "WHY_ALONE", "HeadPlacement", "axis_scales", "caps", "crossing",
+           "fiducials", "fsaverage_eyes", "fsaverage_marks", "meg_head", "montage", "on_a_sphere", "on_scalp",
+           "place_by_fiducials", "place_by_names", "place_head", "placed_words", "places_of", "rule_check",
+           "sphere_fiducials", "sphere_warp", "ten_twenty"]

@@ -74,6 +74,8 @@ class Place:
     #: MEG: the helmet's vertices and triangles (head frame, m), which a field is painted over.
     helmet_mesh: Optional[tuple] = None
     head_note: str = ""
+    #: True when the maps open with the sensors' names written (a bipolar EEG reference's pairs: "A-B" says where).
+    names_shown: bool = False
     _layouts: Dict[Tuple[str, ...], G.Layout2D] = field(default_factory=dict)
 
     @property
@@ -167,7 +169,7 @@ def map_2d(layer: Layer, place: Place, flags: Flags = Flags(), *, help: Optional
         note=f"Sensor positions: {lay.source}. {field_name} interpolated between the sensors.",
         shared={"head_x": HEAD_XY[0], "head_y": HEAD_XY[1], "grid": arr(grid.axis)})
     data[0]["x"] = data[0]["y"] = {"$ref": "grid"}
-    s["controls"] = _map_controls(sensor_index, loc_values, rng)
+    s["controls"] = _map_controls(sensor_index, loc_values, rng, place.names_shown)
     s["names"] = N.names_2d(groups, xy)
     if flags:
         _flag_rings_2d(s, groups, xy, flags, place)
@@ -203,7 +205,12 @@ def _sensor_dots(groups, xy, layer_of: Dict[str, Layer], place: Place) -> dict:
             "customdata": hover, "hovertemplate": "%{customdata}<extra></extra>", "showlegend": False}
 
 
-def _map_controls(sensor_index: int, loc_values: np.ndarray, rng) -> List[dict]:
+def _names_control(shown: bool) -> dict:
+    """The Names choice of a map: Hidden first, Shown first for a recording whose names say where (bipolar pairs)."""
+    return dict(N.CONTROL, active=1 if shown else 0)
+
+
+def _map_controls(sensor_index: int, loc_values: np.ndarray, rng, names_shown: bool = False) -> List[dict]:
     """The 2-D map's buttons: how the sensors are shown, the field with or without contours, the color map."""
     return [
         {"title": "Sensors", "group": "view", "active": 0, "buttons": [
@@ -218,7 +225,7 @@ def _map_controls(sensor_index: int, loc_values: np.ndarray, rng) -> List[dict]:
             {"label": "Interpolated", "method": "restyle", "args": [{"visible": [True, True]}, [0, 1]]},
             {"label": "Without contours", "method": "restyle", "args": [{"visible": [True, False]}, [0, 1]]},
             {"label": "Hidden", "method": "restyle", "args": [{"visible": [False, False]}, [0, 1]]}]},
-        {"title": "Color map", "group": "style", "colormap": [0], "active": 0}, dict(N.CONTROL),
+        {"title": "Color map", "group": "style", "colormap": [0], "active": 0}, _names_control(names_shown),
     ]
 
 
@@ -370,7 +377,7 @@ def coils_3d(layers: Sequence[Layer], place: Place, flags: Flags = Flags(), *, h
     shared.update(outlines)
     s = spec(data, {"margin": {"l": 0, "r": 0, "t": 0, "b": 0}, "showlegend": False, "scene": scene},
              kind="Topography 3D", size=SIZE_3D, help=help, three_d=True, shared=shared)
-    s["controls"] = controls + [dict(N.CONTROL)]
+    s["controls"] = controls + [_names_control(place.names_shown)]
     s["frame3d"] = frame3d
     s["names"] = N.names_3d(sensors, V.sensor_centers(tiles, sensors), V.sensor_points(tiles).mean(axis=0))
     if roles:

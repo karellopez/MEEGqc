@@ -81,14 +81,14 @@ def names_3d(sensors: List[dict], centers: Dict[str, np.ndarray], middle) -> dic
     at, out = [], []
     for members, names in zip(by_loc.values(), groups):
         c = np.mean([centers[n] for n in names], axis=0)
-        n = _outward(members[0], c, np.asarray(middle, float))
+        n = outward(members[0], c, np.asarray(middle, float))
         at.append(c + n * OUTWARD)
         out.append(n)
     at, out = np.array(at), np.array(out)
     return {"text": compact_names(groups), "at": arr(at.ravel(), "f4"), "normal": arr(out.ravel(), "f4")}
 
 
-def _outward(s: dict, c: np.ndarray, middle: np.ndarray) -> np.ndarray:
+def outward(s: dict, c: np.ndarray, middle: np.ndarray) -> np.ndarray:
     """A sensor's outward direction: its coil's normal (pointing away from ``middle``), else from ``middle`` to it."""
     ez = np.asarray(s.get("ez", np.full(3, np.nan)), float)
     away = c - middle
@@ -98,4 +98,4 @@ def _outward(s: dict, c: np.ndarray, middle: np.ndarray) -> np.ndarray:
     return away / (np.linalg.norm(away) or 1.0)
 
 
-__all__ = ["CONTROL", "OUTWARD", "compact_names", "names_2d", "names_3d"]
+__all__ = ["CONTROL", "OUTWARD", "compact_names", "names_2d", "names_3d", "outward"]

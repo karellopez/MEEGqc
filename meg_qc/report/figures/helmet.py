@@ -19,16 +19,19 @@ import numpy as np
 from meg_qc.report import geometry as G
 from meg_qc.report import head3d as H
 from meg_qc.report.figures import surface as SF
-from meg_qc.report.figures.common import arr, color_bar, hover_line
+from meg_qc.report.figures.common import arr, color_bar, decoded, hover_line
 from meg_qc.report.palette import ELECTRODE, HEAD_SKIN
 
 #: MEG coils are flat tiles, their color as it is (EEG electrodes lit spheres: head3d.SPHERE_SHADING).
 TILE_LIGHT = {"ambient": 0.95, "diffuse": 0.12, "specular": 0.0}
-#: The helmet carrying the field: opaque (BIDS Manager's is 0.85, drawn in its own sorted passes; plotly draws a
-#: see-through mesh's front and back faces in no order, which tore the field into shards), so the coils read on it;
-#: the plain helmet is glass.
+#: The helmet carrying the field: opaque where the field is (BIDS Manager's is 0.85, drawn in its own sorted passes;
+#: plotly draws a see-through mesh's front and back faces in no order, which tore the field into shards), so the coils
+#: read on it; beyond the coils it fades to glass (each vertex's color carries the alpha), and the plain helmet is
+#: glass: the theme's ink at :data:`GLASS_OPACITY` (BIDS Manager's glass: its plot ink at 0.22 light, 0.28 dark), so
+#: the head inside shows through it in every theme (a text color at full opacity hid a CTF helmet's face: V2).
 FIELD_OPACITY = 1.0
-GLASS_OPACITY = 0.14
+GLASS_OPACITY = 0.24
+GLASS = f"@u:fg/{GLASS_OPACITY}"
 
 
 def coils_in_helmet(layers: Sequence, sensors: List[dict], tiles, place):
@@ -54,23 +57,42 @@ def _with_field(layer, sensors: List[dict], t, place):
     plain.update(color=ELECTRODE, name="coils", visible=False)
     at, values = _locations(layer, sensors, value_of)
     vertices = place.helmet_mesh[0]
-    field, shared = SF.field_trace(place.helmet_ref, vertices, at, values, rng, "@u:muted",
+    field, shared = SF.field_trace(place.helmet_ref, vertices, at, values, rng, GLASS,
                                   (f"Helmet, between the coils: {layer.what}", layer.unit), "Helmet, beyond the coils")
     field.update(opacity=FIELD_OPACITY, lighting={"ambient": 0.8, "diffuse": 0.3, "specular": 0.05})
-    glass = {"type": "mesh3d", "$ref": place.helmet_ref, "color": "@u:muted", "opacity": GLASS_OPACITY,
+    field, fade = _whole_and_fading(field, place.helmet_mesh[1], decoded(next(iter(shared.values()))["reach"]))
+    glass = {"type": "mesh3d", "$ref": place.helmet_ref, "color": "@u:fg", "opacity": GLASS_OPACITY,
              "hoverinfo": "skip", "name": "helmet", "showscale": False, "visible": False,
              "lighting": {"ambient": 0.7, "diffuse": 0.4, "specular": 0.1}}
     rims, outline = _rim_mesh(t, sensors)
     rims["name"] = "coil outlines"
     shared.update(geometry)
     shared.update(outline)
-    data = [plain, field, colored, glass, rims, SF.scale_holder(vertices.mean(axis=0), rng, layer.what, layer.unit)]
-    roles = {"surface_field": 1, "surface_plain": 3, "sensors_plain": 0, "sensors_colored": 2, "rims": 4}
+    data = [plain, field, colored, glass, rims, SF.scale_holder(vertices.mean(axis=0), rng, layer.what, layer.unit),
+            fade]
+    roles = {"surface_field": 1, "surface_plain": 3, "sensors_plain": 0, "sensors_colored": 2, "rims": 4,
+             "surface_fade": 6}
     head_idx = None
     if place.head_ref:
         data.append(_head(place))
         head_idx = len(data) - 1
     return data, SF.surface_controls("helmet", "coils", [2, 5], default=2) + _shown_or_hidden("Head", head_idx), shared, roles
+
+
+def _whole_and_fading(field: dict, triangles, reach) -> tuple:
+    """The field over the helmet as two traces of its one mesh (the shared vertices, each its own triangles): those
+    wholly under the field (every vertex at full reach) opaque, so the scene draws them with their depth, and those
+    fading into the glass, see-through (each vertex's color carries its alpha). One trace holding both would be drawn
+    whole in plotly's see-through pass, its front and back faces in no order: the far side's field in shards over the
+    near side."""
+    tris = np.asarray(triangles)
+    whole = (np.asarray(reach) >= 1.0 - 1e-6)[tris].all(axis=1)
+
+    def part(keep, base):
+        idx = tris[keep]
+        return dict(field, i=arr(idx[:, 0], "i4"), j=arr(idx[:, 1], "i4"), k=arr(idx[:, 2], "i4"),
+                    field=dict(field["field"], base=base))
+    return part(whole, "@u:fg"), dict(part(~whole, GLASS), name="the measure fading into the helmet's glass")
 
 
 def _locations(layer, sensors: List[dict], value_of: Dict[str, float]):
@@ -166,7 +188,7 @@ def _helmet_and_head(data: List[dict], place):
     it (None for one not drawn)."""
     helmet_idx = head_idx = None
     if place.helmet_ref:
-        data.append({"type": "mesh3d", "$ref": place.helmet_ref, "color": "@u:muted", "opacity": GLASS_OPACITY,
+        data.append({"type": "mesh3d", "$ref": place.helmet_ref, "color": "@u:fg", "opacity": GLASS_OPACITY,
                      "hoverinfo": "skip", "name": "helmet", "showscale": False,
                      "lighting": {"ambient": 0.7, "diffuse": 0.4, "specular": 0.1}})
         helmet_idx = len(data) - 1

@@ -12,11 +12,12 @@ import pytest
 from meg_qc.report import geometry as G
 from meg_qc.report import head3d as H
 from meg_qc.report import head_place as HP
+from meg_qc.report.figures import helmet as HM
 from meg_qc.report.figures import maps as P
 from meg_qc.report.figures import names as N
 from meg_qc.report.figures import surface as SF
 from meg_qc.report.figures import scene3d as V
-from meg_qc.report.figures.common import HALO, decoded
+from meg_qc.report.figures.common import decoded
 from meg_qc.report.palette import ELECTRODE, HEAD_SKIN
 from meg_qc.report.surfaces import cut_surface, subdivided
 
@@ -137,12 +138,14 @@ def test_an_eeg_map_paints_the_field_with_dark_spheres_on_it_and_one_color_bar_o
     drawn = dict(zip(place.placed_head.names, place.placed_head.drawn))
     v = decoded(s["shared"]["sphere_x"])
     assert v[:42].mean() == pytest.approx(drawn[names[0]][0], abs=1e-6)
-    # the QC mark: over a halo, in front of its electrode toward the camera
-    halo, mark = s["data"][6:8]
-    assert mark["marker"]["symbol"] == "circle-open" and halo["marker"]["color"] == HALO
-    assert set(s["qc"]["traces"]) == {6, 7}
-    at = np.array([decoded(mark[a])[0] for a in "xyz"])
-    assert np.linalg.norm(at - drawn[names[3]]) == pytest.approx(V.LIFT, rel=1e-3)
+    # the QC mark: data the page draws over the scene (R4: it follows a turn), at its electrode's drawn sphere's middle,
+    # pointing away from the electrodes' middle; never a trace of the scene
+    mark = s["marks3d"][0]
+    assert (mark["key"], mark["shape"], mark["color"], mark["names"]) == ("noisy", "circle", "@p:flag.noisy", [names[3]])
+    assert len(s["data"]) == 6 and s["qc"]["traces"] == []
+    at, normal = decoded(mark["at"]), decoded(mark["normal"])
+    assert np.allclose(at, drawn[names[3]], atol=1e-5), "the middle of its drawn sphere"
+    assert np.linalg.norm(normal) == pytest.approx(1.0, abs=1e-5)
 
 
 def test_the_color_choice_and_the_surface_shown_or_hidden_set_the_traces():
@@ -212,8 +215,18 @@ def test_a_meg_map_paints_the_field_over_the_helmet_and_colors_the_coils_as_bids
     (one field cannot mix two units), each type its color bar."""
     place, layers = _meg_place()
     s = P.coils_3d(layers, place)
-    plain, field, colored, glass, rims, holder, head = s["data"][:7]
-    assert field["$ref"] == "helmet" and field["field"]["base"] == "@u:muted" and field["opacity"] == 1.0
+    plain, field, colored, glass, rims, holder, fade, head = s["data"][:8]
+    # V2: beyond the coils the field fades to the theme's glass, see-through (its alpha in each vertex's color), drawn
+    # as a trace of its own over the same mesh: the triangles wholly under the field opaque (their depth kept), the
+    # others fading; together every triangle of the helmet once
+    assert field["$ref"] == fade["$ref"] == "helmet" and field["opacity"] == 1.0
+    assert fade["field"]["base"] == HM.GLASS == "@u:fg/0.24" and field["field"]["base"] == "@u:fg"
+    tris = np.vstack([np.c_[decoded(x["i"]), decoded(x["j"]), decoded(x["k"])] for x in (field, fade)])
+    assert sorted(map(tuple, tris.tolist())) == sorted(map(tuple, place.helmet_mesh[1].tolist()))
+    assert len(decoded(field["i"])) and len(decoded(fade["i"])), "the field whole near the coils, fading below them"
+    assert s["surface"]["surface_fade"] == 6 and SF.surface_visible(s["surface"], 0, True)[6] is True
+    assert SF.surface_visible(s["surface"], 1, True)[6] is False
+    assert glass["color"] == "@u:fg" and glass["opacity"] == HM.GLASS_OPACITY
     assert len(decoded(field["field"]["values"])) == 30, "one value per location"
     assert colored.get("visible", True) and not colored["showscale"] and holder["showscale"]
     assert plain["visible"] is False and glass["visible"] is False and rims.get("visible", True)
@@ -234,23 +247,21 @@ def test_a_meg_map_paints_the_field_over_the_helmet_and_colors_the_coils_as_bids
 
 
 def test_every_3d_map_s_qc_marks_sit_on_their_own_sensor_part_facing_the_reader():
-    """#35: a MEGIN location's magnetometer and two gradiometers flagged: each mark on its own part of the square
-    (its tile's center), moved toward the camera, over a halo; the page faces them again on every turn."""
+    """#35, R4: a MEGIN location's magnetometer and two gradiometers flagged: each mark at its own part of the square
+    (its tile's center) with the coil's outward normal, as data the page draws over the scene with the camera the
+    reader sees (during a turn too: a mark moved in the scene by a restyle stopped the turn)."""
     place, layers = _meg_place(two=True)
     flagged = ["MEG0001", "MEG0002", "MEG0003"]
     s = P.coils_3d(layers, place, P.Flags({"noisy": flagged}, {"noisy": "Noisy channels"}))
-    assert s["facing"]["lift"] == V.LIFT
-    traces, centers = s["facing"]["marks"][0]
-    centers = decoded(centers).reshape(-1, 3)
+    assert "facing" not in s and s["qc"]["traces"] == [], "no mark in the scene"
+    mark = s["marks3d"][0]
+    centers = decoded(mark["at"]).reshape(-1, 3)
+    assert mark["names"] == flagged and mark["label"] == "Noisy channels" and mark["shape"] == "circle"
     assert len(centers) == 3 and len({tuple(np.round(c, 6)) for c in centers}) == 3, "three parts, three centers"
-    mark = s["data"][traces[1]]
-    at = np.c_[decoded(mark["x"]), decoded(mark["y"]), decoded(mark["z"])]
-    f = s["frame3d"]
-    camera = np.array(f["mid"]) + np.array([s["layout"]["scene"]["camera"]["eye"][a] for a in "xyz"]) * f["unit"]
-    for a, c in zip(at, centers):
-        toward = (camera - c) / np.linalg.norm(camera - c)
-        assert np.allclose(a, c + toward * V.LIFT, atol=1e-6)
-    assert s["data"][traces[0]]["marker"]["color"] == HALO
+    normals = decoded(mark["normal"]).reshape(-1, 3)
+    assert np.allclose(np.linalg.norm(normals, axis=1), 1.0, atol=1e-5)
+    flat = P.coils_3d(layers, place, P.Flags({"flat": flagged[:1]}, {"flat": "Flat channels"}))
+    assert flat["marks3d"][0]["shape"] == "square" and flat["marks3d"][0]["color"] == "@p:flag.flat"
 
 
 def test_names_are_short_and_held_where_their_sensors_are():

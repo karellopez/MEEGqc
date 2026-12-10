@@ -1,6 +1,6 @@
 """What the calculation measured, in the forms the subject report's figures take (M3.3): the amplitudes (STD and
-PtP) with their flags, the spectra, the aperiodic fits, the ECG and EOG references and the channels' correlation
-with them; and :class:`MeasureReading`, the part of :class:`meg_qc.report.reading.RecordingData` that reads them
+PtP) with their flags, the drift (its slow part, since 3.3c2n), the spectra, the aperiodic fits, the ECG and EOG
+references and the channels' correlation with them; and :class:`MeasureReading`, the part of :class:`meg_qc.report.reading.RecordingData` that reads them
 from a recording's files, each table once, in the display units every report uses
 (:func:`meg_qc.summaries.amplitude_scale_unit`: fT, fT/cm, µV)."""
 from __future__ import annotations
@@ -58,6 +58,28 @@ class Amplitude:
     flagged_epochs: List[int]
     noisy_epochs: List[int]
     flat_epochs: List[int]
+
+
+@dataclass
+class Drift:
+    """The drift of one channel type of a recording (``meg_qc.calculation.metrics.drift_meg_qc``): each channel's drift
+    size (the standard deviation of its slow part), range and trend (per minute) and the slow part over time, in the
+    display unit, the drifting channels and the threshold (the type's mean plus ``drift_lvl`` standard deviations;
+    NaN when not stored), the median drift and the settings it was measured with."""
+
+    ch_type: str
+    unit: str
+    names: List[str]
+    size: np.ndarray
+    range: np.ndarray
+    trend: np.ndarray
+    times: np.ndarray                # s from the start of the analyzed recording
+    traces: np.ndarray               # channels x times
+    drifting: List[str]
+    threshold: float
+    drift_lvl: float
+    median: float
+    settings: Dict[str, object]
 
 
 @dataclass
@@ -124,7 +146,7 @@ class Correlated:
 
 class MeasureReading:
     """The measures of a recording (a part of :class:`meg_qc.report.reading.RecordingData`, which gives it
-    ``one``, ``all``, ``table``, ``unit``, ``simple`` and ``__dict__`` for its caches)."""
+    ``one``, ``all``, ``table``, ``unit``, ``simple``, ``notes`` and ``__dict__`` for its caches)."""
 
     # -- amplitude --------------------------------------------------------------------------------------------
     def amplitude(self, measure: str, ch_type: str) -> Optional[Amplitude]:
@@ -188,6 +210,25 @@ class MeasureReading:
         cols = sorted((c for c in df.columns if str(c).isdigit() and int(c) in wanted), key=int)
         sub = df.reindex(list(names))[cols]
         return (sub.fillna("").astype(str).apply(lambda s: s.str.strip()) == "True").to_numpy(bool)
+
+    # -- drift ------------------------------------------------------------------------------------------------
+    @cached_property
+    def _drift_table(self) -> Optional[pd.DataFrame]:
+        return self.table("drift_per_channel")
+
+    def drift(self, ch_type: str):
+        """The :class:`Drift` of ``ch_type`` (:func:`drift_of`; None when the recording's outputs hold none of it:
+        1.2.0's, Drift off, a recording too short for it)."""
+        rows = _rows_of(self._drift_table, "Type", ch_type)
+        if rows is None or "Drift" not in rows:
+            return None
+        return drift_of(rows, self.simple, ch_type, *self.unit(ch_type))
+
+    def drift_absent(self) -> str:
+        """Why the recording has no drift, in a sentence ("" when it has: :func:`drift_reason`)."""
+        if self._drift_table is not None:
+            return ""
+        return drift_reason(self.simple, " ".join(self.notes("DRIFT")))
 
     # -- spectra -----------------------------------------------------------------------------------------------
     @cached_property
@@ -280,6 +321,33 @@ class MeasureReading:
         return out
 
 
+def drift_of(rows: pd.DataFrame, simple: dict, ch_type: str, factor: float, unit: str) -> Drift:
+    """``ch_type``'s drift from its rows of the Drift table and the simple metrics' DRIFT block, in the display unit
+    (``factor`` times the stored SI values)."""
+    times, cols = _drift_times(rows)
+    block = simple.get("DRIFT") or {}
+    part = (block.get("DRIFT_all_time_series") or {}).get(ch_type) or {}
+    return Drift(ch_type, unit, rows["Name"].astype(str).tolist(), _scaled(rows["Drift"], factor),
+                 _scaled(rows["Drift range"], factor), _scaled(rows["Drift trend"], factor), times,
+                 _scaled(rows[cols], factor) if cols else np.zeros((len(rows), 0)),
+                 list(((part.get("details") or {}).get("drifting_ch") or {}).keys()),
+                 _num(part.get("threshold")) * factor, _num(part.get("drift_lvl")),
+                 _num(part.get("median_drift")) * factor, dict(block.get("settings") or {}))
+
+
+def drift_reason(simple: dict, note: str = "") -> str:
+    """Why a recording without a Drift table has no drift, in a sentence: outputs older than drift (no DRIFT block:
+    MEEGqc 1.2.0's), the calculation's own note (a recording too short for it: the block's description; a failure:
+    ``note``, its ReportStrings line), or the settings (``[GENERAL] Drift`` False: an empty block and no note)."""
+    block = simple.get("DRIFT") if isinstance(simple, dict) else None
+    if block is None:
+        return ("Drift not measured: these outputs come from a MEEGqc version that did not measure drift; computed "
+                "again with this version, the recording has it.")
+    if isinstance(block, dict) and block.get("description"):
+        return str(block["description"])
+    return note or "Drift not measured: [GENERAL] Drift is False in the settings the calculation used."
+
+
 def mains_ratio(table: Optional[pd.DataFrame], ch_type: str) -> Optional[Tuple[List[str], np.ndarray]]:
     """The channels of ``ch_type`` in a per-channel spectra table as the calculation stored it, and each one's
     mains ratio (:func:`meg_qc.summaries.mains_peak_ratio`) computed from the stored values, unscaled: the value
@@ -357,6 +425,21 @@ def _rows_of(df: Optional[pd.DataFrame], column: str, value: str) -> Optional[pd
     return None if rows.empty else rows
 
 
+def _scaled(values, factor: float) -> np.ndarray:
+    """A column (or columns) of a table as numbers in the display unit (NaN where not a number)."""
+    if isinstance(values, pd.DataFrame):
+        return values.apply(pd.to_numeric, errors="coerce").to_numpy(float) * factor
+    return pd.to_numeric(values, errors="coerce").to_numpy(float) * factor
+
+
+def _drift_times(rows: pd.DataFrame) -> Tuple[np.ndarray, List]:
+    """The Drift table's slow-part columns (``Drift_sec_<t>``) in time order, and their times (s)."""
+    cols = [c for c in rows.columns if str(c).startswith("Drift_sec_")]
+    times = np.array([float(str(c)[len("Drift_sec_"):]) for c in cols])
+    order = np.argsort(times, kind="stable")
+    return times[order], [cols[i] for i in order]
+
+
 def _epoch_columns(rows: pd.DataFrame, prefix: str) -> Tuple[List, List[int]]:
     """A table's per-epoch columns (``prefix`` and a number), in epoch order, and their epochs."""
     cols = sorted([c for c in rows.columns if str(c).startswith(prefix) and str(c)[len(prefix):].isdigit()],
@@ -405,5 +488,5 @@ def _band_amplitudes(waves_df: Optional[pd.DataFrame], ch_type: str, factor: flo
 # ------------------------------------------------------------------------------------------- the subject
 
 
-__all__ = ["AMPLITUDE_BLOCKS", "AMPLITUDE_TABLES", "Amplitude", "Aperiodic", "Correlated", "EPOCH_FLAGS",
-           "MeasureReading", "Reference", "Spectra", "mains_ratio"]
+__all__ = ["AMPLITUDE_BLOCKS", "AMPLITUDE_TABLES", "Amplitude", "Aperiodic", "Correlated", "Drift", "EPOCH_FLAGS",
+           "MeasureReading", "Reference", "Spectra", "drift_of", "drift_reason", "mains_ratio"]

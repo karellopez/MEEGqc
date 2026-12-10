@@ -81,8 +81,8 @@ def test_one_report_per_dataset_and_modality_where_the_dataset_qa_report_went(ma
 
 def test_the_pages_are_in_the_menu_s_order_about_first(made):
     for report in made[2].values():
-        assert report.pages == ["about", "overview", "findings", "std", "ptp", "psd", "ecg", "eog", "muscle", "head",
-                                "gqi"]
+        assert report.pages == ["about", "overview", "findings", "std", "ptp", "drift", "psd", "ecg", "eog", "muscle",
+                                "head", "gqi"]
         page = next(iter(report.texts.values()))
         menu = page[page.index('<nav class="menu"'):page.index("</nav>", page.index('<nav class="menu"'))]
         assert menu.index("About this report") < menu.index("Overview") < menu.index("What to look at") \
@@ -155,13 +155,13 @@ def test_no_text_is_cut_no_placeholder_shown_and_every_page_is_ascii(made):
 @pytest.mark.parametrize("modality", ["meg", "eeg"])
 def test_every_value_drawn_is_the_files(made, modality):
     """Distributions (recordings, channels, epochs), what the thresholds flag (and the GQI tables' copies), the GQI,
-    the channel x epoch maps, the maps and the muscle envelope, read back from the page and compared with the
-    calculation's files read with pandas and json alone."""
+    the channel x epoch maps, the maps, the muscle envelope and the drift (R9), read back from the page and compared
+    with the calculation's files read with pandas and json alone."""
     analysis, paths, _reports = made
     result = DV.check(paths[modality], analysis.root, modality)
     assert result["failures"] == []
     for what in ("distribution group", "flag equals the GQI table's", "GQI values", "channel x epoch map",
-                 "map values", "muscle envelope"):
+                 "map values", "muscle envelope", "drift map values"):
         assert result["checks"].get(what, 0) > 0, what
     assert result["n_checks"] > (250 if modality == "meg" else 60)
 
@@ -351,6 +351,17 @@ def test_the_detail_options_store_what_they_say(tmp_path, meg):
     _analysis, small, _path = _built(tmp_path, ReportOptions(heatmap_float32=True))
     cems = [s for s in small.specs.values() if s.get("t") == "cem"]
     assert cems and all(v["z"]["dtype"] == "f4" for s in cems for v in s["variants"] if "z" in v)
+
+
+def test_about_states_the_filters_the_drift_and_the_eeg_reference_over_the_recordings(made):
+    """R9, R10: the filters by kind of measure, how many recordings have drift and why the others have none, and for
+    EEG the reference applied and recorded, counted over the recordings."""
+    meg, eeg = (_visible(made[2][m].card("about-dataset").html).replace("&#x27;", "'") for m in ("meg", "eeg"))
+    assert "Amplitude band (STD, PtP and their epochs)" in meg and "Spectral high-pass" in meg
+    assert "measured in 4 of 5 recordings. Drift not measured: the recording is 24.0 s long" in meg
+    assert "(30 s) (1 recording)" in meg and "EEG reference applied" not in meg
+    assert "robust_average (set: robust_average) in 2 of 2 recordings" in eeg
+    assert "FCz (2 recordings)" in eeg and "measured in 2 of 2 recordings" in eeg
 
 
 def test_the_report_information_says_how_it_was_built(meg):

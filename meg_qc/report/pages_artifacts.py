@@ -124,7 +124,7 @@ class ArtifactPages:
             Section("MEGnet components", f"{kind}-ica", [
                 self.card(f"{fam}.components", f"{kind}-ica", "MEGnet: class probabilities of each ICA component",
                           self.keys_for(components_key, types=False), help="reference_components")]),
-            Section("The numbers", f"{kind}-numbers", [
+            Section("QC results", f"{kind}-numbers", [
                 self.card(f"{fam}.numbers", f"{kind}-numbers", "The channels above the correlation threshold",
                           self.keys_for(numbers_key))]),
         ]
@@ -180,7 +180,7 @@ class ArtifactPages:
                 self.card(f"{fam}.zscore", "muscle-z", "Muscle z score over time", self.keys_for(z_key, types=False),
                           help="muscle_zscore",
                           sub=f"{self.trace_words()}.")]),
-            Section("The numbers", "muscle-numbers", [
+            Section("QC results", "muscle-numbers", [
                 self.card(f"{fam}.numbers", "muscle-num", "Muscle events", self.keys_for(numbers_key, types=False))])],
             uses=("rec",))
 
@@ -224,8 +224,9 @@ class ArtifactPages:
                 self.card(f"{fam}.fit_quality", "head-fit", "Localization quality",
                           self.keys_for(k(lambda r, h: X.head_fit_quality(r.head_positions, help=h), "head_fit_quality"),
                                         types=False), width="half", help="head_fit_quality")]),
-            Section("The numbers", "head-numbers", [
-                self.card(f"{fam}.numbers", "head-num", "Head motion numbers", self.keys_for(numbers_key, types=False))])],
+            Section("QC results", "head-numbers", [
+                self.card(f"{fam}.numbers", "head-num", "Head motion: largest values and time above the threshold",
+                          self.keys_for(numbers_key, types=False))])],
             uses=("rec",))
 
 
