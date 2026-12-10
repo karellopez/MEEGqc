@@ -2846,6 +2846,9 @@
  "exclusions": [
   "[tool.coverage.run] omit meg_qc/miscellaneous/examples/*",
   "[tool.coverage.run] omit meg_qc/miscellaneous/optimizations/*",
+  "noqa: F401 meg_qc/outputs/location.py",
+  "noqa: F401 meg_qc/plotting/universal_plots.py",
+  "noqa: F841 meg_qc/miscellaneous/GUI/_update_helper.py",
   "pragma: no cover meg_qc/plotting/topomap_2d.py",
   "quality_metrics.py meg_qc/miscellaneous/optimizations/artifact_detection_ancp.py"
  ]

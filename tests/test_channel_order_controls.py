@@ -317,7 +317,7 @@ def test_the_natural_forms_are_stored_as_the_sorted_ones(page_payload):
     payload = json.loads(text)
     heat = _controls(payload)["Heat summary variant"]["buttons"]
     lists = payload["rowLabels"]
-    form = lambda value: "binary" if isinstance(value, dict) and "bdata" in value else type(value).__name__  # noqa: E731
+    form = lambda value: "binary" if isinstance(value, dict) and "bdata" in value else type(value).__name__  # noqa: E731 - a one-line rule, read where it is used
     for button in heat:
         for args in (button["args"], button["args2"]):
             if not args:

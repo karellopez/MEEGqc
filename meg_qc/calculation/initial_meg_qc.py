@@ -2891,7 +2891,7 @@ def _drift(default_settings: dict, drift_settings: Optional[dict], filtering_set
         derivs, simple, note = DRIFT_meg_qc(drift_settings, channels, chs_by_lobe, raw, m_or_g_chosen,
                                             high_pass=high_pass)
         return DriftResult(derivs, simple, note)
-    except Exception as exc:  # noqa: BLE001 - one measure failing leaves the others
+    except Exception as exc:  # one measure failing leaves the others
         print(f'___MEGqc___: Drift failed: {type(exc).__name__}: {exc}')
         return DriftResult(note=f'⚠ Drift metric failed: {type(exc).__qualname__}: {exc}', error={
             'metric': 'Drift', 'error_type': type(exc).__qualname__, 'error_message': str(exc),

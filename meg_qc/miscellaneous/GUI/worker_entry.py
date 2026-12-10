@@ -73,7 +73,7 @@ def main() -> int:
     try:
         module = importlib.import_module(module_path)
         func = getattr(module, func_name)
-    except Exception as exc:  # noqa: BLE001 - report import errors verbosely
+    except Exception as exc:  # report import errors verbosely
         print(f"Failed to import {ns.func}: {exc}", file=sys.stderr)
         traceback.print_exc()
         return 3
@@ -86,7 +86,7 @@ def main() -> int:
 
     try:
         func(*args, **kwargs)
-    except Exception as exc:  # noqa: BLE001 - propagate stack trace to stderr
+    except Exception as exc:  # propagate stack trace to stderr
         status = getattr(exc, "exit_status", None)
         if isinstance(status, int):
             # A refusal that has said why already (its lines are in the

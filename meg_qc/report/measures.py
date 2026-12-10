@@ -178,7 +178,7 @@ class MeasureReading:
             return None
         try:
             df = read(found, verbatim=True)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
         # The channels' rows (the metric's summary rows under them are not channels), by name.
         first = df.iloc[:, 0].astype(str)
@@ -251,7 +251,7 @@ class MeasureReading:
             return None
         try:
             df = read(found)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
         df = df[df["Type"].astype(str) == ch_type]
         prefix = f"smoothed_mean_{kind}_sec_"
@@ -275,7 +275,7 @@ class MeasureReading:
                 continue
             try:
                 out.append((found.param("source") or "", read(found)))
-            except Exception:  # noqa: BLE001
+            except Exception:
                 continue
         return out
 
@@ -345,7 +345,7 @@ def _read_or_none(found: Optional[Found]) -> Optional[pd.DataFrame]:
         return None
     try:
         return read(found)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 

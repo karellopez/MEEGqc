@@ -27,7 +27,10 @@ The version a run records (descriptions, manifests, logs) is the tree's own
 PYTHONPATH, where ``importlib.metadata`` finds it before the installed one and
 before a stale ``meg_qc.egg-info`` in the tree (the folder holds no package,
 so ``import meg_qc`` still finds the tree's). The runs call MEEGqc's
-functions, not its console scripts.
+functions, not its console scripts. The report flags are those the tree's own
+plotting command offers (``plot_flags``: ``--qa-subject`` and its kind became
+``--subject-report`` and its kind with decision 16), so the runs of a commit
+made before a rename can be the reference of a tree made after it.
 
 | Variant | Data | Where the output goes | Settings | Steps |
 |---|---|---|---|---|
@@ -120,6 +123,50 @@ def export_ref(ref: str, dest: Path, repo: Path = REPO) -> Path:
     return dest
 
 
+#: The plotting command's report flags that do the same, oldest first: before decision 16 (3.3c3)
+#: QA and QC had flags of their own. A run of a commit gets the newest of each group its own
+#: command offers, so a reference can be built from a commit made before a rename.
+EQUIVALENT_FLAGS = (("--qa-subject", "--subject-report"),
+                    ("--qa-dataset", "--qc-dataset", "--dataset-report"),
+                    ("--qa-multi-dataset", "--qc-multi-dataset", "--multi-dataset-report"),
+                    ("--all", "--all-reports"))
+_FLAG = re.compile(r"(?<![\w-])(--[a-z][a-z0-9-]*)")
+_OFFERED: dict = {}
+
+
+def offered_flags(tree: Path, env: dict) -> set:
+    """The flags the plotting command of ``tree`` lists in its help (cached per tree)."""
+    key = str(Path(tree).absolute())
+    if key not in _OFFERED:
+        code = ("import sys; from meg_qc.test import get_plots as f; "
+                "sys.argv = ['run-meegqc-plotting', '--help']; f()")
+        done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        _OFFERED[key] = set(_FLAG.findall(done.stdout))
+    return _OFFERED[key]
+
+
+def _flag_for(flag: str, offered: set) -> str:
+    """The newest name of the flag's group when the command offers it, else the flag itself when
+    offered, else the newest of its group that is (a command may still list a removed flag to say
+    it is gone)."""
+    group = next((g for g in EQUIVALENT_FLAGS if flag in g), (flag,))
+    if group[-1] in offered or flag in offered:
+        return group[-1] if group[-1] in offered else flag
+    return next((f for f in reversed(group) if f in offered), flag)
+
+
+def plot_flags(tree: Path, env: dict, flags) -> list:
+    """``flags`` as the plotting command of ``tree`` takes them (:func:`_flag_for`), duplicates dropped."""
+    offered = offered_flags(tree, env)
+    out = []
+    for flag in flags:
+        chosen = _flag_for(flag, offered)
+        if chosen not in out:
+            out.append(chosen)
+    return out
+
+
 def write_config(tree: Path, folder: Path, name: str, enabled, megnet=None) -> Path:
     """The tree's own settings.ini with the metric switches set."""
     text = (tree / "meg_qc" / "settings" / "settings.ini").read_text()
@@ -142,6 +189,10 @@ class Runner:
             folder.mkdir(parents=True, exist_ok=True)
         self.env = child_environment(tree, work, tag, hashseed)
         self.times = []
+
+    def flags(self, *flags) -> list:
+        """The plotting command's flags as this tree takes them (:func:`plot_flags`)."""
+        return plot_flags(self.tree, self.env, flags)
 
     def out(self, variant: str) -> Path:
         return self.work / f"out_{self.tag}" / variant
@@ -189,7 +240,7 @@ def variant_G1(r: Runner, megnet: str):
     common = ["--inputdata", ds, "--analysis_mode", "non-profile"]
     r.call("G1_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "2", "--mem-reserve-gb", "0"])
     r.call("G1_gqi", "run_gqi", common)
-    r.call("G1_plot", "get_plots", common + ["--all"])
+    r.call("G1_plot", "get_plots", common + r.flags("--all"))
     r.keep_derivatives(ds, "G1")
 
 
@@ -204,7 +255,7 @@ def variant_G2(r: Runner, megnet: str):
               "--analysis_mode", "new-profile", "--analysis_id", "p1"]
     r.call("G2_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "1", "--mem-reserve-gb", "0"])
     r.call("G2_gqi", "run_gqi", common)
-    r.call("G2_plot", "get_plots", common + ["--qa-subject", "--qa-dataset", "--qc-dataset"])
+    r.call("G2_plot", "get_plots", common + r.flags("--qa-subject", "--qa-dataset", "--qc-dataset"))
     # Nothing is written into the dataset itself in this variant; record that.
     inside = sorted(str(p.relative_to(ds)) for p in (ds / "derivatives").rglob("*")) \
         if (ds / "derivatives").exists() else []
@@ -223,8 +274,8 @@ def variant_G3(r: Runner, megnet: str):
               "--analysis_mode", "new-profile", "--analysis_id", "lit"]
     r.call("G3_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "1", "--mem-reserve-gb", "0"])
     r.call("G3_gqi", "run_gqi", common)
-    r.call("G3_plot", "get_plots", common + ["--qa-subject", "--qa-dataset", "--qc-dataset",
-                                             "--qa-multi-dataset", "--qc-multi-dataset"])
+    r.call("G3_plot", "get_plots", common + r.flags("--qa-subject", "--qa-dataset", "--qc-dataset",
+                                                    "--qa-multi-dataset", "--qc-multi-dataset"))
 
 
 def variant_G4(r: Runner, megnet: str):
@@ -233,7 +284,7 @@ def variant_G4(r: Runner, megnet: str):
     common = ["--inputdata", ds, "--analysis_mode", "non-profile"]
     r.call("G4_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "2", "--mem-reserve-gb", "0"])
     r.call("G4_gqi", "run_gqi", common)
-    r.call("G4_plot", "get_plots", common + ["--qa-subject", "--qa-dataset", "--qc-dataset"])
+    r.call("G4_plot", "get_plots", common + r.flags("--qa-subject", "--qa-dataset", "--qc-dataset"))
     r.keep_derivatives(ds, "G4")
 
 
@@ -245,7 +296,7 @@ def variant_G5(r: Runner, megnet: str):
         r.call(f"G5_{name}_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "2",
                                                         "--mem-reserve-gb", "0"])
         r.call(f"G5_{name}_gqi", "run_gqi", common)
-        r.call(f"G5_{name}_plot", "get_plots", common + ["--qa-subject"])
+        r.call(f"G5_{name}_plot", "get_plots", common + r.flags("--qa-subject"))
         r.keep_derivatives(ds, "G5")
 
 

@@ -199,11 +199,11 @@ def test_the_page_script_puts_the_names_back(tmp_path, monkeypatch):
 def test_compare_outputs_reads_a_page_of_either_form_as_the_same_and_finds_a_changed_name(tmp_path, monkeypatch):
     """A page whose map holds its names once and the page written before 3.1h compare equal (both modes, both
     directions); a name changed in the list held once is found."""
-    import plotly.graph_objects as go  # noqa: F401  (the figure's module, as the page builds it)
+    import plotly.graph_objects as go  # noqa: F401 - the figure's module, imported as the page builds it
     (now, templates), (before, _) = _payloads(_dataset_map(), monkeypatch)
     elements = "".join(f"<script id='{k}' class='plot-template' type='application/json'>{v}</script>"
                        for k, v in templates.items())
-    page = lambda payload: (f"<html><body><div data-payload-id='lazy-payload-1'></div>\n{elements}"  # noqa: E731
+    page = lambda payload: (f"<html><body><div data-payload-id='lazy-payload-1'></div>\n{elements}"  # noqa: E731 - a one-line page, read where it is used
                             f"<script id='lazy-payload-1' type='application/json'>{payload}</script>\n</body></html>\n")
     rel = "reports/desc-datasetQaReport_meg.html"
     folders = {}

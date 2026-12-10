@@ -49,7 +49,7 @@ class MapPlaces:
             place.helmet_mesh = (rr, tris)
             if dev_head is not None:
                 place.head_ref = self.head_ref(rec)
-        except Exception:  # noqa: BLE001 - a 3-D extra, never a reason to fail the report
+        except Exception:  # a 3-D extra, never a reason to fail the report
             place.helmet_ref = place.helmet_mesh = None
 
     def _eeg_head(self, rec: RecordingData, sensors, place: P.Place) -> None:

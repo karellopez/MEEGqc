@@ -235,7 +235,7 @@ def test_the_timers_attribute_time_to_report_tab_section_and_category():
 
 def test_a_subject_s_reports_are_one_unit_named_by_the_subject(monkeypatch):
     recorder = rt.Recorder()
-    wrap = lambda func: rt._wrap(func, recorder, "qa_subject")  # noqa: E731
+    wrap = lambda func: rt._wrap(func, recorder, "qa_subject")  # noqa: E731 - a one-line wrapper, read where it is used
     page = wrap(_named("one_file", lambda report: time.sleep(0.01) or "<html>"))
     unit = wrap(_named("subject_reports", lambda subject, analysis, dataset_name, options, modalities: page(None)))
     unit(subject="009", analysis=None, dataset_name="ds", options=None, modalities=["meg"])

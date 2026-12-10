@@ -319,7 +319,7 @@ def _process_dataset(ds_dir: str, out_ds: str, exts: tuple[str, ...],
             })
             print(f"  {sub}: {ext} -> {os.path.basename(written)} "
                   f"({min(seconds, dur):.0f}s, {len(raw.ch_names)} ch)")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             print(f"  {sub}: SKIP ({exc})")
             records.append({"dataset": os.path.basename(out_ds), "subject": sub,
                             "error": str(exc)})
@@ -374,7 +374,7 @@ def _emit_complete(meg_root: str, out: str, records: list) -> None:
         try:
             raw, _ = _read_raw(rec)
             dur, nch, sf = float(raw.times[-1]), len(raw.ch_names), float(raw.info["sfreq"])
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             dur = nch = sf = None
             print(f"  (could not read header for manifest: {exc})")
         records.append({

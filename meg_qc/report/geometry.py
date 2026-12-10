@@ -114,7 +114,7 @@ def _vectorview(info, mags: Sequence[str]) -> Optional[np.ndarray]:
         return None
     try:
         layout = mne.channels.find_layout(info, ch_type="mag", exclude=[])
-    except Exception:  # noqa: BLE001 - no layout for this system
+    except Exception:  # no layout for this system
         return None
     if layout is None or not str(layout.kind).startswith("Vectorview"):
         return None

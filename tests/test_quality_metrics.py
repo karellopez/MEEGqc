@@ -759,6 +759,62 @@ def test_the_changed_lines_are_git_diffs_and_files_git_does_not_track(repo):
     assert changed["files"]["pkg/new.py"] == {"lines": 2, "new": True}
 
 
+COMMENTED = '''\
+def f(x):
+    try:
+        return 1 / x
+    except ZeroDivisionError:  # noqa: BLE001
+        return 0  # nothing to divide by
+
+
+TEXT = """
+the value # a hash inside a string
+"""
+'''
+
+
+@needs_git
+def test_a_line_whose_comment_alone_changed_is_no_changed_code(repo):
+    """Step T: removing an unused noqa changed only comments; such a line keeps its code, cannot be
+    run by a test of its own, and is counted apart (a pragma or noqa among them is an exclusion)."""
+    _commit(repo, {"pkg/a.py": COMMENTED})
+    _write(repo, {"pkg/a.py": COMMENTED.replace("  # noqa: BLE001", "  # the reason, as a plain comment")
+                  .replace("# nothing to divide by", "")})
+    changes = qm.changed_lines(repo, "pkg", "HEAD")
+    assert changes.lines == {} and changes.comments == {"pkg/a.py": {4, 5}}
+    changed = qm.measure(repo, "pkg", {}, base="HEAD")["changed"]
+    assert changed["functions"] == [] and changed["comment_lines"] == {"pkg/a.py": 2}
+
+
+@pytest.mark.parametrize("change, line", [
+    (("return 0  # nothing to divide by", "return 1  # nothing to divide by"), 5),    # the code
+    (("        return 0", "            return 0"), 5),                                 # its indentation
+    (("the value # a hash", "the value # another hash"), 9),                           # a string's text
+])
+@needs_git
+def test_a_change_of_code_with_its_comment_is_changed_code(repo, change, line):
+    _commit(repo, {"pkg/a.py": COMMENTED})
+    _write(repo, {"pkg/a.py": COMMENTED.replace(*change)})
+    changes = qm.changed_lines(repo, "pkg", "HEAD")
+    assert changes.lines == {"pkg/a.py": {line}} and changes.comments == {}
+
+
+@needs_git
+def test_a_hunk_that_adds_lines_is_changed_code_even_beside_a_comment(repo):
+    _commit(repo, {"pkg/a.py": COMMENTED})
+    _write(repo, {"pkg/a.py": COMMENTED.replace("        return 0  # nothing to divide by\n",
+                                                "        return 0  # changed\n        x = 2\n")})
+    assert qm.changed_lines(repo, "pkg", "HEAD").lines == {"pkg/a.py": {5, 6}}
+
+
+def test_the_code_of_a_line_leaves_out_comments_only():
+    code = qm.code_by_line('x = 1  # one\ny = """a\n# b"""\n    # alone\n')
+    assert code[1] == ("", "x", "=", "1")
+    assert code[2][-1] == code[3][-1] == '"""a\n# b"""'                  # the string counts on both its lines
+    assert code[4] == ("    ",)
+    assert qm.code_by_line("x = (\n") is None                           # does not tokenize: all changed
+
+
 @needs_git
 def test_a_clean_tree_has_no_changed_lines_and_passes(repo):
     _commit(repo, {"pkg/a.py": MODULE_A + "\n\n" + _branchy("legacy", 15)})
@@ -889,6 +945,32 @@ def test_the_number_of_exclusions_may_not_grow(tmp_path):
                    "pkg/b.py): leave the code in; if the reason holds, update the baseline so the review sees it."]
     bad, _ = _ratchet(tmp_path / "3", before, {"pkg/a.py": "x = 1  # pragma: no cover - Linux only\n"})
     assert bad == []                                             # the same exclusion, its reason reworded
+
+
+def test_every_noqa_names_its_rule_and_states_its_reason(tmp_path):
+    source = ("import os  # noqa: F401 - re-exported for callers\n"
+              "import re  # noqa: F401\n"
+              "import io  # noqa\n"
+              "f = lambda: 1  # NOQA: E731, F401 - two rules\n"
+              "s = '# noqa: F401'\n")
+    root = _write(tmp_path, {"pkg/a.py": source})
+    found = qm.measure(root, "pkg", {})["exclusions"]
+    assert [(e["kind"], e["where"], e["reason"]) for e in found] == [
+        ("noqa: F401", "pkg/a.py:1", "re-exported for callers"),
+        ("noqa: F401", "pkg/a.py:2", None),
+        ("noqa", "pkg/a.py:3", None),
+        ("noqa: E731,F401", "pkg/a.py:4", "two rules"),            # a string holding the words is no comment
+    ]
+    bad, _ = qm.check(qm.measure(root, "pkg", {}), qm.baseline_from(qm.measure(root, "pkg", {})))
+    assert bad == ["pkg/a.py:2: noqa: F401 without a reason: write it as '# noqa: F401 - <the reason>'.",
+                   "pkg/a.py:3: noqa without a reason: write it as '# noqa: <the rule> - <the reason>'."]
+
+
+def test_the_number_of_noqa_may_not_grow(tmp_path):
+    before = {"pkg/a.py": "import os  # noqa: F401 - re-exported\n"}
+    bad, _ = _ratchet(tmp_path / "1", before, {"pkg/b.py": "import re  # noqa: F401 - re-exported too\n"})
+    assert bad == ["2 exclusions leave code out of a measurement, 1 in the baseline (new: noqa: F401 pkg/b.py): "
+                   "leave the code in; if the reason holds, update the baseline so the review sees it."]
 
 
 # ---- The baseline ----------------------------------------------------------------------------------------

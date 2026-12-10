@@ -13,6 +13,10 @@ Three tiers of tests:
 
 ## Running locally
 
+During development, `python scripts/light_check.py --base <your base commit>`
+runs every check a change needs in one command (`CONTRIBUTING.md`, "How to
+test"); the commands below run parts of the suite on their own.
+
 Easiest: the runner downloads the fixture bundle for you and keeps all output
 under `tests/_local/` (git-ignored):
 

@@ -82,7 +82,7 @@ class RecordingData(MeasureReading):
             return {}
         try:
             data = read(found)
-        except Exception:  # noqa: BLE001 - a broken file is said absent, never a reason to fail the report
+        except Exception:  # a broken file is said absent, never a reason to fail the report
             return {}
         return data if isinstance(data, dict) else {}
 
@@ -110,7 +110,7 @@ class RecordingData(MeasureReading):
             return None
         try:
             return read(found)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
 
     # -- tables ---------------------------------------------------------------------------------------------
@@ -120,7 +120,7 @@ class RecordingData(MeasureReading):
             return None
         try:
             df = read(found, columns=columns)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
         return df.drop(columns=[c for c in df.columns if str(c).startswith("Unnamed:")], errors="ignore")
 
@@ -236,7 +236,7 @@ class SubjectData:
         for attempt, found in sorted(recording.gqi):
             try:
                 data = read(found)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 continue
             if isinstance(data, dict):
                 out.append((attempt, data))

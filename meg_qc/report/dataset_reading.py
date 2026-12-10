@@ -102,7 +102,7 @@ class Recording:
             return {}
         try:
             data = read(self.simple_found)
-        except Exception:  # noqa: BLE001 - a broken file is said absent, never a reason to fail the report
+        except Exception:  # a broken file is said absent, never a reason to fail the report
             return {}
         return data if isinstance(data, dict) else {}
 

@@ -420,6 +420,35 @@ def test_megnet_needs_exactly_what_the_megnet_extra_installs():
     assert tuple(re.findall(r'"([^"]+)"', extra)) == entry("megnet").requirements
 
 
+@pytest.mark.parametrize("present, expected", [({"megnet-neuro"}, True), (set(), False)])
+def test_a_built_in_plugin_counts_as_installed_only_with_its_libraries(monkeypatch, present, expected):
+    """Both ways, whatever this environment has: CI's coverage (MEGnet absent) and a developer's
+    (MEGnet installed) then run the same lines (step T)."""
+    from meg_qc.plugins import catalog
+
+    def distribution(name):
+        if name not in present:
+            raise catalog.metadata.PackageNotFoundError(name)
+        return SimpleNamespace(metadata={"Name": name})
+
+    monkeypatch.setattr(catalog.metadata, "distribution", distribution)
+    assert catalog.requirements_installed(catalog.entry("megnet")) is expected
+
+
+@pytest.mark.parametrize("version, shown", [("0.3.6", "0.3.6"), (None, "?")])
+def test_a_built_in_plugin_is_listed_with_its_librarys_version_or_a_question_mark(monkeypatch, version, shown):
+    from meg_qc.plugins.catalog import entry
+
+    def library_version(name):
+        if version is None:
+            raise registry.metadata.PackageNotFoundError(name)
+        return version
+
+    monkeypatch.setattr(registry.metadata, "version", library_version)
+    found = registry._load_built_in(entry("megnet"))
+    assert (found.package, found.package_version, found.plugin is not None) == ("megnet-neuro", shown, True)
+
+
 def test_megnet_loads_once_its_libraries_are_installed(installed):
     installed(built_in=True)
     (found,) = registry.discover()

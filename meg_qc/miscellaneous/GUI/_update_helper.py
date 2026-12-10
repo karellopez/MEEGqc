@@ -137,7 +137,7 @@ def _wait_for_parent_windows(pid: int, timeout_s: float) -> bool:
     # WaitForSingleObject returns, so the pair is what makes the
     # `result == WAIT_OBJECT_0` below legible as "exited" rather than
     # "timed out".
-    WAIT_TIMEOUT = 0x102  # noqa: F841
+    WAIT_TIMEOUT = 0x102  # noqa: F841 - unused on purpose: the other value WaitForSingleObject returns
 
     kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(SYNCHRONIZE, False, pid)

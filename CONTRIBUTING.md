@@ -9,6 +9,149 @@ pip install -e ".[dev]"
 pre-commit install          # the checks below run before every commit
 ```
 
+## How to test
+
+Testing comes in two weights. While a change is built, every step runs the
+**light check**: short recordings, a few subjects, the golden set, in minutes,
+so each step is tested and reviewed at once. Once, at the end of a round of
+steps, the **end phase** runs the full recordings, every report, Windows and
+Linux and the released versions' outputs, and the defects it finds are fixed
+then.
+
+### The light check, during development
+
+```bash
+export MEEGQC_TEST_DATA=/path/to/meegqc_test_data    # the fixture bundle (tests/README.md)
+export MEEGQC_CORPUS=/path/to/meg_datasets:/path/to/eeg_datasets   # the test corpus, read only
+python scripts/light_check.py --base <the commit your change starts from>
+```
+
+One command runs every part, the long runs in the background while the
+tests run, and ends with a table: each part's verdict, its time and, for a
+failure, a sentence that says what failed (the test, the regression, the
+values that moved). It writes `summary.md` and `summary.json` into its work
+folder (`--work`, else `MEEGQC_LIGHT_WORK`, else `<temp>/meegqc_light`), with
+every log. Exit 0 when no part failed.
+
+| Part | What runs | Passes when |
+|---|---|---|
+| `ruff` | `ruff check meg_qc tests plugins scripts` | no finding |
+| `codespell` | `codespell` | no finding |
+| `unit` | the tests without data, spread over `--workers` processes (pytest-xdist), with coverage measured as CI measures it (below) | every test passes |
+| `gui` | each GUI test file in its own process, coverage appended | every process exits 0 (a process can crash after its last test passed) |
+| `quality` | `scripts/quality_metrics.py --check --base REF` with that coverage | no regression against `quality/baseline.json` |
+| `golden` | the five golden runs of the tree on the fixture bundle (`scripts/golden_runs.py`), compared with those of the commit `--base`, order included | every output equal |
+| `light` | the light corpus runs (`scripts/corpus_runs.py`, below), compared with those of `--base` | every run passes and every output is equal |
+| `megnet` | MEGnet's tests (`tests/test_head_and_megnet_reports.py`, `tests/test_megnet_plugin_code.py`, `tests/realdata/test_megnet_plugin.py`), and what the golden G2 run and the light MEGnet run show | the tests pass and ran, and both runs made MEGnet's references and named them in their subject reports; skipped, said, where MEGnet is not installed or there is no bundle |
+
+Choose parts with `--parts` (names, or `code` for ruff to quality, `runs`
+for golden, light and megnet) and leave some out with `--skip`: a change to
+the reports alone can `--skip light`; `--datasets a,b` limits the light runs.
+The runs of the base commit are made once and kept in the work folder (a
+commit is exported with `git archive`, never checked out); a check after the
+base moved, or after the system emptied the temporary folder, makes them
+again first.
+
+What it costs, measured on an Apple M1 Pro (ten cores) with other work beside
+it: about 20 minutes in all. The tests without data take about 6 minutes on
+four processes (8 in one process), the GUI files half a minute, the golden
+runs 8 minutes, the light runs 12 (ds_007353's sixteen recordings bound
+them), MEGnet's tests 6; the runs go on while the tests run. A first check
+after the base moved adds the base's runs: about 5 minutes for the golden
+runs and 10 for the light runs.
+
+A difference is a failure until someone has read it. A step meant to change
+values (a fix of the calculation) fails `golden` and `light` on purpose; the
+comparison then says which values moved, by how much and where
+(`<work>/corpus/light/comparison.md`, `<work>/logs/golden_G*.txt`), and the
+step's record says why each was meant.
+
+### The corpus runs
+
+`scripts/corpus_runs.py` runs MEEGqc on every dataset of the corpus (every
+folder of `MEEGQC_CORPUS` holding a `dataset_description.json`), each with
+the tree's default settings, then its subject and dataset reports, into its
+work folder; it never writes into a dataset (a run that does fails). Light,
+the default: two minutes of each recording (`[GENERAL] data_crop_tmax =
+120`), at most two subjects per dataset, chosen in `LIGHT_SUBJECTS` so that
+every format and system of the corpus is reached (the script says which and
+why), and the MEGnet run: one ds_camcan subject with `[MEGNET] ecg = always`
+and `eog = always`. `--full`, for the end phase: every subject, whole
+recordings, MEGnet on every MEG dataset.
+
+```bash
+python scripts/corpus_runs.py --base HEAD               # light: the tree against HEAD
+python scripts/corpus_runs.py --full --base v1.2.0      # the end phase's before and after
+```
+
+The comparison goes through `scripts/compare_outputs.py` and
+`scripts/explain_outputs.py`, which says every difference by kind: values
+moved (how many, the largest relative difference and where, the channel or
+the key), a file, a column or a key added or gone, rows changed, flags or text
+changed, a report changed. `comparison.md` adds, per dataset and channel type,
+the median STD, PtP and drift and the channels flagged noisy and flat, before
+(the base) and after (the tree). `scripts/explain_outputs.py A B` explains
+any two output folders the same way.
+
+### Coverage the way CI measures it
+
+CI's quality job installs MEEGqc with its `dev` extra only. An environment
+with more installed (MEGnet's libraries, or anything else) runs other paths
+and covers other lines, so its coverage report is not CI's, and the floors
+of `quality/baseline.json` are CI's. `scripts/ci_coverage.py` measures in
+any environment as CI does: it finds what the `dev` extra brings (the
+requirements of `pyproject.toml`, followed through the installed packages'
+own requirements) and hides every other installed package from the test
+processes (they cannot be imported and their metadata is not found), puts
+MEEGqc's commands on PATH as an installation does, then runs CI's tests in
+CI's order and writes `coverage.json` and the JUnit files:
+
+```bash
+python scripts/ci_coverage.py --out /tmp/cov --workers 4
+python scripts/quality_metrics.py --check --base origin/main \
+    --coverage /tmp/cov/coverage.json --junit /tmp/cov/junit/*.xml
+python scripts/ci_coverage.py --print-hidden      # what it would hide here
+```
+
+`--as-installed` measures with everything visible (what this environment
+covers, not CI's figure). The plugin tests cover the plugin system both ways
+whatever is installed (they make MEGnet's libraries present or absent
+themselves), so `meg_qc/plugins/` measures the same with or without MEGnet.
+
+### The end phase, once before a release
+
+The full testing runs once, after the last step of the round, on the tree to
+be released; the defects it finds are fixed then and the affected parts run
+again:
+
+1. The full corpus runs against the previous release or the round's first
+   commit: `python scripts/corpus_runs.py --full --base REF`. Its
+   `comparison.md` is the before and after per dataset and channel type
+   (medians, flags, the values that moved and why).
+2. Every report of those runs, at every width, through the lead's browser
+   checker (`lead_check2.mjs`, kept by the lead outside the repository): no
+   problem left.
+3. The tests with real recordings: `MEEGQC_TEST_DATA=... pytest tests/realdata`,
+   and the GUI tests.
+4. The released versions' outputs, made again right before (they live in a
+   temporary folder the system empties), then their tests:
+
+   ```bash
+   python scripts/released_outputs.py --work /tmp/released --data $MEEGQC_TEST_DATA
+   MEEGQC_RELEASED_OUTPUTS=/tmp/released pytest tests/realdata/test_released_outputs.py
+   ```
+
+5. Mutation testing of the calculation modules with their tests
+   (`scripts/mutation.py`, "Mutation testing" below), the survivors judged.
+6. Windows and Linux on the testbench (`tests/testbench/`: `push_worktree.py`
+   sends the tree, `testbench.py round --full` runs the suite on every Python
+   with the CLI and the GUI on full recordings), and the coverage floors
+   checked there.
+7. Clean installs on Python 3.11 to 3.14 (`pip install` of the built wheel in
+   a new environment per Python), each starting its commands and the GUI.
+8. MEGnet on the full data on every system (the full corpus runs hold a MEGnet
+   run of every MEG dataset; the testbench installs the plugin).
+
 ## The checks
 
 Every push and pull request runs `.github/workflows/quality.yml`; run the same
@@ -16,15 +159,16 @@ checks locally before you push:
 
 | Check | Command | What it catches |
 |---|---|---|
-| Ruff | `ruff check meg_qc tests plugins scripts` | syntax errors, undefined or unused names, comparison and statement mistakes (rules `E4`, `E7`, `E9`, `F`) |
+| Ruff | `ruff check meg_qc tests plugins scripts` | syntax errors, undefined or unused names, comparison and statement mistakes (rules `E4`, `E7`, `E9`, `F`), and a `# noqa` that silences nothing (`RUF100`) |
 | Codespell | `codespell` | misspellings and British spellings: MEEGqc writes US English everywhere (code, messages, reports, documentation) |
-| Tests without data | `QT_QPA_PLATFORM=offscreen pytest tests --ignore=tests/gui --ignore=tests/realdata --cov` | the engine, settings, logs, timings, installers |
+| Tests without data | `QT_QPA_PLATFORM=offscreen pytest tests --ignore=tests/gui --ignore=tests/realdata -n 4 --cov` (`-n`: pytest-xdist's processes) | the engine, settings, logs, timings, installers |
 | GUI tests | `QT_QPA_PLATFORM=offscreen pytest tests/gui/test_gui.py` (one file per process) | the windows, built offscreen |
 | Code-quality metrics | `python scripts/quality_metrics.py --check --base origin/main` | new or changed code below the standard, and a function, module, class or the coverage worse than `quality/baseline.json` (see "Code-quality metrics" below) |
 
 Run the GUI tests one file per process and judge them by the exit code, not by
 the last line pytest prints: a process can crash after every test in it
-passed.
+passed. `scripts/light_check.py` runs all of these and more in one command
+("How to test" above).
 
 The tests with real recordings (`tests/realdata`) need the fixture bundle:
 `python tests/run_local.py` downloads it and runs everything (see
@@ -56,7 +200,7 @@ tree with the same inputs gives the same files.
 | Class coupling (CBO) | Per class: how many other classes and modules its code uses (bases, decorators, annotations, method bodies). |
 | Line and branch coverage | Per module, per package and in total: the statements the tests ran, and both ways out of every decision. |
 | Tests | Test functions per tier, test cases run (from the JUnit files of the coverage run) and the test-to-code ratio: source lines of `tests/` per source line of `meg_qc/`. |
-| Changed code | With `--base REF`: the lines that differ from the git reference `REF` (`git diff -U0 REF` of the working tree, renames followed, so a moved file is not new) and every line of a file of `meg_qc/` git does not track. A function or class is changed when a changed line falls between its first and its last line. With `--coverage` too: how many of the changed lines the tests ran, and how many of the branches that start on them they took. |
+| Changed code | With `--base REF`: the lines that differ from the git reference `REF` (`git diff -U0 REF` of the working tree, renames followed, so a moved file is not new) and every line of a file of `meg_qc/` git does not track. A function or class is changed when a changed line falls between its first and its last line. A line whose code is the reference's and only its comment changed (an unused `# noqa` removed, a comment reworded) is not changed code: the report counts such lines apart, and a pragma or `# noqa` among them is counted with the exclusions. With `--coverage` too: how many of the changed lines the tests ran, and how many of the branches that start on them they took. |
 | Exclusions | Everything that leaves code out of a measurement: a `# pragma: no cover`, `no branch` or `no mutate` comment, an entry of `pyproject.toml`'s coverage omit and exclude lists or of mutmut's `do_not_mutate` lists, and a module the script itself leaves out (`EXCLUDED`), each with its reason. |
 | Owners | Who brings each part of the package to the release targets: `Q1` the calculation (`meg_qc/calculation/` and its `metrics/`), `M5` the desktop GUI (`meg_qc/miscellaneous/GUI/`, deleted when M5's new GUI replaces it), `Q2` everything else. Every function, class and module carries its owner. |
 
@@ -135,7 +279,8 @@ the rest of the package where it is (the debt recorded in
   in a folder without `__init__.py`).
 - **Changed lines** (with `--base` and `--coverage`): the tests run at least
   95 % of the changed executable lines and take at least 90 % of the
-  branches that start on a changed line. The report lists every changed line
+  branches that start on a changed line. A line whose comment alone changed
+  (its indentation and code as before) is no changed code. The report lists every changed line
   not run (file, line and function).
 - **Exclusions**: everything left out of a measurement states its reason
   (below); their number may not grow beyond the baseline's.
@@ -151,7 +296,14 @@ package already writes its reasons in:
 
 ```python
 except OSError:  # pragma: no cover - Windows only: macOS and Linux never raise it here
+from .formats import layout_name  # noqa: F401 - re-exported: callers import it from here
 ```
+
+A `# noqa` leaves a line out of the lint as a pragma leaves it out of a
+measurement, so it is counted with the exclusions: it names the rules it
+silences and gives its reason the same way. Ruff's `RUF100` refuses a
+`# noqa` that silences nothing (a rule the line does not break, or one
+`pyproject.toml` does not select), so a reason never outlives its rule.
 
 An entry of `pyproject.toml` (`[tool.coverage.run] omit`, the coverage
 `exclude` lists, mutmut's `do_not_mutate` lists) stands alone on its line
@@ -191,12 +343,10 @@ reasons go in `MAINTAINABILITY_REASONS`).
 pip install -e ".[dev]"
 python scripts/quality_metrics.py --check --base origin/main   # everything but coverage, a few seconds
 
-# with coverage, measured as CI measures it:
-export QT_QPA_PLATFORM=offscreen
-pytest tests --ignore=tests/gui --ignore=tests/realdata --cov -q
-for f in tests/gui/test_*.py; do pytest "$f" --cov --cov-append -q; done
-coverage json -o coverage.json
-python scripts/quality_metrics.py --check --base origin/main --coverage coverage.json
+# with coverage, measured as CI measures it (scripts/ci_coverage.py, "How to test"):
+python scripts/ci_coverage.py --out /tmp/cov --workers 4
+python scripts/quality_metrics.py --check --base origin/main --coverage /tmp/cov/coverage.json \
+    --junit /tmp/cov/junit/*.xml
 ```
 
 `--base` takes any git reference (a branch, a tag, a commit): name the one
@@ -211,15 +361,17 @@ The coverage floors of `quality/baseline.json` are measured as CI's `quality`
 job measures them: the tests without data and then each GUI test file, with
 MEEGqc installed with its `dev` extra only. MEGnet's packages (the `megnet`
 extra: megnet-neuro, PyTorch, Keras) are not installed there, so the code
-only MEGnet reaches is not covered in CI: measure a floor in an environment
-without them (`pip install -e ".[dev]"` in a fresh virtual environment), or
-take `coverage.json` from the `coverage` artifact of CI's run of the same
-commit. With MEGnet installed the same tests run other paths: the GUI and
-calculation code MEGnet reaches is covered more, and the code that says
-MEGnet is missing (`meg_qc/plugins/catalog.py`, `meg_qc/plugins/registry.py`)
-less. A floor measured so would fail in CI, and a check with such a
-coverage report fails those two modules (by 1 and 2 statements): check
-coverage CI's way.
+only MEGnet reaches is not covered in CI. Measure a floor with
+`scripts/ci_coverage.py` ("How to test"), which hides from the tests every
+package the `dev` extra does not install, or in an environment without them
+(`pip install -e ".[dev]"` in a fresh virtual environment), or take
+`coverage.json` from the `coverage` artifact of CI's run of the same commit.
+With MEGnet installed the same tests run other paths: the GUI and
+calculation code MEGnet reaches is covered more. The plugin system itself
+(`meg_qc/plugins/catalog.py`, `meg_qc/plugins/registry.py`) is covered the
+same either way: its tests make MEGnet's libraries present and absent
+themselves (step T; before, a check with a with-MEGnet report failed those
+two modules by 1 and 2 statements).
 
 The floors of Q0 (2026-12-10) are a Mac's measurement. CI measures on Linux
 (Python 3.12), and some code runs on one system only, so a module can measure
@@ -275,9 +427,11 @@ python scripts/golden_runs.py --tree . --tag mine --only G2   # the golden run t
 ```
 
 Each of those skips, with a sentence, where the plugin is not installed;
-with it installed they run. The coverage floors of `quality/baseline.json`
-are measured as CI measures them, MEGnet absent (see "Coverage floors and
-platforms").
+with it installed they run. The light check's `megnet` part runs MEGnet's
+tests and reads what the golden G2 run and the light MEGnet run (one ds_camcan
+subject, MEGnet always) made ("How to test"). The coverage floors of
+`quality/baseline.json` are measured as CI measures them, MEGnet absent (see
+"Coverage floors and platforms").
 
 ## Mutation testing
 

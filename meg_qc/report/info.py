@@ -36,7 +36,7 @@ def meegqc_version() -> str:
         from importlib.metadata import version
 
         return version("meg_qc")
-    except Exception:  # noqa: BLE001 - a source tree without metadata
+    except Exception:  # a source tree without metadata
         return "unknown"
 
 

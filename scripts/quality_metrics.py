@@ -53,15 +53,19 @@ What is measured, over every module of ``meg_qc/`` except EXCLUDED:
 * Changed code, when ``--base`` names a git reference: the lines of the
   working tree that differ from it (``git diff -U0 REF``) and every line of a
   file of the package git does not track. A function or class is changed when
-  a changed line falls between its first and its last line. With
+  a changed line falls between its first and its last line. A line of a hunk
+  that changed only comments (each line's indentation and tokens, comments
+  left out, as the line it replaced) is no changed code: it is counted apart. With
   ``--coverage`` too: the coverage of the changed lines (the report must be
   measured on this tree).
 * Exclusions: everything that leaves code out of a measurement, each with its
   stated reason: a ``# pragma: no cover``, ``no branch`` or ``no mutate``
   comment in the package (the reason follows it: ``# pragma: no cover -
-  <reason>``), an entry of pyproject.toml's coverage omit and exclude lists
-  or of mutmut's do_not_mutate lists (the reason is a comment on the entry's
-  line), and the modules EXCLUDED here.
+  <reason>``), a ``# noqa`` comment (code left out of the lint: it names its
+  rules and gives its reason the same way, ``# noqa: F401 - <reason>``), an
+  entry of pyproject.toml's coverage omit and exclude lists or of mutmut's
+  do_not_mutate lists (the reason is a comment on the entry's line), and the
+  modules EXCLUDED here.
 * The release targets of decision 19 (MEEGQC_NEXT_ROUND_PLAN M6), measured
   over the package but the desktop GUI, with the distance to each and, per
   owner, the functions, modules, classes and coverage still short of them.
@@ -216,10 +220,11 @@ RULES = f"""\
   them, less its run-to-run noise ({MODULE_COVERAGE_TOLERANCE['line']} statements, {MODULE_COVERAGE_TOLERANCE['branch']} branches); a module
   with code must be in the coverage data.
 * Changed lines (with --base and --coverage): at least {CHANGED_LINES_MIN:g} % of the changed executable
-  lines and {CHANGED_BRANCHES_MIN:g} % of the branches that start on a changed line were run by the tests.
-* Exclusions: every `# pragma: no cover`, `no branch` or `no mutate`, every coverage omit or exclude
-  entry and mutmut do_not_mutate entry, and every module this script leaves out states its reason;
-  their number may not grow beyond the baseline's."""
+  lines and {CHANGED_BRANCHES_MIN:g} % of the branches that start on a changed line were run by the tests
+  (a line whose comment alone changed is no changed code).
+* Exclusions: every `# pragma: no cover`, `no branch` or `no mutate`, every `# noqa` (which also names
+  its rules), every coverage omit or exclude entry and mutmut do_not_mutate entry, and every module
+  this script leaves out states its reason; their number may not grow beyond the baseline's."""
 
 
 # ---- Reading the source -------------------------------------------------------------------
@@ -889,6 +894,7 @@ class Changes:
     lines: dict[str, set[int]]       # added or changed lines of the working tree
     deletions: dict[str, set[int]]   # lines removed right after line n (0: before the first line)
     new: set[str]                    # files the reference does not have (added, or not tracked by git)
+    comments: dict[str, set[int]] = field(default_factory=dict)   # lines whose comments alone changed
 
 
 def _git(root: Path, *args: str) -> str:
@@ -967,6 +973,67 @@ def parse_diff(diff: str) -> tuple[dict[str, set[int]], dict[str, set[int]], set
     return lines, deletions, new
 
 
+_HUNK_RANGES = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_NOT_CODE = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
+
+
+def code_by_line(source: str) -> dict[int, tuple] | None:
+    """Each line's code: its indentation and its tokens but comments (a token over several lines,
+    such as a string, counts on each of them). None when the source does not tokenize."""
+    lines = source.splitlines()
+    out: dict[int, list] = {n: [line[: len(line) - len(line.lstrip())]] for n, line in enumerate(lines, 1)}
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type not in _NOT_CODE:
+                for n in range(tok.start[0], tok.end[0] + 1):
+                    out.setdefault(n, [""]).append(tok.string)
+    except (tokenize.TokenError, SyntaxError):
+        return None
+    return {n: tuple(v) for n, v in out.items()}
+
+
+def _file_header(line: str, paths: list) -> bool:
+    """A diff line that starts a file or names its two sides, kept in ``paths`` ([old, new])."""
+    if line.startswith("diff --git "):
+        paths[:] = [None, None]
+    elif line.startswith(("--- ", "+++ ")) and paths[1] is None:
+        paths[0 if line[0] == "-" else 1] = _unquote(line[4:])[2:]
+    else:
+        return False
+    return True
+
+
+def _hunks(diff: str):
+    """(old path, new path, old start, new start, lines) of every hunk that replaces as many lines as it
+    removes, in a ``git diff -U0`` of Python files."""
+    paths: list = [None, None]
+    for line in diff.splitlines():
+        if _file_header(line, paths) or not (line.startswith("@@") and (m := _HUNK_RANGES.match(line))):
+            continue
+        before, after = int(m[2] or 1), int(m[4] or 1)
+        if paths[1] and paths[1].endswith(".py") and before == after:
+            yield paths[0], paths[1], int(m[1]), int(m[3]), before
+
+
+def comment_only(diff: str, source_of) -> dict[str, set[int]]:
+    """The working tree's lines of each file whose hunk changed nothing but comments: the code of each
+    line (:func:`code_by_line`) equal to that of the line it replaced. ``source_of(path, old)`` gives
+    a file's text before (``old``) or now; None when it has none."""
+    out: dict[str, set[int]] = defaultdict(set)
+    codes: dict[tuple, dict | None] = {}
+    for old, new, at_old, at_new, count in _hunks(diff):
+        for key in ((old, True), (new, False)):
+            if key not in codes:
+                text = source_of(*key)
+                codes[key] = code_by_line(text) if text is not None else None
+        before, after = codes[(old, True)], codes[(new, False)]
+        if before is None or after is None:
+            continue
+        if all(before.get(at_old + i) == after.get(at_new + i) for i in range(count)):
+            out[new].update(range(at_new, at_new + count))
+    return dict(out)
+
+
 def changed_lines(root: Path, package: str, base: str) -> Changes:
     """The lines of the package's Python files in the working tree that differ
     from ``base`` (``git diff -U0``, renames followed, so a moved file is not
@@ -975,13 +1042,24 @@ def changed_lines(root: Path, package: str, base: str) -> Changes:
     diff = _git(root, "-c", "core.quotepath=off", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
                 "--relative", "-M", "--src-prefix=a/", "--dst-prefix=b/", commit, "--", package)
     lines, deletions, new = parse_diff(diff)
+    comments = comment_only(diff, lambda path, old: _source(root, commit, path, old))
+    for path, numbers in comments.items():
+        lines[path] -= numbers
     others = _git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", package)
     for name in sorted(n for n in others.split("\0") if n.endswith(".py")):
         count = len((root / name).read_text(encoding="utf-8").splitlines())
         lines[name] = set(range(1, count + 1))
         new.add(name)
     return Changes(base, commit, {p: v for p, v in sorted(lines.items()) if v}, dict(sorted(deletions.items())),
-                   new)
+                   new, dict(sorted(comments.items())))
+
+
+def _source(root: Path, commit: str, path: str, old: bool) -> str | None:
+    """A file's text at ``commit`` (``old``) or in the working tree; None where it has none."""
+    try:
+        return _git(root, "show", f"{commit}:{path}") if old else (root / path).read_text(encoding="utf-8")
+    except (GitError, OSError):
+        return None
 
 
 def _touched(changes: Changes, path: str, first: int, last: int) -> bool:
@@ -1070,6 +1148,27 @@ _TOML_ENTRY = re.compile(r"""^\s*(?:[\w.-]+\s*=\s*\[?\s*)?    # a key and its br
                               \s*,?\s*\]?\s*(?:\#\s*(.*?))?\s*$""", re.VERBOSE)
 
 
+# ruff's noqa comment (rules left unchecked on its line). Counted with the exclusions: it leaves code
+# out of the lint, as a pragma leaves it out of a measurement. It names its rules (RUF100 in
+# pyproject.toml refuses one that silences nothing) and gives its reason after " - ".
+_NOQA = re.compile(r"#\s*noqa\b(?::\s*(?P<codes>[A-Z]+[0-9]+(?:\s*,\s*[A-Z]+[0-9]+)*))?", re.IGNORECASE)
+
+
+def noqa_exclusions(modules: list[Module]) -> list[dict]:
+    """Every ``# noqa`` of the package: its rules, and its reason (None when it names no rule or gives none)."""
+    out = []
+    for mod in modules:
+        for tok in tokenize.generate_tokens(io.StringIO(mod.source).readline):
+            if tok.type != tokenize.COMMENT or not (m := _NOQA.search(tok.string)):
+                continue
+            codes = ",".join(c.strip().upper() for c in m["codes"].split(",")) if m["codes"] else ""
+            kind = f"noqa: {codes}" if codes else "noqa"
+            reason = _PRAGMA_REASON.match(tok.string[m.end():]) if codes else None
+            out.append({"kind": kind, "where": f"{mod.path}:{tok.start[0]}", "reason": reason[1] if reason else None,
+                        "id": f"{kind} {mod.path}"})
+    return out
+
+
 def pragma_exclusions(modules: list[Module]) -> list[dict]:
     out = []
     for mod in modules:
@@ -1125,7 +1224,7 @@ def exclusions(root: Path, modules: list[Module]) -> list[dict]:
     """Everything that leaves code out of a measurement, each with its reason (None when none is stated)."""
     script = [{"kind": "left out by scripts/quality_metrics.py", "where": m.path, "reason": m.excluded or None,
                "id": f"quality_metrics.py {m.path}"} for m in modules if m.excluded is not None]
-    return pragma_exclusions(modules) + config_exclusions(root) + script
+    return pragma_exclusions(modules) + noqa_exclusions(modules) + config_exclusions(root) + script
 
 
 def _omitted(path: str, found: list[dict]) -> bool:
@@ -1163,6 +1262,7 @@ def _changed_metrics(changes: Changes, functions: dict, classes: dict, read: tup
     return {"base": changes.base, "commit": changes.commit,
             "files": {p: {"lines": len(changes.lines.get(p, ())), "new": p in changes.new}
                       for p in sorted(set(changes.lines) | set(changes.deletions))},
+            "comment_lines": {p: len(v) for p, v in changes.comments.items()},
             "functions": touched(functions), "classes": touched(classes),
             "coverage": changed_coverage(read[0], read[1], changes, functions) if read else None}
 
@@ -1737,6 +1837,8 @@ def _check_changed_lines(metrics: dict, base: dict, bad: list[str], notes: list[
 def _how_to_state(kind: str) -> str:
     if kind.startswith("pragma:"):
         return f"write it as '# {kind} - <the reason>'"
+    if kind.startswith("noqa"):
+        return f"write it as '# {kind if ':' in kind else 'noqa: <the rule>'} - <the reason>'"
     if kind.endswith(" entry"):
         return "write the reason as a comment on the entry's line, the entry alone on it"
     return "say why in EXCLUDED of scripts/quality_metrics.py"
@@ -1849,7 +1951,9 @@ def _changed_section(metrics: dict) -> list[str]:
     out = ["## Changed code", "",
            f"Against `{ch['base']}` (commit `{ch['commit'][:12]}`): {len(files)} module(s) changed, "
            f"{sum(f['lines'] for f in files.values()):,} lines added or changed, "
-           f"{sum(f['new'] for f in files.values())} new.", ""]
+           f"{sum(f['new'] for f in files.values())} new; {sum(ch.get('comment_lines', {}).values()):,} more "
+           "lines changed only in their comments, not counted as changed code (their code is the "
+           "reference's; a pragma or a noqa among them is counted with the exclusions).", ""]
     out += _table("Changed functions:", "| Function | # Complexity | Owner |",
                   [f"| {_code(k)} | {funcs[k]['complexity']} | {funcs[k]['owner']} |" for k in ch["functions"]])
     out += _table("Changed classes:", "| Class | # Coupling (CBO) | Owner |",

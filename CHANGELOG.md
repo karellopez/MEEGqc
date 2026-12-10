@@ -1098,3 +1098,14 @@ Updates page.
   report lists the release targets with what each part of the package still lacks, and
   `scripts/mutation.py` runs mutation testing (mutmut, in the `dev` extra) on chosen modules
   with chosen tests (`CONTRIBUTING.md`, "Code-quality metrics" and "Mutation testing").
+- For contributors: one light check for every change, `scripts/light_check.py`: ruff, codespell,
+  the tests without data (spread over several processes with pytest-xdist, now in the `dev`
+  extra) and each GUI test file with coverage measured as CI measures it
+  (`scripts/ci_coverage.py`, which hides what the `dev` extra does not install), the quality
+  check against the change's base, the golden runs and the light corpus runs (every test
+  dataset, two minutes of two subjects, and a MEGnet run; `scripts/corpus_runs.py`) compared
+  with the base commit's, and MEGnet's tests; each part's verdict and time, and a sentence for
+  each failure. Every difference between two runs' outputs is said by kind
+  (`scripts/explain_outputs.py`). `corpus_runs.py --full` is the end phase's before and after.
+  Ruff now refuses a `# noqa` that silences nothing, and the quality check counts every `# noqa`
+  of the package with its reason (`CONTRIBUTING.md`, "How to test").

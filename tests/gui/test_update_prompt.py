@@ -17,9 +17,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytestmark = pytest.mark.gui
 pytest.importorskip("PyQt6.QtWidgets")
 
-from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
-from meg_qc.miscellaneous.GUI import update_widgets, updater  # noqa: E402
+from meg_qc.miscellaneous.GUI import update_widgets, updater
 
 BLOCKED = updater.Latest(version="1.2.0", newest="1.3.0", needs_python="3.13")
 

@@ -637,9 +637,9 @@ def test_a_recording_s_values_are_the_dataset_report_s_formulas():
 # --------------------------------------------------------------------------- #
 # What the dataset reports read (roadmap 2.3b)
 # --------------------------------------------------------------------------- #
-from meg_qc.plotting import meg_qc_dataset_plots as dsp  # noqa: E402
-from meg_qc.plotting import meg_qc_dataset_qc_plots as qcp  # noqa: E402
-from meg_qc.plotting import meg_qc_multi_dataset_plots as multi  # noqa: E402
+from meg_qc.plotting import meg_qc_dataset_plots as dsp
+from meg_qc.plotting import meg_qc_dataset_qc_plots as qcp
+from meg_qc.plotting import meg_qc_multi_dataset_plots as multi
 
 
 def test_the_dataset_reports_draw_the_summaries_as_they_drew_the_metric_tables(calculated):

@@ -2,7 +2,7 @@
 """Compare two MEEGqc output trees: the golden comparison of roadmap M2.2.
 
     python scripts/compare_outputs.py A B [--json-out report.json] [--show 40]
-        [--strict-order] [--work DIR ...]
+        [--strict-order] [--work DIR ...] [--source TREE ...]
 
 A and B are folders holding MEEGqc output (a dataset's ``derivatives/``, an
 external output folder, or any folder above them). Exit code 0 when the two
@@ -22,7 +22,10 @@ What is compared, per file (paths relative to A and B):
   work folders are those A and B are in (a folder named ``out_<tag>`` above
   them; ``--work`` adds more). The run stamp ``Date<YYYYMMDD>Time<HHMMSS>``
   is masked inside files too (since 1.14 the profile manifest names the
-  settings snapshot by its file name).
+  settings snapshot by its file name). ``--source TREE`` (once per tree)
+  masks the folder a run imported MEEGqc from wherever a file names one of
+  its modules (``<tree>/meg_qc/...`` in a recorded traceback), so a run of an
+  exported commit and a run of a working tree compare equal.
 * Numbers: equal when ``|a - b| <= RTOL * max(|a|, |b|) + ATOL`` with
   RTOL = 1e-9 and ATOL = 0 (NaN equals NaN, inf equals inf of the same sign).
   The report also counts values that are not bit-identical but within the
@@ -40,7 +43,8 @@ What is compared, per file (paths relative to A and B):
   byte for byte (the headerless stimulus file).
 * JSON: every value, recursively, except keys that hold a time or a version:
   IGNORED_KEYS below and ``GeneratedBy[*].Version``. JSON Lines (the
-  progress records) as a multiset of lines without their ``t`` time.
+  progress records) as a multiset of lines without their ``t`` time (nor
+  the ``timestamp`` of the errors they list).
 * INI, TXT: text after path replacement; the metric log's ``Generated:``
   line is dropped.
 * FIF (the recording's MNE Info): read with MNE and compared on channel
@@ -159,6 +163,7 @@ IGNORED_KEYS = {"timestamp", "generated", "t", "meg_qc_version"}
 WORK_FOLDERS: list = []
 _PATH_PREFIX = re.compile(r"(?!)")  # matches nothing until main sets the work folders
 _OUT_PREFIX = re.compile(r"(?!)")
+_SOURCE_PREFIX = re.compile(r"(?!)")
 
 
 def work_folder_of(path: Path):
@@ -170,20 +175,29 @@ def work_folder_of(path: Path):
     return None
 
 
-def set_work_folders(folders) -> None:
-    """Mask the run folders of each work folder (as given, resolved, and
-    without macOS' ``/private``)."""
-    global _PATH_PREFIX, _OUT_PREFIX
+def _spellings(folders) -> list:
+    """Each folder as given and resolved, without macOS' ``/private``, longest first."""
     spellings = set()
     for folder in folders:
         for text in (str(folder), str(Path(folder).resolve())):
             text = text.rstrip("/")
             spellings.add(text[len("/private"):] if text.startswith("/private/") else text)
+    return sorted(spellings, key=len, reverse=True)
+
+
+def set_work_folders(folders, sources=()) -> None:
+    """Mask the run folders of each work folder, and the source trees a run
+    imported MEEGqc from (``sources``: a traceback names the tree's files)."""
+    global _PATH_PREFIX, _OUT_PREFIX, _SOURCE_PREFIX
+    spellings = _spellings(folders)
     WORK_FOLDERS[:] = sorted(spellings)
+    trees = _spellings(sources)
+    _SOURCE_PREFIX = re.compile(r"(?!)") if not trees else re.compile(
+        rf"(?:/private)?(?:{'|'.join(re.escape(s) for s in trees)})(?=/meg_qc/)")
     if not spellings:
         _PATH_PREFIX = _OUT_PREFIX = re.compile(r"(?!)")
         return
-    alternatives = "|".join(re.escape(s) for s in sorted(spellings, key=len, reverse=True))
+    alternatives = "|".join(re.escape(s) for s in spellings)
     _PATH_PREFIX = re.compile(
         rf"(?:/private)?(?:{alternatives})/(data|configs|cwd|settings)/[^/\"'\s<>]+")
     _OUT_PREFIX = re.compile(rf"(?:/private)?(?:{alternatives})/out_[^/\"'\s<>]+")
@@ -193,6 +207,7 @@ _NUMBER = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?|[-+]?inf|nan
 
 
 def norm_text(text: str) -> str:
+    text = _SOURCE_PREFIX.sub("<source>", text)
     text = _PATH_PREFIX.sub(lambda m: f"<{m.group(1)}>", text)
     text = _NAME_STAMP.sub("Date<D>Time<T>", text)
     return _OUT_PREFIX.sub("<out>", text)
@@ -503,15 +518,22 @@ def compare_json(pa: Path, pb: Path, rel: str, tally: Tally):
     return "diff", f"{len(full)} difference(s) under {dict(groups.most_common(12))}; first: " + "; ".join(out[:3])
 
 
+def without_ignored(obj):
+    """``obj`` without the keys that hold a time or a version (IGNORED_KEYS), at any depth: a
+    progress record's errors carry their own ``timestamp``."""
+    if isinstance(obj, dict):
+        return {k: without_ignored(v) for k, v in obj.items() if k not in IGNORED_KEYS}
+    if isinstance(obj, list):
+        return [without_ignored(v) for v in obj]
+    return obj
+
+
 def compare_jsonl(pa: Path, pb: Path, rel: str, tally: Tally):
     def lines(p):
         rows = []
         for line in p.read_text(encoding="utf-8").splitlines():
             if line.strip():
-                d = json.loads(line)
-                for k in IGNORED_KEYS:
-                    d.pop(k, None)
-                rows.append(norm_text(json.dumps(d, sort_keys=True)))
+                rows.append(norm_text(json.dumps(without_ignored(json.loads(line)), sort_keys=True)))
         return Counter(rows)
     la, lb = lines(pa), lines(pb)
     note = "" if la == lb else f"{sum((la - lb).values())} line(s) only in A, {sum((lb - la).values())} only in B"
@@ -1165,11 +1187,13 @@ def main(argv=None) -> int:
                     help="order is content: no row alignment, figures by position, no jitter mask")
     ap.add_argument("--work", type=Path, action="append", default=[],
                     help="a golden run's work folder whose paths are masked (A's and B's are found)")
+    ap.add_argument("--source", type=Path, action="append", default=[],
+                    help="a source tree the runs imported MEEGqc from, whose path is masked")
     args = ap.parse_args(argv)
     global STRICT
     STRICT = args.strict_order
     found = [work_folder_of(Path(p).absolute()) for p in (args.a, args.b)]
-    set_work_folders([f for f in found if f is not None] + list(args.work))
+    set_work_folders([f for f in found if f is not None] + list(args.work), args.source)
 
     ta, tb = tree(args.a), tree(args.b)
     only_a = sorted(set(ta) - set(tb))

@@ -285,7 +285,7 @@ def _standard_1005() -> Dict[str, np.ndarray]:
 
     try:
         positions = mne.channels.make_standard_montage("colin27_1005").get_positions()["ch_pos"]
-    except Exception:  # noqa: BLE001 - no template: orient by the cap's shape
+    except Exception:  # no template: orient by the cap's shape
         return {}
     return {_plain(k): np.asarray(v, dtype=float) for k, v in positions.items()}
 
@@ -615,7 +615,7 @@ def _from_dataset(raw, path, idx: Sequence[int], own: Sequence[str], placement: 
     ``placement``; False when the dataset places none."""
     try:
         found = dataset_positions(Path(path), raw.info)
-    except Exception as exc:  # noqa: BLE001 - positions are an addition, never a reason to fail
+    except Exception as exc:  # positions are an addition, never a reason to fail
         found = DatasetPositions()
         print(f"___MEGqc___: The dataset's positions for {Path(path).name} could not be read "
               f"({type(exc).__name__}: {exc}).")
@@ -828,7 +828,7 @@ def digitization(info_file, info, path, placement: Optional[Placement] = None,
 
     try:
         found = dataset_positions(Path(path), info_file)
-    except Exception:  # noqa: BLE001 - positions are an addition, never a reason to fail
+    except Exception:  # positions are an addition, never a reason to fail
         found = DatasetPositions()
     types = dict(channel_types or {})
     rows = (_marks_and_coils(info_file, found) + _head_shape(info_file, found)

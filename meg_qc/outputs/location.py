@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from . import formats
-from .formats import CONVERT_COMMAND, DEFAULT_OUTPUT_FORMAT, OUTPUT_FORMAT, MixedLayouts, layout_name  # noqa: F401
+from .formats import CONVERT_COMMAND, DEFAULT_OUTPUT_FORMAT, OUTPUT_FORMAT, MixedLayouts, layout_name  # noqa: F401 - re-exported: callers import them from here
 from .kinds import DESCRIPTION_FILE
 
 OUTPUT_LAYOUTS = ("bids", "literal")

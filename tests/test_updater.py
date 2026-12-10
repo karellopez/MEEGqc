@@ -322,6 +322,23 @@ def test_is_editable_install_handles_missing_dist(monkeypatch):
     assert updater.is_editable_install() is False
 
 
+@pytest.mark.parametrize("direct_url, editable", [
+    ('{"url": "file:///src", "dir_info": {"editable": true}}', True),
+    ('{"url": "file:///src", "dir_info": {}}', False),
+    (None, False),                                       # no direct_url.json: a plain install, or an egg-info
+])
+def test_an_editable_install_is_told_by_its_direct_url_whatever_is_installed(monkeypatch, direct_url, editable):
+    """Every path of is_editable_install, made here: which one the real environment takes depends on
+    how MEEGqc was installed, and on a stale meg_qc.egg-info in the working folder, which
+    importlib.metadata finds first (step T: coverage the same everywhere)."""
+    class Dist:
+        def read_text(self, name):
+            return direct_url if name == "direct_url.json" else None
+
+    monkeypatch.setattr("importlib.metadata.distribution", lambda name: Dist())
+    assert updater.is_editable_install() is editable
+
+
 def test_the_wrapper_distribution_is_the_one_updated_when_installed(monkeypatch):
     from importlib import metadata
 

@@ -348,7 +348,7 @@ def check(report, folder, modality) -> dict:
     for fn in (check_family_dists, check_gqi, check_cem, check_maps, check_muscle):
         try:
             fn(specs, cards, data)
-        except Exception as exc:  # noqa: BLE001 - a crash is a failure, said
+        except Exception as exc:  # a crash is a failure, said
             fail(fn.__name__, f"crashed: {type(exc).__name__}: {exc}")
     return {"report": str(report), "checks": dict(done), "n_checks": sum(done.values()), "failures": list(failures),
             "n_failures": len(failures)}

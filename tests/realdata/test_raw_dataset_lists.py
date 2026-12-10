@@ -21,9 +21,9 @@ pytestmark = pytest.mark.realdata
 
 ancpbids = pytest.importorskip("ancpbids")
 
-from meg_qc.calculation.meg_qc_pipeline import check_sub_list, get_files_list, list_raw_recordings  # noqa: E402
-from meg_qc.outputs import recording_from_raw  # noqa: E402
-from meg_qc.raw_dataset import load_raw_dataset  # noqa: E402
+from meg_qc.calculation.meg_qc_pipeline import check_sub_list, get_files_list, list_raw_recordings
+from meg_qc.outputs import recording_from_raw
+from meg_qc.raw_dataset import load_raw_dataset
 
 REPO = Path(__file__).resolve().parents[2]
 CHOICES = (None, ["mag", "grad"], ["eeg"], ["mag", "grad", "eeg"])

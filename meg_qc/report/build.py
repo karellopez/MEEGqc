@@ -168,7 +168,7 @@ def write_metric_log(analysis: Analysis, subject: str, modalities: Sequence[str]
         for kind, content in (("metric_log", payload), ("metric_log_text", "\n".join(lines))):
             try:
                 write(analysis, kind, content, subject=subject, modality=modality)
-            except Exception as exc:  # noqa: BLE001 - a log, never a reason to lose the report
+            except Exception as exc:  # a log, never a reason to lose the report
                 print(f"___MEGqc___: Could not write the metric log of sub-{subject}: {exc}")
     print(f"___MEGqc___: sub-{subject} metric log: {counts['OK']} OK, {counts['WARNING']} warnings, "
           f"{counts['ERROR']} errors, {counts['SKIPPED']} skipped")
@@ -213,7 +213,7 @@ def _has_data(dataset_path: str) -> bool:
 
     try:
         load_raw_dataset(dataset_path).get_schema()
-    except Exception:  # noqa: BLE001 - said, as the plotting always said it
+    except Exception:  # said, as the plotting always said it
         print("___MEGqc___: No data found in the given directory path! \nCheck directory path in config file and "
               "presence of data.")
         return False

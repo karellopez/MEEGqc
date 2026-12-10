@@ -73,6 +73,9 @@ megnet = ["megnet-neuro>=0.3.6,<=0.3.6"]
 dev = [
     "pytest>=8,<=9.2.0",
     "pytest-cov>=5,<=7.1.0",
+    # Spreads the tests without data over several processes (scripts/light_check.py, scripts/ci_coverage.py
+    # --workers): the suite in a third of its time on a Mac with ten cores. The one version tested.
+    "pytest-xdist>=3.8.0,<=3.8.0",
     "ruff>=0.15,<=0.17.6",
     "codespell>=2.4.1,<=2.4.3",
     # Complexity and maintainability in scripts/quality_metrics.py. One version:
@@ -148,8 +151,11 @@ extend-exclude = ["notebooks", "external", "docker", "dist"]
 [tool.ruff.lint]
 # Errors that break or silently change a program: syntax, undefined and
 # unused names, comparison and statement mistakes. Checked in CI on every
-# push; style (line length, quotes) is not enforced.
-select = ["E4", "E7", "E9", "F"]
+# push; style (line length, quotes) is not enforced. RUF100: a `# noqa` that
+# silences nothing (an unused rule, or one not selected here) is an error, so
+# every `# noqa` left names a rule that applies; its reason follows " - "
+# (scripts/quality_metrics.py counts those of the package with the exclusions).
+select = ["E4", "E7", "E9", "F", "RUF100"]
 # Style, not errors: imports after setting up the environment (the Qt preload)
 # are deliberate, and short loop names are allowed.
 ignore = ["E402", "E741"]

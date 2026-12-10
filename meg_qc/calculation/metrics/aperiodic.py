@@ -165,7 +165,7 @@ def _model_fit(f: np.ndarray, p: np.ndarray, band: np.ndarray, used: np.ndarray,
         try:
             model.fit(fb, 10.0 ** row, [low, high])
             exponent[k], offset[k], r2[k] = read(model)
-        except Exception:  # noqa: BLE001 - a row the model cannot fit stays empty
+        except Exception:  # a row the model cannot fit stays empty
             continue
         fitted_any = fitted_any or bool(np.isfinite(exponent[k]))
     return (exponent, offset, r2) if fitted_any else None

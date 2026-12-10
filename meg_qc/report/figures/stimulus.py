@@ -70,7 +70,7 @@ def calculation_events(values: np.ndarray, name: str, sfreq: float, event_dur: f
     raw = mne.io.RawArray(data, mne.create_info([name], float(sfreq), ["stim"]), verbose=False)
     try:
         ev = mne.find_events(raw, stim_channel=name, min_duration=float(event_dur), uint_cast=True, verbose=False)
-    except Exception:  # noqa: BLE001 - the calculation catches the same and counts nothing
+    except Exception:  # the calculation catches the same and counts nothing
         return None
     return ev[:, 0] - raw.first_samp, ev[:, 2].astype(int)
 

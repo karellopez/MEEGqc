@@ -218,9 +218,15 @@ class Builder:
         return env
 
     def python_request(self, release: Release) -> Tuple[str, str]:
-        """The Python uv is asked for, and why it is that one."""
-        if release.version in X86_64_ONLY and sys.platform == "darwin" and platform.machine() == "arm64":
-            return f"cpython-{release.python}-macos-x86_64-none", X86_64_ONLY[release.version]
+        """The Python uv is asked for, and why it is that one. On Apple silicon the machine is named
+        for every release: once an x86_64 Python is installed in the work folder (for X86_64_ONLY),
+        uv gives it to a plain "3.10" too, and the newer releases' libraries (llvmlite 0.47, which
+        numba needs) have no x86_64 macOS build: their installation failed (step T, 2026-12-10)."""
+        if sys.platform == "darwin" and platform.machine() == "arm64":
+            if release.version in X86_64_ONLY:
+                return f"cpython-{release.python}-macos-x86_64-none", X86_64_ONLY[release.version]
+            return f"cpython-{release.python}-macos-aarch64-none", (
+                f"Python {release.python}, which the release accepts, built for this Mac's arm64")
         return release.python, f"Python {release.python}, which the release accepts"
 
     def env_dir(self, release: Release) -> Path:

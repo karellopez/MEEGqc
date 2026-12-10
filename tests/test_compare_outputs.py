@@ -314,3 +314,50 @@ def test_a_page_whose_stored_arrays_differ_differs(tmp_path, change):
     rel = "reports/desc-datasetQaReport_meg.html"
     a, b = _tree(tmp_path / "a", {rel: _values_once_form(False)}), _tree(tmp_path / "b", {rel: once})
     assert _run(a, b, "--strict-order") == 1
+
+
+# --------------------------------------------------------------------------- #
+# Runs of an exported commit against runs of a working tree (step T)
+# --------------------------------------------------------------------------- #
+def test_the_source_tree_a_traceback_names_is_masked(tmp_path):
+    """A recorded error names the module that raised it: in the exported commit's folder for one run,
+    in the working tree for the other. Equal once both trees are given, different without."""
+    record = '{{"traceback": "File \\"{tree}/meg_qc/calculation/x.py\\", line 3"}}'
+    a = _tree(tmp_path / "a", {"errors.json": record.format(tree=tmp_path / "work" / "tree_ref-1")})
+    b = _tree(tmp_path / "b", {"errors.json": record.format(tree=REPO)})
+    assert _run(a, b) == 1
+    assert _run(a, b, "--source", str(tmp_path / "work" / "tree_ref-1"), "--source", str(REPO)) == 0
+    c = _tree(tmp_path / "c", {"errors.json": record.format(tree=REPO).replace("line 3", "line 4")})
+    assert _run(a, c, "--source", str(tmp_path / "work" / "tree_ref-1"), "--source", str(REPO)) == 1
+
+
+def test_a_progress_records_errors_are_compared_without_their_times(tmp_path):
+    line = '{{"recording": "r", "errors": [{{"metric": "ECG", "timestamp": "{t}"}}], "t": "{t}"}}\n'
+    a = _tree(tmp_path / "a", {".progress/sub-1.jsonl": line.format(t="2026-12-10T11:08:56Z")})
+    b = _tree(tmp_path / "b", {".progress/sub-1.jsonl": line.format(t="2026-12-10T11:09:21Z")})
+    assert _run(a, b) == 0
+    c = _tree(tmp_path / "c", {".progress/sub-1.jsonl": line.format(t="x").replace("ECG", "EOG")})
+    assert _run(a, c) == 1
+
+
+@pytest.mark.parametrize("offered, asked, given", [
+    ({"--qa-subject", "--qa-dataset", "--qc-dataset", "--all"}, ("--qa-subject", "--qa-dataset", "--qc-dataset"),
+     ["--qa-subject", "--qa-dataset", "--qc-dataset"]),
+    # decision 16's flags: the old ones are the same report, once
+    ({"--subject-report", "--dataset-report", "--all-reports"}, ("--qa-subject", "--qa-dataset", "--qc-dataset"),
+     ["--subject-report", "--dataset-report"]),
+    ({"--subject-report", "--dataset-report", "--all-reports", "--qa-subject"}, ("--all",), ["--all-reports"]),
+    # a new name asked of a commit made before the rename
+    ({"--qa-subject", "--qa-dataset", "--qc-dataset"}, ("--subject-report", "--dataset-report"),
+     ["--qa-subject", "--qc-dataset"]),
+    ({"--qa-subject"}, ("--njobs",), ["--njobs"]),
+])
+def test_a_run_gets_the_report_flags_its_trees_command_offers(monkeypatch, offered, asked, given):
+    monkeypatch.setattr(golden, "offered_flags", lambda tree, env: offered)
+    assert golden.plot_flags(REPO, {}, asked) == given
+
+
+def test_the_flags_offered_are_read_from_the_trees_own_help(tmp_path):
+    env = golden.child_environment(REPO, tmp_path, "t")
+    offered = golden.offered_flags(REPO, env)
+    assert {"--inputdata", "--njobs"} <= offered and offered & {"--qa-subject", "--subject-report"}

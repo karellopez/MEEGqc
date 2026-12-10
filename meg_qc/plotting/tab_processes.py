@@ -195,7 +195,7 @@ def _build_tab(build, job, page: dict, token: str, writer) -> None:
                     help=figure_help.used(),
                     lossy=lossy_arrays.changed(), labels=reference_sources.known_labels())
         writer.send(("done", content, part, output))
-    except BaseException as exc:  # noqa: BLE001 - every error of the tab goes back to the page
+    except BaseException as exc:  # every error of the tab goes back to the page
         writer.send(("failed", _sendable(exc), traceback.format_exc()))
     finally:
         writer.close()
@@ -223,7 +223,7 @@ def _sendable_filters() -> list:
     for entry in warnings.filters:
         try:
             pickle.dumps(entry)
-        except Exception:  # noqa: BLE001 - a filter that does not pickle stays here
+        except Exception:  # a filter that does not pickle stays here
             continue
         kept.append(entry)
     return kept
@@ -235,7 +235,7 @@ def _sendable(exc: BaseException) -> BaseException:
     try:
         pickle.loads(pickle.dumps(exc))
         return exc
-    except Exception:  # noqa: BLE001 - any error that does not pickle is named instead
+    except Exception:  # any error that does not pickle is named instead
         return RuntimeError(f"{type(exc).__name__}: {exc}")
 
 
@@ -290,7 +290,7 @@ def _sendable_category(category):
     import pickle
     try:
         return pickle.loads(pickle.dumps(category))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return UserWarning
 
 

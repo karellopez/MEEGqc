@@ -68,9 +68,11 @@ def test_0_6_4_runs_on_an_intel_python_on_apple_silicon(tmp_path, monkeypatch):
     monkeypatch.setattr(tool.sys, "platform", "darwin")
     monkeypatch.setattr(tool.platform, "machine", lambda: "arm64")
     assert builder.python_request(tool.RELEASES["0.6.4"])[0] == "cpython-3.10-macos-x86_64-none"
-    assert builder.python_request(tool.RELEASES["1.1.2"])[0] == "3.10"
+    # named too: uv would give the x86_64 Python installed for 0.6.4 to a plain "3.10"
+    assert builder.python_request(tool.RELEASES["1.1.2"])[0] == "cpython-3.10-macos-aarch64-none"
     monkeypatch.setattr(tool.platform, "machine", lambda: "x86_64")
     assert builder.python_request(tool.RELEASES["0.6.4"])[0] == "3.10"
+    assert builder.python_request(tool.RELEASES["1.1.2"])[0] == "3.10"
 
 
 def test_the_command_refuses_an_unknown_release_and_a_missing_bundle(tmp_path):
