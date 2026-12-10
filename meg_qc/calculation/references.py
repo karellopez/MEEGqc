@@ -113,17 +113,22 @@ def recording_as_recorded(data_file, default_settings: dict, analysis: Analysis)
     original file; with it, a FIF in the run's temporary folder of
     ``analysis`` (the kind ``temp_plugin_recording``, removed with it),
     written only when a plugin asks for the path, i.e. after it has accepted
-    the recording.
+    the recording. ``[GENERAL] apply_projectors``: the file's unapplied
+    projectors applied, as every measure reads the data (the path is then
+    such a copy too).
     """
     from meg_qc.calculation.initial_meg_qc import _apply_bids_channel_types, load_data
 
     raw, _, _, _ = load_data(str(data_file), preload=False)
     raw, _ = _apply_bids_channel_types(raw, str(data_file))
+    projected = bool(default_settings.get("apply_projectors")) and any(not p["active"] for p in raw.info["projs"])
+    if projected:
+        raw.apply_proj(verbose=False)
     end = float(raw.times[-1])
     tmin = float(default_settings.get("crop_tmin") or 0.0)
     tmax = default_settings.get("crop_tmax")
     tmax = end if tmax is None or float(tmax) > end else float(tmax)
-    if tmin <= 0 and tmax >= end:
+    if tmin <= 0 and tmax >= end and not projected:
         return raw, lambda: str(data_file)
     raw.crop(tmin=tmin, tmax=tmax)
     written: List[str] = []

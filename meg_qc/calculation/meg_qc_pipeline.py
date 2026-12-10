@@ -223,6 +223,25 @@ def list_raw_recordings(dataset_path: str, dataset) -> RawRecordings:
                          eeg=frozen(eeg), fif=frozen(fif), ctf=frozen(ctf, unique=True))
 
 
+#: The EEG formats the glob fallback of :func:`get_files_list` looks for, in
+#: this order: BIDS's own order of its EEG formats (European data format,
+#: BrainVision, EEGLAB, Biosemi), then Neuroscan. A stated order, never a
+#: set's: with two formats, which file a subject gets followed the hash seed.
+EEG_FALLBACK_ORDER = ('.edf', '.vhdr', '.set', '.bdf', '.cnt')
+
+
+def eeg_files_by_glob(dataset_path: str, sid: str) -> List[str]:
+    """The EEG data files of subject ``sid`` found by name when ancpbids
+    found none: those of the first format of :data:`EEG_FALLBACK_ORDER` the
+    subject has (its ``eeg`` folder, then its sessions'), sorted."""
+    for ext in EEG_FALLBACK_ORDER:
+        for folder in ('eeg', os.path.join('ses-*', 'eeg')):
+            found = sorted(glob.glob(os.path.join(dataset_path, f'sub-{sid}', folder, f'*_eeg{ext}')))
+            if found:
+                return found
+    return []
+
+
 def get_files_list(sid: str, recordings: RawRecordings, m_or_g_chosen: list = None) -> List[str]:
     """
     Use BIDS-compliant modality classification (via ancpbids) to discover
@@ -328,21 +347,8 @@ def get_files_list(sid: str, recordings: RawRecordings, m_or_g_chosen: list = No
                   f'(extension: {detected_ext}, {len(eeg_data_files)} file(s))')
             list_of_files += eeg_data_files
         else:
-            # Fallback: ancpbids returned no data files — try glob
-            _EEG_EXTENSIONS = {'.edf', '.bdf', '.vhdr', '.set', '.cnt'}
             print('___MEGqc___: ancpbids returned no EEG data files; using glob fallback...')
-            eeg_glob_files = []
-            for ext in _EEG_EXTENSIONS:
-                for gp in [
-                    os.path.join(recordings.dataset_path, f'sub-{sid}', 'eeg', f'*_eeg{ext}'),
-                    os.path.join(recordings.dataset_path, f'sub-{sid}', 'ses-*', 'eeg', f'*_eeg{ext}'),
-                ]:
-                    eeg_glob_files = sorted(glob.glob(gp))
-                    if eeg_glob_files:
-                        break
-                if eeg_glob_files:
-                    break
-            list_of_files += eeg_glob_files
+            list_of_files += eeg_files_by_glob(recordings.dataset_path, sid)
 
     if not list_of_files:
         raise ValueError(
@@ -796,7 +802,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
              lobes_color_coding_str,
              resample_str,
              drift,
-             eeg_record) = initial_processing(
+             eeg_record, steps) = initial_processing(
                 default_settings=all_qc_params['default'],
                 filtering_settings=all_qc_params['Filtering'],
                 epoching_params=all_qc_params['Epoching'],
@@ -1104,6 +1110,8 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
         'DRIFT': drift.simple,
     }
     add_eeg_record(QC_simple, eeg_record)
+    # What was done to the data before the measures, and checked of them (meg_qc.calculation.preparation).
+    QC_simple.update(steps)
 
     QC_derivs['Simple_metrics'] = [QC_derivative(QC_simple, 'SimpleMetrics', 'json')]
     # CLEAN UP TEMP FILES for this recording. These are the cropped/filtered/

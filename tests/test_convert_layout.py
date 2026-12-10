@@ -711,6 +711,65 @@ def test_a_run_label_written_without_its_zeros_is_the_raw_file_s_run(tmp_path):
     assert {read_json(f)["settings_sha256"] for f in summaries} == {C.file_sha256(snapshot.path)}
 
 
+#: Two EEG recordings as 1.0.7 and 1.1.0 named their outputs, and as their raw files are named.
+RUN_1 = ("sub-01_ses-1_task-rest_run-1_eeg.set", "sub-02_ses-1_task-rest_run-1_eeg.set")
+RUN_01 = tuple(raw.replace("run-1", "run-01") for raw in RUN_1)
+
+
+def _released_run_1(tmp_path, *, beside: bool, listed=RUN_01) -> Path:
+    """A 1.0.7/1.1.0 EEG folder (``run-1`` names), its raw files ``run-01``:
+    in the dataset beside it (``beside``), else only in its settings
+    snapshot's list (``listed``)."""
+    ds = trees.dataset(tmp_path)
+    for raw in RUN_01 if beside else ():
+        folder = ds / raw.split("_")[0] / "ses-1" / "eeg"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / raw).write_bytes(b"")
+    return trees.released(ds / "derivatives" / MEEGQC_FOLDER, "1.0.8", raws=RUN_1, listed=listed)
+
+
+def _stems(folder: Path) -> set:
+    """The recordings' names of the files of ``folder`` named after a run."""
+    stems = {rel.split("/")[-1].split("_desc-")[0] for rel in _hashes(folder) if "_desc-" in rel}
+    return {stem for stem in stems if "_run-" in stem}
+
+
+@pytest.mark.parametrize("target", ["meegqc", "bids"])
+@pytest.mark.parametrize("beside", [True, False], ids=["dataset-beside", "listed-only"])
+def test_a_run_1_output_of_a_raw_run_01_is_named_run_01(tmp_path, target, beside):
+    """Step C, item 9 (open question 3): 1.0.7 and 1.1.0 named, through
+    ancpbids, a raw ``run-01``'s outputs ``run-1``; the conversion names them
+    as the raw file is (the raw dataset beside the folder, else the settings
+    snapshot's list), so one raw recording has one name and a later
+    calculation does not compute it again beside them; the plan lists what it
+    renamed; the original stays as it was."""
+    root = _released_run_1(tmp_path, beside=beside, listed=RUN_01 if not beside else RUN_1)
+    before = _hashes(root)
+    lines = []
+    assert convert.convert(root, target, say=lines.append).status == 0
+    assert _hashes(root) == before
+    converted = root.parent / f"MEEGqc-{target}"
+    assert {stem.split("_run-")[1] for stem in _stems(converted)} == {"01"}
+    assert {stem.split("_run-")[1] for stem in _stems(root)} == {"1"}
+    assert any("named as the raw file names its recording" in line for line in lines)
+    inventory = scan(_analysis(converted, target))
+    assert {f.recording.entity("run") for f in inventory.found if f.recording is not None} == {"01"}
+
+
+def test_in_place_a_run_1_output_takes_its_raw_file_s_name_and_an_unclear_one_keeps_its_own(tmp_path):
+    """``--in-place`` renames in the folder itself; a raw dataset holding both
+    ``run-1`` and ``run-01`` of a recording leaves its outputs as named (no
+    file is guessed for)."""
+    root = _released_run_1(tmp_path / "a", beside=True)
+    assert convert.convert(root, "meegqc", in_place=True, **QUIET).status == 0
+    assert {stem.split("_run-")[1] for stem in _stems(root)} == {"01"}
+    both = _released_run_1(tmp_path / "b", beside=True)
+    for raw in RUN_1:   # a second spelling of each raw file: two raw files, which one is meant is unclear
+        (both.parent.parent / raw.split("_")[0] / "ses-1" / "eeg" / raw).write_bytes(b"")
+    assert convert.convert(both, "bids", **QUIET).status == 0
+    assert {stem.split("_run-")[1] for stem in _stems(both.parent / "MEEGqc-bids")} == {"1"}
+
+
 @pytest.mark.parametrize("profile, literal", [(False, False), (True, False), (True, True)],
                          ids=["non-profile", "profile", "literal-profile"])
 def test_a_description_meegqc_did_not_write_itself_becomes_meegqc_s_own(tmp_path, profile, literal):
@@ -1153,3 +1212,22 @@ def test_a_report_check_s_verdict_and_message_are_as_before(tmp_path):
         before = C.sha256(_report_bytes(page, "bids")) == C.file_sha256(target.path)
         assert C.differences(source, target, "bids", {}) == ([] if before else ["its text differs"]), name
         assert before == (name == "converted")
+
+
+def test_the_raw_names_skip_a_name_no_output_is_named_after_and_an_unreadable_list(tmp_path):
+    """The raw names a conversion reads (:func:`meg_qc.outputs.released.raw_recordings`): a listed name no
+    output can be named after (no subject, an unknown entity) and a snapshot list that cannot be read are
+    passed over; no raw names, no renaming."""
+    from meg_qc.outputs import released
+    from meg_qc.outputs.names import recording_from_raw
+
+    root = _released_run_1(tmp_path, beside=False,
+                           listed=list(RUN_01) + ["task-rest_eeg.set", "sub-01_foo-1_eeg.set", "notes.txt"])
+    analysis = _analysis(root, "meegqc")
+    raws = released.raw_recordings(analysis, scan(analysis))
+    assert [r.stem for r in raws] == [r.replace("_eeg.set", "") for r in RUN_01]
+    (listing,) = select(scan(analysis), "used_settings_recordings")
+    Path(listing.path).write_text("{not json", encoding="utf-8")
+    assert released.raw_recordings(analysis, scan(analysis)) == ()
+    one = recording_from_raw(RUN_1[0])
+    assert released.raw_named(one, ()) == one and released.raw_named(None, raws) is None

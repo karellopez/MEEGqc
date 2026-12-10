@@ -19,7 +19,8 @@ What becomes of each file (:func:`plan`), from one scan of each analysis
 folder (:func:`meg_qc.outputs.scan`, the folder's layout and form as
 :func:`meg_qc.outputs.held` judges them; a folder of both layouts is read as
 the BIDS layout's): a file of a kind the target layout places is a
-:class:`Move` to that place; the descriptions, the READMEs and
+:class:`Move` to that place, a recording's file named as its raw file is
+(:func:`meg_qc.outputs.released.raw_named`); the descriptions, the READMEs and
 ``.bidsignore`` files and the files a BIDS rule defines are made for the
 target layout (:mod:`meg_qc.outputs.convert`); a file no kind matches, or of
 a kind the target layout has no place for, is copied unchanged to the same
@@ -118,6 +119,10 @@ class Part:
     unsummarized: int = 0
     #: A profile folder's (access, modification) times in ns, which the copy keeps.
     times: Optional[Tuple[int, int]] = None
+    #: The recordings of its raw files (:class:`meg_qc.outputs.Recording`), as
+    #: they name them: what a converted file of a recording is named after
+    #: (:func:`meg_qc.outputs.released.raw_named`).
+    raws: tuple = ()
     #: What was said about it (its run log's lines).
     notes: List[str] = field(default_factory=list)
 
@@ -307,7 +312,8 @@ def _with_its_index(part: Part, rel: str, path: Path, pages: Dict[Path, Path]) -
 
 def _add_move(part: Part, found: Found) -> None:
     try:
-        target = found_for(part.target, found.kind, found.recording, **dict(found.params))
+        recording = released.raw_named(found.recording, part.raws)
+        target = found_for(part.target, found.kind, recording, **dict(found.params))
         target = as_split(target) if is_split(found) else target
     except (K.NotInLayout, ValueError, KeyError):
         place = released.retired_place(part.target, found.relpath)
@@ -358,6 +364,7 @@ def _part(unit: Unit, layout: str, source_root: Path, target_root: Path, *, prof
     """One analysis folder's plan, from one scan."""
     part = _new_part(unit, layout, source_root, target_root, profile, converts)
     inventory = scan(part.source)
+    part.raws = released.raw_recordings(part.source, inventory)
     for found in inventory.found:
         if not found.relpath.startswith(".."):  # the folders around: a profile's MEEGqc folder, an external one
             _sort(part, found)
@@ -521,6 +528,7 @@ def part_lines(part: Part, layout: str) -> List[str]:
     out += _listed("copied unchanged to the same place",
                    [(rel, why) for rel, _s, _t, why in part.kept if why != RETIRED_WHY])
     out += _listed(f"kept unchanged, {RETIRED_WHY}", released.kept_where(part.kept, part.target.root))
+    out += _listed("named as the raw file names its recording", released.renamed(part.moves))
     return out + _listed("not carried over", _not_carried(part, layout))
 
 

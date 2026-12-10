@@ -252,6 +252,26 @@ def test_the_drift_settings_are_gated_by_their_switch(settings_dialog, qapp):
     assert not dlg.section_boxes["Drift"].isEnabled()
 
 
+def test_the_projectors_and_chpi_switches_with_their_descriptions(settings_dialog, qapp):
+    """Step C: [GENERAL] apply_projectors (off) and [Filtering] remove_chpi
+    (on), each a checkbox with its description; remove_chpi grays out with
+    apply_filtering (the coils' sines are removed from filtered copies only),
+    apply_projectors does not."""
+    dlg = settings_dialog
+    projectors, kind = dlg.widgets[("GENERAL", "apply_projectors")]
+    assert kind == "bool" and not projectors.isChecked()
+    assert projectors.toolTip().startswith("apply_projectors (bool) - The projectors (SSP)")
+    chpi, chpi_kind = dlg.widgets[("Filtering", "remove_chpi")]
+    assert chpi_kind == "bool" and chpi.isChecked() and chpi.isEnabled()
+    assert "filter_chpi" in chpi.toolTip()
+    dlg.widgets[("Filtering", "apply_filtering")][0].setChecked(False)
+    qapp.processEvents()
+    assert not chpi.isEnabled() and not dlg.labels[("Filtering", "remove_chpi")].isEnabled()
+    assert projectors.isEnabled()
+    projectors.setChecked(True)
+    assert dlg.to_config()["GENERAL"]["apply_projectors"] == "True"
+
+
 def test_metric_switch_grays_whole_section(settings_dialog, qapp):
     """Turning a [GENERAL] metric off grays that metric's whole section box."""
     dlg = settings_dialog

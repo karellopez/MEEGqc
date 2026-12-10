@@ -314,6 +314,11 @@ COLUMNS: Dict[str, Dict[str, str]] = {
                        "changed the power of the bins above.",
         "bins": "Frequency bins fitted, [PSD] slope_step_size apart (those within 2 Hz of the line frequency "
                 "and its harmonics left out).",
+        "Power_Hz_{frequency}": "The channel's power spectral density at {frequency} Hz, in its SI units squared "
+                                "per Hz: the spectrum the fit was made on (Welch's, bins [PSD] slope_step_size "
+                                "apart from slope_freq_min to slope_freq_max, the bins the fit left out included: "
+                                "the SimpleMetrics' bins_left_out_hz); the type's average spectrum, whose fit is "
+                                "the recording's slope, is the mean of its channels' rows.",
     },
     # Each channel's drift (meg_qc.calculation.metrics.drift_meg_qc): one row per channel.
     "drift_per_channel": {

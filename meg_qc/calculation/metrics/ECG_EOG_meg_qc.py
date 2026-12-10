@@ -1128,39 +1128,21 @@ def find_mean_rwave_blink(ch_data: Union[List, np.ndarray], event_indexes: np.nd
     Returns
     -------
     mean_rwave : np.ndarray
-        Mean R wave (1 dimensional).
-    
+        Mean R wave (1 dimensional): the mean of the windows of
+        ``int((tmax - tmin) * sfreq) + 1`` samples from each event's
+        ``tmin``, over the events whose whole window lies in the data (an
+        event nearer an edge used to add a window of zeros to the mean, which
+        pulled it toward 0); zeros when none does.
     """
-
-    # Initialize an empty array to store the extracted epochs
     expected_len = int((tmax-tmin)*sfreq)+1
-    epochs = np.zeros((len(event_indexes), expected_len))
-
-    # Loop through each ECG event and extract the corresponding epoch
-    for i, event in enumerate(event_indexes):
-        start = np.round(event + tmin*sfreq).astype(int)
-        end = np.round(event + tmax*sfreq).astype(int)+1
-
-        if start < 0:
-            continue
-
-        if end > len(ch_data):
-            continue
-
-        segment = ch_data[start:end]
-        seg_len = len(segment)
-        if seg_len == expected_len:
-            epochs[i, :] = segment
-        elif seg_len < expected_len:
-            epochs[i, :seg_len] = segment
-        else:
-            # segment is 1 sample longer than expected — truncate
-            epochs[i, :] = segment[:expected_len]
-
-    #average all epochs:
-    mean_rwave=np.mean(epochs, axis=0)
-
-    return mean_rwave
+    starts = np.round(np.asarray(event_indexes, dtype=float).reshape(-1) + tmin*sfreq).astype(int)
+    whole = starts[(starts >= 0) & (starts + expected_len <= len(ch_data))]
+    if whole.size < starts.size:
+        print(f'___MEGqc___: Mean wave: {starts.size - whole.size} of {starts.size} events too close to an edge of '
+              f'the data for their whole window ({tmin:g} to {tmax:g} s), left out.')
+    if not whole.size:
+        return np.zeros(expected_len)
+    return np.mean([np.asarray(ch_data)[start:start + expected_len] for start in whole], axis=0)
 
 
 def assign_lobe_to_artifacts(artif_per_ch: List, chs_by_lobe: dict):
@@ -1715,7 +1697,13 @@ def _ecg_from_eeg_typed(raw, ecg_params: dict):
 def _reconstructed_ecg(raw: mne.io.Raw, ecg_params: dict):
     """MNE's ECG reconstructed from the magnetometers, checked. Returns
     ``(use_method, text, channel name, data, events)`` as
-    :func:`get_ECG_data_choose_method`."""
+    :func:`get_ECG_data_choose_method`; ``no_ecg``, said, for a recording
+    without MEG channels (MNE reconstructs from them only: an EEG recording
+    whose ECG channel is too noisy)."""
+    if not len(mne.pick_types(raw.info, meg=True, ref_meg=False, exclude=[])):
+        text = 'The ECG cannot be reconstructed: MNE makes it from MEG channels, which this recording has none of. \n'
+        print('___MEGqc___: ', text)
+        return 'no_ecg', text.replace('\n', '<br>'), '', np.array([]), np.array([])
     name, bad, data, events, eval_str = reconstruct_ecg_and_check(
         raw, ecg_params['n_breaks_bursts_allowed_per_10min'], ecg_params['allowed_range_of_peaks_stds'],
         ecg_params['height_multiplier'])
@@ -1848,7 +1836,7 @@ def get_ECG_data_choose_method(raw: mne.io.Raw, ecg_params: dict, *, reconstruct
                                    'ECG metric skipped.\n')
                         use_method = 'no_ecg'
                 print(f'___MEGqc___: Found ECG channel by name: {ecg_ch_name}')
-                if use_method != 'no_ecg':
+                if mne.channel_type(raw.info, raw.ch_names.index(ecg_ch_name)) == 'ecg':  # retyped
                     bad_ecg_eog, ecg_data, event_indexes, ecg_eval_str = detect_noisy_ecg(
                         raw, ecg_ch_name, ecg_or_eog='ECG',
                         n_breaks_bursts_allowed_per_10min=ecg_params['n_breaks_bursts_allowed_per_10min'],
@@ -2344,12 +2332,15 @@ def align_mean_rwave(mean_rwave: np.ndarray, artif_per_ch: List, tmin: float, tm
 #%%
 def _epochs_at(raw, events, picks, tmin: float, tmax: float):
     """MEG epochs around a reference's events (sample numbers from the start
-    of the data; MNE counts from ``raw.first_samp``)."""
+    of the data; MNE counts from ``raw.first_samp``), the data as they are:
+    a projector the file holds unapplied is not applied (``[GENERAL]
+    apply_projectors`` applies them to the data before every measure; MNE's
+    ECG epochs never apply them either)."""
     events = np.asarray(events, dtype=int).reshape(-1)
     ev = np.column_stack([events + raw.first_samp, np.zeros(events.size, dtype=int),
                           np.ones(events.size, dtype=int)])
     return mne.Epochs(raw, ev, event_id=1, tmin=tmin, tmax=tmax, picks=picks, preload=True,
-                      baseline=None, reject_by_annotation=False, verbose=False)
+                      baseline=None, reject_by_annotation=False, proj=False, verbose=False)
 
 
 def _rank_against(raw, kind: str, events, mean_wave, *, channels, chs_by_lobe, m_or_g_chosen,

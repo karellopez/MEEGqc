@@ -115,7 +115,7 @@ def _converted(part: Part, move, hashes: Dict[str, str]) -> Optional[Path]:
     content = C.changed(move.source, part.target.layout, hashes)
     if content is None:
         return None
-    return write(part.target, move.source.kind, content, recording=move.source.recording,
+    return write(part.target, move.source.kind, content, recording=move.target.recording,
                  **dict(move.source.params))
 
 

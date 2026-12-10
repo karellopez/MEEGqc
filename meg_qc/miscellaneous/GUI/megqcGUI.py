@@ -931,8 +931,9 @@ class SettingsEditorDialog(QDialog):
         if ("Filtering", "apply_filtering") not in self.widgets:
             return
         chk_widget, _ = self.widgets[("Filtering", "apply_filtering")]
-        # These keys only make sense when filtering is on
-        filter_dependent_keys = ["l_freq", "h_freq", "method"]
+        # These keys only make sense when filtering is on (remove_chpi too: the
+        # coils' sines are removed only from filtered copies)
+        filter_dependent_keys = ["l_freq", "h_freq", "method", "remove_chpi"]
 
         def _set_enabled(state):
             enabled = bool(state)

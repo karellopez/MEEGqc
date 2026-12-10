@@ -241,8 +241,10 @@ def test_the_psd_metric_fits_the_slope_from_its_own_spectrum(tmp_path):
     path, channels = _recording(tmp_path)
     derivs, simple, _text, _noise = _psd(path, channels, PSD_PARAMS)
     table = next(d.content for d in derivs if d.name == "PSDAperiodic")
-    assert list(table.columns) == ["name", "type", "exponent", "offset", "r_squared", "method", "fit_low_hz",
-                                   "fit_high_hz", "bins"]
+    assert list(table.columns[:9]) == ["name", "type", "exponent", "offset", "r_squared", "method", "fit_low_hz",
+                                       "fit_high_hz", "bins"]
+    # Then the spectrum the fit was made on (step C, item 4): 0.5 to 40 Hz, 0.25 Hz apart.
+    assert list(table.columns[9:]) == [f"Power_Hz_{f}" for f in np.arange(0.5, 40.01, 0.25)]
     assert list(table["name"]) == channels["mag"] + channels["grad"]
     by_type = table.groupby("type")["exponent"].median()
     assert by_type["mag"] == pytest.approx(1.0, abs=0.15) and by_type["grad"] == pytest.approx(2.0, abs=0.15)

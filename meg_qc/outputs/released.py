@@ -23,7 +23,11 @@ found by running those versions (``scripts/released_outputs.py``).
     0.7.x wrote a stub into a profile's) is replaced by MEEGqc's own, as the
     next step of today's version would write it (:func:`description_of`),
     the raw dataset's name and DOI taken from that copy when no dataset is
-    beside the folder (a literal output folder).
+    beside the folder (a literal output folder);
+  - a recording's outputs are named as its raw file is (:func:`raw_named`):
+    1.0.7 and 1.1.0 named, through ancpbids, the outputs of a raw ``run-01``
+    with ``run-1``, so a later calculation would name the same recording
+    ``run-01`` beside them and later reports count it twice.
 """
 from __future__ import annotations
 
@@ -34,9 +38,10 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import formats
 from . import kinds as K
-from .files import LAYOUTS, MEEGQC_FOLDER_FILES, Found, found_for, read
+from .files import LAYOUTS, MEEGQC_FOLDER_FILES, Found, Inventory, found_for, read, select
 from .location import (CONVERT_COMMAND, DERIVATIVES_FOLDER, LEGACY_DERIVATIVES_HINT, OLD_MEEGQC_FOLDER, Analysis,
                        has_only_legacy_derivatives, output_roots)
+from .names import Recording, recording_from_raw, same_entities
 
 #: Why a file is kept unchanged that the target layout has no place for.
 RETIRED_WHY = "written by an earlier version, read by no command"
@@ -208,3 +213,62 @@ def description_of(found: Optional[Found], source: Analysis, target: Analysis, k
         return recorded_description(target, kind, raw)
     content = read(found)
     return content if written_by_meegqc(content) else recorded_description(source, raw=raw)
+
+
+# --------------------------------------------------------------------------- #
+# A recording named as its raw file is (open question 3, answered 2026-12-10)
+# --------------------------------------------------------------------------- #
+#: Where a raw dataset's recordings are, below it (a subject's datatype
+#: folder, with or without a session).
+_RAW_FILES = ("sub-*/*/*_meg.*", "sub-*/*/*_eeg.*", "sub-*/ses-*/*/*_meg.*", "sub-*/ses-*/*/*_eeg.*")
+
+
+def _named(names) -> List[Recording]:
+    out = []
+    for name in names:
+        try:
+            out.append(recording_from_raw(name))
+        except (KeyError, ValueError):  # a name no output is named after
+            continue
+    return out
+
+
+def raw_recordings(analysis: Analysis, inventory: Inventory) -> Tuple[Recording, ...]:
+    """The recordings of the raw files the analysis was computed from, as
+    their files name them: those of the raw dataset beside it, else (a
+    literal output folder, or a dataset no longer there) those its settings
+    snapshots list."""
+    dataset = Path(analysis.dataset)
+    names = ([p.name for pattern in _RAW_FILES for p in dataset.glob(pattern)]
+             if (dataset / K.DESCRIPTION_FILE).is_file() else [])
+    return tuple(dict.fromkeys(_named(names or _listed(inventory))))
+
+
+def _listed(inventory: Inventory) -> List[str]:
+    """The raw files the settings snapshots of ``inventory`` list."""
+    names: List[str] = []
+    for found in select(inventory, "used_settings_recordings"):
+        try:
+            names += [n for listed in (read(found) or {}).values() for n in (listed or [])]
+        except (OSError, ValueError, AttributeError):
+            continue
+    return names
+
+
+def raw_named(recording: Optional[Recording], raws: Iterable[Recording]) -> Optional[Recording]:
+    """``recording`` (an output's) named as its raw file of ``raws`` is, its
+    modality kept: the raw recording with the same entities, an index's label
+    read as the number it is (``run-1`` is a raw ``run-01``). ``recording``
+    itself when none, or more than one, is."""
+    if recording is None:
+        return None
+    same = {raw.entities for raw in raws if same_entities(raw.entities, recording.entities)}
+    return Recording(same.pop(), recording.modality) if len(same) == 1 else recording
+
+
+def renamed(moves) -> List[Tuple[str, str]]:
+    """The moves of a conversion (:class:`meg_qc.outputs.convert_plan.Move`)
+    whose file is named after its raw file's recording, not as it was:
+    ``(relpath, its new name)``."""
+    return [(m.source.relpath, f"now {m.target.relpath}") for m in moves
+            if m.target.recording is not None and m.target.recording != m.source.recording]

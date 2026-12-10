@@ -19,8 +19,10 @@ from meg_qc.outputs.location import OUTPUT_FORMAT, output_format_named, stored_p
 from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
 from meg_qc.systems import family, recording_system
 from meg_qc.calculation.brain_areas import areas_by_position
+from meg_qc.calculation.channel_types import apply_channel_types
 from meg_qc.calculation.positions import bank_named, digitization, has_position, place_eeg
 from meg_qc.calculation.eeg_reference import AppliedReference, apply_reference, parse_method as parse_reference
+from meg_qc.calculation.preparation import amplitude_check, projectors, remove_chpi
 
 # Canonical set of channel types the package can process.
 SUPPORTED_CH_TYPES = {'mag', 'grad', 'eeg'}
@@ -490,8 +492,10 @@ def get_all_config_params(config_file_path: str):
         'run_Head': run_Head,
         'run_Muscle': run_Muscle,
         'run_Drift': run_Drift,
-        'crop_tmin': tmin,
-        'crop_tmax': tmax,
+        'crop_tmin': tmin, 'crop_tmax': tmax,
+        # The file's unapplied projectors (absent from settings files of 1.2.0
+        # and earlier: not applied; meg_qc.calculation.preparation).
+        'apply_projectors': _switch(default_section, 'apply_projectors', False),
         'output_format': output_format})
     all_qc_params['default'] = default_params
 
@@ -505,9 +509,10 @@ def get_all_config_params(config_file_path: str):
 
     all_qc_params['Filtering'] = dict({
         'apply_filtering': filtering_section.getboolean('apply_filtering'),
-        'l_freq': lfreq,
-        'h_freq': hfreq,
+        'l_freq': lfreq, 'h_freq': hfreq,
         'method': filtering_section['method'],
+        # The cHPI coils' sines removed first (absent from settings files of 1.2.0 and earlier: removed).
+        'remove_chpi': _switch(filtering_section, 'remove_chpi', True),
         'downsample_to_hz': downsample_val})
 
     epoching_section = config['Epoching']
@@ -1064,7 +1069,7 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None, events_d
             print('___MEGqc___: Fixed-length epoch overlap must be smaller than duration.')
             return None
         epochs = mne.make_fixed_length_epochs(
-            data, duration=fixed_epoch_duration, overlap=fixed_epoch_overlap, preload=True)
+            data, duration=fixed_epoch_duration, overlap=fixed_epoch_overlap, preload=True, proj=False)
         if picks:
             epochs.pick(picks)
         print(f'___MEGqc___: Fixed-length epochs created for {channel_type}: {len(epochs)} epochs.')
@@ -1089,15 +1094,15 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None, events_d
         nonlocal epochs_mag, epochs_grad, epochs_eeg
         if picks_magn:
             epochs_mag = mne.Epochs(data, events, picks=picks_magn, tmin=epoch_tmin, tmax=epoch_tmax,
-                                    preload=True, baseline=None,
+                                    preload=True, baseline=None, proj=False,
                                     event_repeated=epoching_params['event_repeated'])
         if picks_grad:
             epochs_grad = mne.Epochs(data, events, picks=picks_grad, tmin=epoch_tmin, tmax=epoch_tmax,
-                                     preload=True, baseline=None,
+                                     preload=True, baseline=None, proj=False,
                                      event_repeated=epoching_params['event_repeated'])
         if picks_eeg:
             epochs_eeg = mne.Epochs(data, events, picks=picks_eeg, tmin=epoch_tmin, tmax=epoch_tmax,
-                                    preload=True, baseline=None,
+                                    preload=True, baseline=None, proj=False,
                                     event_repeated=epoching_params['event_repeated'])
         parts = []
         if epochs_mag is not None:
@@ -1343,11 +1348,13 @@ class PreparedRecording:
     written: the metrics read the recording itself through
     :func:`load_data`, which applies the same header steps and the same
     reference (``reference``: the one worked out the first time, so the
-    robust average's channels are not found again). Never a file to delete."""
+    robust average's channels are not found again) and the file's projectors
+    when ``projectors`` ([GENERAL] apply_projectors). Never a file to delete."""
 
     path: str
     eeg_settings: Optional[dict] = None
     reference: Optional[AppliedReference] = field(default=None, compare=False)
+    projectors: bool = False
 
 
 def prepare_header(raw, file_path: str, meg_system: str, eeg_settings: Optional[dict] = None):
@@ -1396,6 +1403,8 @@ def references_eeg(meg_system: str, eeg_settings: Optional[dict]) -> bool:
 def _load_prepared(source: PreparedRecording, preload: bool):
     raw, shielding_str, meg_system, modality = load_data(source.path, preload=preload)
     raw, _channels, _notes = prepare_header(raw, source.path, meg_system, source.eeg_settings)
+    if source.projectors:
+        raw.apply_proj(verbose=False)
     if references_eeg(meg_system, source.eeg_settings):
         method, _named = parse_reference(source.eeg_settings.get('reference_method'))
         if method != 'none':
@@ -1410,6 +1419,39 @@ MAXSHIELD_NOTE = ('<p>This FIF file contains Internal Active Shielding data. Qua
                   'data should not be compared to the measurements calculated on the data without active shielding, '
                   'since in the current case environmental noise reduction was already partially performed by '
                   'shielding, which normally should not be done before assessing the quality.</p>')
+
+
+def _ctf_unreadable(file_path: str, exc: Exception) -> str:
+    """Why the CTF recording ``file_path`` cannot be read: its header file
+    (``.res4``) ends before what it declares."""
+    name = os.path.basename(file_path.rstrip('/\\'))
+    res4 = os.path.join(file_path, name[:-3] + '.res4')
+    size = f' ({os.path.getsize(res4):,} bytes)' if os.path.isfile(res4) else ''
+    return (f'The CTF recording {name} cannot be read: its header file {os.path.basename(res4)}{size} ends before '
+            f'what it declares (MNE: {type(exc).__name__}: {exc}). The file is very likely incomplete (cut short '
+            'when it was copied); the recording is left out.')
+
+
+def _read_ctf(file_path: str, preload: bool):
+    """MNE's reading of the CTF recording (``.ds`` folder) ``file_path``.
+
+    MNE walks the CTF system-clock channel to decide how many samples are
+    valid and gives up on the whole recording if that channel is zero from
+    the first sample, even when the .meg4 exactly matches the geometry
+    declared in the .res4: read again ignoring the clock, as the FIF branch
+    reads again for MaxShield. A header MNE reads past the end of (ds_MNI
+    MPN0000002: two res4 files of 786,432 and 1,277,952 bytes, where a
+    complete one of that system is about 3.2 MB) is an OSError that says so
+    (:func:`_ctf_unreadable`), and the recording is left out as any file
+    that cannot be read."""
+    try:
+        try:
+            return mne.io.read_raw_ctf(file_path, preload=preload, verbose='ERROR')
+        except (OSError, RuntimeError) as ctf_exc:
+            print(f"___MEGqc___: CTF read failed ({ctf_exc}); retrying with system_clock='ignore'...")
+            return mne.io.read_raw_ctf(file_path, preload=preload, system_clock='ignore', verbose='ERROR')
+    except IndexError as exc:
+        raise OSError(_ctf_unreadable(file_path, exc)) from exc
 
 
 def load_data(file_path, preload: bool = False):
@@ -1498,18 +1540,7 @@ def load_data(file_path, preload: bool = False):
         modality = 'eeg' if _bids_suffix_is_eeg_ctf else 'meg'
 
         print("___MEGqc___: ", "Loading CTF data...")
-        try:
-            raw = mne.io.read_raw_ctf(file_path, preload=preload, verbose='ERROR')
-        except (OSError, RuntimeError) as ctf_exc:
-            # MNE walks the CTF system-clock channel to decide how many samples
-            # are valid and gives up on the whole recording if that channel is
-            # zero from the first sample, even when the .meg4 exactly matches
-            # the geometry declared in the .res4. Retry ignoring the clock -
-            # this mirrors the MaxShield retry the FIF branch already does.
-            print(f"___MEGqc___: CTF read failed ({ctf_exc}); "
-                  f"retrying with system_clock='ignore'...")
-            raw = mne.io.read_raw_ctf(file_path, preload=preload,
-                                      system_clock='ignore', verbose='ERROR')
+        raw = _read_ctf(file_path, preload)
         print(f"___MEGqc___: Recording duration: {raw.times[-1] / 60:.2f} min")
 
         # ── Safeguard: reclassify CTF .ds with BIDS suffix _meg but 0 MEG chs ─
@@ -1941,83 +1972,9 @@ def _apply_bids_channel_types(raw, file_path):
         print('___MEGqc___: channels.tsv missing required columns (name, type); skipping.')
         return raw, correction_str
 
-    # BIDS type → MNE type mapping
-    bids_to_mne = {
-        'EEG': 'eeg',
-        'EOG': 'eog',
-        'VEOG': 'eog',
-        'HEOG': 'eog',
-        'EMG': 'emg',
-        'ECG': 'ecg',
-        'MISC': 'misc',
-        'STIM': 'stim',
-        'REF': 'eeg',      # Reference EEG channels stay as EEG
-        'TRIG': 'stim',
-        'BIO': 'bio',
-        'RESP': 'resp',
-    }
-
-    corrections = {}
-    raw_ch_names = set(raw.ch_names)
-
-    for _, row in channels_df.iterrows():
-        ch_name = str(row['name']).strip()
-        bids_type = str(row['type']).strip().upper()
-
-        if ch_name not in raw_ch_names:
-            continue
-
-        mne_target_type = bids_to_mne.get(bids_type)
-        if mne_target_type is None:
-            continue
-
-        # Get current MNE type
-        ch_idx = raw.ch_names.index(ch_name)
-        current_type = mne.channel_type(raw.info, ch_idx)
-
-        if current_type != mne_target_type:
-            corrections[ch_name] = mne_target_type
-
-    if corrections:
-        try:
-            raw.set_channel_types(corrections)
-            correction_str = (
-                f'Corrected channel types from BIDS channels.tsv for '
-                f'{len(corrections)} channel(s): '
-                f'{", ".join(f"{k}→{v}" for k, v in list(corrections.items())[:10])}'
-                + ('...' if len(corrections) > 10 else ''))
-            print(f'___MEGqc___: {correction_str}')
-        except RuntimeError:
-            # Likely a projector conflict — remove projectors containing the
-            # channels we want to retype, then retry.
-            projs_to_keep = []
-            correction_ch_set = set(corrections.keys())
-            for proj in raw.info['projs']:
-                col_names = set(proj['data'].get('col_names', []))
-                if col_names & correction_ch_set:
-                    print(f'___MEGqc___: Removing projector "{proj["desc"]}" '
-                          f'that conflicts with channel type correction.')
-                else:
-                    projs_to_keep.append(proj)
-            raw.info['projs'] = projs_to_keep
-            try:
-                raw.set_channel_types(corrections)
-                correction_str = (
-                    f'Corrected channel types from BIDS channels.tsv for '
-                    f'{len(corrections)} channel(s) (after removing conflicting projectors): '
-                    f'{", ".join(f"{k}→{v}" for k, v in list(corrections.items())[:10])}'
-                    + ('...' if len(corrections) > 10 else ''))
-                print(f'___MEGqc___: {correction_str}')
-            except Exception as exc:
-                correction_str = f'Failed to apply BIDS channel type corrections: {exc}'
-                print(f'___MEGqc___: WARNING: {correction_str}')
-        except Exception as exc:
-            correction_str = f'Failed to apply BIDS channel type corrections: {exc}'
-            print(f'___MEGqc___: WARNING: {correction_str}')
-    else:
-        print('___MEGqc___: BIDS channels.tsv found: all channel types already match MNE detection.')
-
-    return raw, correction_str
+    # The types channels.tsv gives (a channel it types n/a by its name, when
+    # the file types it EEG: meg_qc.calculation.channel_types).
+    return raw, apply_channel_types(raw, channels_df)
 
 
 def _strip_eeg_reference_suffix(name):
@@ -2638,17 +2595,18 @@ def _low_pass_edge(h_freq: Optional[float], sfreq: float) -> Optional[float]:
     return h_freq
 
 
-#: The MNE channel types each family's filters run on: MEG recordings filter
-#: their MEG channels only (their EEG channels, as recorded); an EEG
-#: recording its EEG channels (csd after a Laplacian reference).
-FILTERED_TYPES = {'EEG': ['eeg', 'csd']}
+#: The MNE channel types the filters run on: every channel type MEEGqc
+#: analyzes. An EEG recording filters its EEG channels (csd after a
+#: Laplacian reference); a MEG recording its MEG channels and its EEG
+#: channels too, like an EEG recording's (they were left as recorded, so
+#: their STD kept the drift the drift table also reports).
+FILTERED_TYPES = {'EEG': ['eeg', 'csd'], 'MEG': ['meg', 'eeg']}
 
 
 def _filtered_picks(raw, meg_system: str):
-    """The channel types :data:`FILTERED_TYPES` names that ``raw`` has."""
-    wanted = FILTERED_TYPES.get(meg_system, ['meg'])
-    if wanted == ['meg']:
-        return 'meg'
+    """The channel types :data:`FILTERED_TYPES` names for the family
+    ``meg_system`` ('EEG', any other a MEG family) that ``raw`` has."""
+    wanted = FILTERED_TYPES['EEG' if meg_system == 'EEG' else 'MEG']
     present = [kind for kind in wanted if kind in raw]
     return present or wanted[0]
 
@@ -2953,7 +2911,9 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
          m_or_g_skipped_str, lobes_color_coding_str, resample_str,
          drift (:class:`DriftResult`), eeg_record (what the simple metrics'
          ``EEG`` block holds: the electrodes' positions and the reference;
-         None for a MEG recording))
+         None for a MEG recording), steps (the simple metrics' blocks of
+         :mod:`meg_qc.calculation.preparation` by key: PROJECTORS, CHPI (a
+         recording with MEG channels), AMPLITUDE_CHECK))
     """
 
     print('___MEGqc___: ', 'Reading data from file:', file_path)
@@ -2993,6 +2953,9 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # applied to them before anything reads them or a copy is made: every
     # measure reads the same referenced signal.
     raw_cropped.load_data()
+    # The projectors the file holds unapplied: applied first, before every
+    # measure, when [GENERAL] apply_projectors asks (none otherwise).
+    steps = {'PROJECTORS': projectors(raw_cropped, default_settings.get('apply_projectors', False))}
     reference = None
     if references_eeg(meg_system, eeg_settings):
         raw_cropped, reference = apply_reference(raw_cropped, eeg_settings, file_path)
@@ -3037,15 +3000,21 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # and reference) when it is analyzed whole.
     if filtering_settings['apply_filtering'] is True:
         if whole_recording:
-            raw_cropped_path = PreparedRecording(path=file_path, eeg_settings=eeg_settings, reference=reference)
+            raw_cropped_path = PreparedRecording(path=file_path, eeg_settings=eeg_settings, reference=reference,
+                                                 projectors=steps['PROJECTORS']['setting'])
         else:
             raw_cropped_path = save_meg_with_suffix(file_path, analysis, recording, raw_cropped, final_suffix="CROPPED")
 
-    # Filtered by kind of measure and resampled, in place; without filtering,
+    # The cHPI coils' sines removed before the filters ([Filtering]
+    # remove_chpi; head motion read the copy above, which keeps them). Then
+    # filtered by kind of measure and resampled, in place; without filtering,
     # the copy of the cropped recording is the unfiltered recording too.
+    steps.update(remove_chpi(raw_cropped, filtering_settings))
     raw_cropped_filtered_path, raw_cropped_filtered_resampled_path, resample_str = filter_and_resample(
         raw_cropped, filtering_settings, meg_system,
         save=lambda data, step: save_meg_with_suffix(file_path, analysis, recording, data, final_suffix=step))
+    # Each type's typical amplitude, as the STD measure reads it, against what its sensors can record.
+    steps['AMPLITUDE_CHECK'] = amplitude_check(raw_cropped, channels)
     if filtering_settings['apply_filtering'] is not True:
         raw_cropped_path = raw_cropped_filtered_path
 
@@ -3120,7 +3089,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
             raw_cropped_path, raw_path, info_derivs, stim_deriv,
             event_summary_deriv,
             shielding_str, epoching_str, sensors_derivs, m_or_g_chosen,
-            m_or_g_skipped_str, lobes_color_coding_str, resample_str, drift, eeg_record)
+            m_or_g_skipped_str, lobes_color_coding_str, resample_str, drift, eeg_record, steps)
 
 
 def chs_dict_to_csv(chs_by_lobe: dict, file_name_prefix: str):

@@ -23,6 +23,38 @@ Updates page.
 - A MEG helmet's part below its coils is see-through glass in the theme's ink, as BIDS Manager draws it: on a CTF
   helmet in the light theme it was an opaque dark gray (a text color at full opacity) that hid the face. The field
   fades from the coils into that glass, its transparency too.
+- The projectors (SSP) a recording's file holds without having applied them (MEGIN recordings carry 3 to 15, the
+  empty room's) are applied by no measure: the data are analyzed as recorded. The per-epoch STD and PtP and the EOG
+  epochs applied them (MNE's epochs do by default) while the whole-recording values, the spectra, ECG, muscle and
+  head motion did not, so a recording's per-epoch STD was about 21 % off its whole-recording STD at the median. The
+  new `[GENERAL] apply_projectors = True` applies them to the data before every measure (a plugin's input too); the
+  simple metrics' `PROJECTORS` block names the file's projectors and those applied.
+- The EEG channels of a MEG recording are high-passed and low-passed like its MEG channels (ds006035, ds000246,
+  MOUS). They were left as recorded, so their STD and PtP kept the drift the drift table also reports.
+- A channel the dataset's `channels.tsv` types `n/a` keeps the type the recording's file gives it; when that is
+  EEG (every EEG reader's default), it is typed by its name: MNE's type words (`ECG`, `EOG`, `EMG`, `RESP`,
+  `SaO2`...) and the channel names of polysomnography (`EKG`, `HEOG`, `Chin`, `Leg`, `Chest`, `Flow`, `SpO2`,
+  `Pleth`, `Snore`, `Position`, `DC<n>` and the like; `E1`, `E2` when no other `E<number>` channel exists); a name
+  that says nothing stays EEG. ds007347, a polysomnography dataset that types every channel `n/a`, had its eye,
+  chin, heart, leg and breathing leads in the EEG average reference and among its EEG channels: 26 of 50 channels
+  (sub-001) and 70 of 102 (sub-005) are no longer EEG, and its ECG and EOG are now found. The recording's notes
+  say which channels were typed how.
+- The mean heartbeat and blink, which every channel's ECG and EOG correlation is measured against, average only
+  the events whose whole window lies in the data. An event too close to an edge added a window of zeros, pulling
+  the mean toward 0. The log says how many events were left out.
+- An EEG recording whose ECG channel is too noisy no longer fails its ECG metric ("Generating an artificial ECG
+  channel can only be done for MEG data", ds_007262): MNE reconstructs an ECG from MEG channels only, so the metric
+  is skipped and says why. GQI 1 then counts the noisy ECG as it does for any recording (half the ECG part's
+  penalty), which the failure had hidden.
+- An EEG recording whose ECG channel is found by its name no longer fails with an `UnboundLocalError` (ds007347).
+- A CTF recording whose header file (`.res4`) is cut short is left out with a sentence that says so, its size and
+  MNE's message (ds_MNI: two res4 files of 786,432 and 1,277,952 bytes, where a complete one is about 3.2 MB); it
+  was left out with an `IndexError`.
+- A `channels.tsv` that retypes a channel an unapplied projector holds removes that projector first, as it meant
+  to: the removal assigned the projectors, which MNE refuses, and the recording failed.
+- Which EEG file a subject holding two formats is computed from, when the dataset index lists none, no longer
+  depends on the hash seed: the formats are looked for in BIDS's order (EDF, BrainVision, EEGLAB, Biosemi), then
+  Neuroscan.
 
 - The EEG reference is applied to the data, before every measure reads them. Earlier versions added the average
   reference (`[EEG] reference_method = average`, the default) as an MNE projector that only the epochs applied: the
@@ -499,6 +531,18 @@ Updates page.
   and zooms until the pointer leaves it or Esc is pressed.
 - A 3-D figure's rotation is chosen in the figure only (plotly's own buttons): the figure settings' "Rotation"
   (Turntable, Orbit) is gone.
+- The continuous head localization (cHPI) coils' sines are removed, with MNE's `filter_chpi`, from the copies the
+  measures read before they are filtered (`[Filtering] remove_chpi = True`; head motion, ECG and EOG read the
+  recording with them; the line frequency stays in; a Maxwell-filtered recording, whose sines MaxFilter removed or
+  reshaped, is left as it is, as MNE advises). A low-pass filter passed the corner where such a sine is cut
+  at the end of the data into its last milliseconds, raising some gradiometers' whole-recording STD by up to 8 %
+  (ds_camcan, two minutes: 13 channels more than 1 % off, none after), and the sines leaked into the muscle band
+  and the top of the PSD. The simple metrics' `CHPI` block says whether they were removed. Set it to False to keep
+  them; settings files of 1.2.0 and earlier get True.
+- The aperiodic slope's table (`PSDAperiodic`) holds, after each channel's fit, the power spectrum it was fitted
+  on (`Power_Hz_<frequency>`, the slope's own Welch spectrum); the simple metrics' `bins_left_out_hz` lists the
+  bins the fit left out. A figure can draw the very spectrum the line was fitted to: drawn over the PSD table's
+  spectrum (other bins, from 1 Hz) the line seemed to sit off it. The values of the slope do not change.
 
 - A 0.1 Hz high-pass by default (`[Filtering] l_freq = 0.1`; it was 0, no high-pass). Without it the slow drift
   of a recording (electrode potentials settling, sweat, a sensor's offset creeping) dominated its whole-recording
@@ -865,6 +909,10 @@ Updates page.
 
 ### Removed
 
+- Four files of others' that were never part of the package and held machine paths: `docker/nohup.out` (a 2023
+  run log), `notebooks/tryout.ipynb`, `notebooks/ancp_err.py` and `summary_statistics/get_mean_STD_list.py` (git
+  history keeps them).
+
 - The dataset QA and QC reports' builders, replaced by the dataset report (QA and QC in one,
   `meg_qc.report.dataset_build.make_dataset_reports`): `make_dataset_plots_meg_qc` and
   `make_dataset_qc_plots_meg_qc` and every function of `meg_qc/plotting/meg_qc_dataset_plots.py` and
@@ -909,6 +957,15 @@ Updates page.
   a bipolar reference's pairs are drawn at the midpoints of their electrodes with their names written, and after a
   surface Laplacian every EEG figure and table is in µV/m² (the data's own unit, V/m²; the summaries' units column
   still says µV).
+- A warning when a channel type's typical amplitude (its channels' median STD over the analyzed recording) is
+  outside what such a sensor can record: EEG 1e-8 to 1 V, magnetometers 1e-15 to 1e-6 T, gradiometers 1e-14 to
+  1e-4 T/m, each with its source in the simple metrics' `AMPLITUDE_CHECK` block, and in the log. Nothing is
+  rescaled. ds_007262's EEG is 62 to 73 V: its files hold microvolts written as volts (the header says 0.1 µV per
+  unit, the values are a million times too large), which the report can now say.
+- `meegqc-convert-layout` names a recording's outputs as its raw file is: MEEGqc 1.0.7 and 1.1.0 named the outputs
+  of a raw `run-01` with `run-1` (through ancpbids), so a later calculation named the same recording `run-01` beside
+  them and later reports counted it twice. The raw names come from the dataset beside the folder, else from its
+  settings snapshot's list; the plan lists what it renamed; the original stays unless `--in-place`.
 
 - Drift, a measure of its own (`[GENERAL] Drift = True`): the slow part of every channel's signal, below `[Drift]
   freq_max` (0.1 Hz, the high-pass: drift is what the high-pass removes from the other measures), measured on the

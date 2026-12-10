@@ -153,8 +153,9 @@ def test_a_low_pass_without_a_high_pass_is_mirrored_too():
 @pytest.mark.parametrize("edge", ["highpass", "lowpass"])
 def test_info_says_the_edge_as_raw_filter_sets_it(edge):
     """Every data channel filtered: info['highpass'] / info['lowpass'] say
-    the edge; a MEG recording's EEG channel left as recorded: MNE leaves it,
-    and so do we."""
+    the edge; a MEG recording's EEG channel is filtered too (step C, item 2:
+    it was left as recorded), so the edge is said as MNE says it when its
+    filter runs on the MEG and EEG channels."""
     step, mne_edges = (imq._highpass, (L_FREQ, None)) if edge == "highpass" else (imq._lowpass, (None, H_FREQ))
     raw = _raw(_long(seconds=60.0))
     step(raw, _settings(), "Elekta")
@@ -163,9 +164,9 @@ def test_info_says_the_edge_as_raw_filter_sets_it(edge):
     info = mne.create_info(["MEG0001", "MEG0002", "EEG001"], SFREQ, ["grad", "grad", "eeg"])
     ours, mne_s = (mne.io.RawArray(mixed.copy(), info.copy(), verbose=False) for _ in range(2))
     step(ours, _settings(), "Elekta")
-    mne_s.filter(*mne_edges, picks="meg", method="iir", verbose=False)
+    mne_s.filter(*mne_edges, picks=["meg", "eeg"], method="iir", verbose=False)
     assert ours.info[edge] == mne_s.info[edge]
-    assert np.array_equal(ours.get_data(picks="eeg"), mixed[2:])
+    assert not np.array_equal(ours.get_data(picks="eeg"), mixed[2:])
 
 
 @pytest.mark.parametrize("edge", ["highpass", "lowpass"])

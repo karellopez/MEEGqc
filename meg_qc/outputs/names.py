@@ -50,6 +50,22 @@ class UnknownEntity(KeyError):
 #: The entity of a recording saved in parts, which no output name carries.
 SPLIT = "split"
 
+#: The entities whose label is an index (BIDS: a non-negative integer, with
+#: or without leading zeros): ``run-01`` and ``run-1`` are one run.
+INDEX_ENTITIES = frozenset({"run", "echo", "flip", "inv", "chunk"})
+
+
+def _as_index(key: str, label: str) -> str:
+    return str(int(label)) if key in INDEX_ENTITIES and label.isdigit() else label
+
+
+def same_entities(a, b) -> bool:
+    """True when the ``(key, label)`` pairs ``a`` and ``b`` name one
+    recording: the same keys in the same order, each label the same, an
+    index's (:data:`INDEX_ENTITIES`) as the number it is."""
+    return len(a) == len(b) and all(key == other and _as_index(key, label) == _as_index(other, its)
+                                    for (key, label), (other, its) in zip(a, b))
+
 
 @dataclass(frozen=True)
 class Recording:

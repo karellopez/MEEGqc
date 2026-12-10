@@ -997,8 +997,11 @@ def assign_psds_to_channels(chs_by_lobe: dict, freqs: List, psds: List, ch_order
 
     return chs_by_lobe
 
-#: The columns of the aperiodic slope's table (desc PSDAperiodic), in order.
+#: The columns of the aperiodic slope's table (desc PSDAperiodic), in order;
+#: then the channel's power spectrum the fit was made on, one column per bin
+#: (:data:`SLOPE_POWER` and the bin's frequency, as the PSDs table names its).
 SLOPE_COLUMNS = ("name", "type", "exponent", "offset", "r_squared", "method", "fit_low_hz", "fit_high_hz", "bins")
+SLOPE_POWER = "Power_Hz_"
 
 SLOPE_DESCRIPTION = (
     "The aperiodic (1/f) slope of the power spectrum: power ~ 10^offset / f^exponent between slope_freq_min and "
@@ -1009,7 +1012,9 @@ SLOPE_DESCRIPTION = (
     "channel type: exponent, offset (log10 power at 1 Hz, in the channels' SI units squared per Hz) and "
     "r_squared of the fit of the type's average power spectrum (the mean of its channels' power), the "
     "channels' median and interquartile range of the exponent, and the channels whose fit has an R squared "
-    "below slope_poor_r_squared (poor_fits). Each channel's fit is in the PSDAperiodic table. Never pooled "
+    "below slope_poor_r_squared (poor_fits). Each channel's fit is in the PSDAperiodic table, with the power "
+    "spectrum it was fitted on (Power_Hz_<frequency>; a type's average spectrum is the mean of its rows); "
+    "bins_left_out_hz lists the frequencies of that spectrum the fit left out. Never pooled "
     "across channel types: magnetometers, gradiometers and EEG have slopes of their own.")
 
 
@@ -1038,7 +1043,8 @@ def _slope_block_without(psd_params: dict, note: str) -> dict:
     description, the settings, ``note``."""
     return {'description': SLOPE_DESCRIPTION, 'settings': _slope_settings(psd_params), 'method': None, 'note': note,
             'fit_low_hz': None, 'fit_high_hz': None, 'bins': None, 'line_frequency': None,
-            'line_frequency_from': '', 'line_frequencies_left_out': [], 'mag': None, 'grad': None, 'eeg': None}
+            'line_frequency_from': '', 'line_frequencies_left_out': [], 'bins_left_out_hz': [],
+            'mag': None, 'grad': None, 'eeg': None}
 
 
 def _not_fittable(raw, settings: dict) -> str:
@@ -1060,7 +1066,9 @@ def _not_fittable(raw, settings: dict) -> str:
 def _type_slope(raw, names: List[str], settings: dict, filtering: Optional[dict], line: Optional[float]):
     """One channel type's slope: its spectrum (Welch's, bins slope_step_size
     apart from slope_freq_min to slope_freq_max) fitted per channel and for
-    its average, with the sentence on the filter's bins (\"\": none)."""
+    its average, with the sentence on the filter's bins (\"\": none) and the
+    spectrum itself, ``(frequencies, power)`` (the channels' rows), which the
+    table keeps so that the spectrum drawn with the fit is the one fitted."""
     sfreq = float(raw.info['sfreq'])
     n_fft = int(round(sfreq / float(settings['slope_step_size'])))
     low, high = float(settings['slope_freq_min']), float(settings['slope_freq_max'])
@@ -1071,13 +1079,16 @@ def _type_slope(raw, names: List[str], settings: dict, filtering: Optional[dict]
     slope = aperiodic.type_slope(f, power, list(spectrum.ch_names), low=low, high=high, line_freq=line,
                                  method=settings['slope_method'], keep=keep,
                                  poor_r_squared=float(settings['slope_poor_r_squared']))
-    return slope, filter_note
+    return slope, filter_note, (f, power)
 
 
-def _slope_rows(m_or_g: str, fitted, low_hz, high_hz) -> List[dict]:
+def _slope_rows(m_or_g: str, fitted, low_hz, high_hz, spectrum) -> List[dict]:
+    f, power = spectrum
+    columns = [f'{SLOPE_POWER}{float(freq)}' for freq in f]
     return [{'name': name, 'type': m_or_g, 'exponent': fitted.exponent[k], 'offset': fitted.offset[k],
              'r_squared': fitted.r_squared[k], 'method': fitted.method, 'fit_low_hz': low_hz,
-             'fit_high_hz': high_hz, 'bins': fitted.bins} for k, name in enumerate(fitted.names)]
+             'fit_high_hz': high_hz, 'bins': fitted.bins, **dict(zip(columns, power[k]))}
+            for k, name in enumerate(fitted.names)]
 
 
 def aperiodic_slopes(raw, psd_params: dict, filtering: Optional[dict], names_by_type: Dict[str, List[str]],
@@ -1095,16 +1106,23 @@ def aperiodic_slopes(raw, psd_params: dict, filtering: Optional[dict], names_by_
     block['line_frequency'], block['line_frequency_from'] = _line_frequency(raw, freqs, psds)
     rows, notes = [], []
     for m_or_g, names in ((t, n) for t, n in names_by_type.items() if n):
-        slope, filter_note = _type_slope(raw, names, block['settings'], filtering, block['line_frequency'])
+        slope, filter_note, spectrum = _type_slope(raw, names, block['settings'], filtering, block['line_frequency'])
         fitted = slope.channels
         fit_range = (float(fitted.freqs[0]), float(fitted.freqs[-1])) if fitted.bins else (None, None)
         block.update({m_or_g: slope.summary, 'method': fitted.method, 'bins': fitted.bins,
                       'line_frequencies_left_out': list(fitted.left_out), 'fit_low_hz': fit_range[0],
-                      'fit_high_hz': fit_range[1]})
+                      'fit_high_hz': fit_range[1], 'bins_left_out_hz': np.setdiff1d(spectrum[0], fitted.freqs).tolist()})
         notes += [note for note in (filter_note, fitted.note) if note and note not in notes]
-        rows += _slope_rows(m_or_g, fitted, *fit_range)
+        rows += _slope_rows(m_or_g, fitted, *fit_range, spectrum)
     block['note'] = '; '.join(notes)
-    return (pd.DataFrame(rows, columns=list(SLOPE_COLUMNS)) if rows else None), block
+    return (pd.DataFrame(rows, columns=_slope_columns(rows)) if rows else None), block
+
+
+def _slope_columns(rows: List[dict]) -> List[str]:
+    """:data:`SLOPE_COLUMNS`, then each power column of ``rows`` in the order
+    first met (every type's spectrum has the same bins: one recording's rate)."""
+    power = [key for row in rows for key in row if key.startswith(SLOPE_POWER)]
+    return list(SLOPE_COLUMNS) + list(dict.fromkeys(power))
 
 
 def with_slope(raw, psd_params: dict, filtering: Optional[dict], names_by_type: Dict[str, List[str]], freqs: dict,
