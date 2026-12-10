@@ -453,7 +453,7 @@ def test_reports_apart_from_the_calculation_read_both_folders(tmp_path):
     root = tmp_path / "out" / "ds" / "derivatives" / "MEEGqc"
     _touch(source, f"calculation/sub-009/ses-1/meg/{STEM}_desc-STDs_meg.tsv")
     _touch(source, "dataset_description.json")
-    _touch(root, "reports/desc-datasetQaReport_meg.html")
+    _touch(root, "reports/desc-datasetReport_meg.html")
     _touch(root, "dataset_description.json")
     _touch(root.parent.parent, "dataset_description.json")
     analysis = Analysis(root=root, source=source, dataset=tmp_path / "ds", external_root=root.parent.parent)
@@ -461,7 +461,7 @@ def test_reports_apart_from_the_calculation_read_both_folders(tmp_path):
     paths = {(f.kind, f.path) for f in inventory.found}
     assert ("std_per_channel", source / "calculation" / "sub-009" / "ses-1" / "meg"
             / f"{STEM}_desc-STDs_meg.tsv") in paths
-    assert ("dataset_qa_report", root / "reports" / "desc-datasetQaReport_meg.html") in paths
+    assert ("dataset_qa_report", root / "reports" / "desc-datasetReport_meg.html") in paths
     # Each folder's own description, not one the duplicate of the other.
     assert ("description", source / "dataset_description.json") in paths
     assert ("description", root / "dataset_description.json") in paths
@@ -490,7 +490,7 @@ def test_select_by_kind_recording_subject_and_values(tmp_path):
                 f"calculation/sub-009/ses-1/meg/{STEM}_desc-PSDwavesMag_meg.tsv",
                 f"calculation/sub-009/ses-1/meg/{STEM}_desc-PSDwavesGrad_meg.tsv",
                 "calculation/sub-012/ses-1/meg/sub-012_ses-1_task-deduction_run-1_desc-PSDwavesMag_meg.tsv",
-                "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html",
+                "reports/sub-009/meg/sub-009_desc-subjectReport_meg.html",
                 "summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt1_meg.tsv",
                 "summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt2_meg.tsv"):
         _touch(root, rel)

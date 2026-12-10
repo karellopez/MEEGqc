@@ -103,9 +103,14 @@ def _area_dots(ch_type: str, short: str, unit: str, names, values, areas: dict, 
     return data
 
 
+#: What a threshold's label carries so the page keeps it inside the plot at every width and value (page.js
+#: ``placeThresholds``): on the side of its line it ``prefers`` when it fits, else the other, ``gap`` pixels away.
+INSIDE = {"inside": True, "gap": 4}
+
+
 def _threshold_lines(s: dict, amp: Amplitude) -> None:
     """The calculation's two thresholds as dashed lines with their values at the foot of the plot (QC): the legend
-    is above the plot, and the dots are in its middle."""
+    is above the plot, and the dots are in its middle; each label inside the plot (:data:`INSIDE`)."""
     noisy_at, flat_at = thresholds(amp)
     for value, word, color, anchor in ((noisy_at, "noisy above", "@p:flag.noisy", "left"),
                                        (flat_at, "flat below", "@p:flag.flat", "right")):
@@ -115,8 +120,8 @@ def _threshold_lines(s: dict, amp: Amplitude) -> None:
                       "line": {"color": color, "width": 1.6, "dash": "dash"}}, qc=True)
         add_annotation(s, {"xref": "x", "x": value, "yref": "paper", "y": 0.02, "yanchor": "bottom", "xanchor": anchor,
                            "xshift": 4 if anchor == "left" else -4, "text": f"{word} {num(value)} {amp.unit}",
-                           "showarrow": False, "font": {"size": 11, "color": color}, "bgcolor": "@u:surface/0.8"},
-                       qc=True)
+                           "showarrow": False, "font": {"size": 11, "color": color}, "bgcolor": "@u:surface/0.8",
+                           **INSIDE, "prefers": anchor}, qc=True)
 
 
 def _flag_rings(s: dict, amp: Amplitude, position: dict) -> None:
@@ -246,4 +251,5 @@ def _epoch_rows(amp: Amplitude) -> List[List[str]]:
     return rows
 
 
-__all__ = ["WORDS", "channel_dots", "channel_epoch_map", "distribution", "numbers_rows", "over_epochs", "thresholds"]
+__all__ = ["INSIDE", "WORDS", "channel_dots", "channel_epoch_map", "distribution", "numbers_rows", "over_epochs",
+           "thresholds"]

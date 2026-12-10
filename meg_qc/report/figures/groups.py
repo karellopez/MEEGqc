@@ -48,25 +48,55 @@ def task_color(index: int) -> str:
 
 def distribution(sets: Sequence[dict], tasks: Sequence[str], *, title_x: str = "Task", pooled: bool = True,
                  set_title: str = "Value", help: Optional[str] = None, size=SIZE_DIST,
-                 form: str = "box", kind: str = "Distribution") -> Optional[dict]:
+                 form: str = "box", kind: str = "Distribution", colors: Optional[Dict[str, str]] = None,
+                 pooled_label: str = "All tasks", across: bool = False) -> Optional[dict]:
     """Values by task (see the module's text). ``sets``: [{"label", "axis" (the value axis' title),
     "groups": {task: values}, "dots": {task: (values, recording labels)}}]; a set without a finite value
-    is left out. ``pooled``: an "All tasks" group the page adds when there are two tasks or more. A violin is opened
-    as a box when a group holds fewer than :data:`MIN_DENSITY` values."""
-    out_sets = []
-    for st in sets:
-        groups = [g for g in (_group(st, i, task) for i, task in enumerate(tasks)) if g is not None]
-        if groups:
-            out_sets.append({"label": st["label"], "axis": st["axis"], "groups": groups})
+    is left out. ``pooled``: a group of every value (``pooled_label``) the page adds when there are two groups or
+    more. ``colors``: a group's color by its label (each task its own by default: the multi-dataset report gives the
+    groups of one dataset its color). ``across``: with more than :data:`UPRIGHT_GROUPS` groups, boxes and violins lie
+    in rows (the multi-dataset report's datasets). A violin is opened as a box when a group holds fewer than
+    :data:`MIN_DENSITY` values."""
+    out_sets = _value_sets(sets, tasks, colors)
     if not out_sets:
         return None
     s = spec([], {"margin": {"l": 10, "r": 10, "t": 10, "b": 10}, "showlegend": True, "hovermode": "closest",
                   "legend": {"orientation": "h", "x": 0, "y": 1.02, "yanchor": "bottom", "bgcolor": "rgba(0,0,0,0)"}},
              kind=kind, size=size, help=help)
+    labels = {g["label"] for st in out_sets for g in st["groups"]}
     s.update({"t": "dist", "sets": out_sets, "set_title": set_title, "title_x": title_x,
-              "pooled": bool(pooled and len({g["label"] for st in out_sets for g in st["groups"]}) > 1),
-              "form": _opening(form, sets, tasks)})
+              "pooled": bool(pooled and len(labels) > 1), "form": _opening(form, sets, tasks)})
+    if pooled_label != "All tasks":
+        s["pooled_label"] = pooled_label
+    if across:
+        _lie_across(s, len(labels) + int(s["pooled"]))
     return s
+
+
+def _value_sets(sets: Sequence[dict], tasks: Sequence[str], colors: Optional[Dict[str, str]]) -> List[dict]:
+    """The value sets with a finite value, each with its groups (:func:`_group`)."""
+    out = []
+    for st in sets:
+        groups = [g for g in (_group(st, i, task, colors) for i, task in enumerate(tasks)) if g is not None]
+        if groups:
+            out.append({"label": st["label"], "axis": st["axis"], "groups": groups})
+    return out
+
+
+def _lie_across(s: dict, n: int) -> None:
+    """With more than :data:`UPRIGHT_GROUPS` groups (datasets, and their tasks), each box or violin lies in a row of
+    its own, named on the left, the figure as tall as its rows need."""
+    if n > UPRIGHT_GROUPS:
+        s["across"] = True
+        for size in ("pref", "min"):
+            s["size"][size][1] = max(s["size"][size][1], ROW_HEIGHT * n + 120)
+
+
+#: The most groups a figure that can lay them across stands upright: with more, a dataset's name (long, written
+#: slanted) would be dropped from the axis of a third-width card, so the boxes lie in rows, each named on the left.
+UPRIGHT_GROUPS = 6
+#: The height of a group's row when they lie across (px).
+ROW_HEIGHT = 30
 
 
 def _opening(form: str, sets: Sequence[dict], tasks: Sequence[str]) -> str:
@@ -76,13 +106,13 @@ def _opening(form: str, sets: Sequence[dict], tasks: Sequence[str]) -> str:
     return "box" if form == "violin" and min([n for n in counts if n] or [0]) < MIN_DENSITY else form
 
 
-def _group(st: dict, i: int, task: str) -> Optional[dict]:
+def _group(st: dict, i: int, task: str, colors: Optional[Dict[str, str]] = None) -> Optional[dict]:
     """One task's group of a value set: its values and color, and its dots (each recording's value and label,
     drawn in the group's color) when the set has them; None without a finite value."""
     values = np.asarray(st["groups"].get(task, []), dtype=float)
     if not np.isfinite(values).any():
         return None
-    group = {"label": task, "values": arr(values), "color": task_color(i)}
+    group = {"label": task, "values": arr(values), "color": (colors or {}).get(task) or task_color(i)}
     dots = (st.get("dots") or {}).get(task)
     if dots is not None and len(dots[0]):
         y, labels = dots
@@ -95,8 +125,10 @@ SYMBOLS = ("circle", "diamond", "square", "triangle-up", "cross", "x", "star", "
 
 
 def fingerprint(points: Sequence[Tuple[float, float, str, str]], tasks: Sequence[str], x_title: str,
-                y_title: str, *, help: Optional[str] = None) -> Optional[dict]:
-    """One point per recording: (x, y, task, label); a color and a symbol per task, which the legend names."""
+                y_title: str, *, help: Optional[str] = None, legend_title: str = "Task") -> Optional[dict]:
+    """One point per recording: (x, y, task, label); a color and a symbol per task (or per dataset, ``legend_title``
+    saying which), which the legend names; with more groups than a legend holds (``LEGEND_GROUPS``), no legend: the
+    hover names each point's group."""
     pts = [p for p in points if np.isfinite(p[0]) and np.isfinite(p[1])]
     if not pts:
         return None
@@ -105,11 +137,16 @@ def fingerprint(points: Sequence[Tuple[float, float, str, str]], tasks: Sequence
         mine = [p for p in pts if p[2] == task]
         if mine:
             data.append(_task_points(mine, i, task, x_title, y_title))
+    shown = 1 < len(data) <= LEGEND_GROUPS
     return spec(data, {"xaxis": axis(x_title), "yaxis": axis(y_title), "margin": {"l": 10, "r": 10, "t": 10, "b": 10},
-                       "showlegend": len(data) > 1, "hovermode": "closest",
-                       "legend": {"orientation": "h", "x": 0, "y": 1.02, "yanchor": "bottom", "title": {"text": "Task"},
-                                  "bgcolor": "rgba(0,0,0,0)"}},
+                       "showlegend": shown, "hovermode": "closest",
+                       "legend": {"orientation": "h", "x": 0, "y": 1.02, "yanchor": "bottom",
+                                  "title": {"text": legend_title}, "bgcolor": "rgba(0,0,0,0)"}},
                 kind="Scatter", size=((360, 340), (620, 420)), help=help)
+
+
+#: The most groups a figure names in its legend (the page's K.LEGEND_GROUPS for a distribution).
+LEGEND_GROUPS = 6
 
 
 def _task_points(mine, i: int, task: str, x_title: str, y_title: str) -> dict:

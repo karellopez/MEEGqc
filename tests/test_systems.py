@@ -14,7 +14,7 @@ import pytest
 
 from meg_qc import systems as S
 from meg_qc.bids_files import bids_channel_type
-from meg_qc.summaries import amplitude_scale_unit
+from meg_qc.systems import amplitude_scale_unit
 from meg_qc.calculation import loading
 from meg_qc.calculation import lobes
 from meg_qc.calculation import settings_reading
@@ -86,6 +86,8 @@ def test_the_name_decides_planar_or_axial_everywhere(system, axial):
     # Magnetometers and EEG do not depend on it.
     assert amplitude_scale_unit("mag", system) == (1e15, "fT")
     assert amplitude_scale_unit("eeg", system) == (1e6, "µV")
+    # A type with no display unit keeps its values (stimulus, misc).
+    assert amplitude_scale_unit("misc", system) == (1.0, "a.u.")
 
 
 def test_recording_system_reads_an_mne_info():

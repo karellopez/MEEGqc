@@ -25,34 +25,34 @@ def _calc(cli, ds, cfg):
 def test_subject_and_dataset_qa_reports(one_meg, isolated_dataset, full_config, cli):
     ds = isolated_dataset(one_meg[1])
     root = _calc(cli, ds, full_config)
-    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject", "--qa-dataset"])
+    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--subject-report", "--dataset-report"])
     assert r.returncode == 0, r.stdout[-3000:]
     reports = root / "reports"
-    subj = list(reports.glob("sub-*/*/*subjectQaReport*.html"))
+    subj = list(reports.glob("sub-*/*/*subjectReport*.html"))
     assert subj, "no subject QA report"
     assert all(h.stat().st_size > 1000 for h in subj)
     assert _explained(subj) > 0
-    dataset = list(reports.glob("desc-datasetQaReport_*.html"))
+    dataset = list(reports.glob("desc-datasetReport_*.html"))
     assert dataset, "no dataset report"
     assert _explained(dataset) > 0
 
 
 def test_qc_dataset_report(one_meg, isolated_dataset, full_config, cli):
-    """--qc-dataset builds the one dataset report (QA and QC in one, 3.3c2): no page per GQI attempt."""
+    """--dataset-report builds the one dataset report (QA and QC in one, 3.3c2): no page per GQI attempt."""
     ds = isolated_dataset(one_meg[1])
     root = _calc(cli, ds, full_config)
-    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qc-dataset"])
+    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--dataset-report"])
     assert r.returncode == 0, r.stdout[-3000:]
-    assert list((root / "reports").glob("desc-datasetQaReport_*.html")), "no dataset report"
+    assert list((root / "reports").glob("desc-datasetReport_*.html")), "no dataset report"
     assert not list((root / "reports").glob("desc-datasetQcReport*")), "no QC attempt page"
 
 
 def test_eeg_subject_qa_report(one_eeg, isolated_dataset, full_config, cli):
     ds = isolated_dataset(one_eeg[1])
     root = _calc(cli, ds, full_config)
-    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject"])
+    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--subject-report"])
     assert r.returncode == 0, r.stdout[-3000:]
-    eeg_pages = list((root / "reports").glob("sub-*/eeg/*subjectQaReport*.html"))
+    eeg_pages = list((root / "reports").glob("sub-*/eeg/*subjectReport*.html"))
     assert eeg_pages, "no EEG subject QA report"
     assert _explained(eeg_pages) > 0
 
@@ -78,15 +78,15 @@ def test_reports_into_a_folder_apart_from_the_calculation(one_meg, isolated_data
     plot_mode = (["--analysis_mode", "reuse-profile", "--analysis_id", profile] if profile
                  else ["--analysis_mode", "non-profile"])
     r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--derivatives_output", str(out),
-             "--qa-subject", "--qa-dataset", "--qc-dataset", *plot_mode])
+             "--subject-report", "--dataset-report", *plot_mode])
     assert r.returncode == 0, r.stdout[-3000:]
     assert "No reports for" not in r.stdout and "Nothing to plot" not in r.stdout, r.stdout[-3000:]
     root = out / ds.name / "derivatives" / "MEEGqc"
     if profile:
         root = root / "profiles" / profile
     reports = root / "reports"
-    assert list(reports.glob("sub-*/meg/*_desc-subjectQaReport_meg.html")), _files(out)
-    assert (reports / "desc-datasetQaReport_meg.html").is_file(), _files(out)
+    assert list(reports.glob("sub-*/meg/*_desc-subjectReport_meg.html")), _files(out)
+    assert (reports / "desc-datasetReport_meg.html").is_file(), _files(out)
     assert not list(reports.glob("desc-datasetQcReport*")), _files(out)
     # The calculation's folder is left as it was.
     assert _files(inside) == before
@@ -128,7 +128,7 @@ def test_the_report_options_on_a_real_recording(one_meg, isolated_dataset, full_
     pages_of = _pages_of()
     ds = isolated_dataset(one_meg[1])
     root = _calc(cli, ds, full_config)
-    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject", "--qa-dataset", "--qc-dataset",
+    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--subject-report", "--dataset-report",
              "--split-output", "--parts", "events,psd"])
     assert r.returncode == 0, r.stdout[-3000:]
     reports = root / "reports"

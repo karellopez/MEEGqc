@@ -28,14 +28,11 @@ def test_a_plugins_name_comes_from_its_table(tmp_path, found_file):
     assert rs.source_label("unknownplugin") == "unknownplugin"
 
 
-def test_sources_are_described_and_marked(monkeypatch):
+def test_sources_are_described(monkeypatch):
     rs.remember_label("megnet", "MEGnet")
     assert rs.describe_source("correlation_megnet") == "MEGnet synthetic component"
     assert rs.describe_source("recorded") == "recorded channel"
     assert rs.describe_source("n/a") == "n/a"
-    assert rs.symbols_for(["recorded", "megnet", "mne_reconstructed", "other"]) == {
-        "recorded": "circle", "mne_reconstructed": "diamond", "megnet": "star",
-        "other": "triangle-up"}
 
 
 def test_the_contribution_counts_analyzed_and_replacing_references(monkeypatch):
@@ -97,4 +94,20 @@ def test_a_per_channel_table_takes_the_name_of_its_reference(tmp_path, found_fil
 def test_old_method_names_are_the_calculations_own_sources(value, key):
     """Outputs before 2026-07 recorded the method; they are not plugins."""
     assert rs.source_key(value) == key
-    assert rs.is_plugin_source(value) == (key not in ("", "recorded", "mne_reconstructed"))
+    assert (rs.plugin_source_of_value(value) is not None) == (key not in ("", "recorded", "mne_reconstructed"))
+
+
+def test_a_source_is_named_by_its_installed_plugin_and_a_reconstruction_by_mne(monkeypatch):
+    """A plugin source no table names takes the installed plugin's label (or its own name when the registry cannot
+    be read); MNE's reconstruction and an empty table are said as such."""
+    rs._KNOWN_LABELS.pop("someplugin", None)
+    plugin = type("P", (), {"label": "Some Plugin"})()
+    monkeypatch.setattr("meg_qc.plugins.registry.find", lambda name: plugin if name == "someplugin" else None)
+    assert rs.source_label("someplugin") == "Some Plugin"
+    assert rs.label_for("otherplugin") == "otherplugin"
+    monkeypatch.setattr("meg_qc.plugins.registry.find", lambda name: 1 / 0)
+    assert rs.source_label("someplugin") == "someplugin"
+    assert rs.describe_source("mne_reconstructed") == "MNE reconstruction"
+    rs.remember_label("someplugin", "Some Plugin")
+    assert rs.describe_source("someplugin", short=True) == "Some Plugin synthetic"
+    assert rs.contribution_html(pd.DataFrame(), ("ecg_signal_source",)) == ""

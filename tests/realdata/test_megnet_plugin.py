@@ -82,14 +82,14 @@ def test_megnet_writes_its_references_and_the_report_shows_them(
     assert row["signal_source_label"] == "MEGnet"
     assert row["synthetic_component_ids"]
 
-    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject"])
+    r = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--subject-report"])
     assert r.returncode == 0, (r.stdout + r.stderr)[-3000:]
     reports = list((ds / "derivatives" / "MEEGqc" / "reports").rglob("*.html"))
     assert reports
     # the subject report's reference card names the plugin's reference and the ICA components it was made of
     assert any("MEGnet's reference" in html.unescape(p.read_text(encoding="utf-8", errors="replace"))
                and "ICA components used" in p.read_text(encoding="utf-8", errors="replace") for p in reports)
-    assert _explained([p for p in reports if "subjectQaReport" in p.name]) > 0
+    assert _explained([p for p in reports if "subjectReport" in p.name]) > 0
 
 
 

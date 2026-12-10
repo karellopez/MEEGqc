@@ -63,23 +63,24 @@ def _on_off():
 
 
 def test_every_switch_is_made_from_the_definition(group):
-    from meg_qc.miscellaneous.GUI.report_options_group import LOSSY_MARK, shown_label
-    from meg_qc.plotting.report_options import OPTIONS, PRESETS
-    from meg_qc.report.parts import FAMILIES
+    from meg_qc.miscellaneous.GUI.report_options_group import LOSSY_MARK, OPTIONAL_MARK, shown_label
+    from meg_qc.plotting.report_options import PRESETS
+    from meg_qc.report.parts import LEVELS, PARTS, entries
     assert list(group.switches) == [o.name for o in _on_off()]
     for option in _on_off():
         box = group.switches[option.name]
         assert box.text() == shown_label(option) and box.toolTip() == option.tooltip
-    assert [(k, b.text(), b.toolTip()) for k, b in group.families.items()] == list(FAMILIES)
-    assert group.parts_option is next(o for o in OPTIONS if o.name == "parts")
+        assert box.text().endswith(LOSSY_MARK) == (not option.lossless)
     assert [(b.text(), b.toolTip()) for b in group.presets.values()] == [(p.label, p.tooltip) for p in PRESETS]
-    # The lossy mark from ``lossless``, the same for every one, the parts' label too.
-    for option in _on_off():
-        assert group.switches[option.name].text().endswith(LOSSY_MARK) == (not option.lossless)
-    from PyQt6.QtWidgets import QLabel
-    labels = [label.text() for label in group.findChildren(QLabel)]
-    assert f"{group.parts_option.label}{LOSSY_MARK}:" in labels
-    assert any(LOSSY_MARK.strip() in text and "hover" in text for text in labels), "what the mark means"
+    # The tree of parts (REDESIGN 4.3): each report, its menu entries, their parts, every one from the definition.
+    assert list(group.levels) == list(LEVELS)
+    for level, top in group.levels.items():
+        assert [top.child(k).text(0) for k in range(top.childCount())] == [e.label for e in entries(level)]
+    assert list(group.items) == [p.id for p in PARTS]
+    for part in PARTS:
+        item = group.items[part.id]
+        assert item.toolTip(0).startswith(part.description)
+        assert item.text(0) == part.label + ("" if part.default else OPTIONAL_MARK)
 
 
 def test_an_option_added_to_the_definition_gets_its_switch(qapp, widgets, store, monkeypatch):
@@ -106,17 +107,30 @@ def test_an_option_added_to_the_definition_gets_its_switch(qapp, widgets, store,
     assert store.value("report_options/added", type=bool) is True
 
 
-def test_the_families_are_ticked_by_default_and_none_ticked_refuses_the_run(group):
+def test_the_default_parts_are_ticked_and_a_report_with_none_refuses_the_run(group):
+    """Every default part checked, the optional ones (the multi-dataset report's per_dataset figures) not, the
+    report information checked and fixed; a report whose every part is cleared refuses the run with a sentence."""
+    from PyQt6.QtCore import Qt
     from meg_qc.plotting.report_options import ReportOptions
-    from meg_qc.report.parts import FAMILY_KEYS
+    from meg_qc.report.parts import PARTS
+    for part in PARTS:
+        on = group.items[part.id].checkState(0) == Qt.CheckState.Checked
+        assert on == (part.default or part.required), part.id
+        if part.required:
+            assert not (group.items[part.id].flags() & Qt.ItemFlag.ItemIsUserCheckable)
     assert group.options() == ReportOptions() and group.refusal() is None
-    for box in group.families.values():
-        box.setChecked(False)
-    sentence = group.refusal()
-    assert sentence and sentence.endswith(".") and "STD" in sentence and "Events" in sentence
-    group.families["psd"].setChecked(True)
-    assert group.refusal() is None and group.options().parts == ("psd",)
-    assert list(group.families) == list(FAMILY_KEYS)
+    group.levels["dataset"].setCheckState(0, Qt.CheckState.Unchecked)
+    assert group.options() == ReportOptions(skip_parts=("dataset",))
+    assert "dataset report" in group.refusal()
+    group.set_levels(["subject"])   # the dataset report is not built: its branch hidden, no refusal
+    assert group.levels["dataset"].isHidden() and group.refusal() is None
+    group.set_levels(["subject", "dataset"])
+    group.items["dataset.std.map"].setCheckState(0, Qt.CheckState.Checked)
+    assert group.levels["dataset"].checkState(0) == Qt.CheckState.PartiallyChecked
+    skipped = tuple(x for e in _dataset_entries() for x in (_std_parts_but("dataset.std.map") if e == "dataset.std"
+                                                            else (e,)))
+    assert group.options() == ReportOptions(skip_parts=skipped)
+    assert group.refusal() is None
 
 
 def test_the_preset_ticks_its_options_and_shows_whether_they_are(group, qapp):
@@ -150,56 +164,54 @@ def test_the_preset_ticks_its_options_and_shows_whether_they_are(group, qapp):
         assert box.checkState() != Qt.CheckState.PartiallyChecked
 
 
-def test_building_the_tabs_side_by_side_is_grayed_with_one_job(group, monkeypatch):
-    from meg_qc.miscellaneous.GUI.report_options_group import ONE_JOB, jobs_of
-    from meg_qc.plotting import tab_processes
-    from meg_qc.plotting.report_options import OPTIONS, ReportOptions
-    parallel = [o for o in OPTIONS if o.parallel]
-    assert [o.name for o in parallel] == ["tabs_side_by_side"]
-    box = group.switches["tabs_side_by_side"]
-    box.setChecked(True)
-    group.set_plot_jobs(1)
-    assert not box.isEnabled() and box.isChecked(), "grayed, as it was set"
-    assert box.toolTip().startswith(ONE_JOB) and box.toolTip().endswith(parallel[0].tooltip)
-    assert group.options().tabs_side_by_side, "sent as set (one job starts no process anyway)"
-    for jobs in (2, -1):
-        group.set_plot_jobs(jobs)
-        assert box.isEnabled() and box.toolTip() == parallel[0].tooltip
-    for name, other in group.switches.items():
-        if name != "tabs_side_by_side":
-            group.set_plot_jobs(1)
-            assert other.isEnabled(), name
-    # Grayed exactly when the reports' tabs would be built in one process.
-    for cores in (1, 2, 10):
-        monkeypatch.setattr(os, "cpu_count", lambda c=cores: c)
-        for n_jobs in range(-1, cores + 2):
-            workers = tab_processes.workers_for(ReportOptions(tabs_side_by_side=True), n_jobs, 99)
-            assert (jobs_of(n_jobs) > 1) == (workers > 1), (cores, n_jobs)
+def test_an_entry_unchecked_is_skipped_by_its_id_and_an_optional_part_added_by_its(group):
+    """The tree gives the command line's --skip-parts and --add-parts: a whole entry by its id, a part of an entry
+    left partly ticked by the part's, an optional part checked by its id."""
+    from PyQt6.QtCore import Qt
+    from meg_qc.plotting.report_options import ReportOptions
+    group.items["subject.psd.aperiodic_fit"].setCheckState(0, Qt.CheckState.Unchecked)
+    branch = next(group.levels["multi"].child(k) for k in range(group.levels["multi"].childCount())
+                  if group.levels["multi"].child(k).data(0, Qt.ItemDataRole.UserRole) == "multi.ecg")
+    branch.setCheckState(0, Qt.CheckState.Unchecked)
+    group.items["multi.std.per_dataset"].setCheckState(0, Qt.CheckState.Checked)
+    assert group.options() == ReportOptions(skip_parts=("subject.psd.aperiodic_fit", "multi.ecg"),
+                                            add_parts=("multi.std.per_dataset",))
+    assert group.options() == _cli_options(["--skip-parts", "subject.psd.aperiodic_fit,multi.ecg",
+                                            "--add-parts", "multi.std.per_dataset"])
 
 
 def test_the_choices_are_kept_under_new_keys_and_an_unknown_one_is_ignored(qapp, widgets, store):
+    from PyQt6.QtCore import Qt
     from meg_qc.miscellaneous.GUI.report_options_group import ReportOptionsGroup
     from meg_qc.plotting.report_options import ReportOptions
     store.setValue("run/plot_jobs", 3)
     store.setValue("report_options/an_option_no_longer_there", True)
-    store.setValue("report_options/parts/a_family_no_longer_there", False)
+    store.setValue("report_options/parts/head", False)          # the family switches before 3.3c3: not read
+    store.setValue("report_options/tree/skip", "subject.no_such_part")
     first = ReportOptionsGroup(store)
     widgets(first)
-    assert first.options() == ReportOptions(), "nothing read but the definition's options"
+    assert first.options() == ReportOptions(), "nothing read but the definition's options and parts"
     first.switches["trace_envelope"].setChecked(True)
-    first.families["head"].setChecked(False)
+    first.items["dataset.head.flags"].setCheckState(0, Qt.CheckState.Unchecked)
+    first.items["multi.overview.per_dataset"].setCheckState(0, Qt.CheckState.Checked)
     second = ReportOptionsGroup(store)
     widgets(second)
-    assert second.options() == first.options() == ReportOptions(trace_envelope=True, parts=_all_but("head"))
+    assert second.options() == first.options() == ReportOptions(
+        trace_envelope=True, skip_parts=("dataset.head.flags",), add_parts=("multi.overview.per_dataset",))
     keys = set(store.allKeys())
-    assert {"report_options/trace_envelope", "report_options/parts/head"} <= keys
+    assert {"report_options/trace_envelope", "report_options/tree/skip", "report_options/tree/add"} <= keys
     assert {k for k in keys if not k.startswith("report_options/")} == {"run/plot_jobs"}
     assert store.value("run/plot_jobs", type=int) == 3
 
 
-def _all_but(*keys):
-    from meg_qc.report.parts import FAMILY_KEYS
-    return tuple(k for k in FAMILY_KEYS if k not in keys)
+def _dataset_entries():
+    from meg_qc.report.parts import entries, parts_of
+    return tuple(e.id for e in entries("dataset") if any(p.default and not p.required for p in parts_of(e.id)))
+
+
+def _std_parts_but(kept):
+    from meg_qc.report.parts import parts_of
+    return tuple(p.id for p in parts_of("dataset.std") if p.default and not p.required and p.id != kept)
 
 
 def _cli_options(flags):
@@ -210,26 +222,28 @@ def _cli_options(flags):
 
 
 def test_the_switches_and_the_command_line_give_the_same_options(group):
-    """Every combination of the on/off switches, with every family, with a
-    few, and through the preset: the ReportOptions the GUI gives is what the
-    command line's flags give for the same choices."""
+    """Every combination of the on/off switches, with the whole reports and with parts left out and added, and
+    through the preset: the ReportOptions the GUI gives is what the command line's flags give for the same
+    choices."""
+    from PyQt6.QtCore import Qt
     from meg_qc.plotting.report_options import PRESETS
-    from meg_qc.report.parts import FAMILY_KEYS
     options = _on_off()
     for ticked in itertools.product((False, True), repeat=len(options)):
-        for families in (FAMILY_KEYS, ("psd",), ("std", "ecg", "events")):
+        for trimmed in (False, True):
             for option, on in zip(options, ticked):
                 group.switches[option.name].setChecked(on)
-            for key, box in group.families.items():
-                box.setChecked(key in families)
+            group.items["dataset.psd.profile"].setCheckState(0, Qt.CheckState.Unchecked if trimmed else
+                                                             Qt.CheckState.Checked)
+            group.items["multi.psd.per_dataset"].setCheckState(0, Qt.CheckState.Checked if trimmed else
+                                                               Qt.CheckState.Unchecked)
             flags = [o.flag for o, on in zip(options, ticked) if on]
-            if set(families) != set(FAMILY_KEYS):
-                flags += ["--parts", ",".join(families)]
+            if trimmed:
+                flags += ["--skip-parts", "dataset.psd.profile", "--add-parts", "multi.psd.per_dataset"]
             assert group.options() == _cli_options(flags), flags
     for option in options:
         group.switches[option.name].setChecked(False)
-    for box in group.families.values():
-        box.setChecked(True)
+    group.items["dataset.psd.profile"].setCheckState(0, Qt.CheckState.Checked)
+    group.items["multi.psd.per_dataset"].setCheckState(0, Qt.CheckState.Unchecked)
     for preset in PRESETS:
         group.presets[preset.name].click()
         assert group.options() == _cli_options([preset.flag])
@@ -249,9 +263,9 @@ def test_each_switch_shows_the_definition_s_text_as_the_command_line_does(group,
     source = Path(__file__).resolve().parents[2] / "meg_qc" / "miscellaneous" / "GUI" / "report_options_group.py"
     text = source.read_text(encoding="utf-8")
     from meg_qc.plotting.report_options import OPTIONS, PRESETS
-    from meg_qc.report.parts import FAMILIES
-    named = [o.label for o in OPTIONS] + [p.label for p in PRESETS] + [label for _k, label, _t in FAMILIES]
-    assert not [name for name in named if f'"{name}"' in text], "no option, family or preset named by hand"
+    from meg_qc.report.parts import PARTS
+    named = [o.label for o in OPTIONS] + [p.label for p in PRESETS] + [p.label for p in PARTS]
+    assert not [name for name in named if f'"{name}"' in text], "no option, part or preset named by hand"
 
 
 # --------------------------------------------------------------------------- #
@@ -295,35 +309,24 @@ def test_both_runs_send_the_options_which_the_worker_reads_back(window, monkeypa
     from meg_qc.plotting.report_options import ReportOptions
     group = window.report_options_group
     assert group.parentWidget() is not None and group in window.findChildren(type(group))
+    from PyQt6.QtCore import Qt
     group.presets["compact"].click()
-    group.families["head"].setChecked(False)
+    group.items["subject.head.displacement"].setCheckState(0, Qt.CheckState.Unchecked)
     window.plot_jobs.setValue(-1 if window.plot_jobs.minimum() < 0 else 2)
-    group.switches["tabs_side_by_side"].setChecked(True)
     sent, said = _sent(window, monkeypatch, tmp_path, button)
     assert said == [] and len(sent) == 1
-    expected = ReportOptions(values_once=True, trace_envelope=True, trace_float32=True, heatmap_float32=True,
-                             tabs_side_by_side=True, parts=_all_but("head"))
+    expected = ReportOptions(trace_envelope=True, trace_float32=True, heatmap_float32=True,
+                             skip_parts=("subject.head.displacement",))
     assert sent[0]["kwargs"]["report_options"] == report_options_json.to_json(expected)
     _args, kwargs = _decode_args(json.dumps(sent[0]))
     assert kwargs["report_options"] == expected
 
 
 @pytest.mark.parametrize("button", ["start_plot", "start_all"])
-def test_a_run_with_no_family_ticked_is_refused(window, monkeypatch, tmp_path, button):
+def test_a_run_with_no_part_ticked_is_refused(window, monkeypatch, tmp_path, button):
+    from PyQt6.QtCore import Qt
     group = window.report_options_group
-    for box in group.families.values():
-        box.setChecked(False)
+    for top in group.levels.values():
+        top.setCheckState(0, Qt.CheckState.Unchecked)
     sent, said = _sent(window, monkeypatch, tmp_path, button)
     assert sent == [] and len(said) == 1 and said[0][1] == group.refusal()
-
-
-def test_the_plotting_jobs_gray_and_ungray_the_tabs_side_by_side(window, qapp):
-    box = window.report_options_group.switches["tabs_side_by_side"]
-    window.chk_plot_all_cores.setChecked(False)
-    window.plot_jobs.setValue(1)
-    assert not box.isEnabled()
-    window.plot_jobs.setValue(min(3, window.plot_jobs.maximum()))
-    assert box.isEnabled() == (window.plot_jobs.value() > 1)
-    window.plot_jobs.setValue(1)
-    window.chk_plot_all_cores.setChecked(True)
-    assert box.isEnabled() == ((os.cpu_count() or 1) > 1), "All cores: -1"

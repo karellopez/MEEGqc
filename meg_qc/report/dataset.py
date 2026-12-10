@@ -35,8 +35,7 @@ from meg_qc.report.dataset_reading import ALL_TASKS, DatasetData, Recording
 from meg_qc.report.page import Card, Key, Page, Report, Section
 from meg_qc.report.parts import entries
 from meg_qc.report.places import MapPlaces
-from meg_qc.report.reading import TYPE_LABEL
-from meg_qc.report.subject import Detail, _default_type, _shown, _type_options
+from meg_qc.report.subject import Detail, _default_type, _shown, _type_options, keys_per_type
 
 
 class Builder(AboutPages, OverviewPages, FindingsPages, MeasurePages, QualityPages, MapPlaces):
@@ -67,9 +66,6 @@ class Builder(AboutPages, OverviewPages, FindingsPages, MeasurePages, QualityPag
     def add(self, spec) -> str | None:
         return self.r.add(spec)
 
-    def setting(self, section: str, key: str, default=None):
-        return (self.settings.get(section) or {}).get(key, default)
-
     @property
     def tasks(self) -> list[str]:
         return self.data.tasks
@@ -84,15 +80,7 @@ class Builder(AboutPages, OverviewPages, FindingsPages, MeasurePages, QualityPag
 
     def per_type(self, fn, *, both: bool = False) -> list[Key]:
         """``fn(ch_type)`` for every channel type (and "both" with MAG and GRAD when ``both``), as keys."""
-        out = []
-        types = list(self.data.types) + (["both"] if both and {"mag", "grad"} <= set(self.data.types) else [])
-        for t in types:
-            k = fn(t)
-            if k is not None:
-                k.type = t
-                k.label = k.label or ("MAG and GRAD" if t == "both" else TYPE_LABEL[t])
-                out.append(k)
-        return out
+        return keys_per_type(self.data.types, fn, both)
 
     def per_task_type(self, fn, *, both: bool = False) -> list[Key]:
         """``fn(task, ch_type)`` for every task switch value and channel type, as keys."""

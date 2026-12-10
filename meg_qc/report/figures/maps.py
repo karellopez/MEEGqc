@@ -40,7 +40,7 @@ from meg_qc.report.figures import helmet as HM
 from meg_qc.report.figures import names as N
 from meg_qc.report.figures import scalp as S
 from meg_qc.report.figures import scene3d as V
-from meg_qc.report.figures.common import MARKS, arr, color_bar, hover_line, num, qc_marks, spec
+from meg_qc.report.figures.common import MARKS, arr, color_bar, hover_line, qc_marks, spec
 from meg_qc.report.palette import area_order
 
 @dataclass
@@ -427,11 +427,6 @@ def map_views(layers: Sequence[Layer], place: Place, flags: Flags = Flags(), *, 
 def _flags_for(flags: Flags, layer: Layer) -> Flags:
     names = set(layer.names)
     return Flags({k: [n for n in v if n in names] for k, v in flags.names.items()}, flags.labels)
-
-
-def described_range(values) -> str:
-    rng = G.value_range(values)
-    return "" if rng is None else f"{num(rng[0])} to {num(rng[1])}"
 
 
 __all__ = ["Flags", "Layer", "Place", "SIZE_2D", "SIZE_3D", "SIZE_BOXES", "VIEWS", "boxes", "coils_3d",

@@ -38,7 +38,7 @@ def test_run_calculation_and_plotting_dispatch(one_meg, isolated_dataset, fast_c
     # rglob: derivatives may be nested under a ses-<label> level (issue #132).
     assert list(calc.rglob("*_desc-STDs_*.tsv"))
 
-    run_plotting_dispatch(dataset_paths=[str(ds)], qa_subject=True,
+    run_plotting_dispatch(dataset_paths=[str(ds)], subject_report=True,
                           analysis_mode="non-profile")
-    pages = list((ds / "derivatives" / "MEEGqc" / "reports").glob("sub-*/*/*subjectQaReport*.html"))
+    pages = list((ds / "derivatives" / "MEEGqc" / "reports").glob("sub-*/*/*subjectReport*.html"))
     assert pages and _explained(pages) > 0

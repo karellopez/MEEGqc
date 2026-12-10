@@ -6,6 +6,7 @@ from, the QC marks tagged so the QC switch hides them, the parts a selection
 builds, its two forms (one file, a folder of pages) and its detail options."""
 from __future__ import annotations
 
+import html
 import importlib.util
 import json
 import re
@@ -21,7 +22,7 @@ from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.report import parts as PARTS
 from meg_qc.report.build import make_subject_reports, subject_reports
 from meg_qc.report.figures.common import decoded
-from meg_qc.summaries import amplitude_scale_unit
+from meg_qc.systems import amplitude_scale_unit
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -66,10 +67,10 @@ def _built(tmp_path, options: ReportOptions, modality: str = "meg"):
 # --------------------------------------------------------------------------- #
 # What it writes, its pages and switches
 # --------------------------------------------------------------------------- #
-def test_one_report_per_subject_and_modality_at_the_name_it_always_had(made):
+def test_one_report_per_subject_and_modality_at_its_name_of_decision_16(made):
     analysis, units, paths, _reports = made
     for modality, path in paths.items():
-        assert path.name == f"sub-01_desc-subjectQaReport_{modality}.html" and path.is_file()
+        assert path.name == f"sub-01_desc-subjectReport_{modality}.html" and path.is_file()
     inventory = scan(analysis)
     assert sorted(f.recording.modality if f.recording else f.param("modality") or ""
                   for f in select(inventory, "subject_report")) in (["eeg", "meg"], ["", ""])
@@ -618,7 +619,7 @@ def test_the_sources_are_the_files_the_built_parts_read(meg):
 
 def test_the_report_information_says_how_it_was_built(meg):
     info = meg.card("about-info").html
-    for words in ("Built", "by MEEGqc", "GQI attempt 2", "Report command", "--qa-subject"):
+    for words in ("Built", "by MEEGqc", "GQI attempt 2", "Report command", "--subject-report"):
         assert words in info, words
     assert "the defaults: every part, full detail, one file" in info
     options = meg.card("about-options").html
@@ -816,3 +817,37 @@ def test_a_stimulus_table_with_more_ids_than_channels_is_turned():
     assert turned["rows"] == [["ID 1", "5"], ["ID 2", "7"], ["ID 3", "1"], ["Total", "13"]]
     wide = _channel_table({"STI001": {1: 5}, "STI002": {1: 2}})
     assert wide["header"] == ["Channel", "ID 1", "Total"]
+
+
+def test_the_digitization_card_speaks_of_what_each_modality_digitizes(made):
+    """3.3c3 F3 (1): an EEG recording's Digitization card speaks of its electrodes, never of a MEG helmet, flat sensors
+    or head coils (it said the MEG words for both)."""
+    eeg, meg_ = (made[3][m].card("about-digit").html for m in ("eeg", "meg"))
+    assert "electrode" in eeg and not any(w in eeg for w in ("helmet", "lying flat", "head coils"))
+    assert "helmet" in meg_ and "head coils" in meg_
+
+
+def test_a_plugin_s_reference_is_named_as_its_card_names_it(meg):
+    """3.3c3 F3 (2): the ECG and EOG cards' view buttons name a plugin's reference by the plugin's name ("MEGnet's
+    reference"), never by its source key ("megnet's reference")."""
+    for cid in ("ecg-mean", "ecg-ref", "ecg-aff", "eog-mean", "eog-ref", "eog-aff"):
+        buttons = dict(re.findall(r'<button[^>]*data-view="([^"]+)"[^>]*>([^<]*)</button>', meg.card(cid).html))
+        assert html.unescape(buttons["megnet"]) == "MEGnet's reference", (cid, buttons)
+
+
+def test_every_threshold_label_is_laid_out_inside_its_figure(made):
+    """3.3c3 F2: every threshold label ("noisy above", "flat below", "drifting above") is marked for the page to keep
+    inside its plot (``inside``, the side of its line it ``prefers``: noisy and drifting labels right of the line,
+    flat ones left of it); placed by the page (assets/page.js placeThresholds, the Node tests of LAY.labelSide and
+    LAY.labelRows)."""
+    marked = 0
+    for report in made[3].values():
+        for card in report.cards:
+            for sid in card.specs:
+                for a in (report.resolved(sid).get("layout") or {}).get("annotations") or []:
+                    text = str(a.get("text", ""))
+                    if re.match(r"(noisy|flat|drifting) (above|below)", text):
+                        marked += 1
+                        assert a.get("inside") is True and a.get("prefers") == ("right" if "flat" in text else "left"), \
+                            (card.id, text, a)
+    assert marked >= 6

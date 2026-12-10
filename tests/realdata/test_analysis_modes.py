@@ -52,10 +52,10 @@ def test_latest_profile_resolves_newest_profile(one_meg, isolated_dataset, fast_
     r1 = cli([*BASE, "--inputdata", str(ds), "--config", str(fast_config),
               "--analysis_mode", "new-profile", "--analysis_id", "p1"])
     assert r1.returncode == 0, r1.stdout[-3000:]
-    r2 = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--qa-subject",
+    r2 = cli(["run-meegqc-plotting", "--inputdata", str(ds), "--subject-report",
               "--analysis_mode", "latest-profile"])
     assert r2.returncode == 0, r2.stdout[-3000:]
-    pages = list((_profiles(ds) / "p1" / "reports").glob("sub-*/*/*subjectQaReport*.html"))
+    pages = list((_profiles(ds) / "p1" / "reports").glob("sub-*/*/*subjectReport*.html"))
     assert pages, "latest-profile did not render into the newest profile 'p1'"
     assert _explained(pages) > 0
 

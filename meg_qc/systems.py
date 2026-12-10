@@ -136,4 +136,51 @@ def family(system: Optional[str]) -> str:
     return "CTF" if str(system).startswith("CTF") else FAMILIES.get(system, "OTHER")
 
 
-__all__ = ["EEG", "FAMILIES", "UNKNOWN_MEG", "family", "is_axial", "recording_system", "system_name"]
+# --------------------------------------------------------------------------- #
+# Display units
+# --------------------------------------------------------------------------- #
+def amplitude_scale_unit(ch_type, system=None):
+    """Return ``(scale, unit_label)`` to convert SI amplitudes to display units.
+
+    Used to keep units identical across every figure / report:
+
+    - Magnetometers: Tesla -> femtotesla (fT), x1e15.
+    - Gradiometers: planar (Neuromag / Elekta / MEGIN, stored in T/m) -> fT/cm,
+      x1e13; axial (CTF / 4D-BTi / KIT, stored in T) -> fT, x1e15.
+    - EEG / ECG / EOG: Volts -> microvolts (uV), x1e6.
+
+    ``system`` is the acquisition system's name (the ``System`` column of a
+    recording's tables, :mod:`meg_qc.systems`), used only to pick planar vs
+    axial gradiometer convention (:func:`is_axial`); None
+    reads as planar.
+    """
+    t = str(ch_type or '').lower()
+    if t == 'mag':
+        return 1e15, 'fT'
+    if t == 'grad':
+        if is_axial(system):
+            return 1e15, 'fT'
+        return 1e13, 'fT/cm'
+    if t in ('eeg', 'ecg', 'eog'):
+        return 1e6, 'µV'
+    return 1.0, 'a.u.'
+
+
+def eeg_unit(simple) -> str:
+    """The display unit of a recording's EEG values when its reference changed their unit ("" otherwise): a surface
+    Laplacian's V/m² (its SimpleMetrics' EEG reference block) is shown as µV/m², the values scaled as volts are."""
+    block = simple.get("EEG") if isinstance(simple, dict) else None
+    ref = block.get("reference") if isinstance(block, dict) else None
+    unit = str(ref.get("unit") or "") if isinstance(ref, dict) else ""
+    return "µ" + unit if unit.startswith("V/") else ""
+
+
+def display_unit(ch_type, system=None, simple=None) -> str:
+    """The unit a channel type's amplitudes are stored and shown in: :func:`amplitude_scale_unit`'s, and µV/m² for
+    EEG after a surface Laplacian reference (:func:`eeg_unit` of the recording's SimpleMetrics ``simple``)."""
+    unit = amplitude_scale_unit(ch_type, system)[1]
+    return (eeg_unit(simple) or unit) if str(ch_type or "").lower() == "eeg" else unit
+
+
+__all__ = ["EEG", "FAMILIES", "UNKNOWN_MEG", "amplitude_scale_unit", "display_unit", "eeg_unit", "family", "is_axial",
+           "recording_system", "system_name"]

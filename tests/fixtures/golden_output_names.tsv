@@ -153,13 +153,13 @@ G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-12-10_080313_plotti
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-12-10_080319_plotting-dataset.log
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	logs/2026-12-10_080319_plotting-dataset_timings.tsv
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	profile_manifest.json
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/desc-datasetQaReport_meg.html
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/desc-datasetReport_meg.html
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-009/meg/sub-009_desc-MetricLog_meg.json
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-009/meg/sub-009_desc-MetricLog_meg.txt
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-009/meg/sub-009_desc-subjectReport_meg.html
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-012/meg/sub-012_desc-MetricLog_meg.json
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-012/meg/sub-012_desc-MetricLog_meg.txt
-G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-012/meg/sub-012_desc-subjectQaReport_meg.html
+G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	reports/sub-012/meg/sub-012_desc-subjectReport_meg.html
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt2_settings.ini
 G1	in-dataset		ds_meg_example_1/derivatives/MEEGqc	summary_reports/global_quality_index_1/sub-009/sub-009_ses-1_task-deduction_run-1_desc-GlobalSummaryReportAttempt1_meg.json
@@ -289,10 +289,10 @@ G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-12-10_080532_plotting-dataset.log
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	logs/2026-12-10_080532_plotting-dataset_timings.tsv
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	profile_manifest.json
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/desc-datasetQaReport_meg.html
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/desc-datasetReport_meg.html
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/sub-009/meg/sub-009_desc-MetricLog_meg.json
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/sub-009/meg/sub-009_desc-MetricLog_meg.txt
-G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html
+G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	reports/sub-009/meg/sub-009_desc-subjectReport_meg.html
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	summary_reports/config/desc-GlobalQualityIndexAttempt2_settings.ini
 G2	external	p1	ext/ds_meg_example_1_complete/derivatives/MEEGqc/profiles/p1	summary_reports/global_quality_index_1/sub-009/sub-009_ses-1_task-deduction_run-1_desc-GlobalSummaryReportAttempt1_meg.json
@@ -413,15 +413,14 @@ G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-12-10_080551_p
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-12-10_080600_plotting-qc-multi.log
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	logs/2026-12-10_080600_plotting-qc-multi_timings.tsv
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	profile_manifest.json
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/desc-datasetQaReport_meg.html
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/multi-dataset/desc-multiDatasetQaReportDate20261210Time080551_meg.html
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/multi-dataset/desc-multiDatasetQcReportDate20261210Time080600_meg.html
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/desc-datasetReport_meg.html
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/multi-dataset/desc-multiDatasetReportDate20261210Time080551_meg.html
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-009/meg/sub-009_desc-MetricLog_meg.json
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-009/meg/sub-009_desc-MetricLog_meg.txt
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-009/meg/sub-009_desc-subjectReport_meg.html
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-012/meg/sub-012_desc-MetricLog_meg.json
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-012/meg/sub-012_desc-MetricLog_meg.txt
-G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-012/meg/sub-012_desc-subjectQaReport_meg.html
+G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	reports/sub-012/meg/sub-012_desc-subjectReport_meg.html
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	summary_reports/config/desc-GlobalQualityIndexAttempt2_settings.ini
 G3	literal	lit	lit/ds_meg_example_1/MEEGqc/profiles/lit	summary_reports/global_quality_index_1/sub-009/sub-009_ses-1_task-deduction_run-1_desc-GlobalSummaryReportAttempt1_meg.json
@@ -540,13 +539,13 @@ G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-12-10_080548_p
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-12-10_080550_plotting-dataset.log
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	logs/2026-12-10_080550_plotting-dataset_timings.tsv
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	profile_manifest.json
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/desc-datasetQaReport_meg.html
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/desc-datasetReport_meg.html
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC320904/meg/sub-CC320904_desc-MetricLog_meg.json
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC320904/meg/sub-CC320904_desc-MetricLog_meg.txt
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC320904/meg/sub-CC320904_desc-subjectQaReport_meg.html
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC320904/meg/sub-CC320904_desc-subjectReport_meg.html
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC321025/meg/sub-CC321025_desc-MetricLog_meg.json
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC321025/meg/sub-CC321025_desc-MetricLog_meg.txt
-G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC321025/meg/sub-CC321025_desc-subjectQaReport_meg.html
+G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	reports/sub-CC321025/meg/sub-CC321025_desc-subjectReport_meg.html
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	summary_reports/config/desc-GlobalQualityIndexAttempt2_settings.ini
 G3	literal	lit	lit/ds_meg_example_2/MEEGqc/profiles/lit	summary_reports/global_quality_index_1/sub-CC320904/sub-CC320904_task-smt_desc-GlobalSummaryReportAttempt1_meg.json
@@ -664,13 +663,13 @@ G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-12-10_080612_plotti
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-12-10_080613_plotting-dataset.log
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-12-10_080613_plotting-dataset_timings.tsv
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	profile_manifest.json
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/desc-datasetQaReport_eeg.html
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/desc-datasetReport_eeg.html
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-MetricLog_meg.json
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-MetricLog_meg.txt
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-subjectQaReport_eeg.html
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-subjectReport_eeg.html
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-MetricLog_meg.json
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-MetricLog_meg.txt
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-subjectQaReport_eeg.html
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-subjectReport_eeg.html
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt2_settings.ini
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	summary_reports/global_quality_index_1/sub-01/sub-01_ses-eeg_task-action_run-01_desc-GlobalSummaryReportAttempt1_eeg.json
@@ -860,10 +859,10 @@ G5	in-dataset		ds005356/derivatives/MEEGqc	logs/2026-12-10_080630_plotting-subje
 G5	in-dataset		ds005356/derivatives/MEEGqc	profile_manifest.json
 G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100058/meg/sub-M87100058_desc-MetricLog_meg.json
 G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100058/meg/sub-M87100058_desc-MetricLog_meg.txt
-G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100058/meg/sub-M87100058_desc-subjectQaReport_meg.html
+G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100058/meg/sub-M87100058_desc-subjectReport_meg.html
 G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100403/meg/sub-M87100403_desc-MetricLog_meg.json
 G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100403/meg/sub-M87100403_desc-MetricLog_meg.txt
-G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100403/meg/sub-M87100403_desc-subjectQaReport_meg.html
+G5	in-dataset		ds005356/derivatives/MEEGqc	reports/sub-M87100403/meg/sub-M87100403_desc-subjectReport_meg.html
 G5	in-dataset		ds005356/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini
 G5	in-dataset		ds005356/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt2_settings.ini
 G5	in-dataset		ds005356/derivatives/MEEGqc	summary_reports/global_quality_index_1/sub-M87100058/sub-M87100058_ses-01_task-pst_run-1_desc-GlobalSummaryReportAttempt1_meg.json
@@ -1023,10 +1022,10 @@ G5	in-dataset		ds_mous/derivatives/MEEGqc	logs/2026-12-10_080648_plotting-subjec
 G5	in-dataset		ds_mous/derivatives/MEEGqc	profile_manifest.json
 G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2004/meg/sub-A2004_desc-MetricLog_meg.json
 G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2004/meg/sub-A2004_desc-MetricLog_meg.txt
-G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2004/meg/sub-A2004_desc-subjectQaReport_meg.html
+G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2004/meg/sub-A2004_desc-subjectReport_meg.html
 G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2047/meg/sub-A2047_desc-MetricLog_meg.json
 G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2047/meg/sub-A2047_desc-MetricLog_meg.txt
-G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2047/meg/sub-A2047_desc-subjectQaReport_meg.html
+G5	in-dataset		ds_mous/derivatives/MEEGqc	reports/sub-A2047/meg/sub-A2047_desc-subjectReport_meg.html
 G5	in-dataset		ds_mous/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini
 G5	in-dataset		ds_mous/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt2_settings.ini
 G5	in-dataset		ds_mous/derivatives/MEEGqc	summary_reports/global_quality_index_1/sub-A2004/sub-A2004_task-auditory_desc-GlobalSummaryReportAttempt1_meg.json

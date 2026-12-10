@@ -102,7 +102,7 @@ def test_a_whole_run_converted_to_the_other_layout_equals_that_layout_s_run(bund
     out = work / "converted" / "bids" / datasets["meegqc"].name / "derivatives"
     where = ["--inputdata", str(datasets["meegqc"]), "--analysis_mode", "non-profile", "--derivatives_output",
              str(out), "--output_layout", "literal"]
-    for entry, extra in (("run_gqi", []), ("get_plots", ["--qa-dataset"])):
+    for entry, extra in (("run_gqi", []), ("get_plots", ["--dataset-report"])):
         log = runner.logs / f"converted_{entry}.log"
         assert _command(runner, entry, [entry] + where + extra, log) == 0, f"see {log}"
     root = out / "MEEGqc"

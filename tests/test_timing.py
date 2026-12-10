@@ -742,23 +742,19 @@ def test_a_report_run_records_every_step_and_the_whole_run_in_its_last_log(tmp_p
 
     monkeypatch.setattr("meg_qc.report.build.make_subject_reports", subject_reports)
     monkeypatch.setattr("meg_qc.report.dataset_build.make_dataset_reports", lambda *a, **kw: None)
-    for name in ("meg_qc_multi_dataset_plots.make_multi_dataset_plots_meg_qc",
-                 "meg_qc_dataset_qc_plots.make_dataset_qc_plots_multi_meg_qc"):
-        monkeypatch.setattr(f"meg_qc.plotting.{name}", lambda *a, **kw: None)
+    monkeypatch.setattr("meg_qc.report.multi_build.make_multi_dataset_reports", lambda *a, **kw: None)
     log = []
-    run_plotting_dispatch([str(first), str(second)], all_modes=True, logger=log.append)
+    run_plotting_dispatch([str(first), str(second)], all_reports=True, logger=log.append)
     first_logs, second_logs = _timings_of(first), _timings_of(second)
-    # Subject reports and the one dataset report (QA and QC) for each, the two multi-dataset reports in the
-    # first dataset's logs: six steps.
-    assert sorted(first_logs) == ["plotting-dataset", "plotting-multi", "plotting-qc-multi", "plotting-subject"]
+    # Subject reports and the one dataset report (QA and QC) for each, the one multi-dataset report (QA and QC) in
+    # the first dataset's logs: five steps.
+    assert sorted(first_logs) == ["plotting-dataset", "plotting-multi", "plotting-subject"]
     assert sorted(second_logs) == ["plotting-dataset", "plotting-subject"]
     assert [(r["level"], r["name"], r["parts"]) for r in first_logs["plotting-subject"]] == [
         ("dataset", "ds_a", "1 report"), ("subject", "sub-01", "1 report")]
     assert [(r["level"], r["parts"]) for r in first_logs["plotting-dataset"]] == [("dataset", "1 report")]
-    assert [(r["level"], r["name"], r["parts"]) for r in first_logs["plotting-multi"]] == [
-        ("datasets", "ds_a, ds_b", "1 report")]
-    last = first_logs["plotting-qc-multi"]
-    assert [(r["level"], r["name"], r["parts"]) for r in last] == [("run", "Reports", "6 steps"),
+    last = first_logs["plotting-multi"]
+    assert [(r["level"], r["name"], r["parts"]) for r in last] == [("run", "Reports", "5 steps"),
                                                                     ("datasets", "ds_a, ds_b", "1 report")]
     others = [rows for kind, rows in list(first_logs.items()) + list(second_logs.items()) if rows is not last]
     assert all(r["level"] != "run" for rows in others for r in rows)

@@ -12,9 +12,8 @@ part with an error naming the closest ids (:mod:`meg_qc.report.parts`);
 ``--list-parts`` prints every part and stops; a preset (``--compact``) turns
 its options on (:mod:`meg_qc.plotting.report_presets`).
 :func:`given` lists the options that are not their default as the command
-line gives them, for the line a page built with them shows
-(:func:`meg_qc.plotting.page_sections.note_html`): a new option is listed
-from its entry alone.
+line gives them, for the report information of a report built with them: a
+new option is listed from its entry alone.
 """
 from __future__ import annotations
 
@@ -90,7 +89,7 @@ def given(options: ReportOptions) -> str:
     line gives them (``--parts psd,std --split-output``); "" for none."""
     defaults = ReportOptions()
     return " ".join(_flag(option, getattr(options, option.name)) for option in OPTIONS
-                    if option.on_page and getattr(options, option.name) != getattr(defaults, option.name))
+                    if getattr(options, option.name) != getattr(defaults, option.name))
 
 
 def _flag(option, value) -> str:

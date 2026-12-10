@@ -12,9 +12,7 @@ more for a recording with neither (3.1d's defect d)."""
 from __future__ import annotations
 
 import json
-import re
 
-import pandas as pd
 import pytest
 
 from meg_qc.calculation.metrics.summary_report_GQI import flatten_summary_metrics
@@ -125,106 +123,3 @@ def test_a_megin_recording_gives_what_it_gave_before(tmp_path, monkeypatch):
         assert summary[key] == before[key]
 
 
-def _qc_table(tmp_path, types_per_recording):
-    rows = []
-    for i, types in enumerate(types_per_recording):
-        (tmp_path / f"r{i}").mkdir(parents=True)
-        found = _metrics(tmp_path / f"r{i}", types)
-        row = {"task": "rest", "session": "", "subject": f"sub-{i:02d}", "dataset": "ds"}
-        row.update(flatten_summary_metrics(gqi.create_summary_report(found, "s.json")))
-        row["modality"] = "meg"
-        rows.append(row)
-    from meg_qc.plotting import meg_qc_dataset_qc_plots as qc
-    return qc._prepare_table(pd.DataFrame(rows))  # as the report reads a GQI table
-
-
-def _top_tabs(page: str):
-    """The page's top tabs, its Settings tab left out."""
-    tabs = re.findall(r"<button class='tab-btn[^']*' data-target='qc-top-tab-\d+'>([^<]*)</button>", page)
-    assert tabs[-1] == "Settings"
-    return tabs[:-1]
-
-
-def test_the_qc_report_shows_no_mag_tab_for_data_without_magnetometers(tmp_path):
-    from meg_qc.plotting import meg_qc_dataset_qc_plots as qc
-    meg_tabs = ["Combined (mag+grad)", "MAG", "GRAD"]
-    ctf = _qc_table(tmp_path / "ctf", [{"grad", "eeg"}, {"grad", "eeg"}])
-    page = qc._build_report_html("ds", ctf, [], "1", {}, {}, allowed_tabs=meg_tabs)
-    assert _top_tabs(page) == ["Combined (mag+grad)", "GRAD"]
-    megin = _qc_table(tmp_path / "megin", [{"mag", "grad"}, {"mag", "grad"}])
-    page = qc._build_report_html("ds", megin, [], "1", {}, {}, allowed_tabs=meg_tabs)
-    assert _top_tabs(page) == meg_tabs
-    # A table of an earlier attempt, written with the magnetometers' zeros: the MAG tab, as before.
-    earlier = ctf.copy()
-    for metric in ("ECG", "EOG"):
-        earlier[f"{metric}_mag_high_corr_num"] = 0.0
-        earlier[f"{metric}_mag_high_corr_percentage"] = 0.0
-    assert [tab for tab in meg_tabs if qc._tab_has_data(earlier, tab)] == meg_tabs
-    assert [tab for tab in meg_tabs if qc._tab_has_data(ctf, tab)] == ["Combined (mag+grad)", "GRAD"]
-    # No tab with values: every tab asked for, as before.
-    assert _top_tabs(qc._build_report_html("ds", ctf, [], "1", {}, {}, allowed_tabs=["MAG"])) == ["MAG"]
-
-
-def _availability(content: str):
-    """The columns of a view's Cohort QC overview (its column availability
-    table): name, available, missing."""
-    table = content.split("<h3>Column availability</h3>", 1)[1].split("</table>", 1)[0]
-    return re.findall(r"<tr><td>([^<]*)</td><td>(\d+)</td><td>(\d+)</td></tr>", table)
-
-
-def test_each_view_s_overview_lists_the_columns_of_its_own_channel_types(tmp_path, monkeypatch):
-    """The EEG view its EEG columns and those of every type, never a MEG
-    one; the MEG views (combined, MAG, GRAD) what they listed before: the
-    magnetometers' and gradiometers' columns and those of every type. (The
-    view's figures are not drawn: they list no column.)"""
-    from meg_qc.plotting import meg_qc_dataset_qc_plots as qc
-    monkeypatch.setattr(qc, "_metric_tab_content", lambda *args, **kwargs: "")
-    monkeypatch.setattr(qc, "_build_summary_distributions_section_qc", lambda *args, **kwargs: "")
-    every_type = {c for specs in qc.COMPONENTS.values() for spec in specs for c in [spec.global_col] if c}
-    before = sorted({c for specs in qc.COMPONENTS.values() for spec in specs
-                     for c in (spec.mag_col, spec.grad_col, spec.global_col) if c})
-    eeg = _qc_table(tmp_path / "eeg", [{"eeg"}, {"eeg"}])
-    eeg["modality"] = "eeg"
-    listed = _availability(qc._tab_content(eeg, "EEG"))
-    names = [name for name, _, _ in listed]
-    assert names == sorted(names)
-    assert set(names) == {s.eeg_col for specs in qc.COMPONENTS.values() for s in specs if s.eeg_col} | every_type
-    assert not [n for n in names if "_mag_" in n or "_grad_" in n]
-    available = {name: int(n) for name, n, _ in listed}
-    assert available["STD_ts_noisy_channels_eeg_percentage"] == 2 and available["ECG_eeg_high_corr_percentage"] == 2
-    megin = _qc_table(tmp_path / "megin", [{"mag", "grad"}, {"mag", "grad"}])
-    for tab in ("Combined (mag+grad)", "MAG", "GRAD"):
-        assert [name for name, _, _ in _availability(qc._tab_content(megin, tab))] == before, tab
-
-
-def test_averaging_noisy_and_flat_percentages_warns_no_more_and_gives_the_same_values(tmp_path):
-    """A recording with neither noisy nor flat percentages in a view (the
-    MAG view of CTF data): numpy's "Mean of empty slice" before; now the
-    same values (NaN there) without a warning."""
-    import warnings
-
-    import numpy as np
-
-    from meg_qc.plotting import meg_qc_dataset_qc_plots as qc
-    ctf = _qc_table(tmp_path / "ctf", [{"grad", "eeg"}, {"grad", "eeg"}])
-    megin = _qc_table(tmp_path / "megin", [{"mag", "grad"}, {"mag", "grad"}])
-    for table, view in ((ctf, "mag"), (ctf, "grad"), (megin, "mag"), (megin, "combined")):
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            components = dict((name, frame) for name, _, frame in qc._summary_distribution_components(table, view))
-        for name, metric in (("STD", "STD"), ("PtP", "PtP")):
-            noisy = qc._series_for_component(table, qc.COMPONENTS[metric][0], view)
-            flat = qc._series_for_component(table, qc.COMPONENTS[metric][1], view)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", RuntimeWarning)
-                means = np.nanmean(np.column_stack([noisy.to_numpy(dtype=float), flat.to_numpy(dtype=float)]), axis=1)
-            expected = qc._summary_component_frame(table, pd.Series(means, index=table.index))
-            assert components[name].equals(expected), (view, name)
-    values = pd.Series([1.0, float("nan"), float("nan"), float("inf"), 0.1]), pd.Series([2.0, 3.0] + [float("nan")] * 3)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        got = qc._row_means(*values).to_numpy()
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)
-        expected = np.nanmean(np.column_stack([v.to_numpy() for v in values]), axis=1)
-    assert got.tobytes() == expected.tobytes()

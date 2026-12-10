@@ -1,20 +1,20 @@
 """Command-line helper to build the dataset report (one dataset: QA and QC in one, every GQI attempt inside) or
-the multi-dataset QC report (several datasets)."""
+the multi-dataset report (several datasets: QA and QC in one, linking to each dataset's report)."""
 
 from __future__ import annotations
 
 import argparse
 
 from meg_qc.outputs import analysis_for
-from meg_qc.plotting.meg_qc_dataset_qc_plots import make_dataset_qc_plots_multi_meg_qc
 from meg_qc.plotting.report_flags import add_report_options, report_options_from
 from meg_qc.report.dataset_build import make_dataset_reports
+from meg_qc.report.multi_build import make_multi_dataset_reports
 
 
 def get_dataset_qc_plots() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Build the MEEGqc dataset report (one dataset) or the multi-dataset QC report: "
+            "Build the MEEGqc dataset report (one dataset) or the multi-dataset report: "
             "--inputdata <BIDS ds1> [<BIDS ds2> ...] [--input_tsv <path>] [--attempt <int>] "
             "[--derivatives_output <folder>] [--output_report <html path>]"
         )
@@ -40,8 +40,8 @@ def get_dataset_qc_plots() -> None:
         type=int,
         required=False,
         help=(
-            "Optional GQI attempt the dataset report opens on (it holds every attempt) "
-            "and the multi-dataset QC report draws."
+            "Optional GQI attempt the dataset report opens on (it holds every attempt), "
+            "and the one the multi-dataset report shows of each dataset that has it."
         ),
     )
     parser.add_argument(
@@ -65,8 +65,8 @@ def get_dataset_qc_plots() -> None:
         type=int,
         default=1,
         required=False,
-        help="Number of processes a report's top tabs are built in with --build-tabs-side-by-side "
-             "(1=one after another, -1=all cores).",
+        help="Processes the reports are built in: a dataset's MEG and EEG reports side by side, or the dataset "
+             "reports a multi-dataset report builds first when some are missing (1=one after another, -1=all cores).",
     )
     # The report options, as run-meegqc-plotting reads them (each at its
     # default unless given), handed to the report below.
@@ -95,14 +95,14 @@ def get_dataset_qc_plots() -> None:
     else:
         if args.input_tsv:
             print("___MEGqc___: --input_tsv is ignored in multi-dataset mode (automatic attempt/latest selection per dataset).")
-        out = make_dataset_qc_plots_multi_meg_qc(
-            dataset_paths=data_directory,
-            output_html=args.output_report,
+        out = make_multi_dataset_reports(
+            data_directory,
+            derivatives_bases=[derivatives_base] * len(data_directory) if derivatives_base else None,
+            output_report_path=args.output_report,
             attempt=args.attempt,
-            derivatives_base=derivatives_base,
             report_options=report_options,
             n_jobs=args.njobs,
-        )
+        ) or None
     if out is None:
         print("___MEGqc___: No report was generated.")
 

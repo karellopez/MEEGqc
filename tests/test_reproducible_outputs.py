@@ -22,9 +22,8 @@ from meg_qc import summaries
 from meg_qc.calculation.objects import QC_channel
 from meg_qc.outputs import Analysis, scan
 from meg_qc.outputs.location import stored_path
-from meg_qc.plotting import lazy_figures
-from meg_qc.plotting import meg_qc_dataset_plots as dsp
-from meg_qc.summaries import amplitude_scale_unit, run_records
+from meg_qc.summaries import run_records
+from meg_qc.systems import amplitude_scale_unit
 from meg_qc.calculation import lobes as calc_lobes
 
 SETTINGS = Path(__file__).resolve().parents[1] / "meg_qc" / "settings" / "settings.ini"
@@ -69,15 +68,6 @@ def _records(tmp_path: Path, tables) -> dict:
     return run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
 
 
-def _accumulators(tmp_path: Path, n_jobs: int = 1) -> dict:
-    """What the dataset report draws of the analysis in ``tmp_path``, per
-    channel type: read from its summaries, made first as a report makes them."""
-    root = tmp_path / "MEEGqc"
-    analysis = Analysis(root=root, source=root, dataset=tmp_path)
-    summaries.prepare(analysis, n_jobs=n_jobs, log=lambda line: None)
-    return dsp.accumulators_of(analysis)[0]
-
-
 #: Recording A lists its channels in one order; recording B in another, and
 #: B has a channel A lacks (MEG0211).
 A_ROWS = [("MEG0111", "mag", [1.0, 3.0]), ("MEG0121", "mag", [10.0, 30.0]),
@@ -99,36 +89,21 @@ def _median_per_channel(rows):
     return {name: float(np.median(np.asarray(epochs) * scale)) for name, _, epochs in rows}
 
 
-def _by_name(payload):
-    return dict(zip(payload.layout.names, payload.values))
-
-
 def test_the_dataset_topography_averages_each_channel_by_its_name(two_recordings, tmp_path):
-    acc = _accumulators(tmp_path)["mag"]
-    (cond,) = acc.std_topomap_by_condition
-    payload = acc.std_topomap_by_condition[cond]
+    """The dataset report's map (3.3c2): each channel's mean over the task's recordings, by its name, and how many
+    recordings it is the mean of."""
+    names, means, counts = _dataset_builder(tmp_path).channel_means("rest", "mag", "std_median")
+    values = dict(zip(names, means))
     a, b = _median_per_channel(A_ROWS), _median_per_channel(B_ROWS)
-    values = _by_name(payload)
     for name in a:
         assert values[name] == pytest.approx((a[name] + b[name]) / 2, rel=1e-12), name
-    # A channel in one recording only: its own value, and the payload says
-    # it is the mean of one recording; never another channel's value.
+    # A channel in one recording only: its own value, the mean of one recording; never another channel's value.
     assert values["MEG0211"] == pytest.approx(b["MEG0211"], rel=1e-12)
-    recordings = dict(zip(payload.layout.names, payload.recordings))
-    assert recordings == {"MEG0111": 2, "MEG0121": 2, "MEG0131": 2, "MEG0141": 2, "MEG0211": 1}
-    # Each channel keeps its own position.
-    for name, x, y in zip(payload.layout.names, payload.layout.x, payload.layout.y):
-        assert (x, y) == POSITIONS[name][:2], name
+    assert dict(zip(names, counts)) == {"MEG0111": 2, "MEG0121": 2, "MEG0131": 2, "MEG0141": 2, "MEG0211": 1}
 
 
 def test_a_channel_missing_from_some_recordings_is_said_in_the_figure(two_recordings, tmp_path):
-    acc = _accumulators(tmp_path)["mag"]
-    payload = next(iter(acc.std_topomap_by_condition.values()))
-    fig = dsp.plot_topomap_if_available(payload, title="t", color_title="c")
-    hover = " ".join(str(t.text) for t in fig.data if getattr(t, "text", None) is not None)
-    assert "MEG0211 (mean of 1 of 2 recordings)" in hover
-    assert "MEG0111 (mean" not in hover
-    # The dataset report's map (3.3c2): each channel's mean over the task's recordings, and the sentence under it.
+    """The dataset report's map says which channels are the mean of fewer recordings (3.3c2)."""
     builder = _dataset_builder(tmp_path)
     names, means, counts = builder.channel_means("rest", "mag", "std_median")
     assert dict(zip(names, counts)) == {"MEG0111": 2, "MEG0121": 2, "MEG0131": 2, "MEG0141": 2, "MEG0211": 1}
@@ -157,7 +132,6 @@ def _load(name: str, path: Path):
 
 
 #: A payload as its page draws it (its channel names stored once put back, its typed arrays decoded).
-drawn = _load("payload_as_drawn", Path(__file__).resolve().parent / "payload_as_drawn.py")
 
 
 def _heatmap_rows_shown(tmp_path: Path) -> dict:
@@ -222,33 +196,23 @@ def test_one_and_three_jobs_give_the_same_report(tmp_path):
             tables[f"sub-{sub}_task-{task}"] = [
                 (str(name), "mag", list(rng.lognormal(0.0, 1.0, 4) * 1e-13)) for name in order]
     _records(tmp_path, tables)
-    one = _accumulators(tmp_path, n_jobs=1)
-    files = {p: p.read_bytes() for p in sorted((tmp_path / "MEEGqc").rglob("*Summary*"))}
     root = tmp_path / "MEEGqc"
-    summaries.summarize(Analysis(root=root, source=root, dataset=tmp_path), rebuild=True, n_jobs=3,
-                        log=lambda line: None)
+    analysis = Analysis(root=root, source=root, dataset=tmp_path)
+    summaries.prepare(analysis, n_jobs=1, log=lambda line: None)
+    files = {p: p.read_bytes() for p in sorted(root.rglob("*Summary*"))}
+    one = _dataset_builder(tmp_path).data
+    summaries.summarize(analysis, rebuild=True, n_jobs=3, log=lambda line: None)
     assert {p: p.read_bytes() for p in sorted(root.rglob("*Summary*"))} == files
-    three = dsp.accumulators_of(Analysis(root=root, source=root, dataset=tmp_path))[0]
-    _same(one, three, "accumulators")
-
-    def payloads(acc):
-        """The multi-dataset report's channel by epoch maps (what the merge of 1.2.0 combined differently), of
-        the MAG and the combined tab. The rest of a report is drawn from the same accumulators, compared in full
-        above; the dataset report draws the summaries, compared byte for byte above."""
-        lazy_figures.start_page()
-        out = []
-        for a in (acc["mag"], dsp._combine_accumulators(acc)):
-            for cond, variants in a.std_heatmap_variants_by_condition.items():
-                fig = dsp.plot_heatmap_sorted_channels_windows(
-                    variants, title="t", color_title="c", channel_names=a.std_channels_by_condition.get(cond))
-                out.append(fig.to_json() if fig is not None else None)
-        return out
-
-    first, second = payloads(one), payloads(three)
-    assert first and all(first) and first == second
+    three = _dataset_builder(tmp_path).data
+    # The dataset report reads the same recordings in the same order, with the same values.
+    assert [r.key for r in one.recordings] == [r.key for r in three.recordings]
+    for r1, r3 in zip(one.recordings, three.recordings):
+        assert r1.rows.keys() == r3.rows.keys()
+        _same(r1.channels.to_dict("list"), r3.channels.to_dict("list"), r1.key)
+    pd.testing.assert_frame_equal(one.view.recordings, three.view.recordings)
     # The one order: by run key, so sub-10 and sub-100 come before sub-1_.
-    rows = [row.run_key for row in one["mag"].run_rows]
-    assert rows == sorted(f"{key}" for key in tables)
+    rows = list(one.view.recordings["run_key"].astype(str))
+    assert rows == sorted(rows)
 
 
 def test_a_table_at_the_top_of_the_calculation_folder_is_no_recording(tmp_path):
@@ -266,35 +230,6 @@ def test_a_table_at_the_top_of_the_calculation_folder_is_no_recording(tmp_path):
     assert sorted(found) == sorted(records) == ["sub-01_task-rest_meg"]
     assert found["sub-01_task-rest_meg"].found["STDs"].relpath == \
         "calculation/sub-01/meg/sub-01_task-rest_desc-STDs_meg.tsv"
-
-
-def test_mag_and_grad_of_one_recording_are_stacked_together(tmp_path, report_reference):
-    """The combined view puts every recording's GRAD rows at the same rows,
-    also for a recording without MAG channels: the MAG rows hold the MAG
-    recordings' values, the GRAD rows every recording's, by channel name;
-    the same maps as stacking each recording's MAG and GRAD first (the
-    report before 2.3b)."""
-    records = _records(tmp_path, {
-        "sub-01_task-rest": [("MEG0111", "mag", [1.0, 1.0]), ("MEG0121", "mag", [2.0, 2.0]),
-                             ("MEG0112", "grad", [3.0, 3.0]), ("MEG0122", "grad", [4.0, 4.0])],
-        "sub-02_task-rest": [("MEG0122", "grad", [40.0, 40.0]), ("MEG0112", "grad", [30.0, 30.0])]})
-    combined = dsp._combine_accumulators(_accumulators(tmp_path))
-    (cond,) = combined.std_channels_by_condition
-    names = combined.std_channels_by_condition[cond]
-    assert names == ["mag_MEG0111", "mag_MEG0121", "grad_MEG0112", "grad_MEG0122"]
-    median = combined.std_heatmap_variants_by_condition[cond]["Median"]
-    mag_scale, _ = amplitude_scale_unit("mag")
-    grad_scale, _ = amplitude_scale_unit("grad")
-    np.testing.assert_allclose(median[:2, 0], [1.0 * mag_scale, 2.0 * mag_scale])
-    np.testing.assert_allclose(median[2:4, 0], [16.5 * grad_scale, 22.0 * grad_scale])
-    assert combined.std_epochs_by_condition[cond] == {"sub-01_task-rest": 2, "sub-02_task-rest": 2}
-    R = report_reference
-    old = R._combine_accumulators(R.accumulators_from_tables(records))
-    variants = R._heatmap_variants_by_condition_from_acc(
-        old.std_heatmap_runs_by_condition, old.std_heatmap_by_condition, old.std_heatmap_sum_by_condition,
-        old.std_heatmap_count_by_condition, old.std_heatmap_upper_by_condition)[cond]
-    for label, matrix in variants.items():
-        np.testing.assert_array_equal(combined.std_heatmap_variants_by_condition[cond][label], matrix, label)
 
 
 # --------------------------------------------------------------------------- #
@@ -416,7 +351,6 @@ def test_a_root_given_through_a_link_still_contains_its_files(tmp_path):
     assert link.resolve() != link
     assert stored_path(ds / "sub-01" / "x_events.tsv", link) == "sub-01/x_events.tsv"
     assert stored_path(link / "sub-01" / "x_events.tsv", ds) == "sub-01/x_events.tsv"
-
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symbolic links need a privilege on Windows")

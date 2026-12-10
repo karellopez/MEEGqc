@@ -16,7 +16,7 @@ converted ``--to meegqc`` and one ``--to bids`` (the installed
 form of that layout, and every table cell, JSON value and setting of the
 released folder is in the converted one, files paired by their names and
 read with pandas and json alone (tests/fixtures/released_checks.py); then
-today's ``globalqualityindex`` and ``run-meegqc-plotting --all`` read each
+today's ``globalqualityindex`` and ``run-meegqc-plotting --all-reports`` read each
 converted folder where it is (``--derivatives_output <it> --output_layout
 literal``, the profile flags) and exit 0, and the reports show the
 recordings, metrics and channels the release computed. One output folder
@@ -170,7 +170,7 @@ def _unit(manifest: dict, mode: str, base: Path) -> dict:
                                        converted / "dataset_description.json", target, context, Counter())
         done["values"]["problems"] += [f"the MEEGqc folder's description: {p}" for p in problems]
     done["gqi"] = _run([BIN / "globalqualityindex", "--inputdata", dataset, *where], logs / "gqi.log", work)
-    done["reports"] = _run([BIN / "run-meegqc-plotting", "--inputdata", dataset, *where, "--all"],
+    done["reports"] = _run([BIN / "run-meegqc-plotting", "--inputdata", dataset, *where, "--all-reports"],
                            logs / "reports.log", work)
     done["shown"] = checks.reports_show(converted / inside, checks.source_holds(Path(manifest["analysis_folder"])))
     done["logs"] = str(logs)

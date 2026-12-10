@@ -2,7 +2,7 @@
 PtP) with their flags, the drift (its slow part, since 3.3c2n), the spectra, the aperiodic fits, the ECG and EOG
 references and the channels' correlation with them; and :class:`MeasureReading`, the part of :class:`meg_qc.report.reading.RecordingData` that reads them
 from a recording's files, each table once, in the display units every report uses
-(:func:`meg_qc.summaries.amplitude_scale_unit`: fT, fT/cm, µV)."""
+(:func:`meg_qc.systems.amplitude_scale_unit`: fT, fT/cm, µV)."""
 from __future__ import annotations
 
 from dataclasses import dataclass

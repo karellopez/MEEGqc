@@ -22,6 +22,7 @@ from dataclasses import asdict, dataclass
 from typing import Dict, List, Tuple
 
 from meg_qc.plotting.explanations_dataset import dataset_explanations
+from meg_qc.plotting.explanations_multi import multi_explanations
 
 #: The four parts of an explanation, in their order: the field and its heading.
 PARTS: Tuple[Tuple[str, str], ...] = (
@@ -73,15 +74,6 @@ _PTP_METHOD = ("Within each stretch, peaks are the points that stand out from th
 _EPOCHS = ("The epochs are cut from the same high-passed, low-passed and resampled recording as the whole-recording "
            "value: [Epoching] epoching_strategy, [Epoching] fixed_epoch_duration, [Epoching] epoch_tmin and "
            "[Epoching] epoch_tmax decide them.")
-_TOPO_3D_READ = ("Dots run from blue (the lowest value) to red (the highest), on a scale from the lowest to the "
-                 "highest value of the figure; hover over a dot for each channel's own value. Drag to turn the "
-                 "head and scroll to zoom; the buttons under the figure draw a solid cap behind the dots and "
-                 "change the color map.")
-_TOPO_2D_READ = ("The head is seen from above, nose up (oriented by the channels' brain areas); between the "
-                 "sensors the colors are interpolated, so only the sensors' own values were measured. Blue is the "
-                 "lowest value and red the highest; hover over a sensor for its value. The View buttons fit the "
-                 "map to the head or show it flattened, with the interpolated field or with colored dots only, "
-                 "and the Color map buttons change its colors.")
 _MAP_READ = ("Rows are channels, sorted by their median over the epochs (highest at the top), and columns are "
              "epochs; the color scale runs from the 2nd to the 98th percentile of all cells, so a few extreme "
              "cells do not wash out the rest. The top strip gives each epoch's median over the channels with "
@@ -89,8 +81,6 @@ _MAP_READ = ("Rows are channels, sorted by their median over the epochs (highest
              "epochs; the Top and Right buttons switch those lines to the mean or the 95th percentile, and the "
              "Channels buttons put the rows in their natural order. With QC on, a cell where the channel is noisy "
              "(flat) in the epoch lies under a white (dark) veil, and an epoch the thresholds flag is outlined.")
-_TOPO_COMBINED = ("Channels at the same position, such as the two planar gradiometers of a MEGIN sensor, are "
-                  "one dot holding their mean.")
 _ECG_REFERENCE = ("the electrocardiogram (ECG) reference: the recorded ECG channel, MNE's ECG reconstructed from "
                   "the magnetometers when no usable channel was recorded, or a plugin's heartbeat component "
                   "(MEGnet), as the tab and the run's notes say")
@@ -634,7 +624,18 @@ def _dataset(id: str, shows: str, read: str, problem: str, settings: str, *compu
 _ALL_DATASET: Tuple[Explanation, ...] = dataset_explanations(
     _dataset, {"fig": _FIG, "units": _UNITS, "std_data": _STD_DATA, "psd": _PSD, "maps": _MAPS})
 
-EXPLANATIONS: Dict[str, Explanation] = {e.id: e for e in _ALL + _ALL_REPORT + _ALL_DATASET}
+
+
+# --------------------------------------------------------------------------- the multi-dataset report
+
+
+def _multi(id: str, shows: str, read: str, problem: str, settings: str, *computed_by: str) -> Explanation:
+    return Explanation(id, ("multi",), shows, read, problem, settings, computed_by)
+
+
+_ALL_MULTI: Tuple[Explanation, ...] = multi_explanations(_multi, {"fig": _FIG})
+
+EXPLANATIONS: Dict[str, Explanation] = {e.id: e for e in _ALL + _ALL_REPORT + _ALL_DATASET + _ALL_MULTI}
 
 
 def explanation(explanation_id: str) -> Explanation:

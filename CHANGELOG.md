@@ -22,6 +22,21 @@ Updates page.
 - An EEG recording whose ECG channel is found by its name and held by a projector not yet applied (an average EEG
   reference) removes that projector and uses the channel: the removal assigned the projectors, which MNE refuses,
   and the ECG metric failed. A projector already applied cannot be removed; the metric is then skipped, said.
+- A QC mark never covers a channel name: in a map with names shown and QC on (STD, PtP, drift, PSD, ECG, EOG,
+  muscle; MEG tiles and EEG spheres, 3-D and 2-D), each name goes just under its sensor, or where a mark is drawn
+  there, below, beside or above the mark; a name with no free place is left out, and the line under the figure says
+  how many are written. Laid out again on every frame of a turn, zoom, resize and QC switch: the names were placed
+  as if no mark were drawn, so a flagged channel's mark covered its own name.
+- A threshold's label ("noisy above", "flat below", "drifting above") stays inside its figure at every width and
+  value: on the side of its line it fits on, else centered and moved inside, labels that would meet on rows of their
+  own. A threshold near the edge of a figure put its label past it ("lat below 4,999 fT" cut at the right of a narrow
+  amplitude figure).
+- The Digitization card of an EEG recording speaks of its electrodes, the head-shape points and the landmarks; it
+  spoke of the helmet, flat sensors and head coils of a MEG recording.
+- The buttons of the ECG and EOG reference cards name a plugin's reference as its card does ("MEGnet's reference");
+  they wrote the plugin's source key ("megnet's reference").
+- The channel, epoch and recording summaries of EEG recorded with a surface Laplacian reference give their values'
+  unit as µV/m², the unit the values are in; they said µV.
 - A 3-D map's channel names and QC marks follow a turn while it is made: they moved only when the drag ended. The
   page now draws them from the camera the turn reports, once a frame, and the marks are drawn over the scene by the
   page (a mark moved inside the scene during a drag stopped the turn: plotly draws a scene again from its own camera).
@@ -680,17 +695,19 @@ Updates page.
   of 11), with 0.21 to 1.11 GB of memory at most instead of 0.30 to 2.55. In headless Chrome (software
   rendering) the first figure is drawn about 1 s after the page opens and a page of the menu within 20 ms (the
   median of three).
-- `--qa-dataset` and `--qc-dataset` (and the app's two dataset modes) each build the one dataset report, once when
-  both are given, under the dataset QA report's name (`desc-datasetQaReport_<meg|eeg>.html`, or its folder with
-  `--split-output`); the QC pages of each GQI attempt (`desc-datasetQcReportAttempt<N>_<meg|eeg>.html`) are no
-  longer written. `--attempt N` and `--input_tsv` choose the GQI attempt the report opens on (the latest by
-  default; every attempt is in it); `--output_report` writes it where it says, as before. These commands are
-  provisional until the dataset and multi-dataset reports are decided together: one flag for the dataset report
-  (and one for the multi-dataset report) instead of the QA and QC pairs, and the file name
-  `desc-datasetReport_<meg|eeg>.html`, are the alternatives.
+- One report per level, QA and QC in one, each with one flag (`run-meegqc-plotting`, and `run-meegqc --run-all`)
+  and one choice in the app: `--subject-report` ("Subject report", `sub-<label>_desc-subjectReport_<meg|eeg>.html`),
+  `--dataset-report` ("Dataset report", `desc-datasetReport_<meg|eeg>.html`), `--multi-dataset-report`
+  ("Multi-dataset report", `desc-multiDatasetReport<date and time>_<meg|eeg>.html`) and `--all-reports` (every one
+  the datasets given allow). With none, the subject reports, as before. The flags of 1.2.0 (`--qa-subject`,
+  `--qa-dataset`, `--qc-dataset`, `--qa-multi-dataset`, `--qc-multi-dataset`, `--qa-all`, `--qc-all`, `--all`) stop
+  the command with one sentence naming the flag that replaced each, and nothing runs; scripts and job files need the
+  new flags. `--attempt N` and `--input_tsv` choose the GQI attempt a dataset report opens on (the latest by default;
+  every attempt is in it). The reports MEEGqc 1.2.0 and earlier wrote under their names (`desc-subjectQaReport`,
+  `desc-datasetQaReport`, `desc-multiDatasetQaReport`) are still found where those versions put them.
 - The subject report is new: one page per subject and modality holding what the subject QA report and its QC
-  summary held, built by `--qa-subject` and the app's "QA subject reports", its file named as before
-  (`sub-<label>_desc-subjectQaReport_<meg|eeg>.html`). A menu on the left: About this report (the recording, its
+  summary held, built by `--subject-report` and the app's "Subject report"
+  (`sub-<label>_desc-subjectReport_<meg|eeg>.html`). A menu on the left: About this report (the recording, its
   digitization in 3-D, the settings the calculation used beside their defaults and descriptions, the files the
   report read and how it was built), Overview, What to look at, a page per measure (STD, PtP, PSD with the
   aperiodic slope, ECG, EOG, Muscle, Head motion, Events) and the Quality index. A bar on top switches the task
@@ -719,8 +736,7 @@ Updates page.
   instead of 240 with 4.0 GB instead of 8.4; the dataset QC reports built in 6 to 7 s instead of 41 to 44 and the
   multi-dataset QC report in 18 s instead of 77 (the dataset QC reports 2 to 3 MB larger: plotly.js is inside every
   page, so a report opens without a network connection). With `--compact` the subject reports are 84 to 92 % smaller
-  than before (CamCAN's 77 MB instead of 962) and the dataset QA reports 61 to 75 %; with
-  `--build-tabs-side-by-side --njobs -1` the dataset-level reports are built 37 to 57 % faster again. In headless Chrome
+  than before (CamCAN's 77 MB instead of 962) and the dataset QA reports 61 to 75 %. In headless Chrome
   with WebGL in software (as on a virtual machine or a remote desktop), a dataset QA report shows its first figure
   after 2.7 to 4.2 s instead of 49 to 52 s, and opens its Plot settings panel in 30 to 43 ms instead of 0.3 to 1.2 s
   with 21 MB of memory instead of up to 1.1 GB; MOUS sub-V1028's subject report shows its first figure after 4.9 s
@@ -799,7 +815,7 @@ Updates page.
   Quality Index, `meegqc-summarize` and the QC Viewer work on them as before, and a summary
   written for them goes beside them.
 - A dataset's QA and QC reports are at the top of `reports/`, the modality only in their name
-  (`reports/desc-datasetQaReport_meg.html`, `reports/desc-datasetQcReportAttempt1_eeg.html`), and
+  (`reports/desc-datasetReport_meg.html`), and
   the reports across datasets in `reports/multi-dataset/` of the first dataset's MEEGqc folder
   (in the output folder when one is given). Up to 1.2.0 both were in `reports/meg/` and
   `reports/eeg/`, beside the subjects' folders. Reports of earlier versions in those folders are
@@ -930,8 +946,15 @@ Updates page.
 - The dataset QA and QC reports' builders, replaced by the dataset report (QA and QC in one,
   `meg_qc.report.dataset_build.make_dataset_reports`): `make_dataset_plots_meg_qc` and
   `make_dataset_qc_plots_meg_qc` and every function of `meg_qc/plotting/meg_qc_dataset_plots.py` and
-  `meg_qc_dataset_qc_plots.py` that only they used (2,694 lines). What the multi-dataset QA and QC reports use
-  of those two modules stays until those reports are rebuilt the same way.
+  `meg_qc_dataset_qc_plots.py` that only they used (2,694 lines).
+- The multi-dataset QA and QC reports' builders, replaced by the multi-dataset report
+  (`meg_qc.report.multi_build.make_multi_dataset_reports`), and the code only the old reports used: the modules
+  `meg_qc/plotting/meg_qc_multi_dataset_plots.py`, `meg_qc_dataset_qc_plots.py`, `meg_qc_dataset_plots.py`,
+  `meg_qc_plots.py`, `report_page.py`, `report_split.py`, `lazy_figures.py`, `distribution_figures.py`,
+  `figure_help.py`, `row_labels.py`, `settings_panel.py`, `shared_values.py`, `split_style.py`,
+  `style_controls.py`, `tab_processes.py`, `control_arrays.py`, `trace_arrays.py` and `topomap_2d.py` (12,447
+  lines), and the functions of `page_sections`, `lossy_arrays`, `payload_json`, `universal_plots` and
+  `reference_sources` that no report reaches any more.
 - `meg_qc/run_megqc.py`, an older copy of `run-meegqc` that no command or document used: it
   named a folder that does not exist and waited for an answer at the keyboard. Use
   `run-meegqc` (or `python -m meg_qc`).
@@ -982,7 +1005,39 @@ Updates page.
   example, each measure against numpy, SciPy and MNE, a dose-response per family and the invariance to cropping,
   half the channels, resampling and units on synthetic recordings), `tests/realdata/test_gqi2_same_session.py`
   (Signal integrity across runs of one session, on the light corpus runs' outputs, `MEEGQC_LIGHT_OUTPUTS`).
-
+- The multi-dataset report is new: one page per modality across two datasets or more, QA and QC in one, built from
+  each dataset's summaries and GQI tables (`--multi-dataset-report`, the app's "Multi-dataset report"; it replaces
+  the multi-dataset QA and QC reports). The subject and dataset reports' page (menu, top bar, cards, Style menus,
+  palettes, layouts, "How to read this", light and dark, Dashboard and Read). About this report: every dataset (its
+  MEEGqc folder, recordings, subjects, tasks, channel types, the MEEGqc versions that computed it, its GQI attempts
+  and the one shown, a link to its own report or the command that builds it), each dataset's settings (chosen by
+  dataset), the columns of the GQI tables and how the report was built. Overview: the datasets side by side, each
+  linked to its report with the median of its recordings' GQI, and each quality metric's mean in every dataset (a dot
+  per dataset at the mean of its recordings, a bar over their middle half), with QC on the GQI and each share the
+  thresholds flag the same way. What to look at: every recording of every dataset, each quality metric with the
+  datasets as groups and pooled. A page per quality metric (STD, PtP, drift, PSD, ECG, EOG, muscle, head motion): its
+  distribution with the datasets as groups, or the datasets and their tasks (box, violin, histogram, density or
+  cumulative, raw or normalized; more than six groups lie in rows), each recording's fingerprint by dataset, what the
+  thresholds flag by dataset and task, the QC results per dataset (each number named: the median of the recordings,
+  their 25th to 75th percentile); where each dataset's ECG and EOG references came from (recorded, reconstructed,
+  MEGnet's) and how far MEGnet's events agreed; the aperiodic exponent by dataset. The Quality index: the GQI, the
+  points each part took away and what it scored, by dataset and task, each dataset in its attempt shown (`--attempt`
+  where it has it, else its latest), and each dataset's median GQI and points lost as a table. Numeric axes keep
+  their tick labels level at every width (fewer ticks where they would meet). A dataset whose EEG values are in
+  another unit (a surface Laplacian) is left out of the amplitude figures, which say so. The dataset reports' own
+  figures can be drawn in the report under a dataset switch (`--add-parts per_dataset`, or one page's:
+  `--add-parts std.per_dataset`), which makes it one self-contained file; by default it links to each dataset's
+  report. Hundreds of datasets: the dataset switch and the settings' choice become a list with search. Measured on
+  the light corpus (13 MEG and 10 EEG datasets, two minutes of two subjects each): built in 4.8 s with 0.25 GB of
+  memory at most, 11 MB (MEG) and 9 MB (EEG), against 254 s, 4.3 GB and 975 MB for the multi-dataset QA and QC
+  reports it replaces; with every dataset report's figures (`--add-parts per_dataset`) 37 s, 1.4 GB, 194 and 28 MB.
+- A multi-dataset report builds first the dataset reports it links to that are missing or older than their
+  calculation, side by side as the plotting's jobs allow (`--njobs`), each said in the log; a dataset whose folder
+  cannot be written gets its report beside the multi-dataset report (`dataset-reports/<dataset>/`), linked there.
+  `--no-dataset-reports` builds none: such a dataset is listed without a link, with the command that builds its
+  report. The app asks once, before the run, listing each missing report with its modality and about how long it
+  takes: "Build them" or "Continue without". On the light corpus the 22 dataset reports were built first in 14 s
+  with `--njobs 4`.
 - A Download control in every figure's corner: PNG at the screen's resolution, twice and four times it, and SVG for
   the 2-D figures (3-D only PNG). The image is the figure as the reader sees it, in the current theme, with its view
   and its choices, the card's title above it and what the page writes over it (the channel names, a 3-D map's QC
@@ -1070,27 +1125,16 @@ Updates page.
   keyboard too, and screen readers announce it), collapsed until opened; a page holds each explanation once (each
   file of a split report those of its own figures), and the texts are kept as plain data the documentation can use.
   The dataset-level and multi-dataset-level reports get theirs with the report redesign.
-- The GUI's "QA/QC plotting" tab (and Run ALL) has the report options: a row "Report options" with the preset
-  "Compact", a checkbox per option (stimulus channels as events, shared values stored once, split into one file per
-  tab, long traces as an envelope, heatmaps in 32-bit floats, build tabs side by side) and a checkbox per report
-  section, made from the same definition as the command-line flags (an option's text on hover is the definition's,
-  as its `--help` is). An option that
-  leaves something out is marked "(lossy)". "Compact" ticks and unticks its four options and shows partly ticked when
-  only some are. "Build tabs side by side" is grayed while the plotting runs one job (it takes effect with more). A run
-  with no section ticked is refused with a sentence. The choices are remembered. The reports built from the GUI with
-  given choices are those the command line builds with the same flags, byte for byte but the time they were built.
-- `--build-tabs-side-by-side` (`run-meegqc-plotting`, `run-meegqc --run-all` and the module helpers) builds the top
-  tabs (Combined, MAG, GRAD) of the dataset and multi-dataset QA and QC reports side by side, each in a process of
-  its own, as many at a time as the plotting's number of jobs allows (`--njobs`, or `--n_jobs` with `--run-all`;
-  -1: one per tab, never more than the machine's cores; with 1, the default, they are built one after another as
-  without the option). The reports are the same, byte for byte but the time they were built, built faster and with
-  more memory while they are built. Measured on full datasets (`--njobs -1`; the memory of the process building a
-  report and of the processes it starts, summed at the same moment): a dataset QA report in 8.8 s instead of 20.1
-  (CamCAN, 1.00 GB instead of 0.71), 14.9 instead of 33.3 (ds_meg_example_1, 1.56 GB instead of 1.37) and 32.9
-  instead of 53.7 (MOUS, 3.19 GB instead of 2.52); a dataset QC report in 3.3 to 3.9 s instead of 6.8 to 7.7 (0.67
-  GB instead of 0.18 to 0.24); the multi-dataset QA report across the three in 49.3 s instead of 95.3 (4.95 GB
-  instead of 4.03), the multi-dataset QC report in 7.6 s instead of 18.4 (0.70 GB instead of 0.30). Off by
-  default.
+- The GUI's "QA/QC plotting" tab (and Run ALL) has the report options: the preset "Compact", a checkbox per
+  option (stimulus channels as events, split into one file per page, long traces as an envelope, long traces and
+  heatmaps in 32-bit floats) and the parts of the reports chosen as a tree of checkboxes: each report chosen (Subject,
+  Dataset, Multi-dataset), its pages, their parts, made from the one list `--list-parts` prints, each with its
+  description on hover. The parts built by default are ticked, those built only when asked for are marked
+  "(optional)", and a report's information is always built (not untickable). The tree makes the same choice as
+  `--parts`, `--skip-parts` and `--add-parts`, and its reports are those the command line builds with the same flags,
+  byte for byte but the time they were built. An option that leaves something out is marked "(lossy)"; "Compact"
+  ticks and unticks its options and shows partly ticked when only some are. A run with no part ticked is refused
+  with a sentence. The choices are remembered.
 - `--trace-envelope` (`run-meegqc-plotting`, and `run-meegqc --run-all`) keeps of each long trace of
   more than 4,000 samples in the subject reports (the ECG and EOG references, the muscle z score) its
   first and last sample and the lowest and the highest sample of each of 2,000 equal spans of its
@@ -1110,9 +1154,8 @@ Updates page.
   multi-dataset QA report 17 % (1,002 MB instead of 1,213), subject reports 1 to 5 %, in the same
   time and with up to 0.9 GB less memory; the QC reports hold no heatmap. Off by default.
 - `--compact` (the same two commands) turns on every option that makes the reports smaller without
-  leaving a part out: `--store-values-once`, `--trace-envelope`, `--float32-traces` and
-  `--float32-heatmaps` (each stays a flag of its own; a page lists those four). What is lost is what
-  the last three lose: long traces show their envelope when zoomed in, long traces and heatmap values
+  leaving a part out: `--trace-envelope`, `--float32-traces` and `--float32-heatmaps` (each stays a
+  flag of its own; a page lists those three). What is lost is what they lose: long traces show their envelope when zoomed in, long traces and heatmap values
   have about 7 significant digits. Combine it with `--split-output` or `--parts` by giving both.
   Measured: subject reports 51 to 99 % smaller (CamCAN sub-CC320904 17 MB instead of 35, MOUS
   sub-A2004 27 instead of 149, ds_007181's sleep recording 8 instead of 686), dataset QA reports 18
@@ -1147,12 +1190,6 @@ Updates page.
   earlier one of the same name in the other.
 - A report built with any report option says so under its header, in one line listing the
   options (made from their definition): "Report options: --parts psd --split-output".
-- `--store-values-once` (the same two commands) stores once in each page the values that several
-  traces of a figure draw (a violin, its box and its dots; the frequencies of every channel's
-  spectrum), and the page puts them back before drawing: every figure is drawn as without the
-  option and nothing is lost. Measured on full datasets: subject reports 1 to 8 % smaller, dataset
-  QA reports 1 to 6 %, dataset QC reports 7 to 11 %, the multi-dataset QA report 1.5 % and the
-  multi-dataset QC report 16 %. Off by default.
 - The outputs can be written in one of two file layouts. `meegqc`, the default, is the layout
   of every earlier version, which tools such as CBRAIN read. `bids` makes `calculation/` a BIDS
   derivative dataset: beside MEEGqc's tables it holds a README, a `.bidsignore` and the files

@@ -46,6 +46,10 @@ def test_a_selector_names_a_part_by_its_id_or_the_start_of_one_or_its_name(selec
     assert {p.id for p in P.matching(selector)} == ids and ids
 
 
+def test_an_empty_selector_names_no_part():
+    assert not any(P.matches(sel, part) for sel in ("", " ", ".") for part in P.PARTS)
+
+
 def test_the_selection_builds_the_given_parts_without_the_skipped_with_the_added_and_the_required():
     required = {p.id for p in P.PARTS if p.level == "subject" and p.required}
     assert required == {"subject.about.information"}

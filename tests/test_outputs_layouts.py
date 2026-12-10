@@ -53,8 +53,9 @@ def test_the_fixture_lists_every_golden_file():
     # +4, G3 +12, G4 +6, G5 +12), one dataset report of M3.3c2 (no QC dataset
     # report and no plotting-qc log and timings: G1 -3, G2 -3, G3 -6, G4 -3),
     # and the Drift table of M3.3c2n with its column description where a
-    # recording is long enough (30 s at 0.1 Hz: G2's complete recording, +2).
-    assert per_variant == {"G1": 167, "G2": 131, "G3": 256, "G4": 124, "G5": 356}
+    # recording is long enough (30 s at 0.1 Hz: G2's complete recording, +2), and one multi-dataset report of
+    # decision 16 (3.3c3: no multi-dataset QC report, G3 -1).
+    assert per_variant == {"G1": 167, "G2": 131, "G3": 255, "G4": 124, "G5": 356}
     assert {r[1] for r in rows} == {"in-dataset", "external", "literal"}
     assert not any(r[4].startswith("/") or ":" in r[4] for r in rows)
     # Subject first, no split in any name (14e): G5's split recording too.
@@ -62,7 +63,7 @@ def test_the_fixture_lists_every_golden_file():
     assert not any(r[4].startswith(("calculation/meg/", "calculation/eeg/")) for r in rows)
     # No modality folder beside the subjects' report folders (14g).
     assert not any(r[4].startswith(("reports/meg/", "reports/eeg/")) for r in rows)
-    assert sum(r[4].startswith("reports/multi-dataset/desc-multiDataset") for r in rows) == 2   # G3's
+    assert sum(r[4].startswith("reports/multi-dataset/desc-multiDatasetReport") for r in rows) == 1   # G3's
     assert any("sub-M87100058_ses-01_task-pst_run-1_desc-" in r[4] for r in rows)
 
 
@@ -83,9 +84,10 @@ def test_every_golden_file_is_a_kind_and_its_path_is_built_back(tmp_path):
         rebuilt = path_for(analysis, found.kind, found.recording, **dict(found.params))
         assert rebuilt == analysis.root.joinpath(*rel.split("/")), rel
         kinds_seen.add(found.kind)
-    assert len(kinds_seen) == 62  # 48, the ten summary kinds, the column descriptions, the stage timings,
+    assert len(kinds_seen) == 61  # 48, the ten summary kinds, the column descriptions, the stage timings,
     #                                 the Digitization and PSDAperiodic tables (M3.4), the Drift table (M3.3c2n),
-    #                                 no QC dataset report (one dataset report since M3.3c2)
+    #                                 no QC dataset report (one dataset report since M3.3c2), no multi-dataset
+    #                                 QC report (one multi-dataset report since M3.3c3)
 
 
 def test_a_scan_of_the_golden_trees_finds_every_file_and_nothing_unknown(tmp_path):
@@ -249,12 +251,12 @@ def test_a_released_version_s_file_is_read_as_its_kind(generation, rel, kind, va
      "calculation/sub-M87100058/ses-01/meg/sub-M87100058_ses-01_task-pst_run-1_desc-ECGchannel_meg.tsv"),
     ("calculation/eeg/sub-01/ses-eeg/sub-01_ses-eeg_task-action_run-01_desc-STDs_eeg.tsv",
      "calculation/sub-01/ses-eeg/eeg/sub-01_ses-eeg_task-action_run-01_desc-STDs_eeg.tsv"),
-    ("reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html", "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html"),
+    ("reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html", "reports/sub-009/meg/sub-009_desc-subjectReport_meg.html"),
     ("reports/eeg/sub-01/sub-01_desc-MetricLog_meg.json", "reports/sub-01/eeg/sub-01_desc-MetricLog_meg.json"),
-    ("reports/meg/desc-datasetQaReport_meg.html", "reports/desc-datasetQaReport_meg.html"),
+    ("reports/meg/desc-datasetQaReport_meg.html", "reports/desc-datasetReport_meg.html"),
     ("reports/eeg/desc-datasetQcReportAttempt3_eeg.html", "reports/desc-datasetQcReportAttempt3_eeg.html"),
     ("reports/meg/desc-multiDatasetQaReportDate20260402Time101010_meg.html",
-     "reports/multi-dataset/desc-multiDatasetQaReportDate20260402Time101010_meg.html"),
+     "reports/multi-dataset/desc-multiDatasetReportDate20260402Time101010_meg.html"),
     ("reports/meg/desc-multiDatasetQcReportAttempt2Date20260402Time101010_meg.html",
      "reports/multi-dataset/desc-multiDatasetQcReportAttempt2Date20260402Time101010_meg.html"),
     (f"summary_reports/global_quality_index_2/sub-M87100058/{_SPLIT}_desc-GlobalSummaryReportAttempt2_meg.json",
@@ -416,12 +418,12 @@ _DECIDED_14D = [
     ("bids_physio_sidecar", recording_from_raw("sub-1_task-x_run-3_proc-sss_meg.fif"), {"source": "megnet"},
      "calculation/sub-1/meg/sub-1_task-x_run-3_proc-sss_recording-megnet_physio.json"),
     ("subject_report", None, {"subject": "009", "modality": "meg"},
-     "reports/sub-009/meg/sub-009_desc-subjectQaReport_meg.html"),
+     "reports/sub-009/meg/sub-009_desc-subjectReport_meg.html"),
     ("metric_log", None, {"subject": "01", "modality": "eeg"}, "reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.json"),
     ("metric_log_text", None, {"subject": "01", "modality": "eeg"}, "reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.txt"),
     # A subject report without a modality keeps the MEEGqc layout's name.
-    ("subject_report", None, {"subject": "009", "modality": ""}, "reports/sub-009/sub-009_desc-subjectQaReport_meg.html"),
-    ("dataset_qa_report", None, {"modality": "meg"}, "reports/desc-datasetQaReport_meg.html"),
+    ("subject_report", None, {"subject": "009", "modality": ""}, "reports/sub-009/sub-009_desc-subjectReport_meg.html"),
+    ("dataset_qa_report", None, {"modality": "meg"}, "reports/desc-datasetReport_meg.html"),
     ("dataset_qc_report", None, {"attempt": "3", "modality": "eeg"}, "reports/desc-datasetQcReportAttempt3_eeg.html"),
     ("dataset_qc_report", None, {"attempt": "", "modality": "meg"}, "reports/desc-datasetQcReport_meg.html"),
     ("description", None, {}, "calculation/dataset_description.json"),

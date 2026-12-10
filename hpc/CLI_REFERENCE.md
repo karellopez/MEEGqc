@@ -63,7 +63,7 @@ apptainer run \
   --config /mnt_config/settings.ini \
   --derivatives_output /mnt_OUT \
   --analysis_mode new \
-  --run-all --all
+  --run-all --all-reports
 ```
 
 The analysis profile ID is auto-generated (`YYYYMMDD_HHMMSS`).
@@ -87,10 +87,10 @@ apptainer run \
   --derivatives_output /mnt_OUT \
   --subs 009 \
   --analysis_mode new \
-  --run-all --qa-subject
+  --run-all --subject-report
 ```
 
-`--qa-subject` generates only per-subject HTML reports (no group statistics),
+`--subject-report` builds only the subject reports (no dataset report),
 which is faster and sufficient for a smoke test.
 
 ---
@@ -109,7 +109,7 @@ apptainer run \
   --derivatives_output /mnt_OUT \
   --subs 009 012 015 \
   --analysis_mode new \
-  --run-all --all
+  --run-all --all-reports
 ```
 
 ---
@@ -128,7 +128,7 @@ apptainer run \
   --derivatives_output /mnt_OUT \
   --n_jobs 4 \
   --analysis_mode new \
-  --run-all --all
+  --run-all --all-reports
 ```
 
 > **RAM guide:** 8 GB = 1 job / 16 GB = 2 jobs / 32 GB = 6 jobs / 64 GB = 16 jobs
@@ -153,7 +153,7 @@ apptainer run \
   --config /mnt_config/settings.ini \
   --derivatives_output /mnt_OUT \
   --analysis_mode new \
-  --run-all --all
+  --run-all --all-reports
 ```
 
 ---
@@ -178,7 +178,7 @@ apptainer run \
       /mnt_ds2::all \
   --derivatives_output /mnt_OUT \
   --analysis_mode new \
-  --run-all --all
+  --run-all --all-reports
 ```
 
 ---
@@ -205,7 +205,7 @@ apptainer run \
   --derivatives_output /mnt_OUT \
   --analysis_mode reuse \
   --analysis_id 20260318_094626 \
-  --run-all --all
+  --run-all --all-reports
 ```
 
 ---
@@ -225,7 +225,7 @@ apptainer exec \
   --inputdata /mnt_IN \
   --derivatives_output /mnt_OUT \
   --analysis_mode latest \
-  --all
+  --all-reports
 ```
 
 ### Subject reports only
@@ -240,7 +240,7 @@ apptainer exec \
   --inputdata /mnt_IN \
   --derivatives_output /mnt_OUT \
   --analysis_mode latest \
-  --qa-subject
+  --subject-report
 ```
 
 ### Dataset reports only
@@ -255,22 +255,28 @@ apptainer exec \
   --inputdata /mnt_IN \
   --derivatives_output /mnt_OUT \
   --analysis_mode latest \
-  --qa-dataset
+  --dataset-report
 ```
 
-### QC dataset and multi-dataset reports
+### Multi-dataset report
+
+Two datasets or more. It links to each dataset's report and builds those that
+are missing or older than their calculation first (`--no-dataset-reports`
+leaves them out: the report then lists those datasets with the command that
+builds each one's report).
 
 ```bash
 apptainer exec \
   --containall \
-  --bind /path/to/bids_dataset:/mnt_IN \
+  --bind /path/to/ds_1:/mnt_ds1 \
+  --bind /path/to/ds_camcan:/mnt_ds2 \
   --bind "$PWD/outputs":/mnt_OUT \
   MEGqc.sif \
   run-megqc-plotting \
-  --inputdata /mnt_IN \
+  --inputdata /mnt_ds1 /mnt_ds2 \
   --derivatives_output /mnt_OUT \
   --analysis_mode latest \
-  --qc-dataset --qc-multi-dataset
+  --multi-dataset-report
 ```
 
 ---
@@ -293,21 +299,24 @@ apptainer exec \
 
 ## 10. Plotting flags reference
 
-| Flag | Scope | Reports generated |
-|------|-------|-------------------|
-| `--qa-subject` | Per subject | Subject-level HTML reports |
-| `--qa-dataset` | Per dataset | Dataset-level QA summary |
-| `--qa-multi-dataset` | Across datasets | Cross-dataset QA (2+ datasets required) |
-| `--qa-all` | All QA | Subject + Dataset + Multi-dataset |
-| `--qc-dataset` | Per dataset | Dataset-level QC summary |
-| `--qc-multi-dataset` | Across datasets | Cross-dataset QC (2+ datasets required) |
-| `--qc-all` | All QC | Dataset + Multi-dataset |
-| `--all` | Everything | All QA + all QC |
+| Flag | Scope | Report built (QA and QC in one) |
+|------|-------|----------------------------------|
+| `--subject-report` | Per subject | `sub-<label>_desc-subjectReport_<meg\|eeg>.html` |
+| `--dataset-report` | Per dataset | `desc-datasetReport_<meg\|eeg>.html` |
+| `--multi-dataset-report` | Across datasets (2+) | `desc-multiDatasetReport<stamp>_<meg\|eeg>.html` |
+| `--all-reports` | Everything | Every report the datasets given allow |
+| `--no-dataset-reports` | With the multi-dataset report | Builds no missing dataset report first |
 
-> Add `--run-all` to `run-megqc` to invoke plotting immediately after
-> calculation finishes. The scope of reports is determined by the pairing flag:
-> `--run-all --all` = all reports, `--run-all --qa-subject` = subject reports only.
-> Without a pairing flag, `--run-all` alone has no effect.
+With no report flag, `run-megqc-plotting` builds the subject reports.
+`--attempt N` chooses the GQI attempt a dataset report opens on (the latest by
+default). The flags of MEEGqc 1.2.0 and earlier (`--qa-subject`, `--qa-dataset`,
+`--qc-dataset`, `--qa-multi-dataset`, `--qc-multi-dataset`, `--qa-all`,
+`--qc-all`, `--all`) stop the command with a sentence naming the new flag.
+
+> Add `--run-all` to `run-megqc` to build the reports right after the
+> calculation finishes: every report with `--run-all` alone (or
+> `--run-all --all-reports`), or those its report flags name
+> (`--run-all --subject-report` = subject reports only).
 
 ---
 
@@ -362,7 +371,7 @@ apptainer exec \
   --config /mnt_config/settings.ini \
   --derivatives_output /mnt_OUT \
   --analysis_mode new \
-  --run-all --all
+  --run-all --all-reports
 ```
 
 ---
@@ -424,7 +433,7 @@ apptainer run \
   --derivatives_output /mnt_OUT \
   --n_jobs 6 \
   --analysis_mode new \
-  --run-all --all
+  --run-all --all-reports
 ```
 
 Adjust `--mem`, `--cpus-per-task`, and `--n_jobs` according to your allocation

@@ -18,7 +18,7 @@ def test_multi_dataset_qa_qc(two_datasets, tmp_path, fast_config, cli):
     assert r.returncode == 0, r.stdout[-3000:]
 
     r2 = cli(["run-meegqc-plotting", "--inputdata", *paths,
-              "--qa-multi-dataset", "--qc-multi-dataset"])
+              "--multi-dataset-report"])
     assert r2.returncode == 0, r2.stdout[-3000:]
 
     # multi-dataset reports land in the first dataset's reports/multi-dataset/

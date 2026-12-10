@@ -399,7 +399,7 @@ COLUMNS: Dict[str, Dict[str, str]] = {
                   "localization, the positions Maxwell filtering wrote, KIT marker coils); first row.",
     },
     # The summaries (meg_qc.summaries). "Display units": the table's units
-    # column (fT, fT/cm or µV, summaries.amplitude_scale_unit).
+    # column (fT, fT/cm or µV, systems.amplitude_scale_unit).
     "channel_summary": {
         "name": "Channel name.",
         "type": "Channel type: mag, grad or eeg.",

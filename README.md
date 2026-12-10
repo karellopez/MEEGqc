@@ -305,7 +305,7 @@ The GQI is written per-modality:
 `summary_reports/group_metrics/meg/desc-GlobalQualityIndexAttempt<n>_meg.tsv` and
 `summary_reports/group_metrics/eeg/desc-GlobalQualityIndexAttempt<n>_eeg.tsv`.
 
-The [report families](https://ancplaboldenburg.github.io/megqc_documentation/reports.html) (subject-level QA, dataset-level QA and QC, multi-dataset-level QA and QC) are documented in full with screenshots and videos on the docs site.
+The [reports](https://ancplaboldenburg.github.io/megqc_documentation/reports.html) (one per level, each holding QA and QC: the subject report with `--subject-report`, the dataset report with `--dataset-report` and the multi-dataset report with `--multi-dataset-report`, every one with `--all-reports`) are documented in full with screenshots and videos on the docs site.
 
 ## A note on the brand
 

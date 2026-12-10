@@ -84,8 +84,8 @@ _WORDS = {
     "muscle": ("", "the muscle score"),
     "head": ("", "head motion"),
 }
-#: What each family's flags are.
-_FLAGS = {
+#: What each family's flags are (the dataset and multi-dataset parts' words).
+FLAG_TEXT = {
     "std": "the shares of noisy and flat channels and epochs by STD",
     "ptp": "the shares of noisy and flat channels and epochs by PtP",
     "drift": "the share of drifting channels",
@@ -157,7 +157,7 @@ def _family_parts(p: Callable, key: str) -> list:
                       "Each recording's central value against its upper tail, colored by subject.",
                       views=(f"{key}-fp",), explanations=("dataset_fingerprint",), reads=recs))
     out.append(p(f"{e}.flags", "What the thresholds flag",
-                  f"{_FLAGS[key][0].upper() + _FLAGS[key][1:]} of every recording, by task.",
+                  f"{FLAG_TEXT[key][0].upper() + FLAG_TEXT[key][1:]} of every recording, by task.",
                   role="flag", views=(f"{key}-flags",), explanations=("dataset_flags",),
                   reads=("simple_metrics", "recording_summary")))
     out.append(p(f"{e}.numbers", "QC results",
@@ -166,4 +166,4 @@ def _family_parts(p: Callable, key: str) -> list:
     return out
 
 
-__all__ = ["dataset_parts"]
+__all__ = ["FLAG_TEXT", "dataset_parts"]

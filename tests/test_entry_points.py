@@ -134,8 +134,7 @@ def test_every_command_line_names_itself_as_typed(target, name, monkeypatch, cap
 
 
 @pytest.mark.parametrize("module", [
-    "meg_qc.plotting.meg_qc_plots", "meg_qc.plotting.meg_qc_dataset_plots",
-    "meg_qc.plotting.meg_qc_dataset_qc_plots", "meg_qc.plotting.meg_qc_multi_dataset_plots",
+    "meg_qc.report.build", "meg_qc.report.dataset_build", "meg_qc.report.multi_build",
     "meg_qc.miscellaneous.GUI.megqcGUI", "meg_qc.test",
 ])
 def test_importing_a_report_module_or_the_gui_does_not_import_the_calculation(module):

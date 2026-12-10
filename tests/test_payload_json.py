@@ -11,9 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import decimal
-import importlib.util
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -26,17 +24,6 @@ from meg_qc.plotting.payload_json import payload_text
 
 def _plotly(value) -> str:
     return json.dumps(value, cls=PlotlyJSONEncoder, separators=(",", ":"))
-
-
-def _load_drawn():
-    spec = importlib.util.spec_from_file_location("payload_as_drawn", Path(__file__).resolve().parent /
-                                                  "payload_as_drawn.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-drawn = _load_drawn()
 
 
 NAN, INF = float("nan"), float("inf")
@@ -169,47 +156,6 @@ def test_a_value_json_cannot_write_raises_as_with_plotly():
         payload_text(circular)
 
 
-@pytest.mark.parametrize("template", [None, "plotly_white", "plotly_dark", "none", {},
-                                      {"layout": {"font": {"size": 20}}, "data": {"bar": [{"opacity": 0.5}]}}],
-                         ids=["default", "plotly_white", "plotly_dark", "none", "empty", "own"])
-def test_a_page_copy_has_the_json_of_a_copy(template):
-    """The copy a figure goes into its page as: the JSON of go.Figure(fig)
-    (its template too, in its place), its menus taken out and kept, its
-    numbers held as lists given to plotly as arrays (read back, the same)."""
-    from meg_qc.plotting import payload_json as pj
-
-    fig = go.Figure(go.Scatter(x=[0, 1], y=[1, 2]), layout={"title": "t", "xaxis": {"title": "x"}})
-    if template is not None:
-        fig.update_layout(template=template)
-    fig.update_layout(updatemenus=[{"name": "m", "buttons": [{"label": "a", "args": [{"visible": [True]}]}]}])
-    whole = go.Figure(fig)
-    page = pj.page_copy(fig, with_menus=True)
-    assert drawn.drawn_text(_plotly(pj.page_json(page))) == drawn.drawn_text(_plotly(whole.to_plotly_json()))
-    assert page.menus == []
-    whole.layout.updatemenus = None
-    page = pj.page_copy(fig)
-    assert drawn.drawn_text(_plotly(pj.page_json(page))) == drawn.drawn_text(_plotly(whole.to_plotly_json()))
-    assert [(m, o.name) for m, o in page.menus] == [(fig.layout.updatemenus[0].to_plotly_json(), "m")]
-    known = len(pj._TEMPLATES)
-    pj.page_copy(fig)
-    assert len(pj._TEMPLATES) == known  # each template checked once
-
-
-def test_a_figure_with_an_empty_template_is_copied_as_plotly_copies_it(monkeypatch):
-    """A figure made while plotly's default template is an empty one holds an
-    empty template, which plotly's copy writes its own way."""
-    import plotly.io as pio
-
-    from meg_qc.plotting import payload_json as pj
-
-    monkeypatch.setattr(pio.templates, "default", go.layout.Template())
-    fig = go.Figure(go.Scatter(x=[0, 1], y=[1, 2]))
-    assert fig.layout.to_plotly_json()["template"] == {}
-    page = pj.page_copy(fig)
-    assert page.template is None
-    assert drawn.drawn_text(_plotly(pj.page_json(page))) == drawn.drawn_text(_plotly(go.Figure(fig).to_plotly_json()))
-
-
 # ---------------------------------------------------------------------------
 # 3.1d: a trace's numbers held as lists, written as plotly writes their arrays
 # ---------------------------------------------------------------------------
@@ -243,63 +189,3 @@ def _plotly_writes_binary() -> bool:
     return '"bdata"' in _plotly(go.Figure(go.Scatter(x=np.array([1.0, 2.0]))).to_plotly_json())
 
 
-@pytest.mark.parametrize("name", list(LISTS))
-def test_a_trace_s_list_is_written_as_its_array_only_where_no_value_changes(name):
-    """A list of finite floats or of ints that fit 64 bits (or a 2-D list of
-    them) is written as plotly writes its numpy array (binary form since
-    plotly 6; an int64 array beyond 32 bits and plotly 5 as numbers); every
-    other list as the list (a list holding None or a NaN is written null,
-    never turned into a NaN). Read back, the payload is the one written from
-    the figure given, value by value, and the figure given and its copy are
-    left as they were."""
-    from meg_qc.plotting import payload_json as pj
-
-    values, dtype = LISTS[name]
-    fig = go.Figure(go.Scatter(x=[0, 1], customdata=values))
-    given = _plotly(fig.to_plotly_json())
-    page = pj.page_copy(fig)
-    copied = _plotly(page.figure.to_plotly_json())
-    written = pj.page_json(page)["data"][0]["customdata"]
-    assert isinstance(written, list) == (dtype is None)
-    if dtype is not None and not isinstance(written, dict):  # plotly 5, or int64 beyond 32 bits
-        assert isinstance(written, np.ndarray) and written.dtype == dtype and written.shape == np.shape(values)
-    text = _plotly(pj.page_json(page))
-    assert drawn.drawn_text(text) == drawn.drawn_text(_plotly(go.Figure(fig).to_plotly_json()))
-    binary = '"customdata":{"dtype"' in text
-    assert binary == (dtype is not None and _plotly_writes_binary() and name != "ints beyond 32 bits")
-    assert _plotly(fig.to_plotly_json()) == given and _plotly(page.figure.to_plotly_json()) == copied
-
-
-def test_a_trace_s_lists_are_written_as_arrays_in_its_nested_properties():
-    """Every numeric list of a trace, its nested properties' too (a marker's
-    colors and sizes, a heatmap's z), is written as its array; its text
-    (which plotly holds as strings) is not."""
-    from meg_qc.plotting import payload_json as pj
-
-    fig = go.Figure([go.Scatter(x=[0.0, 1.5], y=[1, 2], text=[1.5, 2.5], mode="markers",
-                                marker={"color": [0.1, 0.2], "size": [4, 6], "line": {"width": [1.0, 2.0]}}),
-                     go.Heatmap(z=[[1.0, 2.0], [3.0, 4.0]], x=[10, 20], y=["a", "b"])])
-    scatter, heatmap = pj.page_json(pj.page_copy(fig))["data"]
-    for written in (scatter["x"], scatter["y"], scatter["marker"]["color"], scatter["marker"]["size"],
-                    scatter["marker"]["line"]["width"], heatmap["z"], heatmap["x"]):
-        assert not isinstance(written, list)
-    assert scatter["text"] == ["1.5", "2.5"] and heatmap["y"] == ["a", "b"]
-    assert list(scatter) == list(go.Figure(fig).to_plotly_json()["data"][0])  # every key in its place
-    text = _plotly(pj.page_json(pj.page_copy(fig)))
-    assert drawn.drawn_text(text) == drawn.drawn_text(_plotly(go.Figure(fig).to_plotly_json()))
-
-
-@pytest.mark.parametrize("trace", [go.Bar(x=[0, 1], y=[1, 2], base=[1, 2]),
-                                   go.Scatter(x=[0, 1], meta=[1, 2])], ids=["a bar's base", "meta"])
-def test_a_property_plotly_holds_otherwise_given_an_array_keeps_its_list(trace):
-    """A property for which plotly, given a numeric array, holds something
-    else (here an array of objects) is written as its list, as before."""
-    from meg_qc.plotting import payload_json as pj
-
-    fig = go.Figure(trace)
-    key = "base" if "base" in fig.data[0].to_plotly_json() else "meta"
-    written = pj.page_json(pj.page_copy(fig))["data"][0]
-    assert written[key] == [1, 2]
-    assert not isinstance(written["x"], list)  # the other lists written as arrays
-    text = _plotly(pj.page_json(pj.page_copy(fig)))
-    assert drawn.drawn_text(text) == drawn.drawn_text(_plotly(go.Figure(fig).to_plotly_json()))

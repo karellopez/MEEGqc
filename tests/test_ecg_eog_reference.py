@@ -59,35 +59,44 @@ def test_the_source_of_each_method(method, source):
     assert refs._source_from_method(method) == source
 
 
-# ── the QC report's provenance ────────────────────────────────────────────
+# ── where the references came from ────────────────────────────────────────────
 
 def _reference_tsv(folder: Path, desc: str, source: str) -> None:
     pd.DataFrame({"ECG": [1.0, 2.0], "signal_source": [source, None]}).to_csv(
         folder / f"sub-01_task-rest_desc-{desc}_meg.tsv", sep="\t", index=False)
 
 
-def test_qc_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
-    """From the recording's Summary, which records both references. The
-    plugin's label ("MEGnet") comes from the installed plugin, which loads
-    only with MEGnet's libraries (the extra ``megnet``)."""
+def test_the_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
+    """From the recording's Summary, which records both references: the dataset and multi-dataset reports count
+    the recording's own (recorded) reference, and name the plugin's apart. The plugin's label ("MEGnet") comes from
+    the installed plugin, which loads only with MEGnet's libraries (the extra ``megnet``)."""
+    from collections import Counter
+
     from meg_qc import summaries
-    from meg_qc.plotting.meg_qc_dataset_qc_plots import _attach_signal_provenance
     from meg_qc.plugins.registry import find
+    from meg_qc.report.dataset_reading import dataset_data
+    from meg_qc.report.multi_about import _sources
     if find("megnet") is None:
         pytest.skip("MEGnet's libraries (megnet-neuro) are not installed here")
     calc = tmp_path / "calculation" / "sub-01" / "meg"
     calc.mkdir(parents=True)
     _reference_tsv(calc, "ECGchannel", "recorded")
     _reference_tsv(calc, "ECGchannelmegnet", "megnet")   # a plugin's independent one
+    # a metric table, so the recording has a channel type (a row of the dataset's recordings)
+    pd.DataFrame({"Name": ["MEG0111", "MEG0121"], "Type": ["mag", "mag"], "Lobe": ["Left Frontal"] * 2,
+                  "Lobe Color": ["#1f77b4"] * 2, "Sensor_location_0": [0.0, 0.02], "Sensor_location_1": [0.0, 0.02],
+                  "Sensor_location_2": [0.05, 0.06], "STD all": [1e-12, 2e-12]}).to_csv(
+        calc / "sub-01_task-rest_desc-STDs_meg.tsv", sep="\t", index=False)
     from meg_qc.outputs import Analysis
     analysis = Analysis(root=tmp_path, source=tmp_path, dataset=tmp_path)
     summaries.prepare(analysis, log=lambda line: None)
-    out = _attach_signal_provenance(pd.DataFrame({"subject": ["sub-01", "sub-02"], "task": ["rest", "rest"]}),
-                                    summaries.calculation_inventory(analysis))
-    assert out.loc[0, "ecg_signal_source"] == "recorded"
-    assert out.loc[0, "eog_signal_source"] == "n/a"           # no EOG reference
-    assert out.loc[0, "plugin_references"] == "megnet:MEGnet"
-    assert out.loc[1, "ecg_signal_source"] == "n/a"           # a recording the calculation has not
+    (rec,) = dataset_data(analysis, summaries.calculation_inventory(analysis), "meg", "ds").recordings
+    assert rec.text("ecg_signal_source") == "recorded"
+    assert rec.text("eog_signal_source") == ""                # no EOG reference
+    from meg_qc.plotting.reference_sources import describe_source, parse_plugin_references
+    assert list(parse_plugin_references(rec.text("plugin_references"))) == ["megnet"]
+    assert describe_source("megnet") == "MEGnet synthetic component"   # its label from the installed plugin
+    assert _sources([rec], "ecg") == Counter({"recorded": 1}) and not _sources([rec], "eog")
 
 
 # ── timestamps ───────────────────────────────────────────────────────────

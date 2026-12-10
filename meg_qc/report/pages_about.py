@@ -15,6 +15,15 @@ from meg_qc.report.parts import BY_ID
 from meg_qc.report.reading import TYPE_WORDS, RecordingData
 
 
+#: What the Digitization card shows, by modality: a MEG recording's helmet, sensors and head coils; an EEG recording's
+#: electrodes (no helmet, no head coils).
+DIGITIZATION_SUB = {
+    "meg": "The helmet, every sensor at its position lying flat in its own plane, the head-shape points, the landmarks "
+           "and the head coils, from the calculation's Digitization table; no head surface is drawn.",
+    "eeg": "Every electrode at its digitized position as a small sphere, the head-shape points and the landmarks, "
+           "from the calculation's Digitization table; no head surface is drawn.",
+}
+
 class AboutPages:
     """The About page of :class:`meg_qc.report.subject.Builder`."""
 
@@ -27,9 +36,7 @@ class AboutPages:
         sections.append(Section("Recording", "about-recording", [facts]))
         sections.append(Section("Digitization", "about-digitization", [self.card(
             "subject.about.digitization", "about-digit", "Digitization in 3-D", [self.digitization(r) for r in recs],
-            help="digitization_3d",
-            sub="The helmet, every sensor at its position lying flat in its own plane, the head-shape points, the "
-                "landmarks and the head coils, from the calculation's Digitization table; no head surface is drawn.")]))
+            help="digitization_3d", sub=DIGITIZATION_SUB[self.data.modality])]))
         if self.has("subject.about.settings"):
             sections.append(self.settings_section())
         sources = self.card("subject.about.sources", "about-sources", "The files this report read",

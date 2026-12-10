@@ -75,7 +75,7 @@ def test_a_plugin_reference_is_written_and_reported(fake_plugin, one_meg, isolat
     used = list((root / "config").glob("*UsedSettings*.ini"))
     assert used and "[FAKEREF]" in used[0].read_text(), "the run's settings copy lacks the plugin"
 
-    run_plotting_dispatch(dataset_paths=[str(ds)], qa_subject=True, analysis_mode="non-profile")
+    run_plotting_dispatch(dataset_paths=[str(ds)], subject_report=True, analysis_mode="non-profile")
     html = "".join(p.read_text(encoding="utf-8", errors="replace")
                    for p in (root / "reports").rglob("*.html"))
     assert "FakeRef's reference" in unescape(html), "the subject report's reference card names the plugin's"

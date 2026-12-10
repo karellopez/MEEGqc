@@ -195,6 +195,19 @@ def _type_options(types: Sequence[str], recs: Sequence[RecordingData]) -> List[L
     return out
 
 
+def keys_per_type(types: Sequence[str], fn, both: bool = False) -> List[Key]:
+    """``fn(ch_type)`` for every channel type of ``types`` (and "both" with MAG and GRAD when ``both``), as keys:
+    the dataset and multi-dataset reports' cards one key per type."""
+    out = []
+    for t in list(types) + (["both"] if both and {"mag", "grad"} <= set(types) else []):
+        k = fn(t)
+        if k is not None:
+            k.type = t
+            k.label = k.label or ("MAG and GRAD" if t == "both" else TYPE_LABEL[t])
+            out.append(k)
+    return out
+
+
 def _default_type(recs: Sequence[RecordingData], types: Sequence[str]) -> str:
     """The type shown first: the first recording's first, else the subject's first ("" for none)."""
     if recs and recs[0].types:

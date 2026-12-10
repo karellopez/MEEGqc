@@ -436,7 +436,7 @@ def test_every_command_refuses_with_its_sentence(tmp_path, monkeypatch, capsys):
     folder = root / "calculation" / "meg" / "sub-009" / "ses-1"
     folder.mkdir(parents=True)
     (folder / "sub-009_ses-1_task-deduction_run-1_desc-STDs_meg.tsv").write_text("x\n1\n")
-    for entry, flags in (("globalqualityindex", []), ("run-meegqc-plotting", ["--qa-dataset"])):
+    for entry, flags in (("globalqualityindex", []), ("run-meegqc-plotting", ["--dataset-report"])):
         with pytest.raises(SystemExit) as exc:
             _cli(monkeypatch, entry, ["--inputdata", str(ds), *flags])
         assert exc.value.code == 2, entry

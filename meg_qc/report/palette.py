@@ -31,7 +31,6 @@ reader without color vision tells apart, always with the number and a word.
 """
 from __future__ import annotations
 
-import itertools
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -439,13 +438,8 @@ def _checked(mode: str, key: str) -> bool:
     return not (key.startswith("area.") and key.split(".", 1)[1] in ("Extra", "EEG/EOG/ECG"))
 
 
-def min_distance(colors: Sequence[str], deficiency: Optional[str] = None) -> float:
-    """The smallest OKLab distance between two of ``colors`` as seen with ``deficiency``."""
-    return min(distance(a, b, deficiency) for a, b in itertools.combinations(colors, 2))
-
-
 __all__ = ["AREAS", "BLUE_RED", "COLORMAP_NAMES", "CVD", "DEFAULT_PALETTE", "ELECTRODE", "GQI_BANDS", "HEAD_SKIN",
            "PALETTES", "TEXT_TOKENS", "OWN_GROUPS", "UI", "area_color", "area_order", "checks", "colormaps", "contrast",
            "dark_variant", "darken_until", "distance", "light_variant",
-           "gqi_band", "gqi_text_color", "hex_of", "lighten_until", "luminance", "min_distance", "oklab",
+           "gqi_band", "gqi_text_color", "hex_of", "lighten_until", "luminance", "oklab",
            "page_json", "resolved", "rgb_of", "seen_as"]

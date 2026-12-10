@@ -1,17 +1,17 @@
-"""Command-line helper to run MEGqc multi-dataset QA comparison plotting."""
+"""Command-line helper to build the MEEGqc multi-dataset report (QA and QC in one, linking to each dataset's report)."""
 
 from __future__ import annotations
 
 import argparse
 
-from meg_qc.plotting.meg_qc_multi_dataset_plots import make_multi_dataset_plots_meg_qc
 from meg_qc.plotting.report_flags import add_report_options, report_options_from
+from meg_qc.report.multi_build import make_multi_dataset_reports
 
 
 def get_multi_dataset_plots() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Run MEGqc multi-dataset QA plotting: "
+            "Build the MEEGqc multi-dataset report: "
             "--inputdata <BIDS ds 1> <BIDS ds 2> [more ...] "
             "[--derivatives_output <folder>] [--output_report <html path>]"
         )
@@ -47,7 +47,7 @@ def get_multi_dataset_plots() -> None:
         type=int,
         default=1,
         required=False,
-        help="Number of parallel workers for subject-level loading (1=sequential, -1=all cores).",
+        help="Dataset reports built side by side when some are missing (1=one after another, -1=all cores).",
     )
     args = parser.parse_args()
 
@@ -55,15 +55,15 @@ def get_multi_dataset_plots() -> None:
     derivatives_base = args.derivatives_output
     derivatives_bases = [derivatives_base] * len(dataset_paths) if derivatives_base else None
 
-    out = make_multi_dataset_plots_meg_qc(
-        dataset_paths=dataset_paths,
+    out = make_multi_dataset_reports(
+        dataset_paths,
         derivatives_bases=derivatives_bases,
         output_report_path=args.output_report,
         n_jobs=args.njobs,
         report_options=report_options_from(args),
     )
     if not out:
-        print("___MEGqc___: No multi-dataset QA report was generated.")
+        print("___MEGqc___: No multi-dataset report was generated.")
 
 
 if __name__ == "__main__":

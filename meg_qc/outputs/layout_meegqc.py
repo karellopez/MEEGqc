@@ -24,12 +24,13 @@ without ``split``, :mod:`meg_qc.outputs.names`):
   ``calculation/desc-DatasetSummaryIndex_<mod>.json``;
 * what each column of a kind of table holds: ``calculation/desc-<the table's desc>_<mod>.json``
   (BIDS applies it to every table of that name below);
-* the reports: a subject's ``reports/sub-X/<mod>/sub-X_desc-subjectQaReport_<mod>.html``
-  (and the metric logs beside it, always ``_meg``); a dataset's at the top of
-  ``reports/``, the modality only in the name (``reports/desc-datasetQaReport_<mod>.html``,
-  ``reports/desc-datasetQcReport[Attempt<N>]_<mod>.html``); those across
-  datasets in ``reports/multi-dataset/`` (``desc-multiDatasetQaReport<stamp>_<mod>.html``,
-  ``desc-multiDatasetQcReport[Attempt<N>]<stamp>_<mod>.html``);
+* the reports (decision 16: one per level, QA and QC in one): a subject's
+  ``reports/sub-X/<mod>/sub-X_desc-subjectReport_<mod>.html`` (and the metric logs beside it,
+  always ``_meg``); a dataset's at the top of ``reports/``, the modality only in the name
+  (``reports/desc-datasetReport_<mod>.html``; the QC reports of each attempt,
+  ``reports/desc-datasetQcReport[Attempt<N>]_<mod>.html``, are read, no longer written); the one
+  across datasets in ``reports/multi-dataset/`` (``desc-multiDatasetReport<stamp>_<mod>.html``;
+  ``desc-multiDatasetQcReport[Attempt<N>]<stamp>_<mod>.html`` read, no longer written);
 * the run: ``config/desc-UsedSettings<stamp>_settings.{ini,json}``,
   ``logs/<started>_<run>[-<n>].log``, ``logs/<run log>/<stem>_<mod>.log``,
   ``logs/<run log>_timings.tsv``, ``logs/<run log>_stages.tsv``, ``.progress/sub-X.jsonl``,

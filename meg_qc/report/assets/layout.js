@@ -214,13 +214,61 @@
   /** Labels laid out without overlap: each label's box (``boxes``: [left, top, right, bottom], in the order to try:
       nearest first) kept when it lies inside ``area`` and meets no box kept before; the kept ones' indexes. */
   L.placeLabels = function placeLabels(boxes, area) {
+    return L.placeAround(boxes.map((b) => (b ? [b] : null)), area, []).map(([i]) => i);
+  };
+  const meets = (b, t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1];
+  /** Labels laid out without overlap and clear of marks: each label's places to try (``choices``: per label, its
+      boxes [left, top, right, bottom] in the order to try; the labels nearest first), the first that lies inside
+      ``area`` and meets neither a label kept before nor an ``obstacle`` (a QC mark: a mark never covers a name); a
+      label with no such place is left out. The kept labels as [index, its box]. */
+  L.placeAround = function placeAround(choices, area, obstacles) {
     const kept = [], taken = [];
-    boxes.forEach((b, i) => {
-      if (!b || b[0] < area[0] || b[1] < area[1] || b[2] > area[2] || b[3] > area[3]) return;
-      if (taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) return;
-      taken.push(b); kept.push(i);
+    choices.forEach((boxes, i) => {
+      const b = (boxes || []).find((x) => x && x[0] >= area[0] && x[1] >= area[1] && x[2] <= area[2] && x[3] <= area[3]
+        && !taken.some((t) => meets(x, t)) && !obstacles.some((t) => meets(x, t)));
+      if (b) { taken.push(b); kept.push([i, b]); }
     });
     return kept;
+  };
+  /** The places to try for a name of size ``w`` x ``h`` beside the point (``x``, ``y``) it names: just under it (where it
+      goes when nothing is near), then under, right of, left of and above a mark of reach ``reach`` drawn there. */
+  L.nameChoices = function nameChoices(x, y, w, h, reach) {
+    const r = reach + 1;
+    return [[x - w / 2, y + 4, x + w / 2, y + 4 + h], [x - w / 2, y + r, x + w / 2, y + r + h],
+      [x + r, y - h / 2, x + r + w, y + h / 2], [x - r - w, y - h / 2, x - r, y + h / 2],
+      [x - w / 2, y - r - h, x + w / 2, y - r]];
+  };
+  /** Where a threshold's label goes beside its line at ``x`` (the label ``w`` wide, ``gap`` from the line) so it stays
+      inside the plot [``lo``, ``hi``]: on the side it ``prefers`` ("left": the label right of the line, plotly's left
+      anchor; "right": left of it), else the other side; a label wider than either side is centered on the line and
+      moved inside. [anchor, xshift] as plotly's annotation takes them. */
+  L.labelSide = function labelSide(x, w, lo, hi, prefers, gap) {
+    const fits = { left: x + gap + w <= hi, right: x - gap - w >= lo };
+    for (const side of [prefers, prefers === "left" ? "right" : "left"]) if (fits[side]) return [side, side === "left" ? gap : -gap];
+    const left = Math.min(Math.max(x - w / 2, lo), hi - w);
+    return ["center", left + w / 2 - x];
+  };
+  /** Rows for labels at the foot of a plot so none meets another: each box (its [left, right] in the order given) on
+      the first row whose labels it meets none of; the row of each. */
+  L.labelRows = function labelRows(spans) {
+    const rows = [];
+    return spans.map(([a, b]) => {
+      let row = rows.findIndex((taken) => !taken.some(([c, d]) => a < d && b > c));
+      if (row < 0) { rows.push([]); row = rows.length - 1; }
+      rows[row].push([a, b]);
+      return row;
+    });
+  };
+  /** Fewer level tick labels (the multi-dataset report's numeric axes): the next step after ``dtick`` that plotly
+      would also choose (1, 2, 5 times a power of ten), and how many ticks a step puts in [``lo``, ``hi``] from
+      ``tick0``. */
+  L.nextStep = function nextStep(dtick) {
+    const e = Math.pow(10, Math.floor(Math.log10(dtick) + 1e-9)), m = dtick / e;
+    return (m < 1.999 ? 2 : m < 4.999 ? 5 : 10) * e;
+  };
+  L.tickCount = function tickCount(lo, hi, tick0, dtick) {
+    const a = Math.min(lo, hi), b = Math.max(lo, hi), eps = 1e-9 * dtick;
+    return Math.max(0, Math.floor((b - tick0 + eps) / dtick) - Math.ceil((a - tick0 - eps) / dtick) + 1);
   };
   /** Whether a figure and a box beside it both fit a width ``avail``: the figure at no less than ``figMin``, the box at
       its own width ``other``, ``gap`` between (a channel table beside its spectrum). */

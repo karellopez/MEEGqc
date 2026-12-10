@@ -23,6 +23,7 @@ from meg_qc.outputs import Analysis, analyses_in, kind_for_desc, recording_from_
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs.columns import names as column_names
 from meg_qc.outputs.columns import undescribed
+from meg_qc.systems import amplitude_scale_unit
 
 REPO = Path(__file__).resolve().parents[1]
 SETTINGS = REPO / "meg_qc" / "settings" / "settings.ini"
@@ -201,7 +202,7 @@ def test_the_summaries_hold_exactly_what_the_reports_compute(calculated):
     compared = {key.split(".")[0] for key in tally.compared}
     assert compared == {"channel_summary", "epoch_summary", "muscle_profile", "psd_profile", "recording_summary",
                         "dataset_recordings", "dataset_channels", "dataset_matrix", "dataset_muscle_profile",
-                        "dataset_summary_index", "tab", "muscle"}
+                        "dataset_summary_index"}
     for column in ("std_median", "ptp_q95", "mains_ratio", "mains_peak_ratio", "ecg_abs_r",
                    "std_noisy_epochs_percent", "ptp_flat_epochs_percent", "x", "z"):
         assert tally.compared[f"channel_summary.{column}"] > 0, column
@@ -631,114 +632,12 @@ def test_a_recording_s_values_are_the_dataset_report_s_formulas():
     assert ptp.upper == pytest.approx([9.79, 39.7, 8.92])
     assert std.profile["q50"] == pytest.approx([5.5, 5.0, 5.0, 10.0])
     assert std.profile["top5"] == pytest.approx([5.5, 9.0, 38 / 3, 59 / 3])
-    assert S.amplitude_scale_unit("grad") == (1e13, "fT/cm") and S.amplitude_scale_unit("eeg") == (1e6, "µV")
+    assert amplitude_scale_unit("grad") == (1e13, "fT/cm") and amplitude_scale_unit("eeg") == (1e6, "µV")
 
 
 # --------------------------------------------------------------------------- #
 # What the dataset reports read (roadmap 2.3b)
 # --------------------------------------------------------------------------- #
-from meg_qc.plotting import meg_qc_dataset_plots as dsp
-from meg_qc.plotting import meg_qc_dataset_qc_plots as qcp
-from meg_qc.plotting import meg_qc_multi_dataset_plots as multi
-
-
-def test_the_dataset_reports_draw_the_summaries_as_they_drew_the_metric_tables(calculated):
-    """Every value a tab draws, read from the summaries, is the value the
-    report computed from the metric tables until 2.3b (the oracle), bit for
-    bit, in the same order: the channels' distributions, the epoch, PSD and
-    subject profiles, the topographies, the channels x epochs maps, the
-    recording rows, the module counts; for MAG, GRAD, EEG and Combined."""
-    S.summarize(calculated)
-    tally = equality.compare_reports(calculated)
-    assert tally.differences == []
-    for what in ("tab.std_dist_by_condition", "tab.ptp_dist_upper_by_condition", "tab.psd_ratio_by_condition",
-                 "tab.ecg_corr_by_condition", "tab.muscle_scalar_by_condition", "tab.std_window_profiles.q50",
-                 "tab.psd_profiles.freqs", "tab.psd_profiles.top5", "tab.std_subject_profiles.q95",
-                 "tab.std_topomap_by_condition.values", "tab.eog_topomap_by_condition.recordings",
-                 "tab.std_heatmap.Median", "tab.ptp_heatmap.Upper tail", "tab.run_rows.std_median",
-                 "tab.run_rows.head_fd_mean", "tab.run_rows.plugin_references", "muscle.profile.q50",
-                 "muscle.by_task.q50", "muscle.seconds"):
-        assert tally.compared[what] > 0, what
-    # The Combined tab on its own.
-    R = equality.R
-    mine, _ = dsp.accumulators_of(calculated)
-    theirs = R.accumulators_from_tables(S.run_records(scan(calculated)))
-    combined = equality.Tally()
-    with S._quiet():  # the oracle's NaN of an all-NaN slice
-        equality._same_tab(combined, dsp._combine_accumulators(mine), R._combine_accumulators(theirs), "Combined")
-    assert combined.differences == [] and combined.compared["tab.std_heatmap.Mean"] > 0
-
-
-def test_the_combined_muscle_profile_of_two_types_is_made_from_both(tmp_path):
-    """The dataset summaries hold the muscle profile per channel type; a
-    Combined tab whose recordings' scores are of MAG and of GRAD gets the
-    profile over both, made from the recordings' per-second profiles."""
-    analysis = _analysis(tmp_path / "ds" / "derivatives" / "MEEGqc")
-    write_recording(analysis, "sub-01_task-rest_meg.fif", contents(seed=1, burst=2.0))
-    write_recording(analysis, "sub-02_task-rest_meg.fif", contents(seed=2, burst=5.0, muscle_type="grad"))
-    S.summarize(analysis)
-    assert equality.compare_reports(analysis).differences == []
-    acc, _ = dsp.accumulators_of(analysis)
-    assert len(acc["mag"].muscle_seconds) == len(acc["grad"].muscle_seconds) == 1
-    combined = dsp._combine_accumulators(acc)
-    expected = S.muscle_profile_quantiles(acc["mag"].muscle_seconds + acc["grad"].muscle_seconds)
-    for key in ("x", "q05", "q50", "q95", "recordings"):
-        np.testing.assert_array_equal(combined.muscle_profile[key], expected[key])
-    assert combined.muscle_profile["recordings"].max() == 2
-    # One type with scores: the stored profile of that type.
-    one = dsp._combine_accumulators({**acc, "grad": dsp.ChTypeAccumulator()})
-    assert one.muscle_profile is acc["mag"].muscle_profile
-
-
-def test_the_report_s_muscle_profile_lines_recordings_up_by_second(tmp_path):
-    """Recordings at 1000 and 250 Hz with a burst at 5 s: in the report both
-    are second 5 (by sample index, before 2.3b, they were 5000 and 1250),
-    and a second without a score (2.3a item (d)) leaves the time of every
-    later second as it is."""
-    analysis = _analysis(tmp_path / "ds" / "derivatives" / "MEEGqc")
-    write_recording(analysis, "sub-01_task-rest_meg.fif", contents(seed=1, muscle_rate=1000.0, burst=5.0))
-    write_recording(analysis, "sub-02_task-rest_meg.fif",
-                    contents(seed=2, muscle_rate=250.0, burst=5.0, silent=(1.0, 3.0)))
-    S.summarize(analysis)
-    acc = dsp.accumulators_of(analysis)[0]["mag"]
-    profile = acc.muscle_profile
-    burst = profile["x"][np.nanargmax(profile["q05"])]
-    assert burst == 5.0 and np.nanmin(profile["q05"][profile["x"] == 5.0]) == 12.0
-    assert list(profile["recordings"][(profile["x"] >= 1) & (profile["x"] < 3)]) == [1, 1]
-    for _first, maxima in acc.muscle_seconds:
-        assert np.nanargmax(maxima) == 5
-    # Before 2.3b: the finite scores by sample index, the bursts apart.
-    old = equality.R.accumulators_from_tables(S.run_records(scan(analysis)))["mag"].muscle_profiles
-    at = sorted(int(np.argmax(scores)) for scores in old)
-    assert at[0] < 1250 - 400 and at[1] > 5000 - 10, at
-    # The panel of each second's values: the recordings' per-second maxima.
-    values = dsp._epoch_values_from_profiles(dsp.muscle_second_profiles(acc), field="q50")
-    assert sorted(values["rest"]) == sorted(np.concatenate([m[np.isfinite(m)] for _f, m in acc.muscle_seconds]))
-
-
-def _guard_reads(monkeypatch, allowed=()):
-    """Every file the reports read through ``meg_qc.outputs.read`` must be a
-    summary (or one of ``allowed``); reading a metric table fails the test."""
-    from meg_qc.plotting import reference_sources
-    kinds = set(K.RECORDING_SUMMARIES) | set(K.DATASET_SUMMARIES) | set(allowed)
-    for module in (S, reference_sources, qcp):
-        real = module.read
-
-        def guarded(found, *a, _real=real, **k):
-            assert found.kind in kinds, f"a report read {found.relpath} ({found.kind})"
-            return _real(found, *a, **k)
-        monkeypatch.setattr(module, "read", guarded)
-    monkeypatch.setattr(S, "read_recording_tables", lambda *a: pytest.fail("a report read a recording's tables"))
-
-
-def test_the_dataset_reports_read_summaries_and_no_metric_table(calculated, monkeypatch):
-    S.summarize(calculated)
-    _guard_reads(monkeypatch)
-    acc, provenance = dsp.accumulators_of(calculated)
-    assert acc["mag"].run_count == 3 and acc["eeg"].run_count == 1 and provenance == {"meg": "", "eeg": ""}
-    assert {f.kind for f in acc["mag"].sources} == set(K.RECORDING_SUMMARIES) | set(K.DATASET_SUMMARIES)
-    df = qcp._attach_signal_provenance(pd.DataFrame({"subject": ["sub-01"], "task": ["rest"]}), scan(calculated))
-    assert df.loc[0, "ecg_signal_source"] == "recorded"
 
 
 def _dataset_with_reports(tmp_path, monkeypatch, name="ds"):
@@ -748,7 +647,6 @@ def _dataset_with_reports(tmp_path, monkeypatch, name="ds"):
     analysis = _analysis(dataset / "derivatives" / "MEEGqc")
     for raw, options in RECORDINGS.items():
         write_recording(analysis, raw, contents(**options))
-    monkeypatch.setattr(multi, "_build_tab_content", lambda bundles, tab: "<p>figures</p>")
     return dataset, analysis
 
 
@@ -799,39 +697,6 @@ def test_summaries_of_an_earlier_form_are_made_again(calculated):
     assert S.dataset_stale(scan(calculated), "eeg") == f"of form 1, this version writes form {S.SUMMARY_FORMAT}"
 
 
-def test_the_metrics_of_a_channel_type_are_what_its_tables_hold(tmp_path):
-    """An ECGs table without the GRAD channels: GRAD has no ECG values, adds
-    nothing to the ECG topography and counts ECG as missing, as the report
-    did. The GRAD topographies list their channels where each first appears
-    over the recordings that have that metric, at that recording's
-    position: STD's in the first recording's order and positions, ECG's in
-    the second's (the dataset table lists a channel once for every value)."""
-    analysis = _analysis(tmp_path / "ds" / "derivatives" / "MEEGqc")
-    files = contents(seed=1, grad_order=GRAD[::-1], shift=0.001)
-    files["ECGs"] = files["ECGs"][files["ECGs"]["Type"] == "mag"].reset_index(drop=True)
-    write_recording(analysis, "sub-01_task-rest_meg.fif", files)
-    write_recording(analysis, "sub-02_task-rest_meg.fif", contents(seed=2, grad_order=GRAD[:-1]))
-    # A task whose only recording has ECG values that are all missing: the
-    # metric is there (it counts as present, its topography has the channels,
-    # each the mean of no recording) and no distribution of it is made.
-    files = contents(seed=3)
-    files["ECGs"]["ecg_corr_coeff"] = np.nan
-    write_recording(analysis, "sub-03_task-other_meg.fif", files)
-    S.summarize(analysis)
-    assert equality.compare(analysis).differences == []
-    assert "other" not in dsp.accumulators_of(analysis)[0]["mag"].ecg_corr_by_condition
-    assert set(dsp.accumulators_of(analysis)[0]["mag"].ecg_topomap_by_condition["other"].recordings) == {0.0}
-    (summary,) = [f for f in select(scan(analysis), "recording_summary") if f.recording.subject == "01"]
-    types = json.loads(summary.path.read_text())["channel_types"]
-    assert types["mag"]["metrics"] == list(S.METRICS) and "ecg" not in types["grad"]["metrics"]
-    acc = dsp.accumulators_of(analysis)[0]["grad"]
-    assert acc.module_missing["ECG"] == 1 and acc.module_present["ECG"] == 2
-    ecg, std = acc.ecg_topomap_by_condition["rest"], acc.std_topomap_by_condition["rest"]
-    assert set(ecg.recordings) == {1.0} and list(std.recordings) == [1.0] + [2.0] * 4
-    assert ecg.layout.names == GRAD[:-1] and std.layout.names == GRAD[::-1]
-    assert ecg.layout.x[0] == POSITION[GRAD[0]][0] and std.layout.x[0] == POSITION[GRAD[-1]][0] + 0.001
-
-
 def test_the_report_says_when_recordings_come_from_other_versions_or_settings(calculated, monkeypatch, tmp_path):
     S.summarize(calculated)
     assert S.provenance_note(S.recordings_table(scan(calculated), "meg")) == ""
@@ -857,29 +722,6 @@ def test_the_report_says_when_recordings_come_from_other_versions_or_settings(ca
              for m in ("meg", "eeg")}
     assert "The recordings of ds were computed by different MEEGqc versions or settings" in pages["meg"]
     assert "computed by different" not in pages["eeg"]
-
-
-def test_the_qc_and_multi_dataset_reports_say_it_too(tmp_path, monkeypatch):
-    from meg_qc.calculation.metrics import summary_report_GQI as gqi
-    first, a1 = _dataset_with_reports(tmp_path, monkeypatch, "ds1")
-    second, _a2 = _dataset_with_reports(tmp_path, monkeypatch, "ds2")
-    monkeypatch.setattr(qcp, "_tab_content", lambda df, tab: "<p>figures</p>")
-    S.summarize(a1)
-    (summary,) = [f for f in select(scan(a1), "recording_summary") if f.recording.subject == "01"]
-    content = json.loads(summary.path.read_text())
-    content["meegqc_version"] = "1.1.2"
-    summary.path.write_text(json.dumps(content))
-    for analysis in (a1, _a2):
-        gqi.generate_gqi_summary(analysis, str(SETTINGS))
-    from meg_qc.report.dataset_build import make_dataset_reports
-    report = make_dataset_reports(str(first))["meg"].read_text(encoding="utf-8")
-    assert "The recordings of ds1 were computed by different MEEGqc versions or settings" in report
-    assert "computed by different" not in make_dataset_reports(str(second))["meg"].read_text(encoding="utf-8")
-    multi_qc = qcp.make_dataset_qc_plots_multi_meg_qc([str(first), str(second)]).read_text(encoding="utf-8")
-    assert multi_qc.count("<strong>Versions:</strong>") == 1 and "The recordings of ds1 were computed" in multi_qc
-    multi_qa = multi.make_multi_dataset_plots_meg_qc([str(first), str(second)])["meg_report"]
-    text = multi_qa.read_text(encoding="utf-8")
-    assert text.count("<strong>Versions:</strong>") == 1 and "The recordings of ds1 were computed" in text
 
 
 @pytest.mark.parametrize("seed", range(6))
@@ -924,11 +766,28 @@ def test_the_quantile_is_numpy_s_bit_for_bit(seed):
                     np.testing.assert_array_equal(x, y, err_msg=f"{shape} q={q} axis={axis} mode={mode}")
 
 
+def test_the_metrics_of_a_channel_type_are_what_its_tables_hold(tmp_path):
+    """An ECGs table without the GRAD channels: GRAD has no ECG values, the recording's summary says so; a task
+    whose only recording has ECG values that are all missing keeps its metric. Every summary equals what the
+    reports computed from the metric tables (the oracle)."""
+    analysis = _analysis(tmp_path / "ds" / "derivatives" / "MEEGqc")
+    files = contents(seed=1, grad_order=GRAD[::-1], shift=0.001)
+    files["ECGs"] = files["ECGs"][files["ECGs"]["Type"] == "mag"].reset_index(drop=True)
+    write_recording(analysis, "sub-01_task-rest_meg.fif", files)
+    write_recording(analysis, "sub-02_task-rest_meg.fif", contents(seed=2, grad_order=GRAD[:-1]))
+    files = contents(seed=3)
+    files["ECGs"]["ecg_corr_coeff"] = np.nan
+    write_recording(analysis, "sub-03_task-other_meg.fif", files)
+    S.summarize(analysis)
+    assert equality.compare(analysis).differences == []
+    (summary,) = [f for f in select(scan(analysis), "recording_summary") if f.recording.subject == "01"]
+    types = json.loads(summary.path.read_text())["channel_types"]
+    assert types["mag"]["metrics"] == list(S.METRICS) and "ecg" not in types["grad"]["metrics"]
+
+
 def test_a_task_s_maps_keep_each_channel_type_s_epochs(tmp_path):
-    """A recording with MAG only (a magnetometer system) and more epochs
-    than another with MAG and GRAD: the MAG maps have the longer one's
-    epochs, the GRAD maps the other's, as the report had them (the task's
-    table goes as far as its longest)."""
+    """A recording with MAG only and more epochs than another with MAG and GRAD: the task's channel x epoch table
+    holds the MAG rows to the longer one's epochs, the GRAD rows to the other's (the dataset report's maps)."""
     analysis = _analysis(tmp_path / "ds" / "derivatives" / "MEEGqc")
     write_recording(analysis, "sub-01_task-rest_meg.fif", contents(seed=1, n_epochs=4))
     files = contents(seed=2, n_epochs=6)
@@ -939,24 +798,80 @@ def test_a_task_s_maps_keep_each_channel_type_s_epochs(tmp_path):
     write_recording(analysis, "sub-02_task-rest_meg.fif", files)
     S.summarize(analysis)
     assert equality.compare(analysis).differences == []
-    acc = dsp.accumulators_of(analysis)[0]
-    assert acc["mag"].std_heatmap_variants_by_condition["rest"]["Median"].shape == (len(MAG), 6)
-    assert acc["grad"].std_heatmap_variants_by_condition["rest"]["Median"].shape == (len(GRAD), 4)
-    combined = dsp._combine_accumulators(acc)
-    assert combined.std_heatmap_variants_by_condition["rest"]["Mean"].shape == (len(MAG) + len(GRAD), 6)
-    assert dsp._epoch_consistency_notes(combined.std_epochs_by_condition)["rest"].startswith(
-        "Epoch counts vary across recordings in this task (4, 6)")
+    table = S.read_dataset(scan(analysis), "meg").matrices[("rest", "STDs")]
+    median = table[table["statistic"] == "median"]
+    epochs = [c for c in median.columns if str(c).startswith("epoch_")]
+    for ch_type, rows, n in (("mag", len(MAG), 6), ("grad", len(GRAD), 4)):
+        part = median[median["type"] == ch_type][epochs].to_numpy(dtype=float)
+        assert part.shape[0] == rows and int(np.isfinite(part).any(axis=0).sum()) == n, ch_type
 
 
-def test_channels_without_positions_keep_their_topography_as_the_report_had_it(tmp_path):
-    """EEG recorded without a montage (ds007338, ds007347): every position
-    is missing, the third one too; the topographies hold the channels with
-    NaN positions, z included (the report's z was never left out: the
-    metric tables always hold Sensor_location_2)."""
+def test_channels_without_positions_keep_their_summaries(tmp_path):
+    """EEG recorded without a montage (ds007338, ds007347): every position is missing; the summaries still hold
+    every channel, as the reports computed them."""
     analysis = _analysis(tmp_path / "ds" / "derivatives" / "MEEGqc")
     for i in (1, 2):
         write_recording(analysis, f"sub-0{i}_task-rest_eeg.set", contents("eeg", seed=i, positions=False))
     S.summarize(analysis)
     assert equality.compare(analysis).differences == []
-    payload = dsp.accumulators_of(analysis)[0]["eeg"].std_topomap_by_condition["rest"]
-    assert payload.layout.z is not None and np.isnan(payload.layout.z).all() and payload.layout.names == EEG
+    channels = S.read_dataset(scan(analysis), "eeg").channels
+    assert sorted(set(channels["name"].astype(str))) == sorted(EEG)
+
+
+def test_the_muscle_profile_lines_recordings_up_by_second(tmp_path):
+    """Recordings at 1000 and 250 Hz with a burst at 5 s: in the dataset's muscle profile both are second 5 (by
+    sample index, before 2.3b, they were 5000 and 1250), and a second without a score leaves the time of every later
+    second as it is."""
+    analysis = _analysis(tmp_path / "ds" / "derivatives" / "MEEGqc")
+    write_recording(analysis, "sub-01_task-rest_meg.fif", contents(seed=1, muscle_rate=1000.0, burst=5.0))
+    write_recording(analysis, "sub-02_task-rest_meg.fif",
+                    contents(seed=2, muscle_rate=250.0, burst=5.0, silent=(1.0, 3.0)))
+    S.summarize(analysis)
+    prof = S.read_dataset(scan(analysis), "meg").muscle
+    rows = prof[(prof["type"] == "mag") & (prof["scope"] == "task")]
+    q05 = rows["q05"].to_numpy(dtype=float)
+    assert rows["second"].to_numpy(dtype=float)[np.nanargmax(q05)] == 5.0
+    # Before 2.3b: the finite scores by sample index, the bursts apart.
+    old = equality.R.accumulators_from_tables(S.run_records(scan(analysis)))["mag"].muscle_profiles
+    at = sorted(int(np.argmax(scores)) for scores in old)
+    assert at[0] < 1250 - 400 and at[1] > 5000 - 10, at
+
+
+def test_an_eeg_laplacian_s_unit_is_the_summaries_unit(tmp_path):
+    """A surface Laplacian's values are V/m² (the calculation stores its unit in SimpleMetrics ``EEG``/``reference``):
+    the channel, epoch and recording summaries give µV/m², the unit their values are in (scaled as volts are); they
+    gave µV. Another reference keeps µV."""
+    analysis = _analysis(tmp_path / "ds" / "derivatives" / "MEEGqc")
+    lap = contents("eeg", seed=1)
+    lap["SimpleMetrics"]["EEG"] = {"reference": {"applied": "laplacian", "unit": "V/m²", "recorded": "CMS"}}
+    write_recording(analysis, "sub-01_task-rest_eeg.set", lap)
+    write_recording(analysis, "sub-02_task-rest_eeg.set", contents("eeg", seed=2))
+    S.summarize(analysis)
+    inv = scan(analysis)
+    units = {}
+    for kind in ("channel_summary", "epoch_summary"):
+        for f in select(inv, kind):
+            units[(kind, f.recording.subject)] = set(pd.read_csv(f.path, sep="\t")["units"].dropna())
+    for f in select(inv, "recording_summary"):
+        units[("recording_summary", f.recording.subject)] = {
+            v["units"] for v in json.loads(f.path.read_text(encoding="utf-8"))["channel_types"].values()}
+    assert {k: v for k, v in units.items() if k[1] == "01"} == {
+        ("channel_summary", "01"): {"µV/m²"}, ("epoch_summary", "01"): {"µV/m²"}, ("recording_summary", "01"): {"µV/m²"}}
+    assert all(v == {"µV"} for k, v in units.items() if k[1] == "02"), units
+
+
+def test_the_mains_share_without_bins_near_the_mains_counts_those_near_its_harmonics():
+    """A spectrum with no bin within 3 Hz of 50 or 60 Hz (mains_frequency finds no mains): the share falls back to
+    the bins within 1 Hz of every 50 and 60 Hz harmonic (here 100 Hz), and the harmonics' share is not given; an
+    empty spectrum, one without such bins or without a positive frequency gives nothing (the old dataset reports
+    covered this; they were deleted in 3.3c3)."""
+    freqs = np.array([30.0, 99.0, 100.0, 101.0])
+    ratio, harmonics = S.mains_and_harmonics_ratio(np.ones((3, freqs.size)), freqs)
+    np.testing.assert_allclose(ratio, 0.75)
+    assert np.isnan(harmonics).all() and harmonics.shape == (3,)
+    assert S.mains_ratio(np.ones((2, 0)), np.array([])).size == 0
+    assert S.mains_ratio(np.ones((2, 3)), np.array([1.0, 2.0, 3.0])).size == 0      # no harmonic up to 4 Hz
+    assert S.mains_ratio(np.ones((2, 2)), np.array([70.0, 80.0])).size == 0        # harmonics, but no bin near one
+    assert S.mains_ratio(np.ones((2, 3)), np.array([0.0, -1.0, -2.0])).size == 0   # no positive frequency
+    kept = S.mains_ratio(np.array([[np.nan] * freqs.size, [1.0] * freqs.size]), freqs)
+    assert kept.size == 2 and np.isfinite(kept).all()

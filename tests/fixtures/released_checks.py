@@ -369,8 +369,8 @@ def reports_show(analysis: Path, holds: dict) -> dict:
                        if e["status"] != "OK" and e["metric"] in held],
             "warned": sorted({e["metric"] for e in entries if e["status"] != "OK" and e["metric"] not in held})}
     shown["subject_reports"] = sorted(p.relative_to(analysis).as_posix() for p in
-                                      Path(analysis).glob("reports/sub-*/*/sub-*_desc-subjectQaReport_*.html"))
-    pages = sorted((Path(analysis) / "reports").glob("desc-datasetQaReport_*.html"), key=lambda p: p.stat().st_mtime)
+                                      Path(analysis).glob("reports/sub-*/*/sub-*_desc-subjectReport_*.html"))
+    pages = sorted((Path(analysis) / "reports").glob("desc-datasetReport_*.html"), key=lambda p: p.stat().st_mtime)
     if pages:
         shown["dataset"] = {"std": _std_counts(pages[-1]), "attempts": _attempts(_page_lines(pages[-1]))}
     problems = []

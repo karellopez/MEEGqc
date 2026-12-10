@@ -72,11 +72,11 @@ def test_plotting_skips_only_the_dataset_without_results(tmp_path, monkeypatch):
     monkeypatch.setattr("meg_qc.report.build.make_subject_reports",
                         lambda ds, **kw: plotted.append(Path(ds).name))
     log: list[str] = []
-    modes = run_plotting_dispatch([str(good), str(bad)], qa_subject=True,
-                                  qa_multi_dataset=True, logger=log.append)
+    modes = run_plotting_dispatch([str(good), str(bad)], subject_report=True,
+                                  multi_dataset_report=True, logger=log.append)
     assert plotted == ["ds_good"]
     assert any(line.startswith(f"No reports for {bad}") for line in log)
-    assert modes["qa_multi_dataset"] is False
+    assert modes["multi"] is False
 
 
 def test_an_empty_calculation_folder_is_not_a_result(tmp_path):
@@ -121,7 +121,7 @@ def test_reports_go_to_an_output_folder_the_calculation_is_not_in(tmp_path, monk
     monkeypatch.setattr("meg_qc.report.build.make_subject_reports",
                         lambda ds_, **kw: seen.append(kw["derivatives_base"]))
     log: list[str] = []
-    run_plotting_dispatch([str(ds)], derivatives_output=str(out), qa_subject=True, logger=log.append,
+    run_plotting_dispatch([str(ds)], derivatives_output=str(out), subject_report=True, logger=log.append,
                           analysis_mode=mode, analysis_id=profile, output_layout=layout)
     assert seen == [str(out)], log
     assert not any(line.startswith("No reports for") for line in log)
@@ -134,7 +134,7 @@ def test_refusing_to_report_writes_nothing_into_the_output_folder(tmp_path, mode
     out = tmp_path / "reports_here"
     out.mkdir()
     log: list[str] = []
-    assert run_plotting_dispatch([str(ds)], derivatives_output=str(out), qa_subject=True,
+    assert run_plotting_dispatch([str(ds)], derivatives_output=str(out), subject_report=True,
                                  logger=log.append, analysis_mode=mode, analysis_id=profile) == {}
     assert any(line.startswith(f"No reports for {ds}") for line in log), log
     assert _files_in(out) == []

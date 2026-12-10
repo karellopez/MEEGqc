@@ -14,7 +14,7 @@ Nothing is read from a report page and nothing is computed from the metric
 tables: every number is one the calculation stored, or a share of two stored
 counts (a drift map's value of a channel: the mean of its stored drift sizes over the recordings, as the
 DatasetChannels means are). Amplitudes are in the display units every report uses
-(:func:`meg_qc.summaries.amplitude_scale_unit`).
+(:func:`meg_qc.systems.amplitude_scale_unit`).
 """
 from __future__ import annotations
 
@@ -27,11 +27,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from meg_qc.outputs import Analysis, Found, Inventory, read, select
-from meg_qc.outputs.files import gqi_of
-from meg_qc.report.reading import TYPES, RecordingData, eeg_unit, ini_values, recording_order
-from meg_qc.summaries import (CORRELATION_THRESHOLD, DatasetView, amplitude_scale_unit, high_correlations,
-                              noise_power_percent, read_dataset)
+from meg_qc.outputs import Analysis, Found, Inventory, gqi_of, read, select
+from meg_qc.report.reading import TYPES, RecordingData, ini_values, recording_order
+from meg_qc.summaries import CORRELATION_THRESHOLD, DatasetView, high_correlations, noise_power_percent, read_dataset
+from meg_qc.systems import amplitude_scale_unit, eeg_unit
 
 #: Every task's label when a recording names none (the summaries' "condition_label").
 NO_TASK = "all recordings"
@@ -526,11 +525,5 @@ def plugin_agreements(recs: Sequence[Recording]) -> List[Tuple[str, str, int, fl
     return out
 
 
-def numbers_of(recs: Sequence[Recording], ch_type: str, column: str) -> np.ndarray:
-    """One DatasetRecordings column of ``ch_type`` over recordings."""
-    return np.array([r.value(ch_type, column) for r in recs], dtype=float)
-
-
 __all__ = ["ALL_TASKS", "Attempt", "DRIFT_VALUES", "DatasetData", "FLAGS", "FLAG_UNITS", "FLAG_WORDS", "NO_TASK", "Recording",
-           "attempts_of", "dataset_data", "first_attempt", "flags_of", "head_from_usual", "numbers_of",
-           "plugin_agreements"]
+           "attempts_of", "dataset_data", "first_attempt", "flags_of", "head_from_usual", "plugin_agreements"]

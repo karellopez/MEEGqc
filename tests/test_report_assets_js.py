@@ -22,7 +22,6 @@ import pytest
 from meg_qc.report import page, palette
 from meg_qc.report.figures.amplitude import channel_epoch_map
 from meg_qc.report.figures.artifacts import long_trace
-from meg_qc.plotting.meg_qc_dataset_plots import _kde_curve
 from meg_qc.report.figures import groups
 from meg_qc.report.figures.common import arr
 from meg_qc.report.figures import scene3d
@@ -37,6 +36,29 @@ _NODE = shutil.which("node")
 ROLES = {"sensors_plain": 0, "surface_field": 1, "sensors_colored": 2, "surface_plain": 3, "rims": 4}
 SCRIPT = Path(__file__).resolve().parent / "js" / "report_assets.test.js"
 pytestmark = pytest.mark.skipif(_NODE is None, reason="needs Node.js to run the page's script")
+
+
+def _kde_curve(values: np.ndarray, n_points: int = 220):
+    """The density the dataset-level reports drew (meg_qc.plotting.meg_qc_dataset_plots._kde_curve until 3.3c3,
+    which deleted that module): a Gaussian kernel with Silverman's bandwidth, over the values' range; the page's
+    K.kde must give the same curve."""
+    vals = np.asarray(values, dtype=float)
+    vals = vals[np.isfinite(vals)]
+    if vals.size < 2:
+        return None
+    vmin, vmax = float(np.nanmin(vals)), float(np.nanmax(vals))
+    if vmin == vmax:
+        return None
+    std = float(np.nanstd(vals))
+    iqr = float(np.nanquantile(vals, 0.75) - np.nanquantile(vals, 0.25))
+    scale = std if std > 0 else iqr / 1.34
+    if not np.isfinite(scale) or scale <= np.finfo(float).eps:
+        return None
+    bw = max(1.06 * scale * (vals.size ** (-1.0 / 5.0)), np.finfo(float).eps)
+    x = np.linspace(vmin, vmax, num=n_points)
+    u = (x[:, None] - vals[None, :]) / bw
+    y = np.exp(-0.5 * (u ** 2)).sum(axis=1) / (vals.size * bw * np.sqrt(2.0 * np.pi))
+    return x, y
 
 
 def _inputs() -> dict:

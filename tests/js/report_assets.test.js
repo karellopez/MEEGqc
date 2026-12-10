@@ -274,6 +274,52 @@ check("points of a 3-D scene land on the screen where plotly's camera shows them
     "nearest first; one over another, or out of the figure, left out");
 });
 
+check("a name is never covered by a QC mark: it goes beside the mark, else it is left out", () => {
+  // a name just under its point when nothing is near
+  assert.deepStrictEqual(L.nameChoices(50, 50, 20, 10, 8)[0], [40, 54, 60, 64]);
+  const choices = [L.nameChoices(50, 50, 20, 10, 8), L.nameChoices(80, 50, 20, 10, 8)];
+  // no mark: both just under their points
+  assert.deepStrictEqual(L.placeAround(choices, [0, 0, 200, 200], []).map(([i, b]) => [i, b[1]]), [[0, 54], [1, 54]]);
+  // a mark (reach 8) at the first point covers the place under it: the name goes under the mark, clear of it
+  const mark = [42, 42, 58, 58];
+  const got = L.placeAround(choices, [0, 0, 200, 200], [mark]);
+  assert.deepStrictEqual(got.map(([i]) => i), [0, 1]);
+  const meets = (b, t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1];
+  got.forEach(([, b]) => assert.ok(!meets(b, mark), "no name box meets the mark's"));
+  assert.deepStrictEqual(got[0][1], [40, 59, 60, 69], "under the mark");
+  // marks all around (the place under, right, left and above taken) and the figure's edge: left out
+  const ring = [[40, 54, 60, 70], [55, 40, 90, 60], [10, 40, 45, 60], [40, 30, 60, 46]];
+  assert.deepStrictEqual(L.placeAround([L.nameChoices(50, 50, 20, 10, 8)], [0, 0, 200, 200], ring), []);
+  // the old single-box form keeps its rule: nearest first; one over another, or out of the figure, left out
+  assert.deepStrictEqual(L.placeLabels([[0, 0, 10, 5], [5, 2, 15, 7], null], [0, 0, 100, 100]), [0]);
+});
+
+check("a threshold's label stays inside its plot at every width and value", () => {
+  // room on the side it prefers: there
+  assert.deepStrictEqual(L.labelSide(300, 120, 10, 610, "right", 4), ["right", -4]);
+  assert.deepStrictEqual(L.labelSide(300, 120, 10, 610, "left", 4), ["left", 4]);
+  // "flat below" (prefers the left of its line) near the plot's start: the other side (the defect: cut at the edge)
+  assert.deepStrictEqual(L.labelSide(40, 120, 10, 610, "right", 4), ["left", 4]);
+  // "drifting above" (prefers the right of its line) near the plot's end: the left
+  assert.deepStrictEqual(L.labelSide(590, 120, 10, 610, "left", 4), ["right", -4]);
+  // wider than either side: centered on the line and moved inside the plot
+  const [anchor, shift] = L.labelSide(30, 150, 10, 170, "right", 4);
+  assert.strictEqual(anchor, "center");
+  const left = 30 + shift - 75;
+  assert.ok(left >= 10 && left + 150 <= 170, "inside");
+  // two labels that would meet: rows of their own; apart: one row
+  assert.deepStrictEqual(L.labelRows([[100, 220], [150, 260], [300, 380]]), [0, 1, 0]);
+});
+
+check("level tick labels: a longer step as plotly would choose it, and how many ticks it leaves", () => {
+  assert.deepStrictEqual([1, 2, 2.5, 5, 10, 20000, 50000, 5e8].map(L.nextStep), [2, 5, 5, 10, 20, 50000, 100000, 1e9]);
+  assert.strictEqual(L.tickCount(0, 170000, 0, 50000), 4, "0, 50,000, 100,000, 150,000");
+  assert.strictEqual(L.tickCount(0, 170000, 0, 100000), 2);
+  assert.strictEqual(L.tickCount(-12, 160000, 0, 200000), 1, "a step too long leaves one tick: the axis keeps two");
+  assert.strictEqual(L.tickCount(170000, 0, 0, 50000), 4, "a reversed range counts the same");
+  assert.strictEqual(L.tickCount(0.1, 0.3, 0, 0.1), 3, "rounding never drops a tick at the edge");
+});
+
 check("a hover label is moved back inside its card", () => {
   assert.deepStrictEqual(L.inside([10, 10, 50, 30], [0, 0, 200, 100], 4), [0, 0]);
   assert.deepStrictEqual(L.inside([170, 10, 230, 30], [0, 0, 200, 100], 4), [-34, 0], "past the right edge");
@@ -317,6 +363,21 @@ check("a distribution by task draws each form, its density the reports' curve, n
       assert.ok(f.layout.xaxis.ticktext[12].startsWith("All tasks (n="), form);
     }
   }
+  // the multi-dataset report's many groups (``across``): each box or violin in a row, the first at the top, named on
+  // the left with its count, the dots beside it along the values' axis; the pooled group named as the spec says
+  const rows = Object.assign(JSON.parse(JSON.stringify(many)), { across: true, pooled_label: "All datasets" });
+  for (const form of ["box", "violin"]) {
+    const f = K.dist(rows, { form });
+    assert.strictEqual(f.layout.yaxis.ticktext.length, 13, form);
+    assert.ok(f.layout.yaxis.ticktext[12].startsWith("All datasets (n="), form);
+    assert.ok(f.layout.yaxis.range[0] > f.layout.yaxis.range[1], "the first group at the top");
+    const lying = f.data.filter((t) => t.type === form);
+    assert.ok(lying.every((t) => t.orientation === "h" && t.y0 !== undefined && t.x0 === undefined), form);
+    const dots = f.data.filter((t) => t.type === "scatter");
+    dots.forEach((t, i) => assert.ok(t.y.every((at) => Math.abs(at - i) < 0.2) && t.hovertemplate.includes("%{x"),
+      form + ": a group's dots along its row, their values on the values' axis"));
+  }
+  assert.strictEqual(K.dist(rows, { form: "histogram" }).layout.xaxis.title.text, rows.sets[0].axis, "the other forms unchanged");
 });
 
 check("an axis title has room beside its tick labels and is placed there when it meets them", () => {

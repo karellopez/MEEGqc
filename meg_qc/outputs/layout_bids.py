@@ -31,11 +31,10 @@ the MEEGqc folder's without profiles):
 * its ``dataset_description.json``, ``README`` and ``.bidsignore``.
 
 Beside it the profile hierarchy is the MEEGqc layout's, the reports where
-it puts them: ``reports/sub-X/<mod>/sub-X_desc-subjectQaReport_<mod>.html``
+it puts them: ``reports/sub-X/<mod>/sub-X_desc-subjectReport_<mod>.html``
 with the metric logs beside it with the modality's suffix (the MEEGqc
-layout's are always ``_meg``), the dataset's reports at the top of
-``reports/`` (``desc-datasetQaReport_<mod>.html``,
-``desc-datasetQcReport[Attempt<N>]_<mod>.html``) and those across datasets
+layout's are always ``_meg``), the dataset's report at the top of
+``reports/`` (``desc-datasetReport_<mod>.html``) and the one across datasets
 in ``reports/multi-dataset/``. The MEEGqc folder (above a profile, or the
 analysis folder itself without profiles) holds MEEGqc's own description, a
 README and a ``.bidsignore``. An external output folder gets no description

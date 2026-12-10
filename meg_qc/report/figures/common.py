@@ -209,9 +209,5 @@ def unique(values: Iterable) -> List:
     return list(dict.fromkeys(values))
 
 
-def area_token(area: str) -> str:
-    return f"@p:area.{area or 'Extra'}"
-
-
-__all__ = ["HALO", "MARKS", "add_annotation", "add_shape", "add_trace", "area_token", "arr", "axis", "color_bar", "decoded",
+__all__ = ["HALO", "MARKS", "add_annotation", "add_shape", "add_trace", "arr", "axis", "color_bar", "decoded",
            "finite", "hover_line", "hover_word", "legend_below", "num", "percent", "qc_marks", "spec", "unique"]

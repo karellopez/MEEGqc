@@ -42,7 +42,7 @@ def test_python_m_meg_qc_runs_the_calculations_command_line(tmp_path):
                          timeout=300, env=_env(), cwd=str(tmp_path))
     assert out.returncode == 0, out.stderr
     assert out.stdout.startswith("usage: run-meegqc ") and "--inputdata" in out.stdout
-    assert "run-meegqc-plotting --all" in out.stdout      # --run-all names its partner
+    assert "run-meegqc-plotting --all-reports" in out.stdout      # --run-all names its partner
     missing = subprocess.run([sys.executable, "-m", "meg_qc"], capture_output=True, text=True,
                              timeout=300, env=_env(), cwd=str(tmp_path))
     assert missing.returncode == 2 and "--inputdata" in missing.stderr
@@ -236,7 +236,7 @@ def test_the_calculation_makes_a_windows_console_utf8(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("module", [
-    "meg_qc.calculation.meg_qc_pipeline", "meg_qc.plotting.meg_qc_plots",
+    "meg_qc.calculation.meg_qc_pipeline", "meg_qc.report.build",
     "meg_qc.plotting.universal_html_report", "meg_qc.__main__", "meg_qc.test",
 ])
 def test_importing_leaves_sys_path_alone(module, tmp_path):

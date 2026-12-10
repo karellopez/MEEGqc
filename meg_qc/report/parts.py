@@ -10,10 +10,10 @@ command line's ``--parts``, ``--skip-parts``, ``--add-parts`` and
 from this module, so a part is named, described and selected one way
 everywhere. Data only: no plotly, no Qt, no page.
 
-The subject and the dataset levels are built (:mod:`meg_qc.report.subject`,
-:mod:`meg_qc.report.dataset`); the multi-dataset ids are declared here so a
-selector means the same at every level, and its report is built from them in a
-later step.
+Each level's report is built from its parts: :mod:`meg_qc.report.subject`,
+:mod:`meg_qc.report.dataset` and :mod:`meg_qc.report.multi` (its parts in
+:mod:`meg_qc.report.parts_multi`, the dataset report's in
+:mod:`meg_qc.report.parts_dataset`).
 
 **Selectors.** A selector is a part's id or the start of one, matched on whole
 segments: ``subject.std.map`` is one part, ``subject.std`` the STD page of the
@@ -35,6 +35,8 @@ from dataclasses import dataclass
 from typing import Dict, FrozenSet, Iterable, List, Optional, Sequence, Set, Tuple
 
 from meg_qc.report.parts_dataset import dataset_parts
+from meg_qc.report.parts_multi import ENTRY_TEXT as MULTI_TEXT
+from meg_qc.report.parts_multi import multi_parts
 
 #: The report levels, in the order they are built and listed.
 LEVELS: Tuple[str, ...] = ("subject", "dataset", "multi")
@@ -102,10 +104,6 @@ class Entry:
     description: str
     group: Optional[str] = None
     family: Optional[str] = None
-
-    @property
-    def level(self) -> str:
-        return self.id.split(".")[0]
 
     @property
     def name(self) -> str:
@@ -365,78 +363,8 @@ def _subject_parts() -> List[Part]:
     return parts
 
 
-def _family_level_parts(level: str) -> List[Part]:
-    """The multi-dataset parts of each family (declared; built in a later step)."""
-    out: List[Part] = []
-    for key, label, tip in FAMILIES:
-        if key == "events":
-            continue
-        entry = f"{level}.{key}"
-        for name in _multi_names(key):
-            role = "flag" if name == "flags" else "measure"
-            out.append(_p(f"{entry}.{name}", _NAME_LABELS[name], f"{label}: {_NAME_WORDS[name]}",
-                          role=role, family=key, default=name != "per_dataset"))
-    return out
-
-
-def _multi_names(key: str) -> List[str]:
-    """The parts of a metric family's multi-dataset entry."""
-    names = ["distribution", "flags", "fingerprint", "per_dataset"]
-    if key == "psd":
-        names.insert(3, "aperiodic_distribution")
-    if key in ("ecg", "eog"):
-        names.insert(3, "provenance")
-    return names
-
-
-_NAME_LABELS = {"map": "Map", "distribution": "Distribution", "flags": "Flagged shares", "fingerprint": "Fingerprint",
-                "channel_epoch_map": "Channel x epoch map", "profile": "Spectrum profile",
-                "aperiodic_map": "Aperiodic exponent map", "aperiodic_distribution": "Aperiodic exponent",
-                "envelope": "Envelope", "provenance": "Where the references came from",
-                "per_dataset": "Each dataset's figures"}
-_NAME_WORDS = {"map": "the values on the head, by task.", "distribution": "one distribution figure with its forms.",
-               "flags": "the shares the thresholds flag, one dot per recording.",
-               "fingerprint": "each recording's central value against its upper tail.",
-               "channel_epoch_map": "every channel in every epoch, by task.",
-               "profile": "the spectrum profile of the recordings.",
-               "aperiodic_map": "the aperiodic exponent on the head.",
-               "aperiodic_distribution": "the aperiodic exponent of the recordings.",
-               "envelope": "the muscle envelope per second.",
-               "provenance": "how many recordings used a recorded, reconstructed or plugin reference.",
-               "per_dataset": "each dataset report's figures drawn in this report."}
-
-
-def _overview_and_about(level: str) -> List[Part]:
-    """The multi-dataset report's About, Overview and What to look at (declared; built in a later step)."""
-    return [
-        _p("multi.about.datasets", "Datasets", "Every dataset with a link to its report.", role="context"),
-        _p("multi.about.settings", "Settings", "Each dataset's settings and GQI attempt.", role="context"),
-        _p("multi.about.columns", "Columns", "The columns of the GQI tables.", role="context"),
-        _p("multi.about.information", "Report information", "When and how this report was built.", role="context",
-           required=True),
-        _p("multi.overview.dataset_means", "Dataset means", "One dot per dataset per measure, at the mean of its "
-           "recordings."),
-        _p("multi.overview.datasets", "Datasets", "The table of the datasets.", role="context"),
-        _p("multi.overview.per_dataset", "Each dataset's summary strip", "Each dataset report's summary strip.",
-           default=False),
-        _p("multi.findings.pooled_sample", "Pooled recordings", "Every recording of every dataset, colored by "
-           "dataset."),
-    ]
-
-
-def _gqi_part(level: str) -> Part:
-    return _p(f"{level}.gqi.values", "The GQI and its parts",
-              "The GQI by task, its penalties and scored quality metrics.", role="gqi", attempt=True)
-
-
 #: Every part of every report, in menu order within each level.
-PARTS: Tuple[Part, ...] = tuple(
-    _subject_parts()
-    + dataset_parts(_p, FAMILY_KEYS)
-    + [p for p in _overview_and_about("multi") if p.entry == "multi.about"]
-    + [p for p in _overview_and_about("multi") if p.entry != "multi.about"]
-    + _family_level_parts("multi") + [_gqi_part("multi")]
-)
+PARTS: Tuple[Part, ...] = tuple(_subject_parts() + dataset_parts(_p, FAMILY_KEYS) + multi_parts(_p, FAMILY_KEYS))
 #: Every part by its id.
 BY_ID: Dict[str, Part] = {p.id: p for p in PARTS}
 
@@ -483,6 +411,7 @@ def entries(level: str) -> List[Entry]:
     out = []
     for name in names:
         label, text, group = _ENTRY_TEXT[name]
+        text = MULTI_TEXT.get(name, text) if level == "multi" else text
         out.append(Entry(f"{level}.{name}", label, text, group, name if name in FAMILY_TITLES else None))
     return out
 

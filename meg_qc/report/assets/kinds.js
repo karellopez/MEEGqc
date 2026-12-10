@@ -289,12 +289,13 @@
     const v = M.finiteSorted(values);
     return [v, v.map((_, i) => (i + 1) / v.length)];
   };
-  /** The groups of a value set, with "All tasks" (every group's values and dots together) when pooled. */
-  K.distGroups = function distGroups(set, pooled) {
+  /** The groups of a value set, with every group's values and dots together when pooled (``label``: "All tasks", or
+      "All datasets" in a multi-dataset report). */
+  K.distGroups = function distGroups(set, pooled, label) {
     const groups = set.groups.map((g) => ({ label: g.label, color: g.color, values: Array.from(dec(g.values)),
       dots: g.dots ? { y: Array.from(dec(g.dots.y)), text: g.dots.text } : null }));
     if (pooled && groups.length > 1) {
-      const all = { label: "All tasks", color: "@u:fg2", values: [], dots: { y: [], text: [] } };
+      const all = { label: label || "All tasks", color: "@u:fg2", values: [], dots: { y: [], text: [] } };
       for (const g of groups) { all.values.push(...g.values); if (g.dots) { all.dots.y.push(...g.dots.y); all.dots.text.push(...g.dots.text); } }
       if (!all.dots.y.length) all.dots = null;
       groups.push(all);
@@ -318,12 +319,22 @@
   };
   /** One recording per dot: its place across its group (the same on every draw, from its order), in the group's
       own color (the one its name has in the legend or on the axis; no other color, which nothing would name). */
-  function dotTrace(g, i, side) {
-    const n = g.dots.y.length, x = [];
-    for (let k = 0; k < n; k++) x.push(i + (side ? 0.34 : 0) + (((k * 0.618034) % 1) - 0.5) * 0.22);
-    return { type: "scatter", x, y: g.dots.y.map((v) => (Number.isFinite(v) ? v : null)), mode: "markers", name: g.label + ": recordings",
-      legendgroup: g.label, showlegend: false, text: g.dots.text, hovertemplate: "%{text}<br>%{y:,.4~r}<extra></extra>",
+  function dotTrace(g, i, side, across) {
+    const n = g.dots.y.length, at = [], v = g.dots.y.map((x) => (Number.isFinite(x) ? x : null));
+    for (let k = 0; k < n; k++) at.push(i + (side ? 0.34 : 0) + (((k * 0.618034) % 1) - 0.5) * 0.22);
+    return { type: "scatter", x: across ? v : at, y: across ? at : v, mode: "markers", name: g.label + ": recordings",
+      legendgroup: g.label, showlegend: false, text: g.dots.text, hovertemplate: `%{text}<br>%{${across ? "x" : "y"}:,.4~r}<extra></extra>`,
       marker: { size: 7, color: g.color, opacity: 0.85, line: { width: 0.6, color: "@u:surface" } } };
+  }
+  /** A box or a violin of one group at place ``i``: upright, or lying (``across``) when the groups are many (each then a
+      row named on the left, the figure as tall as its rows need: meg_qc.report.figures.groups.distribution). */
+  function categoryTrace(form, g, i, vals, name, across) {
+    const at = across ? { y0: i, x: vals, orientation: "h" } : { x0: i, y: vals };
+    const value = across ? "x" : "y";
+    if (form === "box") return Object.assign({ type: "box", name, legendgroup: g.label, boxpoints: false, width: 0.5,
+      marker: { color: g.color }, line: { color: g.color, width: 1.6 }, fillcolor: g.color + "/0.18", hovertemplate: `${g.label}: %{${value}:,.4~r}<extra></extra>` }, at);
+    return Object.assign({ type: "violin", name, legendgroup: g.label, points: false, spanmode: "soft",
+      box: { visible: true, width: 0.12 }, meanline: { visible: true }, line: { color: g.color, width: 1.4 }, fillcolor: g.color + "/0.22", width: 0.75 }, at);
   }
   /** The most groups a distribution names in its legend; with more (a dataset's 12 tasks and All tasks) the axis
       names them with their counts (box, violin) or the hover does (the other forms), and no legend is drawn. */
@@ -331,32 +342,34 @@
   K.dist = function dist(s, st) {
     st.set = st.set || 0; st.form = st.form || s.form || "box"; st.norm = !!st.norm; st.dots = st.dots || "on";
     const set = s.sets[Math.min(st.set, s.sets.length - 1)];
-    let groups = K.distGroups(set, s.pooled);
+    let groups = K.distGroups(set, s.pooled, s.pooled_label);
     if (st.norm) groups = groups.map(K.normalizeGroup);
     const valueTitle = set.axis + (st.norm ? " (normalized: each group's median and interquartile range)" : "");
     const data = [], L = JSON.parse(JSON.stringify(s.layout));
     const categorical = st.form === "box" || st.form === "violin", many = groups.length > K.LEGEND_GROUPS, names = [];
+    // a figure of many groups (meg_qc.report.figures.groups.distribution's ``across``): each box or violin in a row
+    const across = categorical && !!s.across;
     if (many) L.showlegend = false;
     groups.forEach((g, i) => {
       const color = g.color, vals = g.values.map((v) => (Number.isFinite(v) ? v : null)), n = vals.filter((v) => v !== null).length;
       const name = `${g.label} (n=${n})`;
       names.push(name);
-      if (st.form === "box") data.push({ type: "box", x0: i, y: vals, name, legendgroup: g.label, boxpoints: false, width: 0.5,
-        marker: { color }, line: { color, width: 1.6 }, fillcolor: color + "/0.18", hovertemplate: `${g.label}: %{y:,.4~r}<extra></extra>` });
-      else if (st.form === "violin") data.push({ type: "violin", x0: i, y: vals, name, legendgroup: g.label, points: false, spanmode: "soft",
-        box: { visible: true, width: 0.12 }, meanline: { visible: true }, line: { color, width: 1.4 }, fillcolor: color + "/0.22", width: 0.75 });
+      if (categorical) data.push(categoryTrace(st.form, g, i, vals, name, across));
       else if (st.form === "histogram") data.push({ type: "histogram", x: vals, name, legendgroup: g.label, opacity: 0.55, marker: { color },
         hovertemplate: `${g.label}: %{x}<br>%{y} values<extra></extra>` });
       else if (st.form === "density") { const d = K.kde(g.values); if (d) data.push({ type: "scatter", mode: "lines", x: d[0], y: d[1], name, legendgroup: g.label,
         line: { color, width: 2.2 }, fill: "tozeroy", fillcolor: color + "/0.10", hovertemplate: `${g.label}: %{x:,.4~r}<br>density %{y:,.3~r}<extra></extra>` }); }
       else { const e = K.ecdf(g.values); data.push({ type: "scatter", mode: "lines", x: e[0], y: e[1], name, legendgroup: g.label, line: { color, width: 2.2, shape: "hv" },
         hovertemplate: `${g.label}: %{x:,.4~r}<br>%{y:.0%} at or below<extra></extra>` }); }
-      if (categorical && g.dots && st.dots !== "off") data.push(dotTrace(g, i, st.dots === "beside"));
+      if (categorical && g.dots && st.dots !== "off") data.push(dotTrace(g, i, st.dots === "beside", across));
     });
     if (categorical) {
-      L.xaxis = { title: { text: s.title_x }, tickmode: "array", tickvals: groups.map((_, i) => i), ticktext: many ? names : groups.map((g) => g.label),
+      const cats = { title: { text: s.title_x }, tickmode: "array", tickvals: groups.map((_, i) => i), ticktext: many ? names : groups.map((g) => g.label),
         range: [-0.6, groups.length - 0.4 + (st.dots === "beside" ? 0.34 : 0)], automargin: true };
-      L.yaxis = { title: { text: valueTitle }, automargin: true, zeroline: false };
+      const values = { title: { text: valueTitle }, automargin: true, zeroline: false };
+      // many groups lie in rows, the first at the top
+      if (across) { L.yaxis = Object.assign(cats, { range: [cats.range[1], cats.range[0]] }); L.xaxis = values; }
+      else { L.xaxis = cats; L.yaxis = values; }
     } else {
       L.xaxis = { title: { text: valueTitle }, automargin: true };
       L.yaxis = { title: { text: st.form === "histogram" ? "Values" : st.form === "density" ? "Density" : "Share at or below" }, automargin: true,

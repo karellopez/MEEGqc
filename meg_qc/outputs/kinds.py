@@ -401,8 +401,10 @@ KINDS: Tuple[Kind, ...] = (
     _recording("bids_coordsystem", "meegqc", ".json", "json", since="M3.4"),
     _recording("bids_headshape", "meegqc", ".pos", "text", since="M3.4"),
     # --- per subject -------------------------------------------------------
-    Kind("subject_report", "subject", "subjectQaReport", ".html", "html", ("subject", "modality"),
-         since="1.0.8", aliases=("subject_qa_report",)),
+    # The reports of decision 16 (3.3c3): one per level, QA and QC in one, so no name says QA or QC; the names
+    # released versions gave them are read where they put them (layout_meegqc.OLD_PATHS).
+    Kind("subject_report", "subject", "subjectReport", ".html", "html", ("subject", "modality"),
+         since="M3.3c3", aliases=("subject_qa_report",)),
     Kind("metric_log", "subject", "MetricLog", ".json", "json", ("subject", "modality"), since="0.9.0"),
     Kind("metric_log_text", "subject", "MetricLog", ".txt", "text", ("subject", "modality"), since="0.9.0"),
     Kind("progress", "subject", None, ".jsonl", "jsonl", ("subject",), since="1.2.0"),
@@ -414,8 +416,8 @@ KINDS: Tuple[Kind, ...] = (
     # GQI 2's table of an attempt, one per modality, beside GQI 1's.
     Kind("gqi2_table", "dataset", "GlobalQualityIndex2Attempt{attempt}", ".tsv", "table", ("attempt", "modality"),
          since="M4"),
-    Kind("dataset_qa_report", "dataset", "datasetQaReport", ".html", "html", ("modality",),
-         since="1.0.8"),
+    Kind("dataset_qa_report", "dataset", "datasetReport", ".html", "html", ("modality",),
+         since="M3.3c3"),
     Kind("dataset_qc_report", "dataset", "datasetQcReport[Attempt{attempt}]", ".html", "html",
          ("attempt", "modality"), since="1.0.8"),
     # The dataset's summaries (meg_qc.summaries), built from its recordings'
@@ -461,8 +463,8 @@ KINDS: Tuple[Kind, ...] = (
     Kind("subject_errors", "analysis", None, ".json", "json", since="0.7.3"),
     Kind("external_root_description", "analysis", None, ".json", "json", since="0.7.8"),
     # --- across datasets ---------------------------------------------------
-    Kind("multi_qa_report", "across", "multiDatasetQaReport{stamp}", ".html", "html",
-         ("stamp", "modality"), since="1.0.8"),
+    Kind("multi_qa_report", "across", "multiDatasetReport{stamp}", ".html", "html",
+         ("stamp", "modality"), since="M3.3c3"),
     Kind("multi_qc_report", "across", "multiDatasetQcReport[Attempt{attempt}]{stamp}", ".html",
          "html", ("attempt", "stamp", "modality"), since="1.0.8"),
     # --- temporary files of a run ------------------------------------------

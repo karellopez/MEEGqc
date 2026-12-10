@@ -4,17 +4,19 @@ its sections cost the time and the bytes (roadmap M3.1).
 
     python scripts/report_timing.py measure --inputdata DS [DS ...]
         --outputs DIR --work DIR --label NAME [--tree DIR]
-        [--scopes qa_subject,qa_dataset,qc_dataset,qa_multi_dataset,qc_multi_dataset]
+        [--scopes subject_report,dataset_report,multi_dataset_report]
         [--options "--parts psd --float32-traces --split-output"]
     python scripts/report_timing.py table RESULT.json [--out table.md]
     python scripts/report_timing.py compare BEFORE.json AFTER.json [--out diff.md]
 
 ``measure`` builds every report the plotting makes for computed MEEGqc
-outputs: for each dataset its subject reports and its dataset report (QA and
-QC in one since 3.3c2: the scopes ``qa_dataset`` and ``qc_dataset`` both build
-it, so measure one of them), and with two datasets or more the multi-dataset QA
-and QC reports across them (every scope :func:`meg_qc.test.run_plotting_dispatch`
-offers). ``--outputs`` is the ``--derivatives_output`` the datasets were
+outputs: for each dataset its subject reports and its dataset report, and with
+two datasets or more the multi-dataset report across them (QA and QC in one at
+every level since decision 16, 3.3c3: the scopes ``subject_report``,
+``dataset_report`` and ``multi_dataset_report``, the arguments of
+:func:`meg_qc.test.run_plotting_dispatch`; a tree made before takes the old
+scopes ``qa_subject``, ``qa_dataset`` or ``qc_dataset`` (one report since
+3.3c2), ``qa_multi_dataset`` and ``qc_multi_dataset``). ``--outputs`` is the ``--derivatives_output`` the datasets were
 computed with (``<outputs>/<dataset>/derivatives/MEEGqc``). The outputs are
 first copied to ``<work>/out_<label>`` (an APFS clone on macOS, no space
 taken), so the reports are written there and the computed outputs stay as
@@ -57,10 +59,11 @@ commands take them (:mod:`meg_qc.plotting.report_options`, one string; none:
 the defaults, today's reports), recorded in the result. A split report (the
 option ``--split-output``) is its folder: its size is every file's in it
 (its pages and plotly.js), its sections those of its pages. ``--njobs`` is
-the plotting's number of jobs (default 1, the measurement's one job): with
-``--build-tabs-side-by-side`` it bounds the processes a dataset-level
-report's tabs are built in, which build those tabs (their sections are
-then timed in those processes, not here). Every report also records the
+the plotting's number of jobs (default 1, the measurement's one job): it
+bounds the processes a dataset's MEG and EEG reports, or the dataset reports
+a multi-dataset report builds first, are built in (and, in a tree before
+3.3c3, with ``--build-tabs-side-by-side``, a dataset-level report's tabs;
+sections built in those processes are timed there, not here). Every report also records the
 peak of its process and the processes it started together
 (``tree_peak_bytes``): their resident memory summed at the same moment,
 sampled every :data:`SAMPLE_SECONDS` (5 ms; the processes started are
@@ -94,9 +97,16 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 REPO = Path(__file__).resolve().parents[1]
-SCOPES = ("qa_subject", "qa_dataset", "qc_dataset", "qa_multi_dataset", "qc_multi_dataset")
-MULTI_SCOPES = ("qa_multi_dataset", "qc_multi_dataset")
+#: Each scope is the plotting dispatch's argument that builds its reports: today's (decision 16, 3.3c3), measured
+#: by default, and those of the commits before (QA and QC flags of their own), for measuring a tree made before.
+SCOPES = ("subject_report", "dataset_report", "multi_dataset_report")
+OLD_SCOPES = ("qa_subject", "qa_dataset", "qc_dataset", "qa_multi_dataset", "qc_multi_dataset")
+MULTI_SCOPES = ("multi_dataset_report", "qa_multi_dataset", "qc_multi_dataset")
+SUBJECT_SCOPES = ("subject_report", "qa_subject")
 SCOPE_LABELS = {
+    "subject_report": "subject report",
+    "dataset_report": "dataset report",
+    "multi_dataset_report": "multi-dataset report",
     "qa_subject": "subject QA",
     "qa_dataset": "dataset report",
     "qc_dataset": "dataset report",
@@ -390,6 +400,9 @@ WRITING = {"write", "write_page", "write_folder", "write_report", "_write_combin
 
 #: The function that builds one report of each scope: its call is the report.
 UNIT_FUNCTIONS = {
+    "subject_report": "subject_reports",
+    "dataset_report": "make_dataset_reports",
+    "multi_dataset_report": "make_multi_dataset_reports",
     "qa_subject": "subject_reports",
     "qa_dataset": "make_dataset_reports",
     "qc_dataset": "make_dataset_reports",
@@ -549,7 +562,7 @@ def _wrap(func, recorder: Recorder, scope: str):
         unit = None
         if name == unit_function:
             label = name
-            if scope == "qa_subject":
+            if scope in SUBJECT_SCOPES:
                 label = f"sub-{_bound(func, args, kwargs).get('subject', '')}"
             unit = recorder.start_unit(label)
         own_tab = tab_how is not None and recorder.tab is None
@@ -598,10 +611,15 @@ def instrument(recorder: Recorder, scope: str) -> int:
     import importlib
     import types
     for module in ("meg_qc.test", "meg_qc.outputs", "meg_qc.summaries", "meg_qc.report.build", "meg_qc.report.page",
-                   "meg_qc.report.dataset_build", "meg_qc.report.dataset",
+                   "meg_qc.report.dataset_build", "meg_qc.report.dataset", "meg_qc.report.multi_build",
+                   "meg_qc.report.multi",
+                   # a tree made before 3.3c3 built its multi-dataset reports here
                    "meg_qc.plotting.meg_qc_dataset_plots", "meg_qc.plotting.meg_qc_dataset_qc_plots",
-                   "meg_qc.plotting.meg_qc_multi_dataset_plots", "meg_qc.plotting.universal_plots"):
-        importlib.import_module(module)
+                   "meg_qc.plotting.meg_qc_multi_dataset_plots"):
+        try:
+            importlib.import_module(module)
+        except ImportError:
+            continue   # a module this tree does not have (yet, or any more)
     timers: Dict[int, object] = {}
     for module_name, module in list(sys.modules.items()):
         if not module_name.startswith("meg_qc") or module is None:
@@ -772,7 +790,7 @@ def _reports_written(root: Path, since: float) -> List[Path]:
 def files_of_unit(scope: str, unit: dict, files: Sequence[Path]) -> List[Path]:
     """The report files one unit wrote: a subject's in its ``sub-<label>``
     folder, the others those written while it ran."""
-    if scope == "qa_subject":
+    if scope in SUBJECT_SCOPES:
         return [f for f in files if unit["name"] in Path(f).parts]
     return [f for f in files if unit["wall_start"] <= Path(f).stat().st_mtime <= unit["wall_end"] + 0.5]
 
@@ -816,18 +834,18 @@ def report_sections(pages: Sequence[dict], entries: Sequence[dict]) -> List[dict
 
 
 def split_folder_extra(files: Sequence[Path]) -> int:
-    """The bytes of a split report's folders that are not its pages (the
-    plotly.js each holds once): a folder holding ``index.html`` and
-    ``plotly-<version>.min.js``."""
+    """The bytes of a split report's folders that are not its pages (what each holds once: plotly.js, and since
+    3.3c1 the style sheet with the typefaces and the script): a folder holding ``index.html``."""
     folders = {Path(f).parent for f in files if (Path(f).parent / "index.html").is_file()}
-    return sum(p.stat().st_size for folder in folders for p in folder.glob("plotly-*.min.js"))
+    return sum(p.stat().st_size for folder in folders for p in folder.iterdir() if p.suffix != ".html")
 
 
 def _report_entry(scope: str, unit: dict, files: List[Path], root: Path, dataset: str) -> dict:
     pages = [section_sizes(path.read_bytes()) for path in files]
     sizes = sum(page["bytes"] for page in pages) + split_folder_extra(files)
     sections = report_sections(pages, unit["sections"])
-    name = f"{dataset} {unit['name']} subject QA" if scope == "qa_subject" else f"{dataset} {SCOPE_LABELS[scope]}"
+    name = (f"{dataset} {unit['name']} {SCOPE_LABELS[scope]}" if scope in SUBJECT_SCOPES
+            else f"{dataset} {SCOPE_LABELS[scope]}")
     return {"report": name, "unit": unit["name"], "files": [str(p.relative_to(root)) for p in files],
             "seconds": unit["seconds"], "peak_bytes": unit["peak_bytes"], "sampled_peak_bytes": unit.get("sampled_peak_bytes", unit["peak_bytes"]),
             "tree_peak_bytes": unit.get("tree_peak_bytes"), "html_bytes": sizes, "categories": unit["categories"], "pages": unit.get("pages", []),
@@ -916,7 +934,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     m.add_argument("--options", default="",
                    help="the report options' flags, one string (\"--sections psd --split-output\")")
     m.add_argument("--njobs", type=int, default=1,
-                   help="the plotting's number of jobs (default 1; it bounds --build-tabs-side-by-side)")
+                   help="the plotting's number of jobs (default 1)")
     t = sub.add_parser("table", help="a result as a markdown table")
     t.add_argument("result")
     t.add_argument("--out")

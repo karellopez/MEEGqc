@@ -53,11 +53,6 @@ def plugin_source_of_value(source) -> Optional[str]:
     return value[len("correlation_"):] if value.startswith("correlation_") else value
 
 
-def is_plugin_source(source) -> bool:
-    """True for a ``signal_source`` value that names a plugin."""
-    return plugin_source_of_value(source) is not None
-
-
 def first_row(found: Found) -> Dict[str, str]:
     """The first row of a table, every cell as the file holds it ("" for an
     empty one), by column: where a reference table records its source, its
@@ -109,21 +104,11 @@ def source_label(source: str, sample: Optional[Found] = None) -> str:
 # ── what the dataset-level reports show ──────────────────────────────────
 _KNOWN_LABELS = {}
 
-#: Marker symbols: recorded channels and MNE reconstructions keep theirs, each
-#: plugin source gets the next of these.
-_CORE_SYMBOLS = {"recorded": "circle", "mne_reconstructed": "diamond"}
-_PLUGIN_SYMBOLS = ("star", "triangle-up", "square", "pentagon", "hexagon")
-
 
 def remember_label(source, label) -> None:
     """Note a plugin source's display name, read from one of its tables."""
     if source and label:
         _KNOWN_LABELS[str(source)] = str(label)
-
-
-def known_labels() -> dict:
-    """The plugin sources' display names noted so far (:func:`remember_label`)."""
-    return dict(_KNOWN_LABELS)
 
 
 def label_for(source: str) -> str:
@@ -150,16 +135,6 @@ def describe_source(value, *, short: bool = False) -> str:
     if not key:
         return "n/a"
     return f"{label_for(key)} synthetic" + ("" if short else " component")
-
-
-def symbols_for(values) -> dict:
-    """``{source key: marker symbol}`` for the sources among ``values``."""
-    keys = {source_key(v) for v in values} - {""}
-    plugins = sorted(k for k in keys if k not in CORE_SOURCES)
-    out = {k: s for k, s in _CORE_SYMBOLS.items() if k in keys}
-    for i, k in enumerate(plugins):
-        out[k] = _PLUGIN_SYMBOLS[i % len(_PLUGIN_SYMBOLS)]
-    return out
 
 
 def plugin_sources_used(df, columns) -> list:
@@ -195,8 +170,7 @@ def plugin_references_in(descs, label_of) -> Dict[str, str]:
     return out
 
 
-def contribution_html(base, columns, *, refs_col: str = "plugin_references",
-                      scope: str = "here", group_col: str = "", n_groups: int = 0) -> str:
+def contribution_html(base, columns, *, refs_col: str = "plugin_references") -> str:
     """One paragraph per reference plugin: for how many recordings its
     reference was analyzed (beside the recorded one, or instead of it) and
     in how many it replaced the recorded or reconstructed reference. Covers
@@ -229,28 +203,23 @@ def contribution_html(base, columns, *, refs_col: str = "plugin_references",
         n_replaced = int(replaced.sum()) if replaced is not None else 0
         analyzed = (refs.map(lambda pairs: src in pairs) | replaced) if (has_refs and replaced is not None) \
             else (refs.map(lambda pairs: src in pairs) if has_refs else None)
-        counted = analyzed if analyzed is not None else replaced
-        across = ""
-        if group_col and n_groups and counted is not None and group_col in base.columns:
-            n_with = int(base.loc[counted, group_col].astype(str).nunique())
-            across = f", across <strong>{n_with}</strong> of {n_groups} datasets"
         if analyzed is None:
             # Outputs without the record of references analyzed beside: only the
             # replacements are known, so claim nothing about the rest.
             pct = 100.0 * n_replaced / n_total
             out.append(f"<p><strong>{label} contribution:</strong> its reference replaced the "
                        f"recorded or reconstructed one in <strong>{n_replaced}</strong> of "
-                       f"{n_total} recordings ({pct:.0f}%){across}.</p>")
+                       f"{n_total} recordings ({pct:.0f}%).</p>")
             continue
         n_used = int(analyzed.sum())
         if n_used == 0:
             out.append(f"<p><strong>{label} contribution:</strong> {label} produced no reference "
-                       f"{scope}: it was off in the settings, did not apply to these recordings "
+                       "here: it was off in the settings, did not apply to these recordings "
                        "(each recording's log says why) or failed on them.</p>")
             continue
         pct = 100.0 * n_used / n_total
         out.append(f"<p><strong>{label} contribution:</strong> its reference was analyzed for "
-                   f"<strong>{n_used}</strong> of {n_total} recordings ({pct:.0f}%){across}; it "
+                   f"<strong>{n_used}</strong> of {n_total} recordings ({pct:.0f}%); it "
                    f"replaced the recorded or reconstructed reference in <strong>{n_replaced}"
                    "</strong> of them.</p>")
     return "".join(out)

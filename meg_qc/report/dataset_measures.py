@@ -24,7 +24,7 @@ from meg_qc.report.figures.common import arr, num, spec
 from meg_qc.report.markup import E, table
 from meg_qc.report.page import Key, Page, Section
 from meg_qc.report.reading import TYPE_LABEL
-from meg_qc.summaries import amplitude_scale_unit
+from meg_qc.systems import amplitude_scale_unit
 
 
 @dataclass(frozen=True)
@@ -152,49 +152,21 @@ class MeasurePages:
     """The Measures of :class:`meg_qc.report.dataset.Builder`."""
 
     # ------------------------------------------------------------------ one value of every recording, by task
+    def groups_of(self, ch_type: str) -> dict[str, list]:
+        """Each task's recordings of ``ch_type``, by task (the groups of a distribution)."""
+        return {task: self.recs(task, ch_type) for task in self.tasks}
+
     def recording_sets(self, ch_type: str, stats: list[Stat] | tuple, unit: str, flags: bool = False) -> list[dict]:
         """The distribution sets of recording values (DatasetRecordings columns, or the flags with ``flags``)."""
-        out = []
-        for st in stats:
-            groups, dots = {}, {}
-            for task in self.tasks:
-                recs = self.recs(task, ch_type)
-                values = (np.array([r.flags[ch_type].get(st.column, np.nan) for r in recs], dtype=float) if flags
-                          else np.array([_value(r, ch_type, st.column) for r in recs], dtype=float) * st.scale)
-                groups[task], dots[task] = values, _dots(recs, values)
-            out.append({"label": st.label, "axis": f"{st.label}" + (f" ({unit})" if unit else ""),
-                        "groups": groups, "dots": dots})
-        return out
+        return recording_sets(self.groups_of(ch_type), ch_type, stats, unit, flags)
 
     def channel_sets(self, family: Family, ch_type: str, unit: str) -> list[dict]:
-        """The distribution sets of every channel of every recording (ChannelSummary columns), by task; each
-        recording's dot at its own value of the family's first statistic."""
-        out = []
-        for st in family.channel_stats:
-            groups, dots = {}, {}
-            for task in self.tasks:
-                recs = self.recs(task, ch_type)
-                vals = [_channel_values(r, ch_type, st.column) * st.scale for r in recs]
-                groups[task] = np.concatenate(vals) if vals else np.array([])
-                first = np.array([r.value(ch_type, family.stats[0].column) for r in recs]) * family.stats[0].scale
-                dots[task] = _dots(recs, first)
-            out.append({"label": st.label, "axis": f"{st.label}" + (f" ({unit})" if unit else ""), "groups": groups,
-                        "dots": dots})
-        return out
+        """The distribution sets of every channel of every recording (ChannelSummary columns), by task."""
+        return channel_sets(self.groups_of(ch_type), family, ch_type, unit)
 
     def epoch_sets(self, family: Family, ch_type: str, unit: str) -> list[dict]:
-        """The distribution sets of every epoch of every recording (EpochSummary: the channels' median, mean and
-        95th percentile in each epoch), by task."""
-        out = []
-        for field, label in (("q50", "Median of the channels in each epoch"), ("mean", "Mean of the channels in "
-                                                                                       "each epoch"),
-                             ("q95", "95th percentile of the channels in each epoch")):
-            groups = {}
-            for task in self.tasks:
-                vals = [_epoch_values(r, ch_type, f"{family.epoch_prefix}{field}") for r in self.recs(task, ch_type)]
-                groups[task] = np.concatenate(vals) if vals else np.array([])
-            out.append({"label": label, "axis": f"{label} ({unit})", "groups": groups})
-        return out
+        """The distribution sets of every epoch of every recording (EpochSummary), by task."""
+        return epoch_sets(self.groups_of(ch_type), family, ch_type, unit)
 
     def distribution_views(self, family: Family, ch_type: str, help_: str) -> dict[str, list[str]]:
         """A family's distribution card's views: its recordings, its channels and its epochs (those stored)."""
@@ -481,6 +453,53 @@ class MeasurePages:
 
 
 
+def recording_sets(groups: Dict[str, Sequence[Recording]], ch_type: str, stats: Sequence[Stat], unit: str,
+                   flags: bool = False) -> list[dict]:
+    """The distribution sets of one value of each recording (DatasetRecordings columns, or the flags with ``flags``),
+    each group's recordings (``groups``: by task, or by dataset in the multi-dataset report) its values and dots."""
+    out = []
+    for st in stats:
+        values_of, dots = {}, {}
+        for label, recs in groups.items():
+            values = (np.array([r.flags[ch_type].get(st.column, np.nan) for r in recs], dtype=float) if flags
+                      else np.array([_value(r, ch_type, st.column) for r in recs], dtype=float) * st.scale)
+            values_of[label], dots[label] = values, _dots(recs, values)
+        out.append({"label": st.label, "axis": f"{st.label}" + (f" ({unit})" if unit else ""), "groups": values_of,
+                    "dots": dots})
+    return out
+
+
+def channel_sets(groups: Dict[str, Sequence[Recording]], family: Family, ch_type: str, unit: str) -> list[dict]:
+    """The distribution sets of every channel of every recording (ChannelSummary columns), by group; each recording's
+    dot at its own value of the family's first statistic."""
+    out = []
+    first = family.stats[0]
+    for st in family.channel_stats:
+        values_of, dots = {}, {}
+        for label, recs in groups.items():
+            vals = [_channel_values(r, ch_type, st.column) * st.scale for r in recs]
+            values_of[label] = np.concatenate(vals) if vals else np.array([])
+            dots[label] = _dots(recs, np.array([r.value(ch_type, first.column) for r in recs]) * first.scale)
+        out.append({"label": st.label, "axis": f"{st.label}" + (f" ({unit})" if unit else ""), "groups": values_of,
+                    "dots": dots})
+    return out
+
+
+def epoch_sets(groups: Dict[str, Sequence[Recording]], family: Family, ch_type: str, unit: str) -> list[dict]:
+    """The distribution sets of every epoch of every recording (EpochSummary: the channels' median, mean and 95th
+    percentile in each epoch), by group."""
+    out = []
+    for field, label in (("q50", "Median of the channels in each epoch"),
+                         ("mean", "Mean of the channels in each epoch"),
+                         ("q95", "95th percentile of the channels in each epoch")):
+        values_of = {}
+        for group, recs in groups.items():
+            vals = [_epoch_values(r, ch_type, f"{family.epoch_prefix}{field}") for r in recs]
+            values_of[group] = np.concatenate(vals) if vals else np.array([])
+        out.append({"label": label, "axis": f"{label} ({unit})", "groups": values_of})
+    return out
+
+
 def coverage_sentence(partial: Sequence[Tuple[str, int, int]], shown: int = 5) -> str:
     """What a map of means says of the channels missing from some recordings (name, recordings it is in, the
     most any channel is in): each is the mean of the recordings it is in."""
@@ -601,4 +620,5 @@ def _cem_spec(table_: pd.DataFrame, ch_type: str, family: Family, unit: str, dty
     return s
 
 
-__all__ = ["APERIODIC", "FAMILIES", "Family", "MeasurePages", "ORDER", "Stat", "unit_of"]
+__all__ = ["APERIODIC", "FAMILIES", "Family", "MeasurePages", "ORDER", "Stat", "channel_sets", "epoch_sets",
+           "recording_sets", "unit_of"]

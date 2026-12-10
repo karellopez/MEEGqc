@@ -109,7 +109,7 @@ def test_the_steps_are_the_calculation_then_the_subject_and_dataset_reports(tmp_
                          "--subs", "01", "02"]
     assert work_set.env["PYTHONHASHSEED"] == "0" and work_set.env["MEEGQC_SETTINGS_DIR"].endswith("settings/tree")
     plot_args = json.loads(plots[2].split("sys.argv = ")[1].split("; f()")[0])
-    assert plot_args[-4:] == ["--qa-subject", "--qa-dataset", "--njobs", "2"]
+    assert plot_args[-4:] == ["--subject-report", "--dataset-report", "--njobs", "2"]
 
 
 def _record(tmp_path: Path, tag: str, runs: dict) -> dict:

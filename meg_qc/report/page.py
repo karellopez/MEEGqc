@@ -80,10 +80,15 @@ class Card:
     #: The values a card's figures can show, one choice away (``(suffix, label, title)``: a key's views for the value
     #: are named ``<view>.<suffix>``, the first value's have no suffix; the card's title then says which).
     values: Sequence[Tuple[str, str, str]] = ()
+    #: True for a card of what the thresholds flag inside a part that also holds QA cards (the multi-dataset report's
+    #: dataset means and pooled recordings: one part, its QA and its QC cards): QC like the parts of role flag.
+    flags: bool = False
+    #: What the Value buttons choose (the multi-dataset report's "Groups": by dataset, or by dataset and task).
+    value_label: str = "Value"
 
     @property
     def qc(self) -> bool:
-        return BY_ID[self.part].qc if self.part in BY_ID else False
+        return self.flags or (BY_ID[self.part].qc if self.part in BY_ID else False)
 
 
 @dataclass
@@ -240,7 +245,7 @@ def card_html(card: Card) -> str:
             f'<div class="card-head"><div class="card-titles"><div class="fig-no"></div><h3 class="card-title">'
             f'{E(card.title)}{_chips(card)}</h3></div><div class="card-icons">'
             f'{_card_icons(any(key.views for key in card.keys))}</div></div>{sub}{_view_bar(views, card.view_label)}'
-            f'{_value_bar(card.values)}'
+            f'{_value_bar(card.values, card.value_label)}'
             f'<div class="keys"{empty}>{"".join(keys)}</div>{help_}'
             '<div class="resize-grip" aria-hidden="true" title="Resize: drag"></div></article>')
 
@@ -288,15 +293,15 @@ def _view_bar(views, label: str = "View") -> str:
             f'aria-label="{E(label)}">{buttons}</div></div>')
 
 
-def _value_bar(values) -> str:
-    """The card's Value buttons (the values its figures can show: :attr:`Card.values`), each with the card's title for
-    it; "" for a card of one value."""
+def _value_bar(values, label: str = "Value") -> str:
+    """The card's Value buttons (the values its figures can show: :attr:`Card.values`, under ``label``), each with the
+    card's title for it; "" for a card of one value."""
     if len(values) <= 1:
         return ""
     buttons = "".join(f'<button type="button" role="radio" data-figvalue="{E(v[0])}" data-title="{E(v[2])}">{E(v[1])}'
                       '</button>' for v in values)
-    return (f'<div class="vbar"><span class="ctl-label">Value</span><div class="seg" role="radiogroup" '
-            f'aria-label="Value">{buttons}</div></div>')
+    return (f'<div class="vbar"><span class="ctl-label">{E(label)}</span><div class="seg" role="radiogroup" '
+            f'aria-label="{E(label)}">{buttons}</div></div>')
 
 
 _QC_ATTR = ' data-qc="1"'

@@ -259,8 +259,8 @@ from meg_qc.test import (
     run_all_dispatch,
     run_plotting_dispatch,
     run_gqi_dispatch,
-    validate_plot_request,
 )
+from meg_qc.report.modes import LABELS as REPORT_LABELS, check_request, modes_of
 from meg_qc.logs import utf8_console
 from meg_qc.outputs.location import OUTPUT_FORMAT, dataset_derivatives_output, list_analysis_profiles
 from meg_qc.plugins.api import USES as REFERENCE_USES
@@ -281,7 +281,7 @@ from meg_qc.timing import (
 # Output monitoring: live terminal streaming + CLI launcher
 from .output_monitoring import LiveTerminalDialog, open_cli_terminal
 from .log_panel import LogPanel
-from . import report_options_group
+from . import missing_reports, report_options_group
 from .report_options_group import ReportOptionsGroup
 from .jobs_spin_box import JobsSpinBox
 from . import typefaces
@@ -2616,37 +2616,23 @@ class MainWindow(QMainWindow):
         plot_box = QGroupBox("")
         plot_form = QFormLayout(plot_box)
 
-        self.chk_qa_subject = QCheckBox("QA subject reports")
-        # Both dataset modes build the ONE dataset report (QA and QC in one, every GQI attempt inside), once.
-        self.chk_qa_dataset = QCheckBox("Dataset reports (QA and QC in one)")
-        self.chk_qa_multi_dataset = QCheckBox("QA multi-dataset report")
-        self.chk_qc_dataset = QCheckBox("Dataset reports, opening on a GQI attempt")
-        self.chk_qc_multi_dataset = QCheckBox("QC multi-dataset report")
-        self.chk_qa_subject.setChecked(True)
+        # One report per level, QA and QC in one (decision 16): the same three the command line's flags build.
+        self.chk_subject_report, self.chk_dataset_report, self.chk_multi_report = _report_boxes()
 
         mode_row = QWidget()
         mode_lay = QVBoxLayout(mode_row)
         mode_lay.setContentsMargins(0, 0, 0, 0)
-        mode_lay.addWidget(self.chk_qa_subject)
-        mode_lay.addWidget(self.chk_qa_dataset)
-        mode_lay.addWidget(self.chk_qa_multi_dataset)
-        mode_lay.addWidget(self.chk_qc_dataset)
-        mode_lay.addWidget(self.chk_qc_multi_dataset)
-        plot_form.addRow("Modes:", mode_row)
+        for chk in (self.chk_subject_report, self.chk_dataset_report, self.chk_multi_report):
+            mode_lay.addWidget(chk)
+        plot_form.addRow("Reports:", mode_row)
 
         preset_row = QWidget()
         preset_lay = QHBoxLayout(preset_row)
         preset_lay.setContentsMargins(0, 0, 0, 0)
-        btn_qa_all = QPushButton("QA all")
-        btn_qa_all.clicked.connect(self._set_plot_preset_qa)
-        btn_qc_all = QPushButton("QC all")
-        btn_qc_all.clicked.connect(self._set_plot_preset_qc)
         btn_all = QPushButton("All")
         btn_all.clicked.connect(self._set_plot_preset_all)
-        btn_clear_modes = QPushButton("Clear modes")
+        btn_clear_modes = QPushButton("Clear")
         btn_clear_modes.clicked.connect(self._clear_plot_modes)
-        preset_lay.addWidget(btn_qa_all)
-        preset_lay.addWidget(btn_qc_all)
         preset_lay.addWidget(btn_all)
         preset_lay.addWidget(btn_clear_modes)
         plot_form.addRow("", preset_row)
@@ -2654,8 +2640,9 @@ class MainWindow(QMainWindow):
         self.plot_attempt = QSpinBox()
         self.plot_attempt.setRange(0, 9999)
         self.plot_attempt.setValue(0)
-        self.plot_attempt.setToolTip("0 means auto/latest attempt")
-        plot_form.addRow("QC attempt (0=auto):", self.plot_attempt)
+        self.plot_attempt.setToolTip("The GQI attempt the dataset report opens on, and the one the multi-dataset "
+                                     "report shows of each dataset that has it (0: the latest)")
+        plot_form.addRow("GQI attempt (0 = latest):", self.plot_attempt)
 
         self.plot_jobs = _jobs_spin_box()
         self.plot_jobs.setValue(1)
@@ -2677,7 +2664,7 @@ class MainWindow(QMainWindow):
         tsv_lay.setContentsMargins(0, 0, 0, 0)
         tsv_lay.addWidget(self.plot_input_tsv)
         tsv_lay.addWidget(btn_input_tsv)
-        plot_form.addRow("QC input TSV:", tsv_row)
+        plot_form.addRow("GQI table:", tsv_row)
 
         self.plot_output_report = QLineEdit()
         self.plot_output_report.setPlaceholderText("Optional: explicit output HTML path")
@@ -2689,15 +2676,9 @@ class MainWindow(QMainWindow):
         out_lay.addWidget(self.plot_output_report)
         out_lay.addWidget(btn_output_report)
         plot_form.addRow("Output report:", out_row)
-        self.report_options_group = _report_options_group(plot_form, self.settings_store, self.plot_jobs)
+        self.report_options_group = _report_options_group(plot_form, self.settings_store)
 
-        for chk in [
-            self.chk_qa_subject,
-            self.chk_qa_dataset,
-            self.chk_qa_multi_dataset,
-            self.chk_qc_dataset,
-            self.chk_qc_multi_dataset,
-        ]:
+        for chk in (self.chk_subject_report, self.chk_dataset_report, self.chk_multi_report):
             chk.toggled.connect(self._update_plot_form_state)
 
         self.btn_plot_run = QPushButton("Run Plotting")
@@ -3169,8 +3150,8 @@ class MainWindow(QMainWindow):
             self._set_analysis_mode("reuse-profile")
             self._log(f"Selected profile: {picked}")
 
-    def _validate_multi_dataset_profile_compatibility(self, mode, analysis_id, *, qa_multi_dataset, qc_multi_dataset, require_existing_profiles=True) -> bool:
-        if not (qa_multi_dataset or qc_multi_dataset):
+    def _validate_multi_dataset_profile_compatibility(self, mode, analysis_id, *, multi_report, require_existing_profiles=True) -> bool:
+        if not multi_report:
             return True
         if mode == "non-profile":
             return True
@@ -3645,54 +3626,46 @@ class MainWindow(QMainWindow):
             overrides[item.text()] = parsed if parsed else "all"
         return overrides or None
 
-    def _set_plot_modes(self, *, qa_subject, qa_dataset, qa_multi_dataset, qc_dataset, qc_multi_dataset):
-        self.chk_qa_subject.setChecked(qa_subject)
-        self.chk_qa_dataset.setChecked(qa_dataset)
-        self.chk_qa_multi_dataset.setChecked(qa_multi_dataset)
-        self.chk_qc_dataset.setChecked(qc_dataset)
-        self.chk_qc_multi_dataset.setChecked(qc_multi_dataset)
+    def _set_plot_modes(self, subject: bool, dataset: bool, multi: bool):
+        for chk, on in ((self.chk_subject_report, subject), (self.chk_dataset_report, dataset),
+                        (self.chk_multi_report, multi)):
+            chk.setChecked(on)
         self._update_plot_form_state()
 
-    def _set_plot_preset_qa(self):
-        self._set_plot_modes(qa_subject=True, qa_dataset=True, qa_multi_dataset=True, qc_dataset=False, qc_multi_dataset=False)
-
-    def _set_plot_preset_qc(self):
-        self._set_plot_modes(qa_subject=False, qa_dataset=False, qa_multi_dataset=False, qc_dataset=True, qc_multi_dataset=True)
-
     def _set_plot_preset_all(self):
-        self._set_plot_modes(qa_subject=True, qa_dataset=True, qa_multi_dataset=True, qc_dataset=True, qc_multi_dataset=True)
+        self._set_plot_modes(True, True, True)
 
     def _clear_plot_modes(self):
-        self._set_plot_modes(qa_subject=False, qa_dataset=False, qa_multi_dataset=False, qc_dataset=False, qc_multi_dataset=False)
+        self._set_plot_modes(False, False, False)
+
+    def _plot_modes(self):
+        """The reports the Reports switches ask for (the subject reports when none is ticked)."""
+        return _modes_ticked(self.chk_subject_report, self.chk_dataset_report, self.chk_multi_report)
 
     def _update_plot_form_state(self):
         dataset_count = len(self._collect_dataset_paths())
-        allow_multi_dataset = dataset_count >= 2
-        for chk in [self.chk_qa_multi_dataset, self.chk_qc_multi_dataset]:
-            if not allow_multi_dataset and chk.isChecked():
-                chk.blockSignals(True)
-                chk.setChecked(False)
-                chk.blockSignals(False)
-            chk.setEnabled(allow_multi_dataset)
-        qa_subject_selected = self.chk_qa_subject.isChecked()
-        qa_dataset_selected = self.chk_qa_dataset.isChecked()
-        qa_multi_dataset_selected = self.chk_qa_multi_dataset.isChecked()
-        qc_dataset_selected = self.chk_qc_dataset.isChecked()
-        qc_multi_dataset_selected = self.chk_qc_multi_dataset.isChecked()
-        dataset_selected = qa_dataset_selected or qc_dataset_selected
-        input_tsv_allowed = dataset_selected and dataset_count == 1 and not qc_multi_dataset_selected
+        allow_multi = dataset_count >= 2
+        if not allow_multi and self.chk_multi_report.isChecked():
+            self.chk_multi_report.blockSignals(True)
+            self.chk_multi_report.setChecked(False)
+            self.chk_multi_report.blockSignals(False)
+        self.chk_multi_report.setEnabled(allow_multi)
+        modes = self._plot_modes()
+        input_tsv_allowed = modes.dataset and dataset_count == 1 and not modes.multi
         self.plot_input_tsv.setEnabled(input_tsv_allowed)
         if not input_tsv_allowed:
             self.plot_input_tsv.clear()
-        attempt_allowed = dataset_selected or qc_multi_dataset_selected
+        attempt_allowed = modes.dataset or modes.multi
         self.plot_attempt.setEnabled(attempt_allowed)
         if not attempt_allowed:
             self.plot_attempt.setValue(0)
-        mode_count = sum([qa_subject_selected, dataset_selected, qa_multi_dataset_selected, qc_multi_dataset_selected])
-        output_allowed = mode_count == 1 and (qa_multi_dataset_selected or qc_multi_dataset_selected or (dataset_selected and dataset_count == 1))
+        one = sum((modes.subject, modes.dataset, modes.multi)) == 1
+        output_allowed = one and (modes.multi or (modes.dataset and dataset_count == 1))
         self.plot_output_report.setEnabled(output_allowed)
         if not output_allowed:
             self.plot_output_report.clear()
+        self.report_options_group.set_levels([lv for lv, on in (("subject", modes.subject), ("dataset", modes.dataset),
+                                                                ("multi", modes.multi)) if on])
 
     # ──────────────────────────────── #
     # start / stop handlers            #
@@ -3792,34 +3765,27 @@ class MainWindow(QMainWindow):
         attempt = attempt_raw if attempt_raw > 0 else None
         input_tsv = self.plot_input_tsv.text().strip() or None
         output_report = self.plot_output_report.text().strip() or None
-        qa_subject = self.chk_qa_subject.isChecked()
-        qa_dataset = self.chk_qa_dataset.isChecked()
-        qa_multi_dataset = self.chk_qa_multi_dataset.isChecked()
-        qc_dataset = self.chk_qc_dataset.isChecked()
-        qc_multi_dataset = self.chk_qc_multi_dataset.isChecked()
+        modes = self._plot_modes()
         analysis_mode, analysis_id, _cfg_policy, _sub_policy = self._collect_analysis_profile_settings()
         if not self._validate_analysis_selection(analysis_mode, analysis_id, cfg_policy=_cfg_policy, sub_policy=_sub_policy):
             return
         if analysis_mode == "new-profile" and not analysis_id:
             QMessageBox.warning(self, "Plotting", _NEW_PROFILE_NEEDS_ID.format(action="plotting"))
             return
-        if not self._validate_multi_dataset_profile_compatibility(analysis_mode, analysis_id, qa_multi_dataset=qa_multi_dataset, qc_multi_dataset=qc_multi_dataset):
+        if not self._validate_multi_dataset_profile_compatibility(analysis_mode, analysis_id, multi_report=modes.multi):
             return
-        check_qa_subject = qa_subject
-        if not any([qa_subject, qa_dataset, qa_multi_dataset, qc_dataset, qc_multi_dataset]):
-            check_qa_subject = True
-        try:
-            validate_plot_request(dataset_paths=dataset_paths, qa_subject=check_qa_subject, qa_dataset=qa_dataset,
-                                  qa_multi_dataset=qa_multi_dataset, qc_dataset=qc_dataset, qc_multi_dataset=qc_multi_dataset,
-                                  input_tsv=input_tsv, output_report=output_report)
-        except ValueError as exc:
-            QMessageBox.warning(self, "Plotting", str(exc))
+        refusal = _plot_refusal(dataset_paths, modes, input_tsv, output_report)
+        if refusal:
+            QMessageBox.warning(self, "Plotting", refusal)
             return
-        args = (
-            dataset_paths, derivatives_dir, output_report, attempt, input_tsv, n_jobs,
-            qa_subject, qa_dataset, qa_multi_dataset, qc_dataset, qc_multi_dataset,
-            False, False, False, analysis_mode, analysis_id,
-        )
+        args = (dataset_paths, derivatives_dir, output_report, attempt, input_tsv, n_jobs,
+                modes.subject, modes.dataset, modes.multi, False)
+        rest = (analysis_mode, analysis_id)
+        _with_dataset_reports(self, modes, dataset_paths, derivatives_dir, self._output_layout(), rest,
+                              lambda build: self._start_plot_worker(args + (build,) + rest, dataset_paths, *rest))
+
+    def _start_plot_worker(self, args, dataset_paths, analysis_mode, analysis_id):
+        """Run the plotting with ``args`` (:func:`meg_qc.test.run_plotting_dispatch`'s, in order)."""
         worker = Worker(run_plotting_dispatch, *args, output_layout=self._output_layout(),
                         report_options=self.report_options_group.as_json())
         self._set_active_run_task("plot")
@@ -3946,26 +3912,21 @@ class MainWindow(QMainWindow):
         analysis_mode, analysis_id, cfg_policy, sub_policy = self._collect_analysis_profile_settings()
         if not self._validate_analysis_selection(analysis_mode, analysis_id, cfg_policy=cfg_policy, sub_policy=sub_policy):
             return
-        qa_subject = self.chk_qa_subject.isChecked()
-        qa_dataset = self.chk_qa_dataset.isChecked()
-        qa_multi_dataset = self.chk_qa_multi_dataset.isChecked()
-        qc_dataset = self.chk_qc_dataset.isChecked()
-        qc_multi_dataset = self.chk_qc_multi_dataset.isChecked()
-        multi_dataset_requested = qa_multi_dataset or qc_multi_dataset
-        if analysis_mode == "new-profile" and multi_dataset_requested and len(dataset_paths) > 1 and not analysis_id:
+        modes = _modes_ticked(self.chk_subject_report, self.chk_dataset_report, self.chk_multi_report,
+                              every_when_none=True)
+        if analysis_mode == "new-profile" and modes.multi and len(dataset_paths) > 1 and not analysis_id:
             analysis_id = self._generate_shared_analysis_id()
             self.edit_analysis_id.setText(analysis_id)
             self._log(f"Run ALL assigned shared analysis_id for multi-dataset queue: {analysis_id}")
-        if not self._validate_multi_dataset_profile_compatibility(analysis_mode, analysis_id, qa_multi_dataset=qa_multi_dataset, qc_multi_dataset=qc_multi_dataset, require_existing_profiles=False):
+        if not self._validate_multi_dataset_profile_compatibility(analysis_mode, analysis_id, multi_report=modes.multi, require_existing_profiles=False):
             return
-        requested_any_scope = any([qa_subject, qa_dataset, qa_multi_dataset, qc_dataset, qc_multi_dataset])
+        # every report when none is ticked; the dataset reports a multi-dataset report needs are built by the run
         args = (
             dataset_paths, str(self.default_settings_path), str(INTERNAL_PATH),
             "all", calc_jobs, plot_jobs, derivatives_dir, dataset_njobs, dataset_subs,
             self.global_config_path, dataset_cfg_overrides,
             analysis_mode, analysis_id, cfg_policy, sub_policy, False, False,
-            qa_subject, qa_dataset, qa_multi_dataset, qc_dataset, qc_multi_dataset,
-            False, False, not requested_any_scope,
+            modes.subject, modes.dataset, modes.multi, False, True,
         )
         worker = Worker(run_all_dispatch, *args, output_layout=self._output_layout(),
                         output_format=self._output_format(), report_options=self.report_options_group.as_json(),
@@ -4140,13 +4101,44 @@ def _jobs_spin_box(maximum: Optional[int] = None) -> JobsSpinBox:
     return JobsSpinBox(maximum or os.cpu_count() or 1)
 
 
-def _report_options_group(form: QFormLayout, store: QSettings, plot_jobs: QSpinBox) -> ReportOptionsGroup:
+def _report_boxes() -> Tuple[QCheckBox, QCheckBox, QCheckBox]:
+    """The plotting tab's three report choices (decision 16: the reports the command line's flags build), the subject
+    report ticked."""
+    boxes = tuple(QCheckBox(REPORT_LABELS[level]) for level in ("subject", "dataset", "multi"))
+    boxes[0].setChecked(True)
+    return boxes
+
+
+def _modes_ticked(subject: QCheckBox, dataset: QCheckBox, multi: QCheckBox, every_when_none: bool = False):
+    """The reports the choices ask for; with none ticked the subject reports (:func:`meg_qc.report.modes.modes_of`),
+    or every report with ``every_when_none`` (Run ALL, as ``run-meegqc --run-all``)."""
+    asked = (subject.isChecked(), dataset.isChecked(), multi.isChecked())
+    return modes_of(*asked, all_reports=every_when_none and not any(asked))
+
+
+def _plot_refusal(dataset_paths, modes, input_tsv, output_report) -> Optional[str]:
+    """Why a plotting request cannot run, in the command line's words (None when it can)."""
+    try:
+        check_request(dataset_paths, modes, input_tsv, output_report)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
+def _with_dataset_reports(window, modes, dataset_paths, derivatives_dir, layout: str, profile: tuple, start) -> None:
+    """``start(build)``: at once (build True) unless a multi-dataset report is asked without the dataset reports; then
+    the dataset reports it links to that are missing or older are found off the GUI thread and asked about once
+    (:func:`.missing_reports.ask_then`)."""
+    if modes.multi and not modes.dataset:
+        missing_reports.ask_then(window, dataset_paths, derivatives_dir, layout, profile, start)
+    else:
+        start(True)
+
+
+def _report_options_group(form: QFormLayout, store: QSettings) -> ReportOptionsGroup:
     """The plotting tab's report options (:mod:`.report_options_group`), a row
-    of ``form`` named by the group, its choices kept in ``store``, its
-    switches that need several jobs following ``plot_jobs``."""
+    of ``form`` named by the group, its choices kept in ``store``."""
     group = ReportOptionsGroup(store, form.parentWidget())
-    group.set_plot_jobs(plot_jobs.value())
-    plot_jobs.valueChanged.connect(group.set_plot_jobs)
     form.addRow(f"{report_options_group.TITLE}:", group)
     return group
 

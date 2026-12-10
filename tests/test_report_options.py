@@ -2,7 +2,7 @@
 read by both commands that build reports and handed by the plotting dispatch
 to every report builder; the parts a report holds (M3.3: --parts, --skip-parts,
 --add-parts), the presets, and what a page built with options says
-(meg_qc.plotting.page_sections)."""
+(meg_qc.plotting.page_sections: the selection of parts)."""
 from __future__ import annotations
 
 import argparse
@@ -20,16 +20,14 @@ from meg_qc.report.parts import FAMILIES, FAMILY_KEYS
 
 ALL_FLAGS = [option.flag for option in OPTIONS]
 #: Each option given on the command line, and the value it then has.
-ON = {"values_once": (["--store-values-once"], True),
-      "parts": (["--parts", "std,psd"], ("std", "psd")), "skip_parts": (["--skip-parts", "flags"], ("flags",)),
+ON = {"parts": (["--parts", "std,psd"], ("std", "psd")), "skip_parts": (["--skip-parts", "flags"], ("flags",)),
       "add_parts": (["--add-parts", "per_dataset"], ("per_dataset",)), "split_output": (["--split-output"], True),
       "trace_envelope": (["--trace-envelope"], True), "trace_float32": (["--float32-traces"], True),
-      "heatmap_float32": (["--float32-heatmaps"], True), "tabs_side_by_side": (["--build-tabs-side-by-side"], True)}
+      "heatmap_float32": (["--float32-heatmaps"], True)}
 ALL_ON_ARGS = [arg for args, _value in ON.values() for arg in args]
 ALL_ON = ReportOptions(**{name: value for name, (_args, value) in ON.items()})
 BUILDERS = ("meg_qc.report.build.make_subject_reports", "meg_qc.report.dataset_build.make_dataset_reports",
-            "meg_qc.plotting.meg_qc_multi_dataset_plots.make_multi_dataset_plots_meg_qc",
-            "meg_qc.plotting.meg_qc_dataset_qc_plots.make_dataset_qc_plots_multi_meg_qc")
+            "meg_qc.report.multi_build.make_multi_dataset_reports")
 
 
 def test_every_option_has_a_flag_a_help_text_and_what_the_gui_shows():
@@ -50,28 +48,23 @@ def test_every_option_has_a_flag_a_help_text_and_what_the_gui_shows():
     assert not parts.lossless and "names the parts it leaves out" in parts.help and "--list-parts" in parts.help
 
 
-def test_the_lossy_options_say_what_is_lost_and_what_a_page_built_with_them_changed():
+def test_the_lossy_options_say_what_is_lost():
     """M3.1g: the envelope and the 32-bit heatmaps lose something, and say what in their help, label and
-    tooltip; each has the sentence a page built with it says (from the definition), with its count."""
+    tooltip (a report built with them lists them in its report information)."""
     by_name = {option.name: option for option in OPTIONS}
     envelope, float32 = by_name["trace_envelope"], by_name["heatmap_float32"]
     assert ENVELOPE_BINS == 2000
     assert envelope.flag == "--trace-envelope" and float32.flag == "--float32-heatmaps"
     for option in (envelope, float32):
         assert not option.lossless and not option.metavar
-        for text in (option.help, option.tooltip, option.note):
+        for text in (option.help, option.tooltip):
             assert "nothing is lost" not in text and "lose nothing" not in text
-        assert "{count}" in option.note and option.flag in option.note
-        assert option.note.format(count=7).count("(7 in this report)") == 1
     for text in (envelope.help, envelope.tooltip):
         assert "zooming in shows" in text and "not every sample" in text and "4,000" in text and "2,000" in text
-    assert "zooming in does not show every sample" in envelope.note
     assert "Long traces" in envelope.label and "envelope" in envelope.label
     for text in (float32.help, float32.tooltip):
         assert "32-bit floats" in text and "about 7 significant digits" in text
-    assert "32-bit" in float32.label and "about 7 significant digits" in float32.note
-    # Only the options that lose something by changing values have a sentence of their own.
-    assert {option.name for option in OPTIONS if option.note} == {"trace_envelope", "heatmap_float32"}
+    assert "32-bit" in float32.label
 
 
 def test_the_compact_preset_turns_on_every_option_that_makes_reports_smaller_without_leaving_a_section_out():
@@ -79,7 +72,7 @@ def test_the_compact_preset_turns_on_every_option_that_makes_reports_smaller_wit
     its own (given with the preset, no error); a page lists the fields, not the preset."""
     (compact,) = PRESETS
     assert compact.name == "compact" and compact.flag == "--compact" and compact.label == "Compact"
-    assert compact.fields == ("values_once", "trace_envelope", "trace_float32", "heatmap_float32")
+    assert compact.fields == ("trace_envelope", "trace_float32", "heatmap_float32")
     by_name = {option.name: option for option in OPTIONS}
     assert all(type(getattr(ReportOptions(), name)) is bool for name in compact.fields)
     assert "parts" not in compact.fields and "split_output" not in compact.fields
@@ -92,13 +85,13 @@ def test_the_compact_preset_turns_on_every_option_that_makes_reports_smaller_wit
     add_report_options(parser)
     on = ReportOptions(**dict.fromkeys(compact.fields, True))
     assert report_options_from(parser.parse_args(["--compact"])) == on
-    assert report_options_from(parser.parse_args(["--compact", "--trace-envelope", "--store-values-once"])) == on
+    assert report_options_from(parser.parse_args(["--compact", "--trace-envelope", "--float32-traces"])) == on
     assert report_options_from(parser.parse_args(["--compact", "--split-output", "--parts", "psd"])) == (
         dataclasses.replace(on, split_output=True, parts=("psd",)))
     # Each of its options is still its own flag.
     assert report_options_from(parser.parse_args(["--float32-heatmaps"])) == ReportOptions(heatmap_float32=True)
     assert given(report_options_from(parser.parse_args(["--compact"]))) == (
-        "--store-values-once --trace-envelope --float32-traces --float32-heatmaps")
+        "--trace-envelope --float32-traces --float32-heatmaps")
 
 
 def test_the_defaults_are_the_reports_without_any_option():
@@ -106,7 +99,7 @@ def test_the_defaults_are_the_reports_without_any_option():
     assert all(getattr(options, f.name) in (False, ()) for f in dataclasses.fields(ReportOptions))
     assert options.parts == options.skip_parts == options.add_parts == ()
     with pytest.raises(dataclasses.FrozenInstanceError):
-        options.values_once = True
+        options.split_output = True
     with pytest.raises(dataclasses.FrozenInstanceError):
         options.parts = ("psd",)
     assert hash(ALL_ON) == hash(ReportOptions(**{name: value for name, (_a, value) in ON.items()}))
@@ -127,11 +120,9 @@ def test_the_families_are_one_vocabulary_of_the_parts():
     """M3.3: the dataset-level pages map their tabs to the families of the one definition of parts."""
     assert len(set(FAMILY_KEYS)) == len(FAMILIES) and all(re.fullmatch(r"[a-z]+", k) for k in FAMILY_KEYS)
     assert all(label and tooltip.endswith(".") for _key, label, tooltip in FAMILIES)
-    from meg_qc.plotting import meg_qc_dataset_plots, meg_qc_dataset_qc_plots
-    for name, section_of in {"dataset QA": meg_qc_dataset_plots.SECTION_OF,
-                             "QC": meg_qc_dataset_qc_plots.SECTION_OF}.items():
-        assert set(section_of.values()) <= set(FAMILY_KEYS), name
-    assert set(meg_qc_dataset_qc_plots.METRIC_ORDER) - set(meg_qc_dataset_qc_plots.SECTION_OF) == {"GQI"}
+    # every level's report is made from the parts, which name their family (none for the context parts)
+    from meg_qc.report.parts import PARTS
+    assert {p.family for p in PARTS} - {None} <= set(FAMILY_KEYS) | {"gqi"}
 
 
 @pytest.mark.parametrize("flag, text, value", [("--parts", "psd", ("psd",)), ("--parts", " psd , std,", ("psd", "std")),
@@ -170,67 +161,20 @@ def test_list_parts_prints_every_part_and_stops(capsys):
 
 def test_the_options_a_page_was_built_with_are_listed_from_the_definition(monkeypatch):
     assert given(ReportOptions()) == ""
-    assert given(ALL_ON) == ("--store-values-once --parts std,psd --skip-parts flags --add-parts per_dataset "
+    assert given(ALL_ON) == ("--parts std,psd --skip-parts flags --add-parts per_dataset "
                              "--split-output --trace-envelope --float32-traces --float32-heatmaps")
     assert given(ReportOptions(split_output=True)) == "--split-output"
-    # 3.1h: an option that changes how a report is built, not the report, is not listed: its page is the page.
-    assert given(ReportOptions(tabs_side_by_side=True)) == ""
-    assert [option.name for option in OPTIONS if not option.on_page] == ["tabs_side_by_side"]
     # A later option is listed from its entry in OPTIONS alone.
     from meg_qc.plotting import report_flags as F
     later = dataclasses.replace(F.OPTIONS[0], flag="--a-later-option")
     monkeypatch.setattr(F, "OPTIONS", (later,) + F.OPTIONS[1:])
-    assert F.given(ReportOptions(values_once=True)) == "--a-later-option"
-
-
-def test_a_page_built_with_options_says_so_and_names_the_families_it_leaves_out():
-    from meg_qc.plotting import page_sections
-    from meg_qc.plotting.page_sections import note_html
-    assert note_html(ReportOptions(), FAMILY_KEYS) == ""
-    options = ReportOptions(parts=("psd", "std"))
-    page_sections.start(options, "dataset")
-    try:
-        note = note_html(options, ("std", "ptp", "psd", "ecg"))
-        assert note == ("<p><strong>Parts left out:</strong> this report leaves out PtP and ECG because it was "
-                        "built with --parts psd,std; what it leaves out says nothing about the data.</p>"
-                        "<p><strong>Report options:</strong> --parts psd,std</p>")
-        # Families this kind of report does not have are not named; the options are listed all the same.
-        assert note_html(options, ("std",)) == "<p><strong>Report options:</strong> --parts psd,std</p>"
-    finally:
-        page_sections.start()
-    assert note_html(ReportOptions(split_output=True), FAMILY_KEYS) == (
-        "<p><strong>Report options:</strong> --split-output</p>")
-    assert note_html(ReportOptions(tabs_side_by_side=True), FAMILY_KEYS) == "", "the page as without it"
-    assert note_html(ReportOptions(tabs_side_by_side=True, split_output=True), FAMILY_KEYS) == (
-        "<p><strong>Report options:</strong> --split-output</p>")
-
-
-def test_the_page_builds_the_families_its_level_selects():
-    from meg_qc.plotting import page_sections
-    section_of = {"STD": "std", "PSD": "psd"}
-    items = [("STD", 1), ("GQI", 2), ("PSD", 3)]
-    page_sections.start(ReportOptions(parts=("psd",)), "dataset")
-    try:
-        assert page_sections.builds("psd") and page_sections.builds(None) and not page_sections.builds("std")
-        assert page_sections.kept(items, section_of) == [("GQI", 2), ("PSD", 3)]
-        assert page_sections.kept(enumerate(items), section_of, lambda item: item[1][0]) == [(1, ("GQI", 2)),
-                                                                                               (2, ("PSD", 3))]
-        # A selector of another level selects nothing of this one; a part's id selects its family.
-        page_sections.start(ReportOptions(parts=("multi.std",)), "dataset")
-        assert not page_sections.builds("std")
-        page_sections.start(ReportOptions(parts=("dataset.std.map",)), "dataset")
-        assert page_sections.builds("std") and not page_sections.builds("psd")
-        page_sections.start(ReportOptions(skip_parts=("psd",)), "multi")
-        assert page_sections.builds("std") and not page_sections.builds("psd")
-    finally:
-        page_sections.start()
-    assert page_sections.kept(items, section_of) == items
+    assert F.given(ReportOptions(parts=("std",))) == "--a-later-option std"
 
 
 def _plotting_command(monkeypatch, flags):
     seen = {}
     monkeypatch.setattr(cli, "run_plotting_dispatch", lambda **kw: seen.update(kw))
-    monkeypatch.setattr(sys, "argv", ["run-meegqc-plotting", "--inputdata", "/data/ds", "--all", *flags])
+    monkeypatch.setattr(sys, "argv", ["run-meegqc-plotting", "--inputdata", "/data/ds", "--all-reports", *flags])
     cli.get_plots()
     return seen["report_options"]
 
@@ -292,8 +236,8 @@ def _calculated(root, name):
     return ds
 
 
-@pytest.mark.parametrize("given", [None, ReportOptions(values_once=True),
-                                   ReportOptions(trace_float32=True, values_once=True)],
+@pytest.mark.parametrize("given", [None, ReportOptions(trace_float32=True),
+                                   ReportOptions(trace_float32=True, split_output=True)],
                          ids=["the GUI's call (nothing new)", "one option", "both"])
 def test_the_dispatch_hands_the_options_to_every_report_builder(tmp_path, monkeypatch, given):
     received = {}
@@ -304,10 +248,10 @@ def test_the_dispatch_hands_the_options_to_every_report_builder(tmp_path, monkey
     first, second = _calculated(tmp_path, "ds_a"), _calculated(tmp_path, "ds_b")
     if given is None:
         # As the GUI calls it: positional arguments, nothing about the options.
-        cli.run_plotting_dispatch([str(first), str(second)], None, None, None, None, 1, True, True, True, True,
-                                  True, False, False, False, "non-profile", None, logger=lambda *_: None)
+        cli.run_plotting_dispatch([str(first), str(second)], None, None, None, None, 1, True, True, True, False,
+                                  True, "non-profile", None, logger=lambda *_: None)
     else:
-        cli.run_plotting_dispatch([str(first), str(second)], all_modes=True, report_options=given,
+        cli.run_plotting_dispatch([str(first), str(second)], all_reports=True, report_options=given,
                                   logger=lambda *_: None)
     assert set(received) == set(BUILDERS)
     assert all(options == (given or ReportOptions()) for options in received.values()), received
@@ -317,9 +261,10 @@ def test_the_dispatch_hands_the_options_to_every_report_builder(tmp_path, monkey
     ("meg_qc.create_plots", "get_plots", "make_subject_reports", 1),
     ("meg_qc.create_dataset_plots", "get_dataset_plots", "make_dataset_reports", 1),
     ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_reports", 1),
-    ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_dataset_qc_plots_multi_meg_qc", 2),
-    ("meg_qc.create_multi_dataset_plots", "get_multi_dataset_plots", "make_multi_dataset_plots_meg_qc", 2),
-], ids=["subject", "dataset (QA helper)", "dataset (QC helper)", "multi-dataset QC", "multi-dataset QA"])
+    ("meg_qc.create_dataset_qc_plots", "get_dataset_qc_plots", "make_multi_dataset_reports", 2),
+    ("meg_qc.create_multi_dataset_plots", "get_multi_dataset_plots", "make_multi_dataset_reports", 2),
+], ids=["subject", "dataset (dataset helper)", "dataset (QC helper)", "multi-dataset (QC helper)",
+        "multi-dataset"])
 def test_the_module_helpers_hand_the_report_options_to_their_builder(monkeypatch, module, function, builder,
                                                                      datasets):
     """M3.1f (3.1e's defect e): the module helpers meg_qc/create_*.py read the
@@ -340,28 +285,15 @@ def test_the_module_helpers_hand_the_report_options_to_their_builder(monkeypatch
     assert len(seen) == 2
 
 
-def test_the_option_to_build_tabs_side_by_side_says_what_it_costs():
-    """M3.1h: its flag, help, label and tooltip say what it does and costs (more memory while the reports are
-    built), that it is bounded by the plotting's jobs, and that nothing is lost; not in --compact."""
-    option = next(option for option in OPTIONS if option.name == "tabs_side_by_side")
-    assert option.flag == "--build-tabs-side-by-side" and option.label == "Build tabs side by side"
-    assert option.lossless and not option.on_page and not option.note and not option.metavar
-    for text in (option.help, option.tooltip):
-        assert "more memory while they are built" in text and "QA and QC reports" in text and "jobs" in text
-    assert "side by side" in option.help and "at the same time" in option.tooltip
-    assert "--njobs" in option.help and "-1: one per tab, never more than the machine's cores" in option.help
-    assert all("tabs_side_by_side" not in preset.fields for preset in PRESETS)
-
-
 @pytest.mark.parametrize("flags, n_jobs", [([], 1), (["--njobs", "3"], 3), (["--njobs", "-1"], -1)])
 def test_the_qc_helper_hands_its_number_of_jobs_to_both_builders(monkeypatch, flags, n_jobs):
     """M3.1h: meg_qc/create_dataset_qc_plots.py takes --njobs and hands it to the report it builds: the
-    dataset report for one dataset (3.3c2), the multi-dataset QC report for several."""
+    dataset report for one dataset (3.3c2), the multi-dataset report for several (3.3c3)."""
     import importlib
     from types import SimpleNamespace
     script = importlib.import_module("meg_qc.create_dataset_qc_plots")
     seen = []
-    for builder in ("make_dataset_reports", "make_dataset_qc_plots_multi_meg_qc"):
+    for builder in ("make_dataset_reports", "make_multi_dataset_reports"):
         monkeypatch.setattr(script, builder, lambda *a, **k: seen.append(k.get("n_jobs")) or "x")
     monkeypatch.setattr(script, "analysis_for", lambda *a, **k: SimpleNamespace(source="ds"))
     for inputs in (["/data/ds1"], ["/data/ds1", "/data/ds2"]):
@@ -371,13 +303,13 @@ def test_the_qc_helper_hands_its_number_of_jobs_to_both_builders(monkeypatch, fl
 
 
 def test_the_dispatch_hands_its_number_of_jobs_to_every_dataset_level_builder(tmp_path, monkeypatch):
-    """M3.1h: every dataset-level builder has the plotting's --njobs (the dataset report since 3.3c2: QA and QC
-    in one)."""
+    """M3.1h: every dataset-level builder has the plotting's --njobs (the dataset report since 3.3c2, the
+    multi-dataset report since 3.3c3: QA and QC in one)."""
     received = {}
     for name in BUILDERS:
         def builder(*args, _name=name, **kwargs):
             received[_name] = kwargs.get("n_jobs")
         monkeypatch.setattr(name, builder)
     first, second = _calculated(tmp_path, "ds_a"), _calculated(tmp_path, "ds_b")
-    cli.run_plotting_dispatch([str(first), str(second)], all_modes=True, njobs=-1, logger=lambda *_: None)
+    cli.run_plotting_dispatch([str(first), str(second)], all_reports=True, njobs=-1, logger=lambda *_: None)
     assert received == dict.fromkeys(BUILDERS, -1)

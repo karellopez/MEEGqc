@@ -19,7 +19,7 @@ from typing import List, Optional
 
 import numpy as np
 
-from meg_qc.report.figures.amplitude import _jitter, channel_dots
+from meg_qc.report.figures.amplitude import INSIDE, _jitter, channel_dots
 from meg_qc.report.figures.common import (add_annotation, add_shape, add_trace, arr, axis, hover_line, num, qc_marks,
                                           spec)
 from meg_qc.report.figures.spectra import _area_lines
@@ -58,7 +58,7 @@ def _threshold_line(s: dict, d: Drift) -> None:
     add_annotation(s, {"xref": "x", "x": d.threshold, "yref": "paper", "y": 0.02, "yanchor": "bottom",
                        "xanchor": "left", "xshift": 4, "text": f"drifting above {num(d.threshold)} {d.unit}",
                        "showarrow": False, "font": {"size": 11, "color": "@p:flag.high"},
-                       "bgcolor": "@u:surface/0.8"}, qc=True)
+                       "bgcolor": "@u:surface/0.8", **INSIDE, "prefers": "left"}, qc=True)
 
 
 def traces(d: Drift, areas: dict, system: str, *, dtype: str = "f8", help: Optional[str] = None) -> Optional[dict]:

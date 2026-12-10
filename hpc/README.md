@@ -48,7 +48,7 @@ apptainer run --containall \
   --inputdata /mnt_IN \
   --config /mnt_config/settings.ini \
   --derivatives_output /mnt_OUT \
-  --analysis_mode new --run-all --all
+  --analysis_mode new --run-all --all-reports
 ```
 
 See [`BUILD_APPTAINER_IMAGE.md`](BUILD_APPTAINER_IMAGE.md) and

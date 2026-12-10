@@ -18,8 +18,9 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
+import pandas as pd
 
-from meg_qc.plotting.meg_qc_dataset_plots import MODULES, _run_rows_dataframe
+from meg_qc.plotting.reference_sources import parse_plugin_references, remember_label, source_key
 from meg_qc.summaries import (
     CH_TYPES,
     RecordingTables,
@@ -843,3 +844,53 @@ def accumulators_from_tables(run_records: Dict[str, RunRecord]) -> Dict[str, ChT
         record = run_records[key]
         _update_accumulator_for_loaded_run(acc_by_type, record, read_recording_tables(record))
     return acc_by_type
+
+
+# --- frozen with the oracle (3.3c3): the dataset report's module list and its recording rows' table, as
+# meg_qc.plotting.meg_qc_dataset_plots had them before the old dataset-level report code was deleted ---
+MODULES = ("STD", "PTP", "PSD", "ECG", "EOG", "Muscle")
+
+
+def _run_rows_dataframe(rows: List[RunMetricRow]) -> pd.DataFrame:
+    if not rows:
+        return pd.DataFrame()
+    for row in rows:  # plugin display names read from the recordings' tables
+        remember_label(source_key(row.ecg_signal_source), row.ecg_signal_source_label)
+        remember_label(source_key(row.eog_signal_source), row.eog_signal_source_label)
+        for source, label in parse_plugin_references(row.plugin_references).items():
+            remember_label(source, label)
+    df = pd.DataFrame([row.__dict__ for row in rows])
+    numeric_cols = [
+        "std_mean", "std_median", "std_upper_tail", "std_median_norm", "std_upper_tail_norm",
+        "ptp_mean", "ptp_median", "ptp_upper_tail", "ptp_median_norm", "ptp_upper_tail_norm",
+        "mains_ratio", "mains_harmonics_ratio", "ecg_mean_abs_corr", "ecg_p95_abs_corr",
+        "eog_mean_abs_corr", "eog_p95_abs_corr", "muscle_mean", "muscle_median", "muscle_p95",
+        "head_max_displacement", "head_fd_mean", "head_fd_percent", "head_max_rotation",
+        "head_origin_x", "head_origin_y", "head_origin_z",
+    ]
+    for col in numeric_cols:
+        if col in df.columns:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+    for col in ["subject", "session", "task", "run", "condition", "acquisition", "recording", "processing", "channel_type"]:
+        if col in df.columns:
+            df[col] = df[col].fillna("n/a").astype(str)
+
+    def _cond_display(row: pd.Series) -> str:
+        parts = []
+        if row["task"] != "n/a":
+            parts.append(row["task"])
+        return ", ".join(parts) if parts else "all recordings"
+
+    df["condition_label"] = df.apply(_cond_display, axis=1)
+    df["hover_entities"] = (
+        "sub=" + df["subject"]
+        + "<br>ses=" + df["session"]
+        + "<br>task=" + df["task"]
+        + "<br>run=" + df["run"]
+        + "<br>acq=" + df["acquisition"]
+        + "<br>recording=" + df["recording"]
+        + "<br>proc=" + df["processing"]
+        + "<br>channel_type=" + df["channel_type"]
+        + "<br>run_key=" + df["run_key"].astype(str)
+    )
+    return df

@@ -1,4 +1,4 @@
-"""Building the subject reports of a dataset (M3.3): the plotting's ``--qa-subject``.
+"""Building the subject reports of a dataset (M3.3): the plotting's ``--subject-report``.
 
 :func:`make_subject_reports` finds what the analysis holds (one scan of its
 folder, :func:`meg_qc.outputs.scan`), builds each subject's report of each
@@ -24,6 +24,7 @@ from meg_qc.plotting.page_sections import selection_of
 from meg_qc.plotting.report_flags import given
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.report import page as PAGE
+from meg_qc.report.modes import FLAGS
 from meg_qc.report.parts import LEVEL_LABELS, holds_something, selected, selection_text
 from meg_qc.report.parts_note import parts_note
 from meg_qc.report.reading import subject_data, subject_modalities
@@ -58,12 +59,13 @@ def options_shown(options: ReportOptions) -> List[tuple]:
     return [("Report options", f"<code>{flags}</code>" if flags else "the defaults: every part, full detail, one file")]
 
 
-def report_command(options: ReportOptions) -> str:
+def report_command(options: ReportOptions, flag: str = FLAGS["subject"], inputs: str = "<dataset>") -> str:
     """The command a reader runs to build the report again: the one that built it when it came from the
-    command line, else the plotting command with its options."""
+    command line, else the plotting command with the report's flag (``--subject-report``, ``--dataset-report``,
+    ``--multi-dataset-report``) and its options."""
     if sys.argv and Path(sys.argv[0]).name in ("run-meegqc-plotting", "run-meegqc", "meegqc-plotting"):
         return " ".join([Path(sys.argv[0]).name] + sys.argv[1:])
-    return " ".join(x for x in ("run-meegqc-plotting --inputdata <dataset> --qa-subject", given(options)) if x)
+    return " ".join(x for x in (f"run-meegqc-plotting --inputdata {inputs} {flag}", given(options)) if x)
 
 
 def _write(analysis: Analysis, subject: str, modality: str, report, split: bool) -> Path:

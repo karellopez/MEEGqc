@@ -168,6 +168,7 @@
     if (ro) ro.observe(el);
     await fitCamera(el);
     await fitTitles(el);
+    flatTicks(el);   // the first draw's afterplot came before its hook
   }
   /** Resize a drawn figure to its element (its height the card's), in the draw queue, so a page that waits for the
       queue waits for the resize too; then its axis titles are fitted again. A window resize asks for every figure
@@ -319,6 +320,87 @@
     if ((fl.margin.t || 0) < need) upd["margin.t"] = need;
     if (Object.keys(upd).length) await Plotly.relayout(el, upd);
   }
+  /** A figure's threshold labels (annotations marked ``inside``: "noisy above", "flat below", "drifting above") kept
+      inside its plot at every width and value: each on the side of its line it prefers when it fits there, else on the
+      other side, else centered on the line and moved inside (LAY.labelSide); labels that would meet one another on
+      rows of their own, upward from the plot's foot (LAY.labelRows). Laid out again after every draw; a relayout only
+      when a label moves. */
+  function placeThresholds(el) {
+    const fl = el._fullLayout, anns = (el.layout && el.layout.annotations) || [];
+    if (!fl || !fl._size || !anns.some((a) => a.inside)) return;
+    const s = fl._size, width = new Map();
+    for (const g of el.querySelectorAll(".infolayer .annotation")) { const r = g.getBoundingClientRect(); if (r.width) width.set(+g.getAttribute("data-index"), r.width); }
+    const placed = [];
+    anns.forEach((a, i) => {
+      const xa = fl[(a.xref || "x").replace("x", "xaxis")];
+      if (!a.inside || a.visible === false || !width.has(i) || !xa || !xa.l2p) return;
+      const x = xa._offset + xa.l2p(+a.x), w = width.get(i);
+      const [anchor, shift] = LAY.labelSide(x, w, s.l, s.l + s.w, a.prefers || a.xanchor, Math.abs(a.gap || 4));
+      const left = x + shift - (anchor === "left" ? 0 : anchor === "right" ? w : w / 2);
+      placed.push({ i, a, anchor, shift: Math.round(shift), span: [left, left + w] });
+    });
+    const rows = LAY.labelRows(placed.map((p) => p.span)), upd = {};
+    placed.forEach((p, k) => {
+      const ys = 16 * rows[k];
+      if (p.a.xanchor === p.anchor && Math.round(p.a.xshift || 0) === p.shift && (p.a.yshift || 0) === ys) return;
+      Object.assign(upd, { [`annotations[${p.i}].xanchor`]: p.anchor, [`annotations[${p.i}].xshift`]: p.shift, [`annotations[${p.i}].yshift`]: ys });
+    });
+    if (Object.keys(upd).length) Plotly.relayout(el, upd).catch(fail);
+  }
+  /** A figure's numeric x axes (``s.flat_ticks``: the multi-dataset report's own figures) keep their tick labels
+      level and apart at every width and zoom: where plotly would slant them, or they would meet, they stand level and
+      a longer step (LAY.nextStep) draws fewer, never fewer than two, and two that still meet (or one left where
+      plotly hid the other past the figure's edge) are written in the report's compact form (``exponentformat:
+      "power"``, as its spectra's axes); never a smaller font. Another width or zoom starts again from plotly's own
+      ticks. An axis whose spec sets its own angle or step is left as it is. The width is the figure's and a range
+      counts only when the reader zoomed (the plot's width, and an automatic range, move with the margins the labels
+      take), and each width and zoom gets at most FLAT_RUNS relayouts. */
+  const FLAT_RUNS = 8, FLAT_SET = ["tickmode", "tick0", "dtick", "exponentformat"];
+  function flatTicks(el) {
+    const L = live.get(el), fl = el._fullLayout;
+    if (!L || !L.s || !L.s.flat_ticks || !fl || !fl._size) return;
+    const own = L.s.layout || {}, upd = {};
+    const axes = Object.keys(fl).filter((k) => /^xaxis\d*$/.test(k) && fl[k] && fl[k].type === "linear" &&
+      (own[k] || {}).tickangle === undefined && (own[k] || {}).dtick === undefined);
+    if (!axes.length) return;
+    // the width, and the range the reader zoomed to (an automatic range moves with the margins the labels take)
+    const key = Math.round(fl.width) + "|" + axes.map((k) => (fl[k].autorange ? "auto" : fl[k].range.map((v) => (+v).toPrecision(6)).join(","))).join(";");
+    const F = L.flat || {}, mine = axes.some((k) => fl[k].tickangle === 0);
+    if (F.key !== key || (F.set && !mine)) {
+      // another width or zoom: plotly's own ticks again (a figure drawn anew has them already)
+      L.flat = { key, runs: 0, set: false };
+      if (F.key !== undefined && F.set && mine) {
+        for (const k of axes) for (const a of FLAT_SET) upd[`${k}.${a}`] = null;
+        L.flat.runs = 1;
+        Plotly.relayout(el, upd).catch(fail);
+        return;
+      }
+    }
+    if (L.flat.runs >= FLAT_RUNS) return;
+    for (const k of axes) {
+      const ax = fl[k], d = +ax.dtick, t0 = +ax.tick0 || 0;
+      const texts = el.querySelectorAll(`.xaxislayer-above .${ax._id}tick text`);
+      const boxes = Array.from(texts).map((t) => t.getBoundingClientRect()).filter((b) => b.width).sort((a, b) => a.left - b.left);
+      const slanted = ax.tickangle !== 0 && ((ax._tickAngles || {})[ax._id + "tick"] || 0) !== 0;
+      // a label plotly hid (past the figure's edge) leaving one: the compact form, at the step before when a longer
+      // one left it
+      if (boxes.length < 2 && texts.length >= 2 && ax.exponentformat !== "power") {
+        upd[`${k}.exponentformat`] = "power";
+        if ((L.flat.prev || {})[k]) upd[`${k}.dtick`] = L.flat.prev[k];
+        continue;
+      }
+      if (!slanted && !boxes.some((b, i) => i && b.left < boxes[i - 1].right + 6)) continue;
+      upd[`${k}.tickangle`] = 0;
+      if (!(d > 0)) continue;
+      const step = LAY.nextStep(d);
+      if (LAY.tickCount(ax.range[0], ax.range[1], t0, step) >= 2) {
+        Object.assign(upd, { [`${k}.tickmode`]: "linear", [`${k}.tick0`]: t0, [`${k}.dtick`]: step });
+        (L.flat.prev = L.flat.prev || {})[k] = d;
+      }
+      else if (ax.exponentformat !== "power") upd[`${k}.exponentformat`] = "power";
+    }
+    if (Object.keys(upd).length) { L.flat.runs += 1; L.flat.set = true; Plotly.relayout(el, upd).catch(fail); }
+  }
   // ------------------------------------------------------------------ an EEG head in 3-D: its camera, its QC marks
   /** A figure with a frame (``s.frame3d``, meg_qc.report.figures.scene3d.frame) has its camera set at the nearest
       distance at which the drawn head stays whole turned to any side (``LAY.fitDistance``), for the figure's own size
@@ -400,10 +482,12 @@
       pts: Array.from(xs, (x, i) => ({ x: xa._offset + xa.l2p(x), y: ya._offset + ya.l2p(ys[i]), depth: i, seen: true })) };
   }
   /** The names written over a figure when its Names choice is Shown (a halo of the plot's color under each, beside its
-      sensor), nearest first, one that would overlap a name already written or leave the figure left out, and a line
-      under the figure saying how many are written (BIDS Manager's corner note). Again on every turn, zoom and size. */
+      sensor), nearest first, each just under its sensor or, where a QC mark is drawn there, beside the mark (a mark
+      never covers a name); one that would overlap a name already written or a mark, or leave the figure, left out; and
+      a line under the figure saying how many are written (BIDS Manager's corner note). Again on every turn, zoom, size
+      and QC switch. */
   function applyNames(el) {
-    const L = live.get(el), n = L && L.s.names, cell = el.closest(".vcell");
+    const L = live.get(el), n = L && L.s && L.s.names, cell = el.closest(".vcell");
     if (!n || !cell) return;
     const ctl = (L.all || allControls(el)).find((c) => c.names);
     let layer = cell.querySelector(":scope > .names-layer"), note = cell.querySelector(":scope > .names-note");
@@ -411,16 +495,38 @@
     if (!layer) { layer = document.createElement("div"); layer.className = "names-layer"; layer.setAttribute("aria-hidden", "true"); el.parentElement.insertBefore(layer, el.nextSibling); }
     Object.assign(layer.style, { left: el.offsetLeft + "px", top: el.offsetTop + "px", width: el.offsetWidth + "px", height: el.offsetHeight + "px" });
     const { area, pts } = namePoints(el, n), order = pts.map((_p, i) => i).filter((i) => pts[i].seen).sort((a, b) => pts[a].depth - pts[b].depth);
-    const size = nameSizes(layer, n.text);
-    const boxes = order.map((i) => { const [w, h] = size[i], x = pts[i].x - w / 2, y = pts[i].y + 4; return [x, y, x + w, y + h]; });
-    const kept = LAY.placeLabels(boxes, area), at = new Map(kept.map((k) => [order[k], boxes[k]]));
+    const size = nameSizes(layer, n.text), marks = markBoxes(el), reach = marks.length ? marks[0][2] - marks[0][0] : 0;
+    const choices = order.map((i) => { const [w, h] = size[i]; return LAY.nameChoices(pts[i].x, pts[i].y, w, h, reach / 2); });
+    const at = new Map(LAY.placeAround(choices, area, marks).map(([k, b]) => [order[k], b]));
     // each name moved by a transform, the others hidden: during a turn the names are moved, never made again
     layer._spans.forEach((sp, i) => { const b = at.get(i); sp.classList.toggle("off", !b); if (b) sp.style.transform = `translate(${b[0]}px,${b[1]}px)`; });
     if (!note) { note = document.createElement("p"); note.className = "note names-note"; cell.appendChild(note); }
-    const all = order.length, where = n.at ? " of the sensors facing you" : "";
-    const text = kept.length === all ? `Every name written (${all}${where}).`
-      : `${kept.length} of the ${all} names${where} written: the others would overlap a name or leave the figure; ${n.at ? "zoom in or turn the map" : "zoom in"} to read them.`;
+    const all = order.length, where = n.at ? " of the sensors facing you" : "", them = marks.length ? "a name or a QC mark" : "a name";
+    const text = at.size === all ? `Every name written (${all}${where}).`
+      : `${at.size} of the ${all} names${where} written: the others would overlap ${them} or leave the figure; ${n.at ? "zoom in or turn the map" : "zoom in"} to read them.`;
     if (note.textContent !== text) note.textContent = text;
+  }
+  /** The boxes of a figure's QC marks as the reader sees them (none with QC off): a 3-D map's marks drawn over its
+      scene (:func:`markPoints`), a 2-D figure's QC traces' markers (their size and line, the halo's the widest); each
+      [left, top, right, bottom] in the figure's pixels. */
+  function markBoxes(el) {
+    const L = live.get(el), fl = el._fullLayout;
+    if (!prefs.qc || !L || !fl) return [];
+    if (L.s.marks3d) { const r = MARK.r + MARK.width / 2 + MARK.halo; return markPoints(el, cameraOf(el)).map((p) => [p.x - r, p.y - r, p.x + r, p.y + r]); }
+    const out = [];
+    for (const i of (L.qc && L.qc.traces) || []) {
+      const tr = el._fullData && el._fullData[i];
+      if (!tr || tr.visible !== true || !tr.marker || !tr.x) continue;
+      const xa = fl[(tr.xaxis || "x").replace("x", "xaxis")], ya = fl[(tr.yaxis || "y").replace("y", "yaxis")];
+      if (!xa || !ya || !xa.l2p) continue;
+      const r = (+tr.marker.size || 0) / 2 + ((tr.marker.line && +tr.marker.line.width) || 0) / 2;
+      for (let k = 0; k < tr.x.length; k++) {
+        const x = xa._offset + xa.l2p(+tr.x[k]), y = ya._offset + ya.l2p(+tr.y[k]);
+        if (Number.isFinite(x) && Number.isFinite(y)) out.push([x - r, y - r, x + r, y + r]);
+      }
+    }
+    // the widest marks first: the names' reach is the largest a mark takes
+    return out.sort((a, b) => (b[2] - b[0]) - (a[2] - a[0]));
   }
   /** A names layer's spans, one per name, made and measured once (their text never changes): each one's size, to the
       fraction of a pixel (offsetWidth and offsetHeight round: two names 13.125 px apart overlapped by a fraction). */
@@ -664,21 +770,33 @@
     svg.setAttribute("viewBox", `0 0 ${el.offsetWidth} ${el.offsetHeight}`);
     svg.textContent = "";
     const c = ctx(), halo = M.token(c, "@u:halo");
-    for (const m of marks) {
-      const { pts, area } = scenePoints(el, M.dec(m.at), M.dec(m.normal), cam), color = M.token(c, m.color);
-      // a mark whose sensor faces away, or lies beyond the scene's edge (zoomed in), is not drawn
-      const inside = (q) => q.x >= area[0] && q.x <= area[2] && q.y >= area[1] && q.y <= area[3];
-      pts.forEach((q, k) => { if (!q.seen || !inside(q)) return;
-        for (const [stroke, width, r] of [[halo, MARK.halo, MARK.r + (MARK.width + MARK.halo) / 2 - 0.2], [color, MARK.width, MARK.r]]) {
-          const shape = markShape(m.shape === "square", q.x, q.y, r);
-          for (const [a, v] of Object.entries({ fill: "none", stroke, "stroke-width": width })) shape.setAttribute(a, v);
-          if (stroke === color) shape.dataset.name = `${m.names[k]}: ${m.label}`;
-          svg.appendChild(shape);
-        } });
+    for (const p of markPoints(el, cam)) {
+      const color = M.token(c, p.color);
+      for (const [stroke, width, r] of [[halo, MARK.halo, MARK.r + (MARK.width + MARK.halo) / 2 - 0.2], [color, MARK.width, MARK.r]]) {
+        const shape = markShape(p.square, p.x, p.y, r);
+        for (const [a, v] of Object.entries({ fill: "none", stroke, "stroke-width": width })) shape.setAttribute(a, v);
+        if (stroke === color) shape.dataset.name = p.name;
+        svg.appendChild(shape);
+      }
     }
   }
+  /** A 3-D map's QC marks as the camera ``cam`` shows them: those whose sensor faces the reader and lies inside the
+      scene (a mark of a sensor turned away, or beyond the scene's edge when zoomed in, is not drawn), each its place,
+      shape, color and words. */
+  function markPoints(el, cam) {
+    const L = live.get(el), out = [];
+    if (!L || !L.s.marks3d || !el._fullLayout || !cam) return out;
+    for (const m of L.s.marks3d) {
+      const { pts, area } = scenePoints(el, M.dec(m.at), M.dec(m.normal), cam);
+      pts.forEach((q, k) => {
+        if (q.seen && q.x >= area[0] && q.x <= area[2] && q.y >= area[1] && q.y <= area[3])
+          out.push({ x: q.x, y: q.y, square: m.shape === "square", color: m.color, name: `${m.names[k]}: ${m.label}` });
+      });
+    }
+    return out;
+  }
   function hook(el, L) {
-    el.on("plotly_afterplot", () => { placeTitles(el); applyNames(el); drawFit(el); if (L.s.frame3d) drawMarks(el, cameraOf(el)); });
+    el.on("plotly_afterplot", () => { placeTitles(el); placeThresholds(el); flatTicks(el); applyNames(el); drawFit(el); if (L.s.frame3d) drawMarks(el, cameraOf(el)); });
     // the drag ended: the figure holds the camera again
     el.on("plotly_relayout", () => { L.liveCam = null; });
     if (L.s.names || L.s.marks3d) el.on("plotly_relayouting", (ev) => follow(el, ev));
@@ -987,7 +1105,8 @@
     body.classList.toggle("qc-off", !on);
     qcViews();
     $$("[data-qc-toggle]").forEach((b) => { b.setAttribute("aria-pressed", on); b.classList.toggle("on", on); });
-    for (const el of live.keys()) applyQC(el);
+    // a 3-D map's names move beside its marks (or back) with the switch: its marks are drawn over it, never restyled
+    for (const [el, L] of live) if (!L.pending) { applyQC(el); applyNames(el); }
     const page = $(".page.active");
     if (!on && page && page.dataset.qcPage) location.hash = "#overview";
     layoutPage($(".page.active")); drawShown();
@@ -999,8 +1118,11 @@
     type: mem.sw.type || META.default_type, attempt: mem.sw.attempt || META.default_attempt };
   if (!(META.attempts || []).includes(state.attempt)) state.attempt = META.default_attempt;
   const recOf = (key) => recs.find((r) => r.key === key) || recs[0] || { types: [], ent: {} };
+  /** The recording whose channel types the type switch offers: the one the switches chose, or on a page that shows no
+      recording's figures in a report comparing datasets (``all_types``: the multi-dataset report) every type. */
+  const typesOf = () => (META.all_types && !state.usesRec ? Object.assign({}, recOf(state.rec), { types: META.all_types }) : recOf(state.rec));
   function effectiveType() {
-    const r = recOf(state.rec), types = r.types || [];
+    const r = typesOf(), types = r.types || [];
     if (state.type === "both") return types.includes("mag") && types.includes("grad") ? "both" : types[0];
     return types.includes(state.type) ? state.type : types[0];
   }
@@ -1015,7 +1137,7 @@
     return best ? best.key : state.rec;
   }
   function markSwitches() {
-    const r = recOf(state.rec), et = effectiveType();
+    const r = typesOf(), et = effectiveType();
     $$("[data-switch]").forEach((g) => {
       const id = g.dataset.switch;
       $$("[data-value]", g).forEach((b) => {
@@ -1457,6 +1579,7 @@
     $$(".page").forEach((p) => { const on = p === page; p.hidden = !on; p.classList.toggle("active", on); });
     $$(".menu a[data-page]").forEach((a) => { const on = a.dataset.page === id && (!a.dataset.anchor || a.dataset.anchor === anchor); a.toggleAttribute("aria-current", on); if (on) a.setAttribute("aria-current", "page"); });
     const uses = (page.dataset.uses || "").split(",").filter(Boolean);
+    state.usesRec = uses.includes("rec");
     $$("[data-switch-wrap]").forEach((w) => w.classList.toggle("unused", !uses.includes(w.dataset.switchWrap === "type" || w.dataset.switchWrap === "attempt" ? w.dataset.switchWrap : "rec")));
     document.title = page.dataset.title + ": " + META.about;
     if (window.innerWidth < 900) body.classList.add("menu-collapsed");
@@ -1583,7 +1706,8 @@
       layouts changes that row (meg_qc.outputs.report_row), and the .ini follows it. */
   function iniText(btn) {
     const text = JSON.parse(document.getElementById(btn.dataset.src).textContent);
-    const row = $$(".set-row").find((r) => { const k = $(".set-key", r); return k && k.textContent === "output_format"; });
+    // its own viewer's row: a multi-dataset report holds one viewer per dataset (each in its .set-host)
+    const row = $$(".set-row", btn.closest(".set-host") || document).find((r) => { const k = $(".set-key", r); return k && k.textContent === "output_format"; });
     return row ? text.replace(/^([ \t]*output_format[ \t]*=[ \t]*).*$/m, (_m, head) => head + $(".set-val", row).textContent) : text;
   }
   function copyIni(btn) {

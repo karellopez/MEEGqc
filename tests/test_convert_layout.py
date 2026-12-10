@@ -825,7 +825,7 @@ def test_the_reports_and_the_gqi_refuse_a_meg_qc_folder_and_say_how_to_convert_i
     before = _hashes(ds)
     said = []
     with pytest.raises(LegacyOutputs):
-        run_plotting_dispatch([str(ds)], qa_dataset=True, logger=said.append)
+        run_plotting_dispatch([str(ds)], dataset_report=True, logger=said.append)
     with pytest.raises(LegacyOutputs):
         run_gqi_dispatch([str(ds)], str(settings), logger=said.append)
     command = f"meegqc-convert-layout {old} --to meegqc --in-place"
@@ -851,7 +851,7 @@ def test_the_commands_that_refuse_a_meg_qc_folder_exit_with_status_1(tmp_path, c
     old = trees.released(ds / "derivatives" / "Meg_QC", "0.9.0")
     before = _hashes(ds)
     function = "get_plots" if command == "run-meegqc-plotting" else "run_gqi"
-    extra = ', "--qa-dataset"' if command == "run-meegqc-plotting" else ""
+    extra = ', "--dataset-report"' if command == "run-meegqc-plotting" else ""
     code = (f"import sys; sys.argv = [{command!r}, '--inputdata', {str(ds)!r}{extra}]; "
             f"from meg_qc.test import {function}; sys.exit({function}())")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,

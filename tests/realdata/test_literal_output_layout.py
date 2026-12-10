@@ -62,10 +62,10 @@ def test_literal_output_calculation_and_plotting(
     assert not (output / "derivatives").exists()
     assert not (dataset / "derivatives").exists()
 
-    plotting = cli(["run-meegqc-plotting", *common, "--qa-subject"])
+    plotting = cli(["run-meegqc-plotting", *common, "--subject-report"])
     assert plotting.returncode == 0, (plotting.stdout + plotting.stderr)[-3000:]
     reports = root / "reports"
-    assert _explained(list(reports.glob("sub-*/*/*subjectQaReport*.html"))) > 0
+    assert _explained(list(reports.glob("sub-*/*/*subjectReport*.html"))) > 0
 
 
 def test_literal_multi_dataset_profile_reports(one_meg, fast_config, cli, tmp_path):
@@ -94,9 +94,9 @@ def test_literal_multi_dataset_profile_reports(one_meg, fast_config, cli, tmp_pa
         assert not (dataset / "derivatives").exists()
 
     plotting = cli([
-        "run-meegqc-plotting", *common, "--qa-subject", "--qa-multi-dataset",
+        "run-meegqc-plotting", *common, "--subject-report", "--multi-dataset-report",
     ])
     assert plotting.returncode == 0, (plotting.stdout + plotting.stderr)[-3000:]
     for root in roots:
-        assert _explained(list((root / "reports").glob("sub-*/*/*subjectQaReport*.html"))) > 0
+        assert _explained(list((root / "reports").glob("sub-*/*/*subjectReport*.html"))) > 0
     assert list((roots[0] / "reports" / "multi-dataset").glob("desc-multiDataset*.html"))

@@ -37,7 +37,7 @@ recordings' where a figure draws each recording's values) and compute
 nothing from the metric tables; :func:`prepare` first makes what is missing
 or of another form (:data:`SUMMARY_FORMAT`), for outputs of earlier
 versions. Amplitudes are
-in the units the dataset reports draw (:func:`amplitude_scale_unit`: fT for
+in the units the dataset reports draw (:func:`meg_qc.systems.amplitude_scale_unit`: fT for
 magnetometers, fT/cm for gradiometers, µV for EEG), named in each table's
 ``units`` column; like the dataset reports, :func:`amplitude_values` scales
 every gradiometer as a planar one, axial (CTF) ones too (reported in the
@@ -69,7 +69,7 @@ from meg_qc.outputs.columns import names as column_names
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER, MODALITIES, fill
 from meg_qc.outputs.kinds import kind as output_kind
 from meg_qc.outputs.names import recording_from_raw
-from meg_qc.systems import is_axial
+from meg_qc.systems import amplitude_scale_unit, display_unit
 from meg_qc.plotting.reference_sources import (
     first_row, format_plugin_references, plugin_references_in, remember_label, source_key,
 )
@@ -79,36 +79,6 @@ CH_TYPES = ("mag", "grad", "eeg")
 #: The channel types of each modality's recordings (a MEG recording's EEG
 #: channels are not summarized, nor an EEG recording's MEG channels).
 TYPES_OF = {"meg": ("mag", "grad"), "eeg": ("eeg",)}
-
-
-# --------------------------------------------------------------------------- #
-# Units
-# --------------------------------------------------------------------------- #
-def amplitude_scale_unit(ch_type, system=None):
-    """Return ``(scale, unit_label)`` to convert SI amplitudes to display units.
-
-    Used to keep units identical across every figure / report:
-
-    - Magnetometers: Tesla -> femtotesla (fT), x1e15.
-    - Gradiometers: planar (Neuromag / Elekta / MEGIN, stored in T/m) -> fT/cm,
-      x1e13; axial (CTF / 4D-BTi / KIT, stored in T) -> fT, x1e15.
-    - EEG / ECG / EOG: Volts -> microvolts (uV), x1e6.
-
-    ``system`` is the acquisition system's name (the ``System`` column of a
-    recording's tables, :mod:`meg_qc.systems`), used only to pick planar vs
-    axial gradiometer convention (:func:`meg_qc.systems.is_axial`); None
-    reads as planar.
-    """
-    t = str(ch_type or '').lower()
-    if t == 'mag':
-        return 1e15, 'fT'
-    if t == 'grad':
-        if is_axial(system):
-            return 1e15, 'fT'
-        return 1e13, 'fT/cm'
-    if t in ('eeg', 'ecg', 'eog'):
-        return 1e6, 'µV'
-    return 1.0, 'a.u.'
 
 
 # --------------------------------------------------------------------------- #
@@ -1717,8 +1687,9 @@ def channel_summary(record: RunRecord, tables: RecordingTables, values: Dict[str
     recording's tables list them (STD first), for each channel type
     (``flags``: :func:`_flag_tables` of each type)."""
     rows: List[Dict[str, object]] = []
+    simple = _simple_metrics(record)
     for ch_type, v in values.items():
-        _, units = amplitude_scale_unit(ch_type, tables.system)
+        units = display_unit(ch_type, tables.system, simple)
         order: List[str] = []
         cells: Dict[str, Dict[str, object]] = defaultdict(dict)
 
@@ -1765,10 +1736,11 @@ def epoch_summary(record: RunRecord, values: Dict[str, TypeValues],
     in the display units of the recording's ``system``)."""
     onsets = _onsets(record)
     rows: List[Dict[str, object]] = []
+    simple = _simple_metrics(record)
     for ch_type, v in values.items():
         if v.std is None and v.ptp is None:
             continue
-        _, units = amplitude_scale_unit(ch_type, system)
+        units = display_unit(ch_type, system, simple)
         n_epochs = max((a.matrix.shape[1] for a in (v.std, v.ptp) if a is not None), default=0)
         whole = _not_epoched(record, v)
         for e in range(n_epochs):
@@ -1902,7 +1874,7 @@ def recording_summary(record: RunRecord, tables: RecordingTables, values: Dict[s
     muscle = _safe_dict(simple.get("MUSCLE"))
     per_type = {}
     for ch_type, v in values.items():
-        _, units = amplitude_scale_unit(ch_type, tables.system)
+        units = display_unit(ch_type, tables.system, simple)
         n_channels = max((len(names) for names in (
             v.std.names if v.std is not None else [], v.ptp.names if v.ptp is not None else [],
             v.psd.names if v.psd is not None else [], tables.ecg_names.get(ch_type, []),

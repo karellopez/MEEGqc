@@ -1,0 +1,169 @@
+"""The multi-dataset report's About this report, and where the ECG and EOG references came from (M3.3c3).
+
+About this report: every dataset compared (its folder, recordings, subjects, tasks, channel types, systems, the
+MEEGqc versions that computed it, its GQI attempts and the one shown, its own report: a link, or the command that
+builds it), each dataset's settings (the settings viewer of the subject and dataset reports, one per dataset, chosen
+by a pick with search when the datasets are many), the columns of the GQI tables and how this report was built.
+
+:meth:`AboutPages.provenance_card`: for each dataset and all of them pooled, how many recordings used a recorded
+channel, a reference MNE reconstructed or a plugin's (MEGnet's), and how far a plugin's events agreed with the
+recorded ones (the dataset report's words and the summaries' sources: ``ecg_signal_source``,
+``plugin_agreement``).
+"""
+from __future__ import annotations
+
+from collections import Counter
+
+from meg_qc.plotting.reference_sources import remember_label, source_key
+from meg_qc.report import info as INFO
+from meg_qc.report.dataset_quality import _agreement_html, _source_words
+from meg_qc.report.dataset_reading import plugin_agreements
+from meg_qc.report.markup import E, table, wrappable
+from meg_qc.report.page import Card, Key, Page, Section
+
+
+class AboutPages:
+    """About this report and the references' provenance of :class:`meg_qc.report.multi.Builder`."""
+
+    def page_about(self, entry) -> Page:
+        sections = [Section("The datasets", "about-datasets", [
+            self.card("multi.about.datasets", "about-datasets", "Every dataset compared",
+                      [Key(html=self.datasets_facts())])])]
+        if self.has("multi.about.settings"):
+            sections.append(Section("Settings", "about-settings", [self.settings_card()]))
+        sections.append(Section("Columns of the GQI tables", "about-columns", [
+            self.card("multi.about.columns", "about-columns", "Which columns of each dataset's GQI table hold a value",
+                      [Key(html=self.columns_html())])]))
+        sections.append(Section("Report information", "about-information", [
+            Card("about-info", "Report information", "multi.about.information", [Key(html=self.information())]),
+            Card("about-options", "Report options", "multi.about.information", [Key(html=self.options_html())])]))
+        return self.page(entry, sections, uses=())
+
+    def datasets_facts(self) -> str:
+        """Every dataset: its own report, where it is, what it holds, what computed it and its GQI attempts."""
+        return table(["Dataset and its MEEGqc folder", "Recordings", "Subjects", "Tasks", "Channel types",
+                      "Computed by", "GQI attempts"], [self.facts_row(m) for m in self.data.members], num_cols=(1, 2))
+
+    def facts_row(self, m) -> list:
+        """One dataset's row of :meth:`datasets_facts`."""
+        recs = self.data.of(m.name)
+        # the folder under the name (a column of its own did not fit a narrow page), breaking after a "/" (or "_",
+        # ".", "-") as the datasets' names do, never inside a folder's name
+        return [f"{self.report_link(m)}<br><span class='mono muted'>{wrappable(m.folder)}</span>", str(len(recs)),
+                str(len({r.subject for r in recs})), E(", ".join(dict.fromkeys(r.task for r in recs))),
+                E(self.types_of(recs)), E(_versions(recs)), E(_attempts(m))]
+
+    def settings_card(self):
+        """Each dataset's settings in the settings viewer, the dataset chosen above it (a pick with search when the
+        datasets are many)."""
+        htmls, views = {}, []
+        for i, m in enumerate(self.data.members):
+            used = m.data.used_settings
+            text = used and open(used.path, encoding="utf-8", errors="replace").read()
+            attempts = [(a.key, a.settings.name, a.settings.read_text(encoding="utf-8", errors="replace"))
+                        for a in m.data.attempts if a.settings is not None]
+            body, raw = INFO.settings_viewer(text, used.path.name if used else "settings.ini", f"settings-ini-{i + 1}",
+                                             attempts)
+            if raw:
+                self.r.tail.append(raw)
+            view = f"d{i + 1}"
+            htmls[view] = f"<div class='set-host'>{body}</div>"
+            views.append((view, m.name))
+        return Card("about-settings", "The settings each dataset was computed with", "multi.about.settings",
+                    [Key(htmls=htmls)], views=tuple(views), view_label="Dataset")
+
+    def columns_html(self) -> str:
+        """Each column of the GQI tables shown: in how many datasets it holds a value, and in how many recordings."""
+        tables = [m.attempt.table for m in self.data.members if m.attempt is not None]
+        if not tables:
+            return "<p class='note'>No dataset has a GQI attempt.</p>"
+        rows = [_column_row(c, tables) for c in dict.fromkeys(c for t in tables for c in t.columns)]
+        return ("<p class='note'>The columns of each dataset's GQI table, in the attempt this report shows of it.</p>"
+                + table(["Column", "Datasets with a value", "Rows with a value", "Rows"], rows, num_cols=(1, 2, 3)))
+
+    def information(self) -> str:
+        """When and how this report was built, and what computed what it shows."""
+        summaries = [r.summary for r in self.data.recordings]
+        attempts = [{"attempt": f"{a.key} of {m.name}", "text": f"settings in {a.settings.name}" if a.settings
+                     else a.label} for m in self.data.members for a in [m.attempt] if a is not None]
+        # each dataset's calculation started at its own time (its report says when): the versions alone here
+        return INFO.report_information(built=INFO.now(), calc={}, summaries=summaries, attempts=attempts,
+                                       report_command=self.command,
+                                       options=self.options, parts_note=self.parts_note)
+
+    def options_html(self) -> str:
+        """How the report's parts, form and detail are chosen, and what this report was built with."""
+        detail = ("full: every heatmap value in 64-bit floats" if self.detail.heatmaps == "f8"
+                  else "compact: heatmaps in 32-bit floats")
+        return ("<p>Which parts a report holds, one file or a folder of pages, and full or compact detail are chosen "
+                "when it is built: on the command line (<code>--parts</code>, <code>--skip-parts</code>, "
+                "<code>--add-parts</code> (the dataset reports' figures: <code>--add-parts per_dataset</code>), "
+                "<code>--list-parts</code>, <code>--split-output</code>, <code>--float32-heatmaps</code>, "
+                "<code>--compact</code>, <code>--attempt</code>, <code>--no-dataset-reports</code>), in the Python "
+                "API and in the app.</p>"
+                f"<dl class='facts'><dt>Detail</dt><dd>{E(detail)}</dd>"
+                f"<dt>Parts</dt><dd>{E(self.parts_note or 'every part built by default')}</dd></dl>")
+
+    # ------------------------------------------------------------------ where the references came from
+    def provenance_card(self, kind: str):
+        """Where each dataset's references of ``kind`` came from, and every dataset's pooled; how far each plugin's
+        events agreed with the recorded ones."""
+        rows, pooled = [], Counter()
+        for m in self.data.members:
+            counts = _sources(self.data.of(m.name), kind)
+            pooled.update(counts)
+            if counts:
+                rows.append(_provenance_row(m.name, counts))
+        if not rows:
+            return None
+        rows.append(_provenance_row("All datasets", pooled, strong=True))
+        sources = sorted(pooled, key=lambda s: -pooled[s])
+        body = table(["Dataset"] + [_source_words(s) for s in sources] + ["Recordings"],
+                     [r(sources) for r in rows], num_cols=tuple(range(1, len(sources) + 2)))
+        body += _agreement_html(plugin_agreements(self.data.recordings), kind.upper())
+        return self.card(f"multi.{kind}.provenance", f"{kind}-prov", "Where the references came from, by dataset",
+                         [Key(html=body)], width="half")
+
+
+def _versions(recs) -> str:
+    """The MEEGqc versions that computed ``recs``."""
+    found = sorted({str(r.summary.get("meegqc_version")) for r in recs if r.summary.get("meegqc_version")})
+    return "MEEGqc " + ", ".join(found or ["unknown"])
+
+
+def _attempts(m) -> str:
+    """A dataset's GQI attempts, the one shown marked ("none" without one)."""
+    shown = m.attempt.key if m.attempt is not None else None
+    return ", ".join(a.label + (" (shown)" if a.key == shown else "") for a in m.data.attempts) or "none"
+
+
+def _column_row(column, tables) -> list:
+    """A column of the GQI tables: in how many of ``tables`` it holds a value, in how many rows, of how many."""
+    held = [t for t in tables if column in t.columns and t[column].notna().any()]
+    return [f"<code>{E(str(column))}</code>", f"{len(held)} of {len(tables)}",
+            str(sum(int(t[column].notna().sum()) for t in held)), str(sum(len(t) for t in tables))]
+
+
+def _sources(recs, kind: str) -> Counter:
+    """How many recordings' references of ``kind`` came from each source."""
+    out = Counter()
+    for r in recs:
+        if r.summary.get(kind):
+            source = r.text(f"{kind}_signal_source") or "n/a"
+            if r.text(f"{kind}_signal_source_label"):
+                remember_label(source_key(source), r.text(f"{kind}_signal_source_label"))
+            out[source] += 1
+    return out
+
+
+def _provenance_row(name: str, counts: Counter, strong: bool = False):
+    """A row of the provenance table, made once the sources (the columns) are known."""
+    def row(sources):
+        total = sum(counts.values())
+        cells = [f"{counts[s]} ({100 * counts[s] / total:.0f} %)" if counts.get(s) else "0" for s in sources]
+        head = f"<b>{wrappable(name)}</b>" if strong else wrappable(name)
+        return [head] + cells + [f"<b>{total}</b>" if strong else str(total)]
+    return row
+
+
+__all__ = ["AboutPages"]

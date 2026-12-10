@@ -1,11 +1,11 @@
-"""Building a dataset's report (M3.3): the plotting's ``--qa-dataset`` and ``--qc-dataset``.
+"""Building a dataset's report (M3.3): the plotting's ``--dataset-report``.
 
 :func:`make_dataset_reports` makes the calculation's summaries ready
 (:func:`meg_qc.summaries.prepare`), reads each modality's recordings and every
 GQI attempt (:func:`meg_qc.report.dataset_reading.dataset_data`), builds its one
-report, QA and QC together (:mod:`meg_qc.report.dataset`), and writes it where
-the dataset QA report always went (``desc-datasetQaReport_<meg|eeg>.html``, or
-the folder of its pages with the report option ``split_output``, or where
+report, QA and QC together (:mod:`meg_qc.report.dataset`), and writes it at the
+top of the analysis's reports (``desc-datasetReport_<meg|eeg>.html``, or the
+folder of its pages with the report option ``split_output``, or where
 ``--output_report`` says). Both modalities' reports are built side by side, one
 process each, when the plotting has two jobs or more.
 """
@@ -13,37 +13,22 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Optional
 
 from meg_qc.outputs import analysis_for, path_for, report_path, scan, write
 from meg_qc.outputs.location import NON_PROFILE
 from meg_qc.outputs.split_reports import drop_other_form, write_folder, write_page
 from meg_qc.plotting.page_sections import selection_of
-from meg_qc.plotting.report_flags import given
 from meg_qc.plotting.report_options import ReportOptions
 from meg_qc.report import page as PAGE
-from meg_qc.report.build import detail_of
+from meg_qc.report.build import detail_of, options_shown, report_command
+from meg_qc.report.modes import FLAGS
 from meg_qc.report.parts_note import parts_note
 from meg_qc.report.parts import LEVEL_LABELS, holds_something, selected, selection_text
 from meg_qc.summaries import calculation_inventory, prepare, run_records
 
 #: The modalities, in the order their reports are built.
 MODALITIES = ("meg", "eeg")
-
-
-def report_command(options: ReportOptions) -> str:
-    """The command a reader runs to build the report again (the one that built it when it came from the command
-    line)."""
-    import sys
-
-    if sys.argv and Path(sys.argv[0]).name in ("run-meegqc-plotting", "run-meegqc", "meegqc-plotting"):
-        return " ".join([Path(sys.argv[0]).name] + sys.argv[1:])
-    return " ".join(x for x in ("run-meegqc-plotting --inputdata <dataset> --qa-dataset", given(options)) if x)
-
-
-def options_shown(options: ReportOptions) -> List[tuple]:
-    flags = given(options)
-    return [("Report options", f"<code>{flags}</code>" if flags else "the defaults: every part, full detail, one file")]
 
 
 def _write(analysis, modality: str, report, split: bool, output_report_path: Optional[str]) -> Path:
@@ -77,7 +62,7 @@ def modality_report(dataset_path: str, derivatives_base: Optional[str], analysis
     if data is None:
         return None
     report = build(data, selected("dataset", selection_of(report_options)), detail_of(report_options),
-                   command=report_command(report_options), options=options_shown(report_options),
+                   command=report_command(report_options, FLAGS["dataset"]), options=options_shown(report_options),
                    parts_note=parts_note(report_options, "dataset"))
     report.note = parts_note(report_options, "dataset")
     path = _write(analysis, modality, report, report_options.split_output, output_report_path)

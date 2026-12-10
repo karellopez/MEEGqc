@@ -12,11 +12,10 @@ reading since M3.3) and the GQI's measures
 (``create_summary_report``). What no report computes is checked against a
 direct computation from the metric table it comes from (the flagged epochs
 of a channel, the highest muscle z-score of each second, the duration).
-:func:`compare_reports` then checks what the dataset reports draw now, read
-from the summaries (``meg_qc_dataset_plots.accumulators_of``), against the
-oracle's accumulators, field by field and tab by tab (Combined too): equal
-except the muscle profiles, which are per second by design (checked against
-the per-second maxima of the metric tables). Every number must be
+(The old dataset-level reports, compared with the oracle here until 3.3c3,
+are deleted; the dataset and multi-dataset reports read the summaries
+through meg_qc.report.dataset_reading, checked by their own tests.) Every
+number must be
 bit-identical (NaN equal to NaN): the summaries are made by the same
 operations in the same order, and read back exactly
 (``meg_qc.summaries.numbers``).
@@ -40,7 +39,6 @@ from meg_qc import summaries as S
 from meg_qc.outputs.columns import names as column_names
 from meg_qc.calculation.metrics.summary_report_GQI import create_summary_report
 from meg_qc.outputs import Analysis, read, scan, select
-from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.report.measures import mains_ratio
 
 
@@ -178,7 +176,7 @@ def _recording(tally: Tally, inventory, record) -> None:
                 tally.same(f"psd_profile.{name}", rows[name], profile[name], where)
         # Which metrics have values of the type: what the report counted.
         tally.same_text("recording_summary.metrics", summary["channel_types"][ch_type]["metrics"],
-                        [m for m, module in zip(S.METRICS, dsp.MODULES) if acc.module_present.get(module)],
+                        [m for m, module in zip(S.METRICS, R.MODULES) if acc.module_present.get(module)],
                         where)
         # The recording's row: what distributions and rankings read.
         (row,) = acc.run_rows
@@ -281,7 +279,7 @@ def _dataset(tally: Tally, inventory, records, modality) -> None:
     for ch_type, acc in acc_by_type.items():
         if acc.run_count == 0:
             continue
-        frame = dsp._run_rows_dataframe(acc.run_rows)
+        frame = R._run_rows_dataframe(acc.run_rows)
         mine = recordings[recordings["channel_type"] == ch_type]
         tally.same_text("dataset_recordings.run_key", mine["run_key"], frame["run_key"], modality)
         for column in _ROW_NUMBERS:
@@ -357,144 +355,6 @@ _TOPOMAP_FIELDS = ("std_topomap_by_condition", "ptp_topomap_by_condition", "psd_
                    "ecg_topomap_by_condition", "eog_topomap_by_condition")
 
 
-def _same_profiles(tally: Tally, what: str, mine, theirs, where: str) -> None:
-    tally.same_text(f"{what} (count)", [len(mine)], [len(theirs)], where)
-    for a, b in zip(mine, theirs):
-        tally.same_text(f"{what} (keys)", list(a), list(b), where)
-        for key in b:
-            tally.same(f"{what}.{key}", a.get(key, []), b[key], where)
-
-
-def _same_payload(tally: Tally, what: str, mine, theirs, where: str) -> None:
-    tally.same_text(f"{what}.names", mine.layout.names, theirs.layout.names, where)
-    for axis in ("x", "y"):
-        tally.same(f"{what}.{axis}", getattr(mine.layout, axis), getattr(theirs.layout, axis), where)
-    tally.same_text(f"{what}.z is None", [mine.layout.z is None], [theirs.layout.z is None], where)
-    if theirs.layout.z is not None and mine.layout.z is not None:
-        tally.same(f"{what}.z", mine.layout.z, theirs.layout.z, where)
-    tally.same(f"{what}.values", mine.values, theirs.values, where)
-    tally.same(f"{what}.recordings", mine.recordings, theirs.recordings, where)
-
-
-def _same_tab(tally: Tally, mine, theirs, where: str) -> None:
-    """One tab's accumulator read from the summaries against the oracle's."""
-    tally.same_text("tab.subjects", sorted(mine.subjects), sorted(theirs.subjects), where)
-    tally.same("tab.run_count", [mine.run_count], [theirs.run_count], where)
-    for attribute in ("runs_by_condition", "module_present", "module_missing"):
-        tally.same_text(f"tab.{attribute}", sorted(getattr(mine, attribute).items()),
-                        sorted(getattr(theirs, attribute).items()), where)
-    for attribute in _POOLED_LISTS:
-        a, b = getattr(mine, attribute), getattr(theirs, attribute)
-        tally.same_text(f"tab.{attribute} (tasks)", list(a), list(b), where)
-        for condition in b:
-            tally.same(f"tab.{attribute}", a.get(condition, []), b[condition], where)
-    for attribute in _PROFILE_LISTS:
-        _same_profiles(tally, f"tab.{attribute}", getattr(mine, attribute), getattr(theirs, attribute), where)
-    for attribute in _PROFILES_BY:
-        a, b = getattr(mine, attribute), getattr(theirs, attribute)
-        tally.same_text(f"tab.{attribute} (keys)", list(a), list(b), where)
-        for key in b:
-            _same_profiles(tally, f"tab.{attribute}", a.get(key, []), b[key], where)
-    for attribute in _TOPOMAP_FIELDS:
-        a, b = getattr(mine, attribute), getattr(theirs, attribute)
-        tally.same_text(f"tab.{attribute} (tasks)", list(a), list(b), where)
-        for condition in b:
-            if condition in a:
-                _same_payload(tally, f"tab.{attribute}", a[condition], b[condition], where)
-        counts = attribute.replace("_topomap_by_condition", "_topomap_count_by_condition")
-        for condition, values in getattr(theirs, counts).items():
-            tally.same(f"tab.{counts}", getattr(mine, counts).get(condition, []), values, where)
-    for prefix in ("std", "ptp"):
-        theirs_variants = R._heatmap_variants_by_condition_from_acc(
-            getattr(theirs, f"{prefix}_heatmap_runs_by_condition"), getattr(theirs, f"{prefix}_heatmap_by_condition"),
-            getattr(theirs, f"{prefix}_heatmap_sum_by_condition"),
-            getattr(theirs, f"{prefix}_heatmap_count_by_condition"),
-            getattr(theirs, f"{prefix}_heatmap_upper_by_condition"))
-        mine_variants = getattr(mine, f"{prefix}_heatmap_variants_by_condition")
-        tally.same_text(f"tab.{prefix}_heatmap (tasks)", sorted(mine_variants), sorted(theirs_variants), where)
-        for condition, variants in theirs_variants.items():
-            for label, matrix in variants.items():
-                tally.same(f"tab.{prefix}_heatmap.{label}", mine_variants.get(condition, {}).get(label, []),
-                           matrix, where)
-                tally.same_text(f"tab.{prefix}_heatmap.{label} (shape)",
-                                [np.shape(mine_variants.get(condition, {}).get(label, []))], [np.shape(matrix)],
-                                where)
-        a, b = getattr(mine, f"{prefix}_channels_by_condition"), getattr(theirs, f"{prefix}_channels_by_condition")
-        for condition in b:
-            tally.same_text(f"tab.{prefix}_channels", a.get(condition, []), b[condition], where)
-        # The epoch counts the heatmaps' notes name.
-        runs = getattr(theirs, f"{prefix}_heatmap_runs_by_condition")
-        epochs = getattr(mine, f"{prefix}_epochs_by_condition")
-        tally.same_text(f"tab.{prefix}_epochs (tasks)", sorted(epochs), sorted(runs), where)
-        for condition, matrices in runs.items():
-            tally.same_text(f"tab.{prefix}_epochs", sorted(epochs.get(condition, {}).values()),
-                            sorted(int(np.asarray(m).shape[1]) for m in matrices), where)
-    frame = dsp._run_rows_dataframe(mine.run_rows)
-    theirs_frame = dsp._run_rows_dataframe(theirs.run_rows)
-    tally.same_text("tab.run_rows (columns)", list(frame.columns), list(theirs_frame.columns), where)
-    for column in theirs_frame.columns:
-        if pd.api.types.is_float_dtype(theirs_frame[column]):
-            tally.same(f"tab.run_rows.{column}", frame[column], theirs_frame[column], where)
-        else:
-            tally.same_text(f"tab.run_rows.{column}", frame[column].astype(str), theirs_frame[column].astype(str),
-                            where)
-
-
-def _muscle_by_second(tally: Tally, acc, members, where: str) -> None:
-    """The muscle profiles drawn: each second's quantiles over the
-    recordings of their highest z-score in that second, recomputed from the
-    metric tables (``members``: (task, first second, maxima) of each)."""
-    expected = S.muscle_profile_quantiles([(first, maxima) for _task, first, maxima in members])
-    got = acc.muscle_profile
-    tally.same_text("muscle.profile is None", [got is None], [expected is None], where)
-    if expected is not None and got is not None:
-        for key in ("x", "q05", "q25", "q50", "q75", "q95"):
-            tally.same(f"muscle.profile.{key}", got[key], expected[key], where)
-    for condition in {task for task, _first, _maxima in members}:
-        expected = S.muscle_profile_quantiles([(f, m) for t, f, m in members if t == condition])
-        got = acc.muscle_profile_by_condition.get(condition)
-        tally.same_text("muscle.by_task is None", [got is None], [expected is None], where)
-        if expected is not None and got is not None:
-            for key in ("x", "q05", "q50", "q95"):
-                tally.same(f"muscle.by_task.{key}", got[key], expected[key], where)
-    got = [maxima for _first, maxima in acc.muscle_seconds]
-    tally.same("muscle.seconds", np.concatenate(got) if got else [],
-               np.concatenate([m for _t, _f, m in members]) if members else [], where)
-
-
-def compare_reports(analysis: Analysis, tally: Tally = None) -> Tally:
-    """What the dataset reports draw, read from ``analysis``'s summaries
-    (``accumulators_of``, then ``_combine_accumulators``), against what they
-    drew until 2.3b from the metric tables (the oracle), for every tab."""
-    tally = Tally() if tally is None else tally
-    inventory = scan(analysis)
-    records = S.run_records(inventory)
-    mine, _provenance = dsp.accumulators_of(analysis)
-    with S._quiet():  # the oracle's NaN of an all-NaN slice, as the reports had it
-        theirs = R.accumulators_from_tables(records)
-    with S._quiet():
-        if theirs["mag"].run_count or theirs["grad"].run_count:
-            _same_tab(tally, dsp._combine_accumulators(mine), R._combine_accumulators(theirs), "tab Combined")
-        for ch_type in S.CH_TYPES:
-            if theirs[ch_type].run_count or mine[ch_type].run_count:
-                _same_tab(tally, mine[ch_type], theirs[ch_type], f"tab {ch_type}")
-    # The muscle profiles, per second (2.3b), from the Muscle tables directly.
-    by_type = {t: [] for t in S.CH_TYPES}
-    for key in sorted(records):
-        record = records[key]
-        if "Muscle" not in record.found:
-            continue
-        tables = S.read_recording_tables(record)
-        seconds = tables.muscle_seconds
-        allowed = S.TYPES_OF.get(record.recording.modality, S.CH_TYPES)
-        if seconds is not None and seconds.ch_type in tables.muscle_data and seconds.ch_type in allowed:
-            by_type[seconds.ch_type].append((S.condition_of(record.meta), seconds.first, seconds.maxima))
-    for ch_type, members in by_type.items():
-        if members or mine[ch_type].muscle_seconds:
-            _muscle_by_second(tally, mine[ch_type], members, f"tab {ch_type}")
-    return tally
-
-
 def compare(analysis: Analysis) -> Tally:
     """Every recording's and modality's summaries of ``analysis`` against
     the reports' own computations; ``Tally.differences`` empty when equal."""
@@ -508,7 +368,6 @@ def compare(analysis: Analysis) -> Tally:
             mine = [records[k] for k in sorted(records) if records[k].recording.modality == modality]
             if mine:
                 _dataset(tally, inventory, mine, modality)
-    compare_reports(analysis, tally)
     return tally
 
 

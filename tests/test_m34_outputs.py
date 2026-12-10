@@ -108,20 +108,16 @@ def test_an_earlier_meegqc_s_ctf_tables_read_as_axial_too(tmp_path):
     assert set(_table(old, "channel_summary").query("type == 'grad'")["units"]) == {"fT"}
 
 
-def test_the_dataset_reports_name_the_gradiometers_units_they_hold():
-    from meg_qc.plotting.meg_qc_dataset_plots import gradiometer_unit
-    assert gradiometer_unit({"fT/cm"}) == gradiometer_unit(set()) == "femtoTesla/cm (fT/cm)"
-    assert gradiometer_unit({"fT"}) == "femtoTesla (fT)"
-    assert gradiometer_unit({"fT", "fT/cm"}) == "fT/cm for planar and fT for axial gradiometers"
-
-
-def test_the_dataset_report_s_gradiometer_tab_says_ft_for_a_ctf_dataset(tmp_path):
-    from meg_qc.plotting import meg_qc_dataset_plots as D
+def test_the_dataset_report_s_gradiometers_are_in_ft_for_a_ctf_dataset(tmp_path):
+    """The dataset report (and the multi-dataset report, which reads each dataset as it does) gives a CTF dataset's
+    axial gradiometers in fT, as its summaries hold them."""
+    from meg_qc.report.dataset_measures import FAMILIES, unit_of
+    from meg_qc.report.dataset_reading import dataset_data
     files = base.contents(seed=7)
     analysis = _summarized(tmp_path / "derivatives" / "MEEGqc", _system(files, "CTF 275"))
-    view = S.read_dataset(S.calculation_inventory(analysis), "meg")
-    accs = D.accumulators_from_summaries(view)
-    assert accs["grad"].amplitude_units == {"fT"} and accs["mag"].amplitude_units == {"fT"}
+    data = dataset_data(analysis, S.calculation_inventory(analysis), "meg", "ds")
+    assert unit_of(FAMILIES["std"], "grad", data.recordings) == "fT"
+    assert unit_of(FAMILIES["std"], "mag", data.recordings) == "fT"
 
 
 # --------------------------------------------------------------------------- #

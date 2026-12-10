@@ -21,7 +21,7 @@
 #     --bind /path/to/outputs:/mnt_OUT \
 #     MEGqc.sif \
 #     --inputdata /mnt_IN --config /mnt_config/settings.ini \
-#     --derivatives_output /mnt_OUT --analysis_mode new --run-all --all
+#     --derivatives_output /mnt_OUT --analysis_mode new --run-all --all-reports
 
 Bootstrap: docker
 From: continuumio/miniconda3
@@ -126,7 +126,7 @@ From: continuumio/miniconda3
       --inputdata /mnt_IN \
       --config /mnt_config/settings.ini \
       --derivatives_output /mnt_OUT \
-      --analysis_mode new --run-all --all
+      --analysis_mode new --run-all --all-reports
 
     Single subject
     --------------
@@ -140,7 +140,7 @@ From: continuumio/miniconda3
       --config /mnt_config/settings.ini \
       --derivatives_output /mnt_OUT \
       --subs 009 \
-      --analysis_mode new --run-all --qa-subject
+      --analysis_mode new --run-all --subject-report
 
     Plotting only (after calculation)
     ----------------------------------
@@ -152,7 +152,7 @@ From: continuumio/miniconda3
       run-megqc-plotting \
       --inputdata /mnt_IN \
       --derivatives_output /mnt_OUT \
-      --analysis_mode latest --all
+      --analysis_mode latest --all-reports
 
     Get default config file
     -----------------------

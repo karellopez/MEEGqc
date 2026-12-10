@@ -207,14 +207,15 @@ def _old_form() -> str:
     return _page(scripts)
 
 
+#: Report pages of the forms of 3.1d and 3.1e, as the dataset-level reports wrote them until 3.3c3 deleted their code:
+#: made by tests/test_compare_outputs.py of 08a93377 (its _new_form and _values_once_form), kept so that
+#: compare_outputs still reads pages a run of an earlier commit wrote.
+OLD_PAGES = Path(__file__).resolve().parent / "fixtures" / "old_pages"
+
+
 def _new_form() -> str:
-    """The same figures as a page holds them today (lazy_figures)."""
-    from meg_qc.plotting import lazy_figures as lf
-    from meg_qc.plotting.payload_json import page_copy, page_json
-    lf.start_page()
-    for fig in _figures():
-        lf._register_payload(page_json(page_copy(fig, with_menus=True)), "Other", "420px", [])
-    return _page(lf.payload_script_tags_html())
+    """The figures of :func:`_figures` as a page held them since 3.1d (each plot template once, binary arrays)."""
+    return (OLD_PAGES / "templates_once.html").read_text(encoding="utf-8")
 
 
 def test_a_page_of_either_form_compares_with_the_other_value_by_value(tmp_path):
@@ -273,11 +274,9 @@ def _shared_figure():
 
 
 def _values_once_form(values_once: bool = True) -> str:
-    from meg_qc.plotting import lazy_figures as lf
-    from meg_qc.plotting.report_options import ReportOptions
-    lf.start_page(options=ReportOptions(values_once=values_once))
-    lf.figure_to_div(_shared_figure())
-    return _page(lf.payload_script_tags_html())
+    """:func:`_shared_figure` in a page with its shared arrays stored once (the report option of 3.1e, removed in
+    3.3c3 with the code that wrote such pages) or without."""
+    return (OLD_PAGES / ("values_once.html" if values_once else "values_plain.html")).read_text(encoding="utf-8")
 
 
 def test_a_page_with_arrays_stored_once_compares_with_the_page_without_value_by_value(tmp_path):
@@ -347,9 +346,11 @@ def test_a_progress_records_errors_are_compared_without_their_times(tmp_path):
     ({"--subject-report", "--dataset-report", "--all-reports"}, ("--qa-subject", "--qa-dataset", "--qc-dataset"),
      ["--subject-report", "--dataset-report"]),
     ({"--subject-report", "--dataset-report", "--all-reports", "--qa-subject"}, ("--all",), ["--all-reports"]),
-    # a new name asked of a commit made before the rename
+    # a new name asked of a commit made before the rename: every flag of its group that commit offers
     ({"--qa-subject", "--qa-dataset", "--qc-dataset"}, ("--subject-report", "--dataset-report"),
-     ["--qa-subject", "--qc-dataset"]),
+     ["--qa-subject", "--qa-dataset", "--qc-dataset"]),
+    ({"--qa-multi-dataset", "--qc-multi-dataset", "--all"}, ("--multi-dataset-report", "--all-reports"),
+     ["--qa-multi-dataset", "--qc-multi-dataset", "--all"]),
     ({"--qa-subject"}, ("--njobs",), ["--njobs"]),
 ])
 def test_a_run_gets_the_report_flags_its_trees_command_offers(monkeypatch, offered, asked, given):

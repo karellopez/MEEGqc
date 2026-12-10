@@ -28,16 +28,17 @@ PYTHONPATH, where ``importlib.metadata`` finds it before the installed one and
 before a stale ``meg_qc.egg-info`` in the tree (the folder holds no package,
 so ``import meg_qc`` still finds the tree's). The runs call MEEGqc's
 functions, not its console scripts. The report flags are those the tree's own
-plotting command offers (``plot_flags``: ``--qa-subject`` and its kind became
-``--subject-report`` and its kind with decision 16), so the runs of a commit
-made before a rename can be the reference of a tree made after it.
+plotting command offers (``plot_flags``: decision 16's ``--subject-report``,
+``--dataset-report``, ``--multi-dataset-report`` and ``--all-reports``, the QA and QC
+flags of each for a commit made before it), so the runs of a commit made before a
+rename can be the reference of a tree made after it.
 
 | Variant | Data | Where the output goes | Settings | Steps |
 |---|---|---|---|---|
 | G1 | ds_meg_example_1 | in the dataset, non-profile | all eight measures, 2 jobs | calculation, GQI, every report |
-| G2 | ds_meg_example_1_complete | external BIDS-style folder, profile p1 | all eight, MEGnet ``--megnet`` | calculation, GQI, subject, dataset QA and QC |
-| G3 | ds_meg_example_1 + ds_meg_example_2 | literal, profile lit | STD, PSD | calculation, GQI, subject, dataset and multi-dataset QA and QC |
-| G4 | ds_eeg_example_1 | in the dataset, non-profile | all eight, 2 jobs | calculation, GQI, subject, dataset QA and QC |
+| G2 | ds_meg_example_1_complete | external BIDS-style folder, profile p1 | all eight, MEGnet ``--megnet`` | calculation, GQI, subject and dataset reports |
+| G3 | ds_meg_example_1 + ds_meg_example_2 | literal, profile lit | STD, PSD | calculation, GQI, subject, dataset and multi-dataset reports |
+| G4 | ds_eeg_example_1 | in the dataset, non-profile | all eight, 2 jobs | calculation, GQI, subject and dataset reports |
 | G5 | ds005356 (split FIF), ds_mous (CTF) | in the dataset, non-profile | all eight, 2 jobs | calculation, GQI, subject reports |
 
 A full set takes about 21 minutes on an Apple M1 Pro.
@@ -125,7 +126,9 @@ def export_ref(ref: str, dest: Path, repo: Path = REPO) -> Path:
 
 #: The plotting command's report flags that do the same, oldest first: before decision 16 (3.3c3)
 #: QA and QC had flags of their own. A run of a commit gets the newest of each group its own
-#: command offers, so a reference can be built from a commit made before a rename.
+#: command offers, so a reference can be built from a commit made before a rename; asked by a newer
+#: name, a commit made before the rename gets every flag of the group it offers (the QA and the QC
+#: reports it built for what is one report since).
 EQUIVALENT_FLAGS = (("--qa-subject", "--subject-report"),
                     ("--qa-dataset", "--qc-dataset", "--dataset-report"),
                     ("--qa-multi-dataset", "--qc-multi-dataset", "--multi-dataset-report"),
@@ -140,30 +143,34 @@ def offered_flags(tree: Path, env: dict) -> set:
     if key not in _OFFERED:
         code = ("import sys; from meg_qc.test import get_plots as f; "
                 "sys.argv = ['run-meegqc-plotting', '--help']; f()")
+        # run in the tree: "python -c" puts the current folder first on the path, so a run started in another
+        # checkout would read that checkout's command (its flags) instead of the tree's
         done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace")
+                              encoding="utf-8", errors="replace", cwd=str(tree))
         _OFFERED[key] = set(_FLAG.findall(done.stdout))
     return _OFFERED[key]
 
 
-def _flag_for(flag: str, offered: set) -> str:
-    """The newest name of the flag's group when the command offers it, else the flag itself when
-    offered, else the newest of its group that is (a command may still list a removed flag to say
-    it is gone)."""
+def _flags_for(flag: str, offered: set) -> list:
+    """The flags the command offering ``offered`` takes for ``flag``: the newest name of its group when offered;
+    else the flag itself when offered; else, for a newer name asked of an older command, every flag of its group
+    the command offers (the QA and the QC flags of what is one report since decision 16)."""
     group = next((g for g in EQUIVALENT_FLAGS if flag in g), (flag,))
-    if group[-1] in offered or flag in offered:
-        return group[-1] if group[-1] in offered else flag
-    return next((f for f in reversed(group) if f in offered), flag)
+    if group[-1] in offered:
+        return [group[-1]]
+    if flag in offered:
+        return [flag]
+    return [f for f in group if f in offered] or [flag]
 
 
 def plot_flags(tree: Path, env: dict, flags) -> list:
-    """``flags`` as the plotting command of ``tree`` takes them (:func:`_flag_for`), duplicates dropped."""
+    """``flags`` as the plotting command of ``tree`` takes them (:func:`_flags_for`), duplicates dropped."""
     offered = offered_flags(tree, env)
     out = []
     for flag in flags:
-        chosen = _flag_for(flag, offered)
-        if chosen not in out:
-            out.append(chosen)
+        for chosen in _flags_for(flag, offered):
+            if chosen not in out:
+                out.append(chosen)
     return out
 
 
@@ -240,7 +247,7 @@ def variant_G1(r: Runner, megnet: str):
     common = ["--inputdata", ds, "--analysis_mode", "non-profile"]
     r.call("G1_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "2", "--mem-reserve-gb", "0"])
     r.call("G1_gqi", "run_gqi", common)
-    r.call("G1_plot", "get_plots", common + r.flags("--all"))
+    r.call("G1_plot", "get_plots", common + r.flags("--all-reports"))
     r.keep_derivatives(ds, "G1")
 
 
@@ -255,7 +262,7 @@ def variant_G2(r: Runner, megnet: str):
               "--analysis_mode", "new-profile", "--analysis_id", "p1"]
     r.call("G2_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "1", "--mem-reserve-gb", "0"])
     r.call("G2_gqi", "run_gqi", common)
-    r.call("G2_plot", "get_plots", common + r.flags("--qa-subject", "--qa-dataset", "--qc-dataset"))
+    r.call("G2_plot", "get_plots", common + r.flags("--subject-report", "--dataset-report"))
     # Nothing is written into the dataset itself in this variant; record that.
     inside = sorted(str(p.relative_to(ds)) for p in (ds / "derivatives").rglob("*")) \
         if (ds / "derivatives").exists() else []
@@ -274,8 +281,8 @@ def variant_G3(r: Runner, megnet: str):
               "--analysis_mode", "new-profile", "--analysis_id", "lit"]
     r.call("G3_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "1", "--mem-reserve-gb", "0"])
     r.call("G3_gqi", "run_gqi", common)
-    r.call("G3_plot", "get_plots", common + r.flags("--qa-subject", "--qa-dataset", "--qc-dataset",
-                                                    "--qa-multi-dataset", "--qc-multi-dataset"))
+    r.call("G3_plot", "get_plots", common + r.flags("--subject-report", "--dataset-report",
+                                                    "--multi-dataset-report"))
 
 
 def variant_G4(r: Runner, megnet: str):
@@ -284,7 +291,7 @@ def variant_G4(r: Runner, megnet: str):
     common = ["--inputdata", ds, "--analysis_mode", "non-profile"]
     r.call("G4_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "2", "--mem-reserve-gb", "0"])
     r.call("G4_gqi", "run_gqi", common)
-    r.call("G4_plot", "get_plots", common + r.flags("--qa-subject", "--qa-dataset", "--qc-dataset"))
+    r.call("G4_plot", "get_plots", common + r.flags("--subject-report", "--dataset-report"))
     r.keep_derivatives(ds, "G4")
 
 
@@ -296,7 +303,7 @@ def variant_G5(r: Runner, megnet: str):
         r.call(f"G5_{name}_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "2",
                                                         "--mem-reserve-gb", "0"])
         r.call(f"G5_{name}_gqi", "run_gqi", common)
-        r.call(f"G5_{name}_plot", "get_plots", common + r.flags("--qa-subject"))
+        r.call(f"G5_{name}_plot", "get_plots", common + r.flags("--subject-report"))
         r.keep_derivatives(ds, "G5")
 
 

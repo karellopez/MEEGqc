@@ -7,12 +7,11 @@ A :class:`RecordingData` reads each of its files once, when a part of the
 report first asks for it, so a part left out reads nothing of its own; what
 the calculation measured it reads as :mod:`meg_qc.report.measures` gives it.
 Amplitudes are given in the display units every report uses
-(:func:`meg_qc.summaries.amplitude_scale_unit`: fT, fT/cm, µV).
+(:func:`meg_qc.systems.amplitude_scale_unit`: fT, fT/cm, µV).
 """
 from __future__ import annotations
 
 import configparser
-import json
 import re
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -24,7 +23,7 @@ import pandas as pd
 
 from meg_qc.outputs import Analysis, Found, Inventory, Recording, read, select
 from meg_qc.report.measures import MeasureReading
-from meg_qc.summaries import amplitude_scale_unit
+from meg_qc.systems import amplitude_scale_unit, eeg_unit
 
 #: The channel types a report shows, in its order.
 TYPES = ("mag", "grad", "eeg")
@@ -204,13 +203,6 @@ def eeg_reference(simple: dict) -> dict:
     return ref if isinstance(ref, dict) else {}
 
 
-def eeg_unit(simple: dict) -> str:
-    """The display unit of a recording's EEG values when its reference changed their unit ("" otherwise): a surface
-    Laplacian's V/m² is shown as µV/m² (the values scaled as volts are, by a million)."""
-    unit = str(eeg_reference(simple).get("unit") or "")
-    return "µ" + unit if unit.startswith("V/") else ""
-
-
 def note_lines(text: str) -> List[str]:
     """An HTML note as plain lines: tables dropped, breaks and paragraphs as lines, tags removed."""
     import html as _html
@@ -332,9 +324,5 @@ def subject_modalities(inventory: Inventory) -> Dict[str, List[str]]:
     return {s: sorted(m) for s, m in sorted(out.items(), key=lambda kv: str(kv[0]))}
 
 
-def json_text(value) -> str:
-    return json.dumps(value, ensure_ascii=False)
-
-
 __all__ = ["RecordingData", "SWITCH_ENTITIES", "SubjectData", "TYPES", "TYPE_LABEL", "TYPE_WORDS", "eeg_reference",
-           "eeg_unit", "ini_values", "note_lines", "recording_order", "subject_data", "subject_modalities"]
+           "ini_values", "note_lines", "recording_order", "subject_data", "subject_modalities"]

@@ -30,6 +30,12 @@ class ArtifactPages:
             out.append(ref)
         return out
 
+    def source_views(self, recs, kind: str) -> list[tuple[str, str]]:
+        """The view buttons of a card that shows a reference: MEEGqc's, then each plugin's that differs from it, each
+        named as its card names it (``MEGnet's reference``, never the plugin's source key)."""
+        named = {ref.source: _source_label(ref) for r in recs for ref in self.references(r, kind) if ref.source}
+        return [("own", "MEEGqc's reference")] + [(source, named[source]) for source in sorted(named)]
+
     def page_artifact(self, entry, kind: str) -> Page:
         short, one, many = X.WORDS[kind]
         fam = f"subject.{kind}"
@@ -102,8 +108,7 @@ class ArtifactPages:
                     ["The threshold", f"[GlobalQualityIndex] correlation_threshold = {num(self.threshold)}"]]
             return Key(html=kv(rows))
 
-        source_views = [("own", "MEEGqc's reference")] + [
-            (s, f"{s}'s reference") for s in sorted({ref.source for r in recs for ref in self.references(r, kind)} - {""})]
+        source_views = self.source_views(recs, kind)
         sections = [
             Section("The reference", f"{kind}-reference", [
                 self.card(f"{fam}.reference", f"{kind}-info", f"The {short} reference and its checks",

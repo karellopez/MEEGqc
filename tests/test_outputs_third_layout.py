@@ -358,7 +358,6 @@ def test_descriptions_and_logs_are_written_the_same_in_every_layout(tmp_path, re
 
 
 def test_report_inputs_and_dataset_records_are_listed_alike_in_every_layout(tmp_path, registered):
-    from meg_qc.plotting.meg_qc_dataset_plots import ChTypeAccumulator
     from meg_qc.summaries import run_records
     from meg_qc.report.reading import subject_data, subject_modalities
     listed = []
@@ -376,14 +375,12 @@ def test_report_inputs_and_dataset_records_are_listed_alike_in_every_layout(tmp_
                         for m in mods for r in subject_data(analysis, inventory, sub, m, "ds").recordings]
                   for sub, mods in subject_modalities(inventory).items()}
         records = run_records(inventory)
-        accumulator = ChTypeAccumulator()
-        accumulator.sources.update(f for record in records.values() for f in record.found.values())
+        sources = {f for record in records.values() for f in record.found.values()}
         listed.append((
             inputs,
             [(key, list(record.found)) for key, record in records.items()],
-            # The rows shown, as the MEEGqc layout names their files.
-            [listed_as(by_relpath[row]) for row in
-             dict.fromkeys(f.relpath for f in sorted(accumulator.sources, key=listed_as))],
+            # The recordings' files the dataset-level reports read, as the MEEGqc layout names them.
+            [listed_as(by_relpath[row]) for row in dict.fromkeys(f.relpath for f in sorted(sources, key=listed_as))],
         ))
     (inputs_a, records_a, rows_a), (inputs_b, records_b, rows_b) = listed
     assert inputs_a == inputs_b and records_a == records_b

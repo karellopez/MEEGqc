@@ -114,7 +114,7 @@ LIGHT_SUBJECTS = {
 #: The light MEGnet run: a recording MEGnet takes (MEGIN, at least 105 s once cropped to 120 s).
 LIGHT_MEGNET = ("ds_camcan", ("CC320904",))
 #: Report flags (golden_runs.plot_flags maps them to those the tree's command offers).
-REPORTS = ("--qa-subject", "--qa-dataset")
+REPORTS = ("--subject-report", "--dataset-report")
 #: How long one MEEGqc command may take (seconds).
 LIMIT = {"light": 30 * 60, "full": 4 * 3600}
 

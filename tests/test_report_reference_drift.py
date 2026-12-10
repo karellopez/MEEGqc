@@ -18,7 +18,8 @@ from meg_qc.report.figures import drift as DF
 from meg_qc.report.figures import maps as P
 from meg_qc.report.measures import Drift, drift_reason
 from meg_qc.report.pages_measures import flags_said, map_values
-from meg_qc.report.reading import eeg_reference, eeg_unit
+from meg_qc.report.reading import eeg_reference
+from meg_qc.systems import eeg_unit
 
 FILTERING = {"Filtering": {"apply_filtering": "True", "l_freq": "0.1", "h_freq": "140", "method": "iir",
                            "downsample_to_hz": "1000"}}

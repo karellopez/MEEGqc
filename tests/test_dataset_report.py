@@ -68,12 +68,12 @@ def _visible(text: str) -> str:
 # --------------------------------------------------------------------------- #
 # What it writes, its pages and switches
 # --------------------------------------------------------------------------- #
-def test_one_report_per_dataset_and_modality_where_the_dataset_qa_report_went(made):
+def test_one_report_per_dataset_and_modality_at_its_name_of_decision_16(made):
     analysis, paths, _reports = made
     assert sorted(paths) == ["eeg", "meg"]
     for modality, path in paths.items():
         assert path == path_for(analysis, "dataset_qa_report", modality=modality)
-        assert path.name == f"desc-datasetQaReport_{modality}.html" and path.is_file()
+        assert path.name == f"desc-datasetReport_{modality}.html" and path.is_file()
     inventory = scan(analysis)
     assert len(select(inventory, "dataset_qa_report")) == 2
     assert select(inventory, "dataset_qc_report") == [], "no page per GQI attempt: every attempt is in the report"
@@ -366,27 +366,27 @@ def test_about_states_the_filters_the_drift_and_the_eeg_reference_over_the_recor
 
 def test_the_report_information_says_how_it_was_built(meg):
     info = _visible(meg.card("about-info").html)
-    for words in ("Built", "by MEEGqc", "Report command", "--qa-dataset"):
+    for words in ("Built", "by MEEGqc", "Report command", "--dataset-report"):
         assert words in info, words
     options = _visible(meg.card("about-options").html)
     assert "full: every heatmap value in 64-bit floats" in options and "every part" in options
     assert "--attempt" in options and "--input_tsv" in options
 
 
-def test_the_dispatch_builds_one_report_for_qa_and_qc(tmp_path, monkeypatch):
-    """--qa-dataset and --qc-dataset build the one dataset report, once when both are given, with the attempt and
-    the table asked for."""
+def test_the_dispatch_builds_one_report_per_dataset(tmp_path, monkeypatch):
+    """--dataset-report (decision 16) builds the one dataset report, with the attempt and the table asked for; so does
+    --all-reports. The flags of 1.1.2 and 1.2.0 stop the command with their replacement (test_report_modes.py)."""
     import meg_qc.test as cli
 
     calls = []
     monkeypatch.setattr("meg_qc.report.dataset_build.make_dataset_reports",
                         lambda ds, **kw: calls.append((ds, kw["attempt"], kw["input_tsv"])) or {})
+    monkeypatch.setattr("meg_qc.report.build.make_subject_reports", lambda ds, **kw: [])
     DA.analysis(tmp_path / "ds", gqi_attempts=1)
-    for qa, qc in ((True, False), (False, True), (True, True)):
+    for flags in ({"dataset_report": True}, {"all_reports": True}):
         calls.clear()
-        cli.run_plotting_dispatch([str(tmp_path / "ds")], attempt=1, qa_dataset=qa, qc_dataset=qc,
-                                  logger=lambda *_: None)
-        assert calls == [(str(tmp_path / "ds"), 1, None)], (qa, qc)
+        cli.run_plotting_dispatch([str(tmp_path / "ds")], attempt=1, logger=lambda *_: None, **flags)
+        assert calls == [(str(tmp_path / "ds"), 1, None)], flags
 
 
 def test_a_gqi_table_s_names_are_read_as_written(tmp_path):

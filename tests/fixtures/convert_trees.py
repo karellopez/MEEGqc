@@ -76,9 +76,12 @@ def dataset(root: Path, name: str = "ds") -> Path:
 def _report(analysis) -> str:
     """A report's page with its settings table, as the reports render it."""
     from meg_qc.outputs import find
-    from meg_qc.plotting.universal_plots import parse_ini_settings_to_sections, render_settings_cards
+    spec = importlib.util.spec_from_file_location("released_settings", Path(__file__).with_name("released_settings.py"))
+    released = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(released)
     (snapshot,) = find(analysis, "used_settings")
-    return f"<html><body><h1>Report</h1>{render_settings_cards(parse_ini_settings_to_sections(snapshot))}</body></html>"
+    table = released.render_settings_cards(released.parse_ini_settings_to_sections(snapshot))
+    return f"<html><body><h1>Report</h1>{table}</body></html>"
 
 
 def _bids_files(analysis) -> None:

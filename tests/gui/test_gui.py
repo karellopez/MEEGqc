@@ -1003,23 +1003,115 @@ def test_no_gui_path_writes_outside_the_settings_dir_when_it_is_set(qapp, monkey
     assert not appconfig.exists()
 
 
-def test_both_dataset_modes_build_the_one_dataset_report(main_window, qapp, monkeypatch):
-    """3.3c2: either dataset mode builds the one dataset report (QA and QC in one), so with one dataset either
-    offers the GQI attempt and the table it opens on, and the report path (one mode: the two count as one)."""
+def test_the_three_reports_of_decision_16_and_what_each_allows(main_window, qapp, monkeypatch):
+    """3.3c3: the plotting tab's choices are the three reports (QA and QC in one at every level), named as the
+    command line's flags; the dataset report of one dataset offers the GQI attempt, the table it opens on and the
+    report path; the multi-dataset report needs two datasets; the parts tree shows the branches of the reports
+    chosen."""
+    from meg_qc.report.modes import LABELS
     w = main_window
     monkeypatch.setattr(w, "_collect_dataset_paths", lambda: ["/data/ds1"])
-    assert "QA and QC in one" in w.chk_qa_dataset.text()
-    for chk in (w.chk_qa_dataset, w.chk_qc_dataset):
-        w._clear_plot_modes()
-        chk.setChecked(True)
-        w._update_plot_form_state()
-        assert w.plot_input_tsv.isEnabled() and w.plot_attempt.isEnabled() and w.plot_output_report.isEnabled()
-    w.chk_qa_dataset.setChecked(True)
+    assert [c.text() for c in (w.chk_subject_report, w.chk_dataset_report, w.chk_multi_report)] == list(
+        LABELS.values())
+    w._clear_plot_modes()
+    w.chk_dataset_report.setChecked(True)
     w._update_plot_form_state()
-    assert w.plot_output_report.isEnabled(), "both dataset modes are one report"
-    w.chk_qa_subject.setChecked(True)
+    assert w.plot_input_tsv.isEnabled() and w.plot_attempt.isEnabled() and w.plot_output_report.isEnabled()
+    tree = w.report_options_group
+    assert [lv for lv, item in tree.levels.items() if not item.isHidden()] == ["dataset"]
+    w.chk_subject_report.setChecked(True)
     w._update_plot_form_state()
     assert not w.plot_output_report.isEnabled() and w.plot_input_tsv.isEnabled()
+    assert not w.chk_multi_report.isEnabled(), "one dataset: no multi-dataset report"
+    monkeypatch.setattr(w, "_collect_dataset_paths", lambda: ["/data/ds1", "/data/ds2"])
+    w._update_plot_form_state()
+    assert w.chk_multi_report.isEnabled()
     w._clear_plot_modes()
     w._update_plot_form_state()
     assert not w.plot_input_tsv.isEnabled() and not w.plot_attempt.isEnabled()
+    shown = [lv for lv, item in tree.levels.items() if not item.isHidden()]
+    assert shown == ["subject"], "none chosen: the subject reports, as the command line builds them"
+
+def _plot_run(w, monkeypatch, tmp_path, n=2):
+    """``n`` dataset folders for ``w`` and the plotting runs it starts (their worker payloads)."""
+    import json
+    from meg_qc.miscellaneous.GUI import megqcGUI
+    sent = []
+    monkeypatch.setattr(megqcGUI.Worker, "start", lambda self: sent.append(json.loads(self._build_payload())))
+    paths = []
+    for i in range(n):
+        (tmp_path / f"ds{i}").mkdir()
+        paths.append(str(tmp_path / f"ds{i}"))
+    monkeypatch.setattr(w, "_collect_dataset_paths", lambda: paths)
+    w._set_analysis_mode("non-profile")
+    return paths, sent
+
+
+def test_a_multi_dataset_report_without_its_dataset_reports_asks_about_them_once(main_window, qapp, monkeypatch,
+                                                                                tmp_path):
+    """3.3c3 (D): the multi-dataset report alone: the dataset reports it links to are found and asked about once
+    (missing_reports.ask_then), and the run builds them or not as answered; with the dataset reports chosen too the
+    run starts at once and builds them."""
+    from meg_qc.miscellaneous.GUI import megqcGUI
+    w = main_window
+    paths, sent = _plot_run(w, monkeypatch, tmp_path)
+    asked = []
+    monkeypatch.setattr(megqcGUI.missing_reports, "ask_then",
+                        lambda parent, ds, deriv, layout, profile, start: (asked.append((ds, profile)), start(False)))
+    w._set_plot_modes(False, False, True)
+    w.start_plot()
+    assert asked == [(paths, ("non-profile", None))]
+    # run_plotting_dispatch's arguments: ..., subject, dataset, multi, all_reports, build_dataset_reports, mode, id
+    assert sent[-1]["args"][6:11] == [False, False, True, False, False]
+    w.workers.clear()
+    w._set_plot_modes(False, True, True)
+    w.start_plot()
+    assert len(asked) == 1 and sent[-1]["args"][6:11] == [False, True, True, False, True]
+    w.workers.clear()
+
+
+def test_a_request_the_command_line_refuses_is_refused_with_its_sentence(main_window, qapp, monkeypatch, tmp_path):
+    """A report path with the subject reports (the form grays the field; a path set anyway): refused in the command
+    line's words, nothing started. The multi-dataset switch is unticked and grayed when one dataset is listed."""
+    from meg_qc.miscellaneous.GUI import megqcGUI
+    w = main_window
+    paths, sent = _plot_run(w, monkeypatch, tmp_path)
+    said = []
+    monkeypatch.setattr(megqcGUI.QMessageBox, "warning", lambda *a: said.append(a[2]))
+    w._set_plot_modes(True, False, False)
+    w.plot_output_report.setText(str(tmp_path / "report.html"))
+    w.start_plot()
+    assert not sent and len(said) == 1 and "--output_report is not used by --subject-report" in said[0]
+    monkeypatch.setattr(w, "_collect_dataset_paths", lambda: paths[:1])
+    w.chk_multi_report.blockSignals(True)
+    w.chk_multi_report.setChecked(True)
+    w.chk_multi_report.blockSignals(False)
+    w._update_plot_form_state()
+    assert not w.chk_multi_report.isChecked() and not w.chk_multi_report.isEnabled()
+
+
+def test_run_all_builds_every_report_when_none_is_ticked_and_shares_a_new_profile(main_window, qapp, monkeypatch,
+                                                                                  tmp_path):
+    """Run ALL with no report ticked builds every one (as run-meegqc --run-all); a new profile across datasets gets
+    one shared id when none is given; a reused profile the datasets lack is refused."""
+    import json
+    from meg_qc.miscellaneous.GUI import megqcGUI
+    w = main_window
+    _paths, sent = _plot_run(w, monkeypatch, tmp_path)
+    w._clear_plot_modes()
+    w._set_analysis_mode("new-profile")
+    w.edit_analysis_id.setText("")
+    w.start_all()
+    assert sent and w.edit_analysis_id.text(), "a shared id was given"
+    assert w.edit_analysis_id.text() in json.dumps(sent[-1])
+    args = sent[-1]["args"]   # run_all_dispatch's: ..., subject, dataset, multi, all_reports, build_dataset_reports, ...
+    assert any(args[i:i + 5] == [True, True, True, False, True] for i in range(len(args))), args
+    w.workers.clear()
+    said = []
+    monkeypatch.setattr(megqcGUI.QMessageBox, "warning", lambda *a: said.append(a[2]))
+    monkeypatch.setattr(w, "_validate_analysis_selection", lambda *a, **k: True)
+    w._set_analysis_mode("reuse-profile")
+    w.edit_analysis_id.setText("20260101_000000")
+    n = len(sent)
+    w.start_all()
+    assert len(sent) == n and said and "missing" in said[-1]

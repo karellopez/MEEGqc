@@ -82,4 +82,10 @@ def as_float(value) -> float:
         return float("nan")
 
 
-__all__ = ["E", "LONG_TABLE", "as_float", "kv", "numbers_in", "table"]
+def wrappable(text: str) -> str:
+    """``text`` escaped, with a place to break after each ``_ . - /``: a long name (a dataset's, ``ds_eeg_example_1``)
+    wraps in a narrow table instead of widening it."""
+    return re.sub(r"([_./-])", r"\1<wbr>", E(str(text)))
+
+
+__all__ = ["E", "LONG_TABLE", "as_float", "kv", "numbers_in", "table", "wrappable"]

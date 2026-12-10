@@ -57,7 +57,7 @@ def aperiodic_fit(ap: Aperiodic, sp: Optional[Spectra], areas: dict, system: str
     offset_of = dict(zip(ap.names, ap.offset))
     r2_of = dict(zip(ap.names, ap.r_squared))
     # SI to the display unit: the stored offset is log10 of power in SI (T²/Hz, (T/m)²/Hz, V²/Hz)
-    from meg_qc.summaries import amplitude_scale_unit
+    from meg_qc.systems import amplitude_scale_unit
 
     shift = 2 * np.log10(amplitude_scale_unit(sp.ch_type, system)[0])
     xf = np.geomspace(lo, hi, 60)
