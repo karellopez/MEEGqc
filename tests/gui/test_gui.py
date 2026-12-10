@@ -272,6 +272,33 @@ def test_the_projectors_and_chpi_switches_with_their_descriptions(settings_dialo
     assert dlg.to_config()["GENERAL"]["apply_projectors"] == "True"
 
 
+def test_the_gqi2_settings_are_edited_with_their_descriptions(settings_dialog):
+    """M4a: [GlobalQualityIndex]'s GQI 2 settings: version and missing, each
+    family's weight, each measure's two anchors (blank: the standard ones,
+    edited as text so they can stay blank), the family measures' own
+    settings; each with its settings.ini description on hover."""
+    from meg_qc.calculation.gqi2.definitions import FAMILIES, MEASURE_SETTINGS, MEASURES
+    dlg = settings_dialog
+    version, kind = dlg.widgets[("GlobalQualityIndex", "version")]
+    assert kind == "int" and version.value() == 1
+    assert version.toolTip().startswith("version (int) - Which GQI the reports show as the GQI")
+    assert dlg.widgets[("GlobalQualityIndex", "missing")][0].text() == "typical"
+    for family in FAMILIES:
+        box, _ = dlg.widgets[("GlobalQualityIndex", f"weight_{family}")]
+        assert box.value() == 1 and box.toolTip().startswith(f"weight_{family} (float) - ")
+    for measure in MEASURES:
+        for end in ("good", "bad"):
+            field, field_kind = dlg.widgets[("GlobalQualityIndex", f"{end}_{measure}")]
+            assert field_kind == "text" and field.text() == ""
+            assert field.toolTip().startswith(f"{end}_{measure} (float) - "), (end, measure)
+    for key in MEASURE_SETTINGS:
+        assert dlg.widgets[("GlobalQualityIndex", key)][0].toolTip().startswith(f"{key} (float) - "), key
+    dlg.widgets[("GlobalQualityIndex", "bad_segments")][0].setText("25")
+    version.setValue(2)
+    saved = dlg.to_config()["GlobalQualityIndex"]
+    assert saved["bad_segments"] == "25" and saved["version"] == "2" and saved["good_segments"] == ""
+
+
 def test_metric_switch_grays_whole_section(settings_dialog, qapp):
     """Turning a [GENERAL] metric off grays that metric's whole section box."""
     dlg = settings_dialog

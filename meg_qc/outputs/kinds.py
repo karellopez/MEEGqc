@@ -362,6 +362,9 @@ KINDS: Tuple[Kind, ...] = (
     # Each channel's drift, the slow part below [Drift] freq_max, with that
     # slow part kept (meg_qc.calculation.metrics.drift_meg_qc).
     _recording("drift_per_channel", "Drift", since="M3.3c2n"),
+    # GQI 2's family measures (meg_qc.calculation.gqi2.measures), with the
+    # version and the settings that computed them: GQI 2 is scored from them.
+    _recording("family_measures", "FamilyMeasures", ".json", "json", since="M4"),
     # The summaries of a recording's results (meg_qc.summaries), written
     # after its metrics (the last kinds of a recording's folder).
     _recording("channel_summary", "ChannelSummary", since="M2.3"),
@@ -373,6 +376,9 @@ KINDS: Tuple[Kind, ...] = (
     _recording("gqi_recording", "GlobalSummaryReportAttempt{attempt}", ".json", "json",
                params=("attempt",), since="1.0.8",
                aliases=("GlobalSummaryReport_attempt{attempt}",)),
+    # GQI 2's score of the recording in the same attempt (meg_qc.calculation.gqi2.attempt).
+    _recording("gqi2_recording", "GlobalQualityIndex2Attempt{attempt}", ".json", "json", params=("attempt",),
+               since="M4"),
     _recording("recording_log", None, ".log", "log", params=("run_log",), since="1.2.0"),
     # --- per recording, the files a BIDS rule defines ----------------------
     # Written by the BIDS layout only, beside the MEEGqc tables they are made
@@ -405,6 +411,9 @@ KINDS: Tuple[Kind, ...] = (
          ("attempt", "modality"), since="1.0.8"),
     Kind("gqi_settings", "dataset", "GlobalQualityIndexAttempt{attempt}", ".ini", "ini",
          ("attempt",), since="1.0.8"),
+    # GQI 2's table of an attempt, one per modality, beside GQI 1's.
+    Kind("gqi2_table", "dataset", "GlobalQualityIndex2Attempt{attempt}", ".tsv", "table", ("attempt", "modality"),
+         since="M4"),
     Kind("dataset_qa_report", "dataset", "datasetQaReport", ".html", "html", ("modality",),
          since="1.0.8"),
     Kind("dataset_qc_report", "dataset", "datasetQcReport[Attempt{attempt}]", ".html", "html",

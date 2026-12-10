@@ -133,6 +133,8 @@ include-package-data = true
     "assets/fonts/README.md",
 ]
 "meg_qc.plugins.megnet" = ["settings.ini", "README.md"]
+# GQI 2's standard anchors (scripts/gqi2_calibration.py).
+"meg_qc.calculation.gqi2" = ["anchors.json"]
 
 [tool.setuptools.packages.find]
 include = ["meg_qc*"]

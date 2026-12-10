@@ -1,0 +1,416 @@
+{
+    "gqi_version": 2,
+    "measures_version": 1,
+    "provisional": true,
+    "origin": {
+        "how": "PROVISIONAL: the light corpus runs of step M4a (scripts/corpus_runs.py: two minutes of at most two subjects of each local dataset, the default settings, [GENERAL] Head = False, so head motion is not calibrated); the final anchors come from the end phase's full recalculation",
+        "datasets": [
+            "Face13_BIDSVersion_1.1.0",
+            "ds000246",
+            "ds000247",
+            "ds004837",
+            "ds005356",
+            "ds006035",
+            "ds007315",
+            "ds007338",
+            "ds007347",
+            "ds_007176",
+            "ds_007180",
+            "ds_007181",
+            "ds_007262",
+            "ds_007353",
+            "ds_1",
+            "ds_MNI",
+            "ds_camcan",
+            "ds_meg_example_2",
+            "ds_mous"
+        ],
+        "recordings": {
+            "meg": 32,
+            "eeg": 35
+        },
+        "meegqc_version": "1.2.0",
+        "date": "2026-12-10"
+    },
+    "modalities": {
+        "meg": {
+            "anchors": {
+                "channels": {
+                    "good": 0.0,
+                    "bad": 20.0,
+                    "bad_means": "a fifth of the channels flat or unusually variable",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 32,
+                    "corpus": {
+                        "p10": 0.0,
+                        "median": 0.0,
+                        "p90": 1.4235,
+                        "max": 7.4271
+                    },
+                    "scores": {
+                        "n": 32,
+                        "at_100_percent": 62.5,
+                        "at_1_percent": 0.0,
+                        "p5": 85.94,
+                        "median": 100.0,
+                        "p95": 100.0
+                    }
+                },
+                "segments": {
+                    "good": 0.0,
+                    "bad": 20.0,
+                    "bad_means": "a fifth of the time lost",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 32,
+                    "corpus": {
+                        "p10": 0.0,
+                        "median": 0.0,
+                        "p90": 8.0,
+                        "max": 66.6667
+                    },
+                    "scores": {
+                        "n": 32,
+                        "at_100_percent": 59.4,
+                        "at_1_percent": 6.2,
+                        "p5": 27.95,
+                        "median": 100.0,
+                        "p95": 100.0
+                    }
+                },
+                "line_noise": {
+                    "good": 2.1589,
+                    "bad": 30.0,
+                    "bad_means": "the typical channel-piece's strongest line 1,000 times its background power (30 dB)",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 32,
+                    "corpus": {
+                        "p10": 2.1589,
+                        "median": 6.2854,
+                        "p90": 18.2758,
+                        "max": 28.598
+                    },
+                    "scores": {
+                        "n": 32,
+                        "at_100_percent": 12.5,
+                        "at_1_percent": 0.0,
+                        "p5": 18.88,
+                        "median": 85.18,
+                        "p95": 100.0
+                    }
+                },
+                "line_noise_extent": {
+                    "good": 0.0335,
+                    "bad": 100.0,
+                    "bad_means": "every channel-piece above line_noise_threshold_db",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 32,
+                    "corpus": {
+                        "p10": 0.0335,
+                        "median": 29.7983,
+                        "p90": 90.4982,
+                        "max": 99.7004
+                    },
+                    "scores": {
+                        "n": 32,
+                        "at_100_percent": 12.5,
+                        "at_1_percent": 6.2,
+                        "p5": 2.73,
+                        "median": 70.23,
+                        "p95": 100.0
+                    }
+                },
+                "cardiac": {
+                    "good": 1.3355,
+                    "bad": 20.0,
+                    "bad_means": "the heartbeats a fifth of the median channel's variance",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 32,
+                    "corpus": {
+                        "p10": 1.3355,
+                        "median": 3.1416,
+                        "p90": 10.2515,
+                        "max": 16.8224
+                    },
+                    "scores": {
+                        "n": 32,
+                        "at_100_percent": 12.5,
+                        "at_1_percent": 0.0,
+                        "p5": 46.82,
+                        "median": 90.32,
+                        "p95": 100.0
+                    }
+                },
+                "ocular": {
+                    "good": 0.7227,
+                    "bad": 20.0,
+                    "bad_means": "the blinks a fifth of the median channel's variance",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 23,
+                    "corpus": {
+                        "p10": 0.7227,
+                        "median": 1.7709,
+                        "p90": 7.5438,
+                        "max": 8.0566
+                    },
+                    "scores": {
+                        "n": 23,
+                        "at_100_percent": 13.0,
+                        "at_1_percent": 0.0,
+                        "p5": 62.94,
+                        "median": 94.56,
+                        "p95": 100.0
+                    }
+                },
+                "muscle": {
+                    "good": 0.0,
+                    "bad": 20.0,
+                    "bad_means": "a fifth of the time in muscle events",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 32,
+                    "corpus": {
+                        "p10": 0.0,
+                        "median": 0.5976,
+                        "p90": 6.492,
+                        "max": 15.0699
+                    },
+                    "scores": {
+                        "n": 32,
+                        "at_100_percent": 28.1,
+                        "at_1_percent": 0.0,
+                        "p5": 62.56,
+                        "median": 97.01,
+                        "p95": 100.0
+                    }
+                },
+                "head_motion": {
+                    "good": 0.0,
+                    "bad": 50.0,
+                    "bad_means": "the head farther than the threshold from its start half of the time",
+                    "n": 0,
+                    "good_from": "0 recording(s) of the corpus measured it, fewer than 5: 0"
+                }
+            },
+            "families": {
+                "channels": {
+                    "typical": 100.0,
+                    "p5": 85.94,
+                    "p95": 100.0,
+                    "n": 32
+                },
+                "segments": {
+                    "typical": 100.0,
+                    "p5": 27.95,
+                    "p95": 100.0,
+                    "n": 32
+                },
+                "line_noise": {
+                    "typical": 77.34,
+                    "p5": 7.11,
+                    "p95": 100.0,
+                    "n": 32
+                },
+                "cardiac": {
+                    "typical": 90.32,
+                    "p5": 46.82,
+                    "p95": 100.0,
+                    "n": 32
+                },
+                "ocular": {
+                    "typical": 94.56,
+                    "p5": 62.94,
+                    "p95": 100.0,
+                    "n": 23
+                },
+                "muscle": {
+                    "typical": 97.01,
+                    "p5": 62.56,
+                    "p95": 100.0,
+                    "n": 32
+                },
+                "head_motion": {
+                    "typical": 75.0,
+                    "p5": 40.0,
+                    "p95": 95.0,
+                    "n": 0,
+                    "from": "0 recording(s) of the corpus measured it, fewer than 5: the defaults"
+                }
+            }
+        },
+        "eeg": {
+            "anchors": {
+                "channels": {
+                    "good": 0.0,
+                    "bad": 20.0,
+                    "bad_means": "a fifth of the channels flat or unusually variable",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 35,
+                    "corpus": {
+                        "p10": 0.0,
+                        "median": 5.2632,
+                        "p90": 15.625,
+                        "max": 25.0
+                    },
+                    "scores": {
+                        "n": 35,
+                        "at_100_percent": 17.1,
+                        "at_1_percent": 5.7,
+                        "p5": 15.61,
+                        "median": 73.68,
+                        "p95": 100.0
+                    }
+                },
+                "segments": {
+                    "good": 0.0,
+                    "bad": 20.0,
+                    "bad_means": "a fifth of the time lost",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 35,
+                    "corpus": {
+                        "p10": 0.0,
+                        "median": 3.3333,
+                        "p90": 12.0,
+                        "max": 60.0
+                    },
+                    "scores": {
+                        "n": 35,
+                        "at_100_percent": 28.6,
+                        "at_1_percent": 5.7,
+                        "p5": 17.8,
+                        "median": 83.33,
+                        "p95": 100.0
+                    }
+                },
+                "line_noise": {
+                    "good": 1.5072,
+                    "bad": 30.0,
+                    "bad_means": "the typical channel-piece's strongest line 1,000 times its background power (30 dB)",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 35,
+                    "corpus": {
+                        "p10": 1.5072,
+                        "median": 6.6577,
+                        "p90": 19.4965,
+                        "max": 31.8447
+                    },
+                    "scores": {
+                        "n": 35,
+                        "at_100_percent": 11.4,
+                        "at_1_percent": 2.9,
+                        "p5": 32.01,
+                        "median": 81.92,
+                        "p95": 100.0
+                    }
+                },
+                "line_noise_extent": {
+                    "good": 0.0,
+                    "bad": 100.0,
+                    "bad_means": "every channel-piece above line_noise_threshold_db",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 35,
+                    "corpus": {
+                        "p10": 0.0,
+                        "median": 25.5376,
+                        "p90": 87.3958,
+                        "max": 99.6528
+                    },
+                    "scores": {
+                        "n": 35,
+                        "at_100_percent": 31.4,
+                        "at_1_percent": 2.9,
+                        "p5": 9.87,
+                        "median": 74.46,
+                        "p95": 100.0
+                    }
+                },
+                "cardiac": {
+                    "good": 0.0,
+                    "bad": 20.0,
+                    "bad_means": "the heartbeats a fifth of the median channel's variance",
+                    "n": 1,
+                    "good_from": "1 recording(s) of the corpus measured it, fewer than 5: 0"
+                },
+                "ocular": {
+                    "good": 0.3498,
+                    "bad": 80.0,
+                    "bad_means": "the blinks four fifths of the median EEG channel's variance in 1 to 10 Hz",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 17,
+                    "corpus": {
+                        "p10": 0.3498,
+                        "median": 30.4094,
+                        "p90": 53.2835,
+                        "max": 61.8697
+                    },
+                    "scores": {
+                        "n": 17,
+                        "at_100_percent": 11.8,
+                        "at_1_percent": 0.0,
+                        "p5": 30.03,
+                        "median": 62.26,
+                        "p95": 100.0
+                    }
+                },
+                "muscle": {
+                    "good": 1.3027,
+                    "bad": 20.0,
+                    "bad_means": "a fifth of the time in muscle events",
+                    "good_from": "the corpus' best tenth (its 10th percentile)",
+                    "n": 35,
+                    "corpus": {
+                        "p10": 1.3027,
+                        "median": 3.17,
+                        "p90": 7.6731,
+                        "max": 16.9514
+                    },
+                    "scores": {
+                        "n": 35,
+                        "at_100_percent": 11.4,
+                        "at_1_percent": 0.0,
+                        "p5": 58.96,
+                        "median": 90.01,
+                        "p95": 100.0
+                    }
+                }
+            },
+            "families": {
+                "channels": {
+                    "typical": 73.68,
+                    "p5": 15.61,
+                    "p95": 100.0,
+                    "n": 35
+                },
+                "segments": {
+                    "typical": 83.33,
+                    "p5": 17.8,
+                    "p95": 100.0,
+                    "n": 35
+                },
+                "line_noise": {
+                    "typical": 78.19,
+                    "p5": 17.17,
+                    "p95": 100.0,
+                    "n": 35
+                },
+                "cardiac": {
+                    "typical": 75.0,
+                    "p5": 40.0,
+                    "p95": 95.0,
+                    "n": 1,
+                    "from": "1 recording(s) of the corpus measured it, fewer than 5: the defaults"
+                },
+                "ocular": {
+                    "typical": 62.26,
+                    "p5": 30.03,
+                    "p95": 100.0,
+                    "n": 17
+                },
+                "muscle": {
+                    "typical": 90.01,
+                    "p5": 58.96,
+                    "p95": 100.0,
+                    "n": 35
+                }
+            }
+        }
+    }
+}

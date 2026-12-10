@@ -85,6 +85,8 @@ _OLD_DATASET_REPORTS = _join(K.REPORTS, "{modality}")
 PATHS: Dict[str, object] = {
     "gqi_recording": _join(K.SUMMARY_REPORTS, K.GQI_ATTEMPT_FOLDER, "sub-{sub}",
                            "{stem}_desc-{DESC}_{mod}.json"),
+    "gqi2_recording": _join(K.SUMMARY_REPORTS, K.GQI_ATTEMPT_FOLDER, "sub-{sub}",
+                            "{stem}_desc-{DESC}_{mod}.json"),
     "recording_log": _join(K.LOGS, "{run_log}", "{stem}_{mod}.log"),
     "subject_report": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_{modality}.html",
                        _SUBJECT_REPORTS[1] + "/sub-{subject}_desc-{DESC}_meg.html"),
@@ -95,6 +97,7 @@ PATHS: Dict[str, object] = {
                         _SUBJECT_REPORTS[1] + "/sub-{subject}_desc-{DESC}_meg.txt"),
     "progress": _join(K.PROGRESS, "sub-{subject}.jsonl"),
     "gqi_table": _join(K.SUMMARY_REPORTS, K.GROUP_METRICS, "{modality}", "desc-{DESC}_{modality}.tsv"),
+    "gqi2_table": _join(K.SUMMARY_REPORTS, K.GROUP_METRICS, "{modality}", "desc-{DESC}_{modality}.tsv"),
     "gqi_settings": _join(K.SUMMARY_REPORTS, K.CONFIG, "desc-{DESC}_settings.ini"),
     # A dataset's reports at the top of reports/, the modality only in the
     # name (dataset-level files carry no modality folder, plan 14g).

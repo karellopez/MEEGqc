@@ -945,6 +945,44 @@ Updates page.
 
 ### Added
 
+- GQI 2, beside the Global Quality Index (GQI 1, unchanged and still the GQI the reports show). Every calculation
+  now stores, for each recording, the measures GQI 2 is made of (`desc-FamilyMeasures`, beside its results, with
+  the MEEGqc version and the settings that computed them), in units that mean the same on every system, site,
+  duration, channel count and sampling rate: Channels (percent of channels flat, their robust amplitude as recorded
+  below the floor a working sensor cannot go under or their samples repeating the previous one more than half of
+  the time, or unusually variable, their robust amplitude a robust outlier of their type), Segments (percent of the
+  recording's 2-second segments lost to jumps, stuck or saturated stretches, or many channels unusually variable or
+  flat at once), Line noise (the line frequency, its harmonics and any frequency you list, in dB above each channel's
+  own background, per channel and per 10 seconds: the typical level and the extent; the head localization coils'
+  frequencies and the brain's peaks are reported, never counted), Cardiac and Ocular (the percent of each
+  channel's variance its heartbeats or blinks explain, against the same at random times; the median channel; also
+  the percent of time in blinks), Muscle (percent of time in muscle events, in seconds, where GQI 1 counts a switch)
+  and Head motion (MEG with head localization: percent of time farther than 5 mm from the start). A family that
+  applies but was not measured is marked missing, never perfect; head motion is not part of EEG's GQI 2. Every GQI
+  attempt, the calculation's and the `globalqualityindex` command's, scores the stored measures without computing
+  the metrics again and writes GQI 2 beside GQI 1: each recording's (`desc-GlobalQualityIndex2Attempt<N>`, JSON)
+  and a table per modality (`.tsv`) with GQI 2, its range, its two groups (Signal integrity, Physiological
+  artifacts), every family's status, score and measure, every channel type's own columns, and the usable data: the
+  percent of time and of channels free of every problem found. Each family scores 1 to 100 between two anchors,
+  GQI 2 is their weighted geometric mean (equal weights), and a family that is missing takes its typical score with
+  the GQI's range at the corpus' 5th and 95th percentile. New `[GlobalQualityIndex]` settings: `version` (1, the
+  default: GQI 1 stays the GQI; 2 for the reports to show GQI 2, once they do), `missing` (typical or ignore),
+  `weight_<family>`, `good_<measure>` and `bad_<measure>` (empty: the standard anchors), and the family measures'
+  own settings (`channel_outlier_k`, the flat floors, the segments' length and thresholds, `jump_ratio`, the line
+  noise pieces and threshold, `environmental_frequencies`). Changing a weight or an anchor makes a "custom" GQI 2,
+  written beside the standard one, which is always there. The anchors are provisional: calibrated on two minutes of
+  at most two recordings of each local test dataset; the final ones come from the full recalculation before the
+  release.
+- For developers: GQI 2 lives in `meg_qc/calculation/gqi2/` (`definitions`, the measures by data pass in `amplitude`,
+  `line_noise`, `physiology`, `timeline`, their record in `measures`, the scoring in `scoring`, the attempt in
+  `attempt`) with its standard anchors in `anchors.json` (package data), written by `scripts/gqi2_calibration.py`
+  from stored family measures over a corpus, pooled per modality (the good anchor the corpus' best tenth, the bad
+  anchor a stated meaning, how the scores spread, the typical scores, their origin). `scoring.rescore` scores stored
+  measures again with any settings or anchors file. Tests: `tests/test_gqi2_*.py` (the formula, the plan's worked
+  example, each measure against numpy, SciPy and MNE, a dose-response per family and the invariance to cropping,
+  half the channels, resampling and units on synthetic recordings), `tests/realdata/test_gqi2_same_session.py`
+  (Signal integrity across runs of one session, on the light corpus runs' outputs, `MEEGQC_LIGHT_OUTPUTS`).
+
 - A Download control in every figure's corner: PNG at the screen's resolution, twice and four times it, and SVG for
   the 2-D figures (3-D only PNG). The image is the figure as the reader sees it, in the current theme, with its view
   and its choices, the card's title above it and what the page writes over it (the channel names, a 3-D map's QC

@@ -652,6 +652,85 @@ def _gqi_params(gqi_section) -> dict:
     }
 
 
+def _gqi2_number(section, key: str, default, low: float = 0.0, high: float = float('inf')):
+    """A number of GQI 2's settings from ``low`` to ``high``: ``default``
+    when missing or blank (files of 1.2.0 and earlier have none)."""
+    text = _text(section, key, '')
+    if not text:
+        return default
+    value = _number('GlobalQualityIndex', key, text)
+    if not low <= value <= high:
+        raise _setting_error('GlobalQualityIndex', key, text, f"it must be a number from {low:g} to {high:g}")
+    return value
+
+
+def _gqi2_frequencies(section, key: str) -> tuple:
+    """A list of frequencies (Hz) of GQI 2's settings; none when blank."""
+    text = _text(section, key, '')
+    found = tuple(_numbers('GlobalQualityIndex', key, text)) if text else ()
+    if any(f <= 0 for f in found):
+        raise _setting_error('GlobalQualityIndex', key, text, "it must be positive frequencies in hertz")
+    return found
+
+
+def _gqi2_measure_settings(section) -> dict:
+    """The settings the family measures of GQI 2 are computed with
+    (:data:`meg_qc.calculation.gqi2.definitions.MEASURE_SETTINGS`)."""
+    from meg_qc.calculation.gqi2.definitions import MEASURE_SETTINGS
+    out = {}
+    for key, default in MEASURE_SETTINGS.items():
+        if isinstance(default, tuple):
+            out[key] = _gqi2_frequencies(section, key)
+        else:
+            out[key] = _gqi2_number(section, key, default, low=1e-30,
+                                    high=100.0 if key == 'segment_channel_share' else float('inf'))
+    return out
+
+
+def _gqi2_choice(section, key: str, choices: tuple, default):
+    """One of ``choices``: a word read ignoring case, or a whole number."""
+    text = _text(section, key, str(default))
+    value = text.lower()
+    if isinstance(default, int):
+        value = int(float(text)) if text.replace('.', '', 1).isdigit() else text
+    if value not in choices:
+        raise _setting_error('GlobalQualityIndex', key, text, "it must be " + " or ".join(map(str, choices)))
+    return value
+
+
+def _gqi2_anchors(section) -> dict:
+    """Each scored measure's anchors as the settings give them (None when
+    blank: the standard anchors); equal good and bad is a SettingError."""
+    from meg_qc.calculation.gqi2.definitions import MEASURES
+    anchors = {measure: {end: _gqi2_number(section, f'{end}_{measure}', None, low=-float('inf'))
+                         for end in ('good', 'bad')} for measure in MEASURES}
+    for measure, ends in anchors.items():
+        if ends['good'] is not None and ends['good'] == ends['bad']:
+            raise _setting_error('GlobalQualityIndex', f'bad_{measure}', f"{ends['bad']:g}",
+                                 f"it must differ from good_{measure}")
+    return anchors
+
+
+def gqi2_settings(section) -> dict:
+    """``[GlobalQualityIndex]``'s settings of GQI 2: ``version`` (which GQI
+    the reports show as the GQI), ``missing``, each family's weight
+    (``weight_<family>``, equal by default), each measure's anchors as the
+    settings give them (``good_<measure>``, ``bad_<measure>``; None when
+    blank: the standard anchors), ``exclude_synthetic_references`` and the
+    family measures' own settings (``measures``). Each its default when
+    missing or blank (files of 1.2.0 and earlier); a value MEEGqc cannot use
+    is a SettingError."""
+    from meg_qc.calculation.gqi2.definitions import FAMILIES, MISSING_RULES, VERSIONS
+    weights = {family: _gqi2_number(section, f'weight_{family}', 1.0) for family in FAMILIES}
+    if not any(weights.values()):
+        raise _setting_error('GlobalQualityIndex', 'weight_channels', '0', "the weights cannot all be 0")
+    return {'version': _gqi2_choice(section, 'version', VERSIONS, 1),
+            'missing': _gqi2_choice(section, 'missing', MISSING_RULES, 'typical'),
+            'weights': weights, 'anchors': _gqi2_anchors(section),
+            'exclude_synthetic_references': _switch(section, 'exclude_synthetic_references', False),
+            'measures': _gqi2_measure_settings(section)}
+
+
 def get_all_config_params(config_file_path: str):
     """
     Parse all the parameters from config and put into a python dictionary
@@ -705,6 +784,7 @@ def get_all_config_params(config_file_path: str):
     _report_ignored_settings(config)
 
     all_qc_params['GlobalQualityIndex'] = _gqi_params(config['GlobalQualityIndex'])
+    all_qc_params['GQI2'] = gqi2_settings(config['GlobalQualityIndex'])
     return all_qc_params
 
 

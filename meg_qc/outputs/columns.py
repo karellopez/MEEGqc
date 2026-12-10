@@ -695,11 +695,12 @@ COLUMNS: Dict[str, Dict[str, str]] = {
                  "layout defines and descriptions, Every file read in both layouts and compared; for a "
                  "recording, "
                  "Initial processing, a metric (STD, PSD, Peak-to-peak, ECG, EOG, Head motion, Muscle), "
-                 "Plugin references, Writing results, Summaries, BIDS-defined files, or Other (setup, "
-                 "cleanup), the time in no stage.",
+                 "Plugin references, GQI 2 family measures, Writing results, Summaries, BIDS-defined files, or "
+                 "Other (setup, cleanup), the time in no stage.",
         "stage_id": "The stage as MEEGqc names it: setup, computing, dataset_summaries, run_files, gqi_tables, "
                     "finish; conversion_files, conversion_completed, conversion_check; initial_processing, STD, "
-                    "PSD, PTP_manual, ECG, EOG, Head, Muscle, references, write, summaries, bids_files, other.",
+                    "PSD, PTP_manual, ECG, EOG, Head, Muscle, references, family_measures, write, summaries, "
+                    "bids_files, other.",
         "started": "When the stage started (local time, ISO 8601, to the millisecond).",
         "ended": "When the stage ended (local time, ISO 8601, to the millisecond).",
         "elapsed_seconds": "How long the stage took, in seconds (ended - started).",
@@ -765,6 +766,82 @@ COLUMNS["bids_events"] = {
     "peak_time": "A muscle burst's highest muscle z-score: when it is, in seconds from the recording's first "
                  "sample (MEEGqc's muscle event); n/a for other events.",
     "zscore": "The muscle z-score at that peak; n/a for other events.",
+}
+#: GQI 2's families (meg_qc.calculation.gqi2.definitions), as its table names them.
+_GQI2_FAMILIES = {"channels": "Channels", "segments": "Segments", "line_noise": "Line noise",
+                  "cardiac": "Cardiac", "ocular": "Ocular", "muscle": "Muscle", "head_motion": "Head motion"}
+_GQI2_SCORES = {
+    "GQI2": "The recording's standard GQI 2 (1 to 100): the weighted geometric mean of its families' scores, "
+            "a missing family at its typical score.",
+    "signal_integrity": "The standard GQI 2's group Signal integrity (Channels, Segments, Line noise), 1 to 100.",
+    "physiological_artifacts": "The standard GQI 2's group Physiological artifacts (Cardiac, Ocular, Muscle, and "
+                               "Head motion for MEG), 1 to 100.",
+}
+COLUMNS["gqi2_table"] = {
+    "task": "Task label of the recording (empty: none).",
+    "run": "Run label of the recording (empty: none).",
+    "session": "Session label (empty: none).",
+    "subject": "Subject, as sub-<label>.",
+    "modality": "meg or eeg.",
+    **{name: text for column, text in _GQI2_SCORES.items() for name, text in (
+        (column, text),
+        (f"{column}_low", f"{column} with every missing family at the calibration corpus' 5th percentile score "
+                          "(equal to it when none is missing)."),
+        (f"{column}_high", f"{column} with every missing family at the corpus' 95th percentile score."))},
+    "missing_families": "The families that apply to the recording but were not measured (or were left out), comma "
+                        "separated: each at its typical score.",
+    **{f"custom_{name}": text for column, text in _GQI2_SCORES.items() for name, text in (
+        (column, f"{column} as the settings make it (custom weights, anchors, missing rule or synthetic references "
+                 "left out); empty when they make the standard one."),
+        (f"{column}_low", f"custom_{column} with every missing family at its 5th percentile score."),
+        (f"{column}_high", f"custom_{column} with every missing family at its 95th percentile score."))},
+    "custom_because": "What in the settings made the custom GQI 2 (empty: the standard one only).",
+    **{f"{family}_status": f"{name}: measured, missing (applies, not measured), left_out (a synthetic reference the "
+                           "settings leave out) or not_applicable (head motion on EEG)."
+       for family, name in _GQI2_FAMILIES.items()},
+    **{f"{family}_score": f"{name}'s score in the standard GQI 2, 1 to 100 between its anchors (empty when missing)."
+       for family, name in _GQI2_FAMILIES.items()},
+    "channels_percent": "Channels: percent of the channels (every channel type the recording has) flat or "
+                        "unusually variable.",
+    "segments_percent": "Segments: percent of the recording's segments lost (on any channel type).",
+    "line_noise_level_db": "Line noise: the typical level, the median over channels and pieces of the strongest "
+                           "line frequency's dB above the channel's background: 10 log10 of the ratio of Welch's "
+                           "spectral densities, the same number as 20 log10 of the amplitudes' ratio.",
+    "line_noise_extent_percent": "Line noise: percent of channel-pieces above [GlobalQualityIndex] "
+                                 "line_noise_threshold_db.",
+    "cardiac_percent": "Cardiac: percent of the median working channel's variance (5 to 35 Hz) its average "
+                       "heartbeat explains, less the same at random times.",
+    "ocular_percent": "Ocular: percent of the median working channel's variance (1 to 10 Hz) its average blink "
+                      "explains, less the same at random times.",
+    "muscle_percent": "Muscle: percent of time in muscle events.",
+    "head_motion_percent": "Head motion: percent of time the head was farther than [Head_movement] "
+                           "displacement_threshold_mm from where it started.",
+    "channels_{type}_percent": "Channels: percent of the {type} channels flat or unusually variable.",
+    "channels_{type}_flat_percent": "Channels: percent of the {type} channels flat (their robust amplitude as "
+                                    "recorded below the floor of what they measure, or their samples repeating "
+                                    "the previous one more than half of the time).",
+    "channels_{type}_unusually_variable_percent": "Channels: percent of the {type} channels unusually variable "
+                                                  "(their robust amplitude as analyzed a robust outlier of their "
+                                                  "type's channels not flat).",
+    "segments_{type}_percent": "Segments: percent of the segments lost on the {type} channels.",
+    "line_noise_{type}_level_db": "Line noise: the {type} channels' typical level, in dB above their "
+                                  "background.",
+    "line_noise_{type}_extent_percent": "Line noise: percent of the {type} channel-pieces above the threshold.",
+    "cardiac_{type}_percent": "Cardiac: the median {type} channel's percent of variance explained by heartbeats.",
+    "ocular_{type}_percent": "Ocular: the median {type} channel's percent of variance explained by blinks.",
+    "line_frequency_hz": "The line frequency measured (with its harmonics), in hertz.",
+    "cardiac_reference_source": "Where the ECG reference came from: recorded, mne_reconstructed or a plugin's name.",
+    "ocular_reference_source": "Where the EOG reference came from.",
+    "ocular_blink_time_percent": "Percent of time in blinks: the blinks times the width at half height of the mean "
+                                 "blink.",
+    "muscle_seconds": "Seconds in muscle events.",
+    "head_motion_max_displacement_mm": "The head's largest displacement from where it started, in mm.",
+    "head_motion_fd_mean_mm": "The mean framewise displacement, in mm per second.",
+    "usable_time_percent": "Usable data: percent of time free of every problem found that costs data (segments "
+                           "lost, muscle events, blinks, the head farther than the threshold).",
+    "usable_channels_percent": "Usable data: percent of channels neither flat nor unusually variable.",
+    "anchors_provisional": "True while GQI 2's standard anchors are provisional (calibrated on a light corpus).",
+    "measures_version": "The version of the family measures' definitions the recording's measures were made by.",
 }
 COLUMNS["bids_physio"] = {
     "cardiac": "The plugin's synthetic ECG: its cardiac component, in arbitrary units, as its ECG reference "

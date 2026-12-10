@@ -224,6 +224,7 @@ STAGE_LABELS = {
     "EOG": "EOG",
     "Head": "Head motion",
     "Muscle": "Muscle",
+    "family_measures": "GQI 2 family measures",
     "write": "Writing results",
     "summaries": "Summaries",
     "bids_files": "BIDS-defined files",

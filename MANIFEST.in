@@ -1,5 +1,6 @@
 include meg_qc/settings/settings.ini
 include meg_qc/settings/settings_internal.ini
+include meg_qc/calculation/gqi2/anchors.json
 include requirements.txt
 include README.md
 include LICENSE

@@ -43,6 +43,7 @@ from meg_qc.timing import (
 )
 from meg_qc.calculation.metrics.Head_meg_qc import HEAD_movement_meg_qc
 from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
+from meg_qc.calculation.gqi2.measures import family_measures_derivs
 
 from typing import Optional
 
@@ -740,6 +741,8 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
     add_eeg_record(QC_simple, ini.eeg_record)
     # What was done to the data before the measures, and checked of them (meg_qc.calculation.preparation).
     QC_simple.update(ini.steps)
+    # GQI 2's family measures, from the results above and the copies, before they are removed.
+    QC_derivs['GQI 2 family measures'] = family_measures_derivs(run, QC_derivs, QC_simple)
 
     QC_derivs['Simple_metrics'] = [QC_derivative(QC_simple, 'SimpleMetrics', 'json')]
     # CLEAN UP TEMP FILES for this recording.

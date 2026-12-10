@@ -121,7 +121,8 @@ def calculation_names():
 
 def test_every_desc_the_calculation_writes_is_a_kind_of_today():
     names = calculation_names()
-    assert len(names) == 58  # 11 per-type files x 3 channel types, 25 others (Drift, 3.3c2n); a new one: add it
+    # 11 per-type files x 3 channel types, 26 others (Drift, 3.3c2n; FamilyMeasures, M4); a new one: add it
+    assert len(names) == 59
     covered = set()
     for desc, content_type in sorted(names):
         found = K.kind_for_desc(desc)

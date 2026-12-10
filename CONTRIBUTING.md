@@ -151,6 +151,18 @@ again:
    a new environment per Python), each starting its commands and the GUI.
 8. MEGnet on the full data on every system (the full corpus runs hold a MEGnet
    run of every MEG dataset; the testbench installs the plugin).
+9. GQI 2's standard anchors calibrated again from the full runs' stored family
+   measures (they are provisional until then), and the GQI 2 tests run against
+   the full runs too:
+
+   ```bash
+   python scripts/gqi2_calibration.py <full runs' out folder> --how "the full corpus runs of <commit>"
+   MEEGQC_LIGHT_OUTPUTS=<full runs' out folder> pytest tests/realdata/test_gqi2_same_session.py
+   ```
+
+   The script writes `meg_qc/calculation/gqi2/anchors.json` (the anchors per
+   modality, each family's typical score and its 5th and 95th percentiles,
+   where they came from); `--provisional` marks a light corpus's.
 
 ## The checks
 

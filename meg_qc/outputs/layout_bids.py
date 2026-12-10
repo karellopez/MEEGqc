@@ -131,7 +131,8 @@ class NotDecided(NotInLayout):
 #: derivative dataset, 14d, 14g), and the dataset's summaries at the top of
 #: ``calculation/`` (section 13).
 SAME_AS_MEEGQC = frozenset({
-    "gqi_recording", "gqi_table", "gqi_settings", "used_settings", "used_settings_recordings",
+    "gqi_recording", "gqi_table", "gqi_settings", "gqi2_recording", "gqi2_table", "used_settings",
+    "used_settings_recordings",
     "run_log", "recording_log", "timings", "stage_timings", "progress", "profile_manifest",
     "excluded_subjects", "subject_errors", "dataset_qa_report", "dataset_qc_report", "multi_qa_report",
     "multi_qc_report", "temp_recording", "temp_plugin_recording", "temp_plugin_cache",

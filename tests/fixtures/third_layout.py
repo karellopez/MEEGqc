@@ -72,7 +72,7 @@ _KIND_OF_CODE = {code: name for name, code in CODES.items()}
 
 _RECORDING = frozenset(K.IN_RECORDING_FOLDER)
 _SUBJECT = frozenset({"subject_report", "metric_log", "metric_log_text"})
-_DATASET = frozenset({"gqi_table", "gqi_settings", "dataset_qa_report", "dataset_qc_report",
+_DATASET = frozenset({"gqi_table", "gqi2_table", "gqi_settings", "dataset_qa_report", "dataset_qc_report",
                       "column_descriptions"} | set(K.DATASET_SUMMARIES))
 _ACROSS = frozenset({"multi_qa_report", "multi_qc_report"})
 _ANALYSIS = frozenset({"description", "holder_description", "readme", "holder_readme", "bidsignore",
@@ -101,7 +101,7 @@ def _folder(k: K.Kind, recording: Optional[Recording], values: Mapping[str, str]
     if k.name in _RECORDING:
         return [RESULTS_FOLDER, _MOD[recording.modality], recording.subject, recording.session or _EMPTY,
                 CODES[k.name]]
-    if k.name == "gqi_recording":
+    if k.name in ("gqi_recording", "gqi2_recording"):
         return ["quality-index", _MOD[recording.modality], recording.subject]
     if k.name == "recording_log":
         return ["history", "recordings", _MOD[recording.modality]]

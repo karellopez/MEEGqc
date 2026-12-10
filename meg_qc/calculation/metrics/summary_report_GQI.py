@@ -11,6 +11,7 @@ from meg_qc.outputs import (
     select, write,
 )
 from meg_qc.calculation.settings_reading import _read_settings
+from meg_qc.calculation.gqi2.attempt import write_attempt as write_gqi2_attempt
 from meg_qc.outputs.kinds import MODALITIES
 from meg_qc.summaries import (
     CORRELATION_THRESHOLD, bad_channel_percent, channel_types_of, high_correlations, mean_or_none, muscle_percent,
@@ -589,6 +590,9 @@ def generate_gqi_summary(analysis: Analysis, config_file: str) -> None:
     for modality in MODALITIES:
         if rows.get(modality):
             write(analysis, "gqi_table", _group_table(rows[modality]), attempt=attempt, modality=modality)
+
+    # GQI 2 beside it, scored from the recordings' stored family measures (meg_qc.calculation.gqi2).
+    write_gqi2_attempt(analysis, inventory, attempt, qc_params.get("GQI2"))
 
     # The settings used for this attempt, for reproducibility.
     cfg = configparser.ConfigParser()
