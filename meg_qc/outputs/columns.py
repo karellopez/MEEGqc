@@ -315,6 +315,25 @@ COLUMNS: Dict[str, Dict[str, str]] = {
         "bins": "Frequency bins fitted, [PSD] slope_step_size apart (those within 2 Hz of the line frequency "
                 "and its harmonics left out).",
     },
+    # Each channel's drift (meg_qc.calculation.metrics.drift_meg_qc): one row per channel.
+    "drift_per_channel": {
+        "Name": "Channel name.",
+        "Type": "Channel type: mag (magnetometer), grad (gradiometer) or eeg.",
+        "Lobe": _CHANNEL_HEAD["Lobe"],
+        "Lobe Color": _CHANNEL_HEAD["Lobe Color"],
+        "System": _CHANNEL_HEAD["System"],
+        "Sensor_location_0": _CHANNEL_HEAD["Sensor_location_0"],
+        "Sensor_location_1": _CHANNEL_HEAD["Sensor_location_1"],
+        "Sensor_location_2": _CHANNEL_HEAD["Sensor_location_2"],
+        "Drift": "Drift size: the standard deviation of the channel's slow part, its mean over one-second blocks "
+                 "low-passed at [Drift] freq_max (zero phase), measured before the high-pass of [Filtering] l_freq; "
+                 f"in {_UNITS} (V/m² after a Laplacian EEG reference).",
+        "Drift range": "The slow part's highest value minus its lowest, in the units of Drift.",
+        "Drift trend": "The slope of the least-squares line through the slow part, in the units of Drift per minute.",
+        "Drift_sec_{seconds}": "The channel's slow part at {seconds} s from the start of the analyzed recording "
+                               "(the middle of its one-second block), in the units of Drift; four values per "
+                               "period of [Drift] freq_max.",
+    },
     "ecg_reference": _reference("ECG", {}),
     "ecg_per_channel": dict(_CHANNEL),
     "eog_reference": _reference("EOG", _EOG_EXTRA),

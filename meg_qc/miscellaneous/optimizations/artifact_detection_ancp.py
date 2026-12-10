@@ -113,8 +113,11 @@ def annotate_muscle_zscore(
 
     if ch_type in ("mag", "grad"):
         raw_copy.pick(ch_type)
+    elif ch_type == "eeg":
+        # EEG channels; csd channels after a Laplacian reference.
+        raw_copy.pick([kind for kind in ("eeg", "csd") if kind in raw_copy] or "eeg")
     else:
-        # For EEG and other non-MEG types, pick directly by type string.
+        # Other non-MEG types, picked directly by type string.
         # Modern MNE's pick() does not accept 'meg' as a keyword argument.
         raw_copy.pick(ch_type)
 

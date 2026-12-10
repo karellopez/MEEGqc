@@ -389,10 +389,10 @@ def make_simple_metric_ptp_manual(ptp_manual_params: dict, big_ptp_with_value_al
     """
 
     metric_global_name = 'ptp_manual_all'
-    metric_global_description = 'Peak-to-peak amplitude (PtP) of every channel over the whole recording (its filtered and resampled copy). Peaks are the points that stand out from the signal around them by at least (largest value minus smallest value) / ptp_thresh_lvl; each positive peak is paired with the nearest negative peak at most max_pair_dist_sec / 2 seconds away, and the amplitude is the mean difference of the pairs (without a pair, the highest positive minus the lowest negative peak; without peaks on both sides, 0). A channel is noisy when its amplitude is above the mean of its channel type\'s amplitudes plus std_lvl times their standard deviation, and flat when it is below the mean minus std_lvl times the standard deviation ([PTP_manual] ptp_thresh_lvl, max_pair_dist_sec and std_lvl). The details list only the noisy and flat channels with their amplitudes; every channel\'s amplitude is in the PtPsManual table.'
+    metric_global_description = 'Peak-to-peak amplitude (PtP) of every channel over the whole recording (its copy high-passed at [Filtering] l_freq, low-passed at h_freq and resampled; the EEG reference applied before). Peaks are the points that stand out from the signal around them by at least (largest value minus smallest value) / ptp_thresh_lvl; each positive peak is paired with the nearest negative peak at most max_pair_dist_sec / 2 seconds away, and the amplitude is the mean difference of the pairs (without a pair, the highest positive minus the lowest negative peak; without peaks on both sides, 0). A channel is noisy when its amplitude is above the mean of its channel type\'s amplitudes plus std_lvl times their standard deviation, and flat when it is below the mean minus std_lvl times the standard deviation ([PTP_manual] ptp_thresh_lvl, max_pair_dist_sec and std_lvl). The details list only the noisy and flat channels with their amplitudes; every channel\'s amplitude is in the PtPsManual table.'
     metric_local_name = 'ptp_manual_epoch'
     if metric_local:
-        metric_local_description = 'Peak-to-peak amplitude (PtP) of every channel in every epoch, found as over the whole recording, on the epochs cut from the filtered recording (from events, or fixed-length windows as [Epoching] epoching_strategy decides). In an epoch a channel is noisy when its amplitude is more than noisy_channel_multiplier times its mean amplitude over all the epochs, and flat when it is less than flat_multiplier times that mean; an epoch is noisy (or flat) when more than allow_percent_noisy_flat_epochs percent of the channels of its type are noisy (or flat) in it ([PTP_manual] noisy_channel_multiplier, flat_multiplier and allow_percent_noisy_flat_epochs). The details give every epoch with its number and percentage of noisy and flat channels.'
+        metric_local_description = 'Peak-to-peak amplitude (PtP) of every channel in every epoch, found as over the whole recording, on the epochs cut from that same copy (from events, or fixed-length windows as [Epoching] epoching_strategy decides). In an epoch a channel is noisy when its amplitude is more than noisy_channel_multiplier times its mean amplitude over all the epochs, and flat when it is less than flat_multiplier times that mean; an epoch is noisy (or flat) when more than allow_percent_noisy_flat_epochs percent of the channels of its type are noisy (or flat) in it ([PTP_manual] noisy_channel_multiplier, flat_multiplier and allow_percent_noisy_flat_epochs). The details give every epoch with its number and percentage of noisy and flat channels.'
     else:
         metric_local_description = 'Not calculated. No epochs found'
 
@@ -500,9 +500,9 @@ def PP_manual_meg_qc(
 
     if dict_epochs_mg['mag'] is not None or dict_epochs_mg['grad'] is not None or dict_epochs_mg.get('eeg') is not None:  # if epochs are present
         for m_or_g in m_or_g_chosen:
-            # The epochs are cut from the filtered recording, which may not be
-            # the resampled one read above: their pairing window is in their
-            # own samples.
+            # The epochs are cut from the copy read above (high-passed,
+            # low-passed, resampled); their pairing window is in their own
+            # samples, whatever their rate.
             epochs = dict_epochs_mg[m_or_g]
             df_ptp = get_ptp_epochs(channels[m_or_g], epochs, epochs.info['sfreq'],
                                     ptp_manual_params['ptp_thresh_lvl'], ptp_manual_params['max_pair_dist_sec'])

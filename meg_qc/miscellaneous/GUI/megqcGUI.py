@@ -722,7 +722,10 @@ class SettingsEditorDialog(QDialog):
         ("ECG", "eeg_typed_channels"): ["off", "suggest", "use"],
         ("EOG", "eeg_typed_channels"): ["off", "suggest", "use"],
         ("PSD", "slope_method"): ["linear", "specparam"],
-        ("EEG", "reference_method"): ["average", "REST", "none"],
+        # The calculation's words (meg_qc.calculation.eeg_reference: METHODS,
+        # PAIR_SETS; a test keeps them equal), and channel names typed.
+        ("EEG", "reference_method"): ["average", "robust_average", "median", "REST", "laplacian", "bipolar", "none"],
+        ("EEG", "bipolar_pairs"): ["longitudinal", "transverse", "nearest"],
         ("EEG", "montage"): ["auto", *_MONTAGES],
     }
     # A value an older name stands for, shown (and saved) as that value.
@@ -730,8 +733,12 @@ class SettingsEditorDialog(QDialog):
         ("EEG", "montage"): _RENAMED_MONTAGES,
     }
     # Keys whose value may be one the list does not offer (any montage MNE
-    # knows): such a value is kept, shown after the offered ones.
-    _ENUM_OPEN = {("EEG", "montage")}
+    # knows; reference channels; bipolar pairs): such a value is kept, shown
+    # after the offered ones.
+    _ENUM_OPEN = {("EEG", "montage"), ("EEG", "reference_method"), ("EEG", "bipolar_pairs")}
+    # Keys whose value may also be typed (channel names such as Cz or M1, M2;
+    # pairs such as Fp1-F7, F7-T7), read ignoring case as MEEGqc reads them.
+    _ENUM_TYPED = {("EEG", "reference_method"), ("EEG", "bipolar_pairs")}
     # These fields intentionally allow blank values in settings.ini.
     # Using text widgets here avoids forcing a numeric value during resets.
     _OPTIONAL_NUMERIC_KEYS = {
@@ -989,13 +996,14 @@ class SettingsEditorDialog(QDialog):
         ("GENERAL", "EOG"): "EOG",
         ("GENERAL", "Muscle"): "Muscle",
         ("GENERAL", "Head"): "Head_movement",
+        ("GENERAL", "Drift"): "Drift",
         ("GlobalQualityIndex", "compute_gqi"): "GlobalQualityIndex",
     }
 
     def _wire_metric_section_toggles(self):
         """
         Gray-out a whole metric section when its on/off switch is unchecked.
-        The [GENERAL] STD/PSD/PTP_manual/ECG/EOG/Head/Muscle booleans gate their
+        The [GENERAL] STD/PSD/PTP_manual/ECG/EOG/Head/Muscle/Drift booleans gate their
         matching [<metric>] section; compute_gqi gates the rest of its own
         [GlobalQualityIndex] section (its own checkbox stays live so it can be
         turned back on).
@@ -1073,6 +1081,11 @@ class SettingsEditorDialog(QDialog):
         combo = QComboBox()
         options = self._enum_options[sec_key]
         val = self._ENUM_ALIASES.get(sec_key, {}).get(val, val)
+        if sec_key in self._ENUM_TYPED:
+            # Read ignoring case: "rest" is REST.
+            val = next((option for option in options if option.lower() == val.lower()), val)
+            combo.setEditable(True)
+            combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         if val and val not in options and sec_key in self._ENUM_OPEN:
             options = [*options, val]
         combo.addItems(options)

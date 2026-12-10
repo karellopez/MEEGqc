@@ -24,7 +24,9 @@ from meg_qc.calculation.initial_meg_qc import (
     output_format_of_run,
     remove_fif_and_splits,
     settings_snapshot,
+    spectral_filtering,
 )
+from meg_qc.calculation.eeg_reference import add_eeg_record
 from meg_qc.plotting.universal_plots import QC_derivative
 
 from meg_qc.calculation.metrics.STD_meg_qc import STD_meg_qc
@@ -792,7 +794,9 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
              m_or_g_chosen,
              m_or_g_skipped_str,
              lobes_color_coding_str,
-             resample_str) = initial_processing(
+             resample_str,
+             drift,
+             eeg_record) = initial_processing(
                 default_settings=all_qc_params['default'],
                 filtering_settings=all_qc_params['Filtering'],
                 epoching_params=all_qc_params['Epoching'],
@@ -800,6 +804,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 analysis=analysis,
                 recording=recording,
                 eeg_settings=all_qc_params.get('EEG_settings'),
+                drift_settings=all_qc_params.get('Drift'),
             )
         except Exception as load_exc:
             import traceback as _tb
@@ -832,8 +837,9 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
     simple_metrics_head, simple_metrics_muscle = [], []
 
     # Collects per-metric error dicts for this file; injected into the
-    # report so users can see exactly which metric failed and why.
-    metric_errors = []
+    # report so users can see exactly which metric failed and why (drift's
+    # already, measured in initial processing before the high-pass).
+    metric_errors = drift.errors(os.path.basename(data_file))
 
     # 1) STD
     if all_qc_params['default']['run_STD'] is True:
@@ -872,7 +878,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
                 n_outputs=4,
                 empty_outputs=[[], [], '⚠ PSD metric failed (see excluded_subjects_errors.json for details).', None],
                 helper_plots=False,
-                filtering=all_qc_params['Filtering'],
+                filtering=spectral_filtering(all_qc_params['Filtering']),
             )
         if _err:
             metric_errors.append(_err)
@@ -1045,6 +1051,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
         'EOG': eog_str,
         'HEAD': head_str,
         'MUSCLE': muscle_str,
+        'DRIFT': drift.note,
         'STIMULUS': epoching_str + ('<p>If the data was cropped for this calculation, '
                     'the stimulus data is also cropped.</p>'
                     if all_qc_params['default'].get('crop_tmax') else '')
@@ -1082,7 +1089,8 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
         'ECG': ecg_derivs,
         'EOG': eog_derivs,
         'Head movement artifacts': head_derivs,
-        'High frequency (Muscle) artifacts': muscle_derivs
+        'High frequency (Muscle) artifacts': muscle_derivs,
+        'Drift': drift.derivs,
     }
 
     QC_simple = {
@@ -1092,8 +1100,10 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
         'ECG': simple_metrics_ecg,
         'EOG': simple_metrics_eog,
         'HEAD': simple_metrics_head,
-        'MUSCLE': simple_metrics_muscle
+        'MUSCLE': simple_metrics_muscle,
+        'DRIFT': drift.simple,
     }
+    add_eeg_record(QC_simple, eeg_record)
 
     QC_derivs['Simple_metrics'] = [QC_derivative(QC_simple, 'SimpleMetrics', 'json')]
     # CLEAN UP TEMP FILES for this recording. These are the cropped/filtered/

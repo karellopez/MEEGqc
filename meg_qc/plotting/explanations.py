@@ -61,16 +61,18 @@ _PSD = "meg_qc.calculation.metrics.PSD_meg_qc."
 _ART = "meg_qc.calculation.metrics.ECG_EOG_meg_qc."
 _INIT = "meg_qc.calculation.initial_meg_qc."
 
-_STD_DATA = ("[Filtering] apply_filtering, [Filtering] l_freq, [Filtering] h_freq and [Filtering] "
-             "downsample_to_hz set the data it is computed on, [GENERAL] data_crop_tmin and [GENERAL] "
-             "data_crop_tmax the part of the recording, and [EEG] reference_method the reference of EEG channels.")
+_STD_DATA = ("[Filtering] apply_filtering, [Filtering] l_freq (the high-pass that removes the slow drift), "
+             "[Filtering] h_freq (the low-pass) and [Filtering] downsample_to_hz set the data it is computed on, "
+             "[GENERAL] data_crop_tmin and [GENERAL] data_crop_tmax the part of the recording, and [EEG] "
+             "reference_method the reference applied to the EEG channels' data before every measure.")
 _PTP_METHOD = ("Within each stretch, peaks are the points that stand out from the signal around them by at least "
                "(largest value minus smallest value) divided by [PTP_manual] ptp_thresh_lvl; each positive peak "
                "is paired with the nearest negative peak at most [PTP_manual] max_pair_dist_sec / 2 seconds away, "
                "and the amplitude is the mean difference of the pairs (without a pair, the highest positive minus "
                "the lowest negative peak; without peaks on both sides, 0).")
-_EPOCHS = ("The epochs are cut from the filtered recording, not resampled: [Epoching] epoching_strategy, "
-           "[Epoching] fixed_epoch_duration, [Epoching] epoch_tmin and [Epoching] epoch_tmax decide them.")
+_EPOCHS = ("The epochs are cut from the same high-passed, low-passed and resampled recording as the whole-recording "
+           "value: [Epoching] epoching_strategy, [Epoching] fixed_epoch_duration, [Epoching] epoch_tmin and "
+           "[Epoching] epoch_tmax decide them.")
 _TOPO_3D_READ = ("Dots run from blue (the lowest value) to red (the highest), on a scale from the lowest to the "
                  "highest value of the figure; hover over a dot for each channel's own value. Drag to turn the "
                  "head and scroll to zoom; the buttons under the figure draw a solid cap behind the dots and "
@@ -152,7 +154,8 @@ _ALL: Tuple[Explanation, ...] = (
         "The power spectral density (PSD) of every channel, shown as its square root, the amplitude spectral "
         "density (fT/√Hz for magnetometers, fT/cm/√Hz for planar gradiometers, fT/√Hz for axial gradiometers, "
         "µV/√Hz for EEG), one line per channel colored by its brain area. It is computed (with Welch's method by "
-        "default) on the filtered recording, in windows of 1 / [PSD] psd_step_size seconds.",
+        "default) on the recording high-passed at [Filtering] l_freq and not low-passed, in windows of 1 / [PSD] "
+        "psd_step_size seconds.",
         "The horizontal axis is frequency, the vertical the amplitude at that frequency; hover for a channel's "
         "value and click a brain area in the legend to hide or show its channels. The buttons under the figure "
         "make either axis logarithmic, which shows the many decades of a spectrum at once. With QC on, a dotted "
@@ -162,8 +165,8 @@ _ALL: Tuple[Explanation, ...] = (
         "Hz up). One line far above the others is a noisy channel; one far below is flat. A spectrum falling "
         "steeply at its ends shows the filter's edges.",
         "[PSD] freq_min, [PSD] freq_max and [PSD] psd_step_size set the frequencies, and [Filtering] "
-        "apply_filtering, [Filtering] l_freq and [Filtering] h_freq the data (filtered, not resampled); the "
-        "method is [PSD] method of the internal settings.",
+        "apply_filtering and [Filtering] l_freq the data (high-passed only, not resampled: [Filtering] h_freq "
+        "does not apply to the spectra); the method is [PSD] method of the internal settings.",
         _PSD + "PSD_meg_qc", _PSD + "get_nfft_nperseg", "meg_qc.report.figures.spectra.spectra"),
     _subject(
         "ecg_reference_trace",

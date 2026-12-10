@@ -4,7 +4,10 @@ default ``downsample_to_hz`` of 1000 used to upsample it), and a blank
 ``[Filtering] h_freq`` is no low-pass filter (it used to make every
 recording fail). M3.0e: an h_freq lowered to a recording's Nyquist
 frequency is that recording's only, and ``downsample_to_hz = 0`` skips
-resampling."""
+resampling. 3.3c2n (decision 18): the filters by kind of measure, two copies
+as before: the SPECTRAL copy (PSD, the slope, muscle) high-passed only, the
+AMPLITUDE copy (STD, PtP, the epochs) high-passed, low-passed and
+resampled."""
 import glob
 import os
 import re
@@ -36,7 +39,7 @@ def _raw(sfreq: float, seconds: float = 8.0, kind: str = "mag"):
 
 
 def _settings(**changes) -> dict:
-    """The shipped ``[Filtering]`` settings (apply_filtering True, l_freq 0,
+    """The shipped ``[Filtering]`` settings (apply_filtering True, l_freq 0.1,
     h_freq 140, downsample_to_hz 1000, iir), with ``changes``."""
     filtering = dict(imq.get_all_config_params(str(SETTINGS))["Filtering"])
     filtering.update(changes)
@@ -115,29 +118,50 @@ def test_a_rate_that_is_not_whole_is_said_as_it_is():
 # Filtered and resampled recordings
 # --------------------------------------------------------------------------- #
 @pytest.mark.parametrize("sfreq, h_freq, copies, sentence", [
-    (250.0, 124.0, [("FILTERED", 250.0)],
+    (250.0, 124.0, [("SPECTRAL", 250.0), ("AMPLITUDE", 250.0)],
      'Data not resampled: its sampling rate, 250 Hz, is below the 1000 Hz asked for. '),
-    (500.0, 140.0, [("FILTERED", 500.0)],
+    (500.0, 140.0, [("SPECTRAL", 500.0), ("AMPLITUDE", 500.0)],
      'Data not resampled: its sampling rate, 500 Hz, is below the 1000 Hz asked for. '),
-    (1000.0, 140.0, [("FILTERED", 1000.0)],
+    (1000.0, 140.0, [("SPECTRAL", 1000.0), ("AMPLITUDE", 1000.0)],
      'Data not resampled: its sampling rate is already the 1000 Hz asked for. '),
-    (1004.0, 140.0, [("FILTERED", 1004.0), ("FILTERED_RESAMPLED", 1000.0)], RESAMPLED_1000),
-    (2400.0, 140.0, [("FILTERED", 2400.0), ("FILTERED_RESAMPLED", 1000.0)], RESAMPLED_1000),
+    (1004.0, 140.0, [("SPECTRAL", 1004.0), ("AMPLITUDE_RESAMPLED", 1000.0)], RESAMPLED_1000),
+    (2400.0, 140.0, [("SPECTRAL", 2400.0), ("AMPLITUDE_RESAMPLED", 1000.0)], RESAMPLED_1000),
 ])
 def test_a_recording_is_resampled_only_to_a_lower_rate(capsys, sfreq, h_freq, copies, sentence):
+    """Two copies at most, as before: the spectral one and the amplitude one
+    (low-passed, and resampled when the rate is above the one asked for)."""
     raw = _raw(sfreq)
-    (filtered, resampled, said), saved, lines = _run(raw, _settings(), capsys)
+    (spectral, amplitude, said), saved, lines = _run(raw, _settings(), capsys)
     assert saved == copies
     assert said == sentence
     assert lines[-1] == f"___MEGqc___:  {sentence}"
-    assert raw.info["lowpass"] == pytest.approx(h_freq)
-    assert filtered == "/tmp/FILTERED.fif"
-    if len(copies) == 1:
-        # Not resampled: the path the metrics read is the filtered copy's, as
-        # with downsample_to_hz = False.
-        assert resampled == filtered and raw.info["sfreq"] == sfreq
-    else:
-        assert resampled == "/tmp/FILTERED_RESAMPLED.fif" and raw.info["sfreq"] == 1000.0
+    assert raw.info["lowpass"] == pytest.approx(h_freq) and raw.info["highpass"] == pytest.approx(0.1)
+    assert spectral == "/tmp/SPECTRAL.fif"
+    assert amplitude == f"/tmp/{copies[1][0]}.fif" and raw.info["sfreq"] == copies[1][1]
+
+
+def test_the_spectral_copy_is_high_passed_only_and_the_amplitude_copy_low_passed_too(tmp_path):
+    """Decision 18: PSD, the slope and muscle read the recording high-passed
+    at l_freq and not low-passed (the 140 Hz low-pass bent the top of the
+    spectrum); STD and PtP read it low-passed too."""
+    raw = _raw(1000.0, seconds=20.0)
+    original = raw.get_data().copy()
+    saved = {}
+
+    def save(data, step):
+        saved[step] = (data.get_data().copy(), dict(data.info))
+        return step
+
+    imq.filter_and_resample(raw, _settings(), "Triux", save)
+    spectral, spectral_info = saved["SPECTRAL"]
+    amplitude, amplitude_info = saved["AMPLITUDE"]
+    assert (spectral_info["highpass"], spectral_info["lowpass"]) == (0.1, 500.0)
+    assert (amplitude_info["highpass"], amplitude_info["lowpass"]) == (0.1, 140.0)
+    # Both filters with each channel mirrored at its ends (3.3c2n).
+    expected = imq.mirrored_filter(original, 1000.0, 0.1, None, "iir", imq._mirror_samples(0.1, 1000.0))
+    assert np.allclose(spectral, expected, rtol=0, atol=1e-20)
+    low = imq.mirrored_filter(expected, 1000.0, None, 140.0, "iir", imq._mirror_samples(140.0, 1000.0))
+    assert np.allclose(amplitude, low, rtol=0, atol=1e-20)
 
 
 def test_a_recording_below_the_rate_keeps_its_samples(capsys):
@@ -152,7 +176,7 @@ def test_a_recording_below_the_rate_keeps_its_samples(capsys):
 
 @pytest.mark.parametrize("sfreq, copies, sentence", [
     (500.0, [("CROPPED", 500.0)], 'Data not resampled: its sampling rate, 500 Hz, is below the 1000 Hz asked for. '),
-    (2400.0, [("CROPPED", 2400.0), ("FILTERED_RESAMPLED", 1000.0)], RESAMPLED_1000),
+    (2400.0, [("CROPPED", 2400.0), ("AMPLITUDE_RESAMPLED", 1000.0)], RESAMPLED_1000),
 ])
 def test_without_filtering_too(capsys, sfreq, copies, sentence):
     raw = _raw(sfreq)
@@ -160,15 +184,16 @@ def test_without_filtering_too(capsys, sfreq, copies, sentence):
     assert saved == copies and said == sentence
     assert lines == ["___MEGqc___:  Data not filtered.", f"___MEGqc___:  {sentence}"]
     assert filtered == "/tmp/CROPPED.fif"
-    assert resampled == (filtered if len(copies) == 1 else "/tmp/FILTERED_RESAMPLED.fif")
+    assert resampled == (filtered if len(copies) == 1 else "/tmp/AMPLITUDE_RESAMPLED.fif")
 
 
-def test_the_log_says_the_filter_then_the_resampling(capsys):
+def test_the_log_says_the_filters_then_the_resampling(capsys):
     _, _, lines = _run(_raw(250.0), _settings(), capsys)
     assert lines == [
+        "___MEGqc___:  Data high-passed at 0.1 Hz.",
         "___MEGqc___:  High frequency for filtering is higher than Nyquist frequency. High frequency was set to "
         "Nyquist frequency: 124.0",
-        "___MEGqc___:  Data filtered from 0.0 to 124.0 Hz.",
+        "___MEGqc___:  Data low-passed at 124.0 Hz.",
         "___MEGqc___:  Data not resampled: its sampling rate, 250 Hz, is below the 1000 Hz asked for. ",
     ]
 
@@ -180,16 +205,18 @@ def test_a_blank_h_freq_high_passes_only(capsys):
     raw = _raw(500.0, kind="eeg")
     (filtered, resampled, said), saved, lines = _run(raw, _settings(l_freq=1.0, h_freq=None), capsys, "EEG")
     assert (raw.info["highpass"], raw.info["lowpass"]) == (1.0, 250.0)
-    assert lines == ["___MEGqc___:  Data filtered from 1.0 Hz up: no low-pass filter.",
+    assert lines == ["___MEGqc___:  Data high-passed at 1.0 Hz.",
+                     "___MEGqc___:  No low-pass filter: [Filtering] h_freq is empty.",
                      "___MEGqc___:  Data not resampled: its sampling rate, 500 Hz, is below the 1000 Hz asked for. "]
-    assert saved == [("FILTERED", 500.0)] and resampled == filtered
+    # Neither low-passed nor resampled: one copy serves both kinds of measure.
+    assert saved == [("SPECTRAL", 500.0)] and resampled == filtered
 
 
 def test_a_blank_h_freq_is_resampled_to_downsample_to_hz_with_no_floor(capsys):
     raw = _raw(2400.0)
     (filtered, resampled, said), saved, lines = _run(raw, _settings(l_freq=1.0, h_freq=None, downsample_to_hz=200),
                                                      capsys)
-    assert saved == [("FILTERED", 2400.0), ("FILTERED_RESAMPLED", 200.0)]
+    assert saved == [("SPECTRAL", 2400.0), ("AMPLITUDE_RESAMPLED", 200.0)]
     assert said == ('Data resampled to 200 Hz. ')
     assert raw.info["lowpass"] == 100.0
 
@@ -206,10 +233,10 @@ def test_no_edge_at_all_leaves_the_data_as_they_are(capsys, l_freq, method):
                                                      capsys)
     assert np.array_equal(raw.get_data(), before)
     assert (raw.info["highpass"], raw.info["lowpass"]) == (0.0, 250.0)
-    assert lines == ["___MEGqc___:  Data not filtered: l_freq and h_freq in [Filtering] ask for neither a high-pass "
-                     "nor a low-pass filter.",
+    assert lines == ["___MEGqc___:  No high-pass filter: [Filtering] l_freq is 0, so the slow drift stays in the data.",
+                     "___MEGqc___:  No low-pass filter: [Filtering] h_freq is empty.",
                      "___MEGqc___:  Data not resampled: its sampling rate, 500 Hz, is below the 1000 Hz asked for. "]
-    assert saved == [("FILTERED", 500.0)] and resampled == filtered
+    assert saved == [("SPECTRAL", 500.0)] and resampled == filtered
 
 
 def test_the_shipped_settings_say_what_a_blank_h_freq_and_downsample_to_hz_do():
@@ -260,20 +287,22 @@ def _process(tmp_path, sfreq, **filtering):
 ])
 def test_the_report_string_and_the_recording_the_metrics_read(tmp_path, sfreq, resampled, sentence):
     result, written = _process(tmp_path, sfreq)
-    filtered_path, resampled_path, resample_str = result[4], result[5], result[-1]
+    filtered_path, resampled_path, resample_str = result[4], result[5], result[17]
     assert resample_str == f"<p>{sentence}</p>"
-    assert (resampled_path != filtered_path) is resampled
-    assert ("sub-01_task-rest_meg_FILTERED_RESAMPLED.fif" in written) is resampled
+    assert resampled_path != filtered_path
+    assert written == sorted(["sub-01_task-rest_meg_SPECTRAL.fif",
+                              f"sub-01_task-rest_meg_AMPLITUDE{'_RESAMPLED' if resampled else ''}.fif"])
     data, _, _, _ = imq.load_data(resampled_path)
     assert data.info["sfreq"] == (1000.0 if resampled else sfreq)
-    # The epochs and the event summary are of the filtered recording, at its own rate.
-    assert result[10][0].content["sfreq"] == sfreq
+    # The epochs and the event summary are of the amplitude copy (3.3c2n:
+    # the epochs are cut from it), at its rate.
+    assert result[10][0].content["sfreq"] == (1000.0 if resampled else sfreq)
 
 
 def test_a_blank_h_freq_no_longer_fails_the_recording(tmp_path):
     result, written = _process(tmp_path, 500.0, h_freq=None)
-    assert result[-1] == '<p>Data not resampled: its sampling rate, 500 Hz, is below the 1000 Hz asked for. </p>'
-    assert written == ["sub-01_task-rest_meg_FILTERED.fif"]
+    assert result[17] == '<p>Data not resampled: its sampling rate, 500 Hz, is below the 1000 Hz asked for. </p>'
+    assert written == ["sub-01_task-rest_meg_SPECTRAL.fif"]
 
 
 # --------------------------------------------------------------------------- #
@@ -288,17 +317,18 @@ def test_the_edge_lowered_to_the_nyquist_frequency_leaves_the_settings_as_they_a
     raw = _raw(250.0)
     (filtered, resampled, said), saved, lines = _run(raw, filtering, capsys)
     assert filtering == before and filtering["h_freq"] == 140.0
-    assert raw.info["lowpass"] == 124.0 and saved == [("FILTERED", 250.0)] and resampled == filtered
+    assert raw.info["lowpass"] == 124.0 and saved == [("SPECTRAL", 250.0), ("AMPLITUDE", 250.0)]
     assert lines == [
+        "___MEGqc___:  Data high-passed at 0.1 Hz.",
         "___MEGqc___:  High frequency for filtering is higher than Nyquist frequency. High frequency was set to "
         "Nyquist frequency: 124.0",
-        "___MEGqc___:  Data filtered from 0.0 to 124.0 Hz.",
+        "___MEGqc___:  Data low-passed at 124.0 Hz.",
         "___MEGqc___:  Data not resampled: its sampling rate, 250 Hz, is below the 1000 Hz asked for. ",
     ]
     # The next recording, with the same settings, gets the settings' edge.
     raw = _raw(1000.0)
     _, _, lines = _run(raw, filtering, capsys)
-    assert raw.info["lowpass"] == 140.0 and lines[0] == "___MEGqc___:  Data filtered from 0.0 to 140.0 Hz."
+    assert raw.info["lowpass"] == 140.0 and lines[1] == "___MEGqc___:  Data low-passed at 140.0 Hz."
 
 
 def _two_rates(folder: Path) -> Path:
@@ -334,13 +364,14 @@ def test_with_one_job_a_recording_after_a_low_rate_one_is_filtered_at_the_settin
     order = run_log.read_text()
     assert order.index("sub-01_task-rest_meg  Processing file") < order.index("sub-02_task-rest_meg  Processing file")
     said = {sub: [line.split("_task-rest_meg  ", 1)[1].strip() for line in text.splitlines()
-                  if "Nyquist" in line or "Data filtered" in line or "resampled" in line]
+                  if "Nyquist" in line or "-passed at" in line or "resampled" in line]
             for sub, text in logs.items()}
     assert said == {
-        "01": ["High frequency for filtering is higher than Nyquist frequency. High frequency was set to Nyquist "
-               "frequency: 124.0", "Data filtered from 0.0 to 124.0 Hz.",
+        "01": ["Data high-passed at 0.1 Hz.",
+               "High frequency for filtering is higher than Nyquist frequency. High frequency was set to Nyquist "
+               "frequency: 124.0", "Data low-passed at 124.0 Hz.",
                "Data not resampled: its sampling rate, 250 Hz, is below the 1000 Hz asked for."],
-        "02": ["Data filtered from 0.0 to 140.0 Hz.",
+        "02": ["Data high-passed at 0.1 Hz.", "Data low-passed at 140.0 Hz.",
                "Data not resampled: its sampling rate is already the 1000 Hz asked for."],
     }
 
@@ -357,10 +388,10 @@ def _read(tmp_path, value) -> dict:
 
 
 @pytest.mark.parametrize("value, read, target, copies, sentence", [
-    ("0", False, None, [("FILTERED", 2400.0)], NOT_RESAMPLED),
-    ("False", False, None, [("FILTERED", 2400.0)], NOT_RESAMPLED),
-    ("500", 500, 700.0, [("FILTERED", 2400.0), ("FILTERED_RESAMPLED", 700.0)], FIVE_TIMES),
-    ("1000", 1000, 1000, [("FILTERED", 2400.0), ("FILTERED_RESAMPLED", 1000.0)], RESAMPLED_1000),
+    ("0", False, None, [("SPECTRAL", 2400.0), ("AMPLITUDE", 2400.0)], NOT_RESAMPLED),
+    ("False", False, None, [("SPECTRAL", 2400.0), ("AMPLITUDE", 2400.0)], NOT_RESAMPLED),
+    ("500", 500, 700.0, [("SPECTRAL", 2400.0), ("AMPLITUDE_RESAMPLED", 700.0)], FIVE_TIMES),
+    ("1000", 1000, 1000, [("SPECTRAL", 2400.0), ("AMPLITUDE_RESAMPLED", 1000.0)], RESAMPLED_1000),
 ])
 def test_downsample_to_hz_through_the_reader_and_the_resampling(tmp_path, capsys, value, read, target, copies,
                                                                  sentence):
@@ -415,3 +446,63 @@ def test_a_settings_file_without_downsample_to_hz_stops_before_any_recording(tmp
     assert str(stopped.value) == (f"The settings file {path} could not be read: [Filtering] downsample_to_hz is "
                                   "missing.")
     assert not (dataset / "derivatives").exists(), "stopped before any recording, nothing written"
+
+
+def test_the_spectral_measures_are_told_their_copy_has_no_low_pass():
+    """3.3c2n: the aperiodic slope leaves out the bins a filter of the copy
+    it reads changes: the spectral copy's filter is the high-pass alone, and
+    the pipeline hands the PSD that, not [Filtering] itself."""
+    import inspect
+    from meg_qc.calculation import meg_qc_pipeline as pipe
+    from meg_qc.calculation.metrics import aperiodic
+    spectral = imq.spectral_filtering(_settings())
+    assert spectral["h_freq"] is None and spectral["l_freq"] == 0.1 and _settings()["h_freq"] == 140.0
+    assert "filtering=spectral_filtering(all_qc_params['Filtering'])" in inspect.getsource(pipe._compute_one_recording)
+    freqs = np.arange(0.25, 140.25, 0.25)
+    keep, said = aperiodic.filter_response(freqs, 1000.0, spectral)
+    assert keep[freqs >= 0.5].all() and "low-pass" not in said
+    keep, said = aperiodic.filter_response(freqs, 1000.0, _settings())
+    assert not keep[freqs > 100].all()           # the 140 Hz low-pass would have left bins out
+
+
+def _pulses(tmp_path, width: int, sfreq: float = 2400.0, seconds: float = 20.0) -> str:
+    """A MEG recording at ``sfreq`` whose stimulus channel holds a pulse of
+    ``width`` samples every second."""
+    rng = np.random.default_rng(0)
+    n = int(seconds * sfreq)
+    data = np.vstack([1e-12 * rng.standard_normal((8, n)), np.zeros((1, n))])
+    for k in range(1, int(seconds) - 1):
+        data[-1, int(k * sfreq):int(k * sfreq) + width] = 5
+    info = mne.create_info([f"MEG{i:03d}1" for i in range(1, 9)] + ["STI101"], sfreq, ["mag"] * 8 + ["stim"])
+    path = tmp_path / "ds" / "sub-01" / "meg" / "sub-01_task-rest_meg.fif"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    mne.io.RawArray(data, info, verbose=False).save(path, overwrite=True, verbose=False)
+    return str(path)
+
+
+def _epoched(tmp_path, path):
+    params = imq.get_all_config_params(str(SETTINGS))
+    params["default"]["m_or_g_chosen"] = ["mag"]
+    out = tmp_path / "derivatives"
+    result = imq.initial_processing(
+        default_settings=params["default"], filtering_settings=dict(params["Filtering"]),
+        epoching_params=params["Epoching"], file_path=path, analysis=Analysis(root=out, source=out, dataset=out.parent),
+        recording=recording_from_raw(path), eeg_settings=params.get("EEG_settings"))
+    return result[10][0].content
+
+
+def test_events_are_found_at_the_recording_s_own_rate_not_on_a_resampled_stimulus_channel(tmp_path):
+    """3.3c2n: the epochs are cut from the resampled amplitude copy, but its
+    events are found on the stimulus channel as recorded. Pulses of 1.25 ms
+    are shorter than event_dur (2 ms) at 2400 Hz and are no events; the
+    resampling to 1000 Hz widens them to 2 ms, and found there they would
+    make 18 events (ds000246's UPPT001: 0 events as recorded, 217 resampled)."""
+    summary = _epoched(tmp_path, _pulses(tmp_path, width=3))
+    assert summary["sfreq"] == 1000.0
+    assert summary["event_summary"]["source"] == "fixed_length"
+
+
+def test_events_found_as_recorded_keep_their_times_on_the_resampled_copy(tmp_path):
+    summary = _epoched(tmp_path, _pulses(tmp_path, width=48))
+    assert summary["event_summary"]["source"] == "find_events"
+    assert np.allclose(summary["epoch_onset_times_s"], np.arange(1, 19), atol=1e-3)

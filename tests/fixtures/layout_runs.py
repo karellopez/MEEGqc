@@ -41,7 +41,7 @@ def run(golden, work: Path, bundle: Path, tag: str, variant: str, steps=STEPS) -
     :data:`STEPS` (all by default). ``golden`` is scripts/golden_runs.py,
     loaded."""
     runner = golden.Runner(REPO, tag, work, bundle)
-    config = golden.write_config(REPO, runner.cfg, "all7", golden.ALL7)
+    config = golden.write_config(REPO, runner.cfg, "all", golden.MEASURES)
     dataset = runner.clone(DATASETS[variant], variant)
     common = ["--inputdata", dataset, "--analysis_mode", "non-profile"]
     for label, entry, args in (

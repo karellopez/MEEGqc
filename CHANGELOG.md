@@ -8,6 +8,19 @@ Updates page.
 
 ### Fixed
 
+- The EEG reference is applied to the data, before every measure reads them. Earlier versions added the average
+  reference (`[EEG] reference_method = average`, the default) as an MNE projector that only the epochs applied: the
+  whole-recording STD and PtP (and the noisy and flat channels flagged from them), the PSD, the aperiodic slope and
+  muscle read the RECORDED reference, while the per-epoch STD and PtP and the ECG and EOG epochs read the average,
+  and the report said "common average reference applied" for all of them. EEG outputs of MEEGqc 1.2.0 and earlier
+  therefore mix two references; this version's are on one, the one chosen, and the recording's notes say what was
+  done (and the reference the dataset states it was recorded against). `REST` always failed (MNE needs a head model,
+  none was given) and fell back to the average; it now works (below). Channels marked bad in the dataset's
+  `channels.tsv` are left out of computing the reference; they are still measured.
+- EEG channel names are matched to a montage ignoring case: `FP1`, `FPZ`, `CZ` are MNE's `Fp1`, `Fpz`, `Cz`.
+  ds_007176's 58 electrodes are all placed (48 were, its ten midline and frontal-pole ones without a position, so
+  missing from every map). When electrodes stay without a position, the recording's notes name them, and their
+  number and names are stored (simple metrics `EEG` / `positions`).
 - Numbers in the reports' hovers, axes and color bars are written in plain digits with thousands separators ("STD
   1,440 µV"; it said "1.44e+3 µV"), scientific only below 0.001 or from a million.
 - The channel x epoch map's legend tells its two bands apart, the middle 90 % of the channels lighter than the middle
@@ -452,6 +465,27 @@ Updates page.
 
 ### Changed
 
+- A 0.1 Hz high-pass by default (`[Filtering] l_freq = 0.1`; it was 0, no high-pass). Without it the slow drift
+  of a recording (electrode potentials settling, sweat, a sensor's offset creeping) dominated its whole-recording
+  STD and PtP: in four of six EEG datasets of the test data the whole-recording STD was 10 to 1,000 times the typical
+  STD of two-second pieces (Face13 634 against 6.9 µV), and the channels were ranked by their drift, almost unrelated
+  to their noise; MEGIN magnetometers 8 to 16 times. At 0.1 Hz the spectra are untouched where they are read (PSD
+  and the aperiodic slope start at 0.5 Hz). `l_freq = 0` keeps the drift, as before. A settings file you saved
+  keeps its own `l_freq`: to get the new default, set `l_freq = 0.1` in it (or start from the defaults).
+  Both filters pad each channel's ends by mirroring the signal (three periods of the filter's edge, at least a
+  second: 30 s for the 0.1 Hz high-pass), because MNE's padding makes a step where a recording ends on a large signal,
+  as MEGIN recordings with continuous head localization end on a sine of nanotesla. The high-pass rang with that step
+  for tens of seconds: a camcan gradiometer's whole-recording STD was 22 times its value. The low-pass passed it into
+  the last milliseconds: up to a third more on the same gradiometers.
+- The filters by kind of measure. The amplitude measures (the whole-recording and per-epoch STD and PtP) read the
+  recording high-passed at `l_freq`, low-passed at `h_freq` and resampled, and the epochs are cut from that same
+  copy (they were cut from the filtered copy before resampling; their events are still found on the stimulus
+  channels as recorded, since a resampled stimulus channel is not the one recorded: ds000246's UPPT001 holds no event
+  at 2400 Hz and 217 at 1000 Hz). The spectral measures (PSD, the aperiodic slope,
+  muscle) read it high-passed only: their own frequency settings choose their range, and the 140 Hz low-pass no
+  longer bends the top of the spectrum (it kept 90 % of the power at 100 Hz, 64 % at 120, 25 % at 140, where the PSD
+  ends and MEG muscle is scored). ECG, EOG and head motion read the recording unfiltered, as before. Still two
+  temporary copies, as before.
 - An EEG recording's 3-D map is drawn as BIDS Manager draws one: MNE's average head (fsaverage) with every electrode
   a small dark lit sphere, 4 mm in radius, on its scalp. The head is placed by anatomy, never slid until the
   electrodes touch it: by the recording's fiducials (the drawn nasion and ears are the recorded ones; its height
@@ -814,6 +848,23 @@ Updates page.
 
 ### Added
 
+- Drift, a measure of its own (`[GENERAL] Drift = True`): the slow part of every channel's signal, below `[Drift]
+  freq_max` (0.1 Hz, the high-pass: drift is what the high-pass removes from the other measures), measured on the
+  referenced recording before the high-pass: each channel's mean over one-second blocks, low-passed (IIR, zero
+  phase). Per channel its size (the slow part's standard deviation), range and trend (per minute); a channel drifts
+  when its size is above the mean of its type's plus `[Drift] drift_lvl` (1) times their standard deviation. Stored
+  as the `desc-Drift` table (the channel table's names, types, brain areas and positions, the three values, and the
+  slow part every 2 s) and the SimpleMetrics block `DRIFT`. A recording shorter than three periods of `freq_max` has
+  none. The whole-recording STD squared plus the drift size squared is the STD without the high-pass, squared.
+- Eight EEG references (`[EEG] reference_method`, read ignoring case): `average` (default), `robust_average`
+  (PREP's: broken channels found and left out of the average, again until the set is stable; no channel is
+  interpolated; every threshold a `robust_*` setting with PREP's default), `median`, `REST` (with a sphere head model
+  fitted to the electrodes, made once per electrode layout), `laplacian` (the surface Laplacian: values in V/m²),
+  `bipolar` (`[EEG] bipolar_pairs`: the 10-20 `longitudinal` double banana, `transverse`, `nearest` neighbors for
+  numbered caps, or pairs written out; each pair a channel placed between its electrodes), `none`, or channel names
+  (`Cz`; `M1, M2`). A choice a recording does not allow keeps its recorded reference, said. What was applied, the
+  recorded reference, the channels left out and the unit are stored (SimpleMetrics `EEG` / `reference`). The settings
+  editor offers the choices and takes typed channel names and pairs.
 - The aperiodic (1/f) slope of the power spectrum, computed with the PSD: per channel, and per recording and channel
   type as the fit of that type's average spectrum (the global value), with the channels' median and interquartile
   range and the number of poor fits; never pooled across channel types. A straight line through log power against

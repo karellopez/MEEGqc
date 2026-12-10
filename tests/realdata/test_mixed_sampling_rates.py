@@ -67,7 +67,7 @@ def _recording_logs(meegqc: Path) -> dict:
 def _said(log: str):
     """What the log says of the low-pass edge and the resampling."""
     return [line.split("_eeg  ", 1)[1].strip() for line in log.splitlines()
-            if "Nyquist frequency" in line or "Data filtered" in line or "resampled" in line]
+            if "Nyquist frequency" in line or "-passed at" in line or "resampled" in line]
 
 
 def test_the_1000_hz_recording_after_the_250_hz_one_is_filtered_at_140_hz(computed):
@@ -76,12 +76,15 @@ def test_the_1000_hz_recording_after_the_250_hz_one_is_filtered_at_140_hz(comput
     processes = {subject: re.search(r", process (\d+), started (\S+)", log).groups() for subject, log in logs.items()}
     assert processes[LOW[1]][0] == processes[HIGH[1]][0]
     assert processes[LOW[1]][1] <= processes[HIGH[1]][1]
+    # 3.3c2n: the high-pass first (the spectral copy), then the low-pass (the amplitude copy).
     assert _said(logs[LOW[1]]) == [
+        "Data high-passed at 0.1 Hz.",
         "High frequency for filtering is higher than Nyquist frequency. High frequency was set to Nyquist frequency: "
-        "124.0", "Data filtered from 0.0 to 124.0 Hz.",
+        "124.0", "Data low-passed at 124.0 Hz.",
         "Data not resampled: its sampling rate, 250 Hz, is below the 1000 Hz asked for."]
     assert _said(logs[HIGH[1]]) == [
-        "Data filtered from 0.0 to 140.0 Hz.", "Data not resampled: its sampling rate is already the 1000 Hz asked for."]
+        "Data high-passed at 0.1 Hz.", "Data low-passed at 140.0 Hz.",
+        "Data not resampled: its sampling rate is already the 1000 Hz asked for."]
 
 
 def test_every_file_of_the_1000_hz_recording_equals_the_one_computed_alone(computed):

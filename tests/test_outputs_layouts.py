@@ -50,8 +50,11 @@ def test_the_fixture_lists_every_golden_file():
     # G3 +8, G4 +3, G5 +2) and the stages file of each calculation of step A
     # (G1 +1, G2 +1, G3 +2, G4 +1, G5 +2), and each recording's Digitization and
     # PSDAperiodic tables of M3.4 with their two column descriptions (G1 +6, G2
-    # +4, G3 +12, G4 +6, G5 +12).
-    assert per_variant == {"G1": 170, "G2": 132, "G3": 262, "G4": 127, "G5": 356}
+    # +4, G3 +12, G4 +6, G5 +12), one dataset report of M3.3c2 (no QC dataset
+    # report and no plotting-qc log and timings: G1 -3, G2 -3, G3 -6, G4 -3),
+    # and the Drift table of M3.3c2n with its column description where a
+    # recording is long enough (30 s at 0.1 Hz: G2's complete recording, +2).
+    assert per_variant == {"G1": 167, "G2": 131, "G3": 256, "G4": 124, "G5": 356}
     assert {r[1] for r in rows} == {"in-dataset", "external", "literal"}
     assert not any(r[4].startswith("/") or ":" in r[4] for r in rows)
     # Subject first, no split in any name (14e): G5's split recording too.
@@ -81,7 +84,8 @@ def test_every_golden_file_is_a_kind_and_its_path_is_built_back(tmp_path):
         assert rebuilt == analysis.root.joinpath(*rel.split("/")), rel
         kinds_seen.add(found.kind)
     assert len(kinds_seen) == 62  # 48, the ten summary kinds, the column descriptions, the stage timings,
-    #                                 the Digitization and PSDAperiodic tables (M3.4)
+    #                                 the Digitization and PSDAperiodic tables (M3.4), the Drift table (M3.3c2n),
+    #                                 no QC dataset report (one dataset report since M3.3c2)
 
 
 def test_a_scan_of_the_golden_trees_finds_every_file_and_nothing_unknown(tmp_path):

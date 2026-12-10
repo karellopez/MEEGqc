@@ -192,6 +192,66 @@ def test_a_stored_montage_is_shown_and_saved_as_mne_reads_it(qapp, tmp_path, sto
         dlg.close()
 
 
+def test_the_eeg_reference_choices_and_typed_channel_names(settings_dialog):
+    """[EEG] reference_method: the eight options (seven words, or channel
+    names typed), bipolar_pairs its sets or pairs typed; the new keys shown
+    with their descriptions (3.3c2n)."""
+    from meg_qc.calculation.eeg_reference import METHODS, PAIR_SETS
+
+    dlg = settings_dialog
+    widget, kind = dlg.widgets[("EEG", "reference_method")]
+    assert kind == "enum" and widget.isEditable()
+    assert [widget.itemText(i) for i in range(widget.count())] == list(METHODS)
+    assert widget.currentText() == "average"
+    assert widget.toolTip().startswith("reference_method (str) - ")
+    widget.setCurrentText("M1, M2")                        # typed, as for the montage a value not offered
+    assert dlg.to_config()["EEG"]["reference_method"] == "M1, M2"
+    pairs, pairs_kind = dlg.widgets[("EEG", "bipolar_pairs")]
+    assert pairs_kind == "enum" and pairs.isEditable()
+    assert [pairs.itemText(i) for i in range(pairs.count())] == list(PAIR_SETS)
+    pairs.setCurrentText("Fp1-F7, F7-T7")
+    assert dlg.to_config()["EEG"]["bipolar_pairs"] == "Fp1-F7, F7-T7"
+    box, box_kind = dlg.widgets[("EEG", "robust_correlation_threshold")]
+    assert box_kind == "float" and box.value() == 0.4 and "PREP's default: 0.4" in box.toolTip()
+    flat, flat_kind = dlg.widgets[("EEG", "robust_flat_threshold")]
+    assert flat_kind == "exact_float" and flat.text() == "1e-15"
+
+
+@pytest.mark.parametrize("stored, shown", [("rest", "REST"), ("Average", "average"), ("Cz", "Cz")])
+def test_a_stored_reference_is_shown_as_meegqc_reads_it(qapp, tmp_path, stored, shown):
+    import configparser
+    import os.path as p
+    import meg_qc
+    from meg_qc.miscellaneous.GUI.megqcGUI import SettingsEditorDialog
+    defaults = p.join(p.dirname(meg_qc.__file__), "settings", "settings.ini")
+    cfg = configparser.ConfigParser()
+    cfg.optionxform = str
+    cfg.read(defaults)
+    cfg["EEG"]["reference_method"] = stored
+    source = tmp_path / "settings.ini"
+    with open(source, "w") as fh:
+        cfg.write(fh)
+    dlg = SettingsEditorDialog(str(source), defaults, "test")
+    try:
+        widget, _kind = dlg.widgets[("EEG", "reference_method")]
+        assert widget.currentText() == shown
+        assert dlg.to_config()["EEG"]["reference_method"] == shown
+    finally:
+        dlg.close()
+
+
+def test_the_drift_settings_are_gated_by_their_switch(settings_dialog, qapp):
+    dlg = settings_dialog
+    freq, kind = dlg.widgets[("Drift", "freq_max")]
+    assert kind == "float" and freq.value() == 0.1
+    assert dlg.widgets[("Filtering", "l_freq")][0].value() == 0.1
+    drift = dlg.widgets[("GENERAL", "Drift")][0]
+    assert drift.isChecked() and dlg.section_boxes["Drift"].isEnabled()
+    drift.setChecked(False)
+    qapp.processEvents()
+    assert not dlg.section_boxes["Drift"].isEnabled()
+
+
 def test_metric_switch_grays_whole_section(settings_dialog, qapp):
     """Turning a [GENERAL] metric off grays that metric's whole section box."""
     dlg = settings_dialog

@@ -140,8 +140,15 @@ def _filtering(f) -> str:
     if not f:
         return ""
     on = str(f.get("apply_filtering", "")).strip().lower() in ("true", "1", "yes")
-    band = (f"filtered from {f.get('l_freq') or 0} Hz" + (f" to {f['h_freq']} Hz" if f.get("h_freq") else
-                                                          " (no low-pass)")
+    try:
+        high = float(f.get("l_freq") or 0)
+    except ValueError:
+        high = 0.0
+    # Since 3.3c2n the high-pass is every measure's but ECG, EOG and head
+    # motion's, the low-pass the STD's and PtP's only.
+    band = ((f"high-passed at {f['l_freq']} Hz" if high > 0 else "no high-pass (the drift kept)")
+            + (f", low-passed at {f['h_freq']} Hz for the STD and PtP only" if f.get("h_freq") else
+               ", no low-pass")
             + (f" ({f['method']})" if f.get("method") else "")) if on else "not filtered"
     down = str(f.get("downsample_to_hz", "")).strip()
     resampled = ("not resampled" if down.lower() in ("", "false", "0", "none")

@@ -31,11 +31,11 @@ functions, not its console scripts.
 
 | Variant | Data | Where the output goes | Settings | Steps |
 |---|---|---|---|---|
-| G1 | ds_meg_example_1 | in the dataset, non-profile | all seven metrics, 2 jobs | calculation, GQI, every report |
-| G2 | ds_meg_example_1_complete | external BIDS-style folder, profile p1 | all seven, MEGnet ``--megnet`` | calculation, GQI, subject, dataset QA and QC |
+| G1 | ds_meg_example_1 | in the dataset, non-profile | all eight measures, 2 jobs | calculation, GQI, every report |
+| G2 | ds_meg_example_1_complete | external BIDS-style folder, profile p1 | all eight, MEGnet ``--megnet`` | calculation, GQI, subject, dataset QA and QC |
 | G3 | ds_meg_example_1 + ds_meg_example_2 | literal, profile lit | STD, PSD | calculation, GQI, subject, dataset and multi-dataset QA and QC |
-| G4 | ds_eeg_example_1 | in the dataset, non-profile | all seven, 2 jobs | calculation, GQI, subject, dataset QA and QC |
-| G5 | ds005356 (split FIF), ds_mous (CTF) | in the dataset, non-profile | all seven, 2 jobs | calculation, GQI, subject reports |
+| G4 | ds_eeg_example_1 | in the dataset, non-profile | all eight, 2 jobs | calculation, GQI, subject, dataset QA and QC |
+| G5 | ds005356 (split FIF), ds_mous (CTF) | in the dataset, non-profile | all eight, 2 jobs | calculation, GQI, subject reports |
 
 A full set takes about 21 minutes on an Apple M1 Pro.
 """
@@ -55,7 +55,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 VARIANTS = ("G1", "G2", "G3", "G4", "G5")
-ALL7 = ("STD", "PSD", "PTP_manual", "ECG", "EOG", "Head", "Muscle")
+#: The measures a settings file switches in [GENERAL] (Drift since 3.3c2n).
+MEASURES = ("STD", "PSD", "PTP_manual", "ECG", "EOG", "Head", "Muscle", "Drift")
 FAST = ("STD", "PSD")
 
 
@@ -122,7 +123,7 @@ def export_ref(ref: str, dest: Path, repo: Path = REPO) -> Path:
 def write_config(tree: Path, folder: Path, name: str, enabled, megnet=None) -> Path:
     """The tree's own settings.ini with the metric switches set."""
     text = (tree / "meg_qc" / "settings" / "settings.ini").read_text()
-    for key in ALL7:
+    for key in MEASURES:
         text = re.sub(rf"(?m)^{key}\s*=.*$", f"{key} = {'True' if key in enabled else 'False'}", text)
     if megnet:
         text += f"\n[MEGNET]\necg = {megnet}\neog = {megnet}\n"
@@ -183,7 +184,7 @@ class Runner:
 
 
 def variant_G1(r: Runner, megnet: str):
-    cfg = write_config(r.tree, r.cfg, "all7", ALL7)
+    cfg = write_config(r.tree, r.cfg, "all", MEASURES)
     ds = r.clone("ds_meg_example_1", "G1")
     common = ["--inputdata", ds, "--analysis_mode", "non-profile"]
     r.call("G1_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "2", "--mem-reserve-gb", "0"])
@@ -193,7 +194,7 @@ def variant_G1(r: Runner, megnet: str):
 
 
 def variant_G2(r: Runner, megnet: str):
-    cfg = write_config(r.tree, r.cfg, "all7_megnet", ALL7, megnet=megnet)
+    cfg = write_config(r.tree, r.cfg, "all_megnet", MEASURES, megnet=megnet)
     ds = r.clone("ds_meg_example_1_complete", "G2")
     ext = r.out("G2") / "ext"
     if ext.exists():
@@ -227,7 +228,7 @@ def variant_G3(r: Runner, megnet: str):
 
 
 def variant_G4(r: Runner, megnet: str):
-    cfg = write_config(r.tree, r.cfg, "all7", ALL7)
+    cfg = write_config(r.tree, r.cfg, "all", MEASURES)
     ds = r.clone("ds_eeg_example_1", "G4")
     common = ["--inputdata", ds, "--analysis_mode", "non-profile"]
     r.call("G4_calc", "run_megqc", common + ["--config", cfg, "--n_jobs", "2", "--mem-reserve-gb", "0"])
@@ -237,7 +238,7 @@ def variant_G4(r: Runner, megnet: str):
 
 
 def variant_G5(r: Runner, megnet: str):
-    cfg = write_config(r.tree, r.cfg, "all7", ALL7)
+    cfg = write_config(r.tree, r.cfg, "all", MEASURES)
     for name in ("ds005356", "ds_mous"):
         ds = r.clone(name, "G5")
         common = ["--inputdata", ds, "--analysis_mode", "non-profile"]

@@ -181,12 +181,13 @@ def test_a_blank_epoching_strategy_is_auto(tmp_path, value, expected):
 
 
 def test_the_shipped_settings_still_read(tmp_path):
-    """The package's settings file reads with its filter edges and strategy."""
+    """The package's settings file reads with its filter edges (the 0.1 Hz
+    high-pass of decision 18) and strategy."""
     from importlib.resources import files
 
     from meg_qc.calculation.initial_meg_qc import get_all_config_params
     params = get_all_config_params(str(files("meg_qc") / "settings" / "settings.ini"))
-    assert (params["Filtering"]["l_freq"], params["Filtering"]["h_freq"]) == (0.0, 140.0)
+    assert (params["Filtering"]["l_freq"], params["Filtering"]["h_freq"]) == (0.1, 140.0)
     assert params["Epoching"]["epoching_strategy"] == "auto"
 
 

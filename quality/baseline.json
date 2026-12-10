@@ -11,7 +11,7 @@
   "meg_qc/bids_files.py::motion": 18,
   "meg_qc/bids_files.py::physio": 11,
   "meg_qc/bids_files.py::write_files": 15,
-  "meg_qc/calculation/initial_meg_qc.py::Epoch_meg": 43,
+  "meg_qc/calculation/initial_meg_qc.py::Epoch_meg": 42,
   "meg_qc/calculation/initial_meg_qc.py::_apply_bids_channel_types": 19,
   "meg_qc/calculation/initial_meg_qc.py::_read_bids_events_tsv": 14,
   "meg_qc/calculation/initial_meg_qc.py::_report_ignored_settings": 17,
@@ -20,7 +20,7 @@
   "meg_qc/calculation/initial_meg_qc.py::assign_channels_properties": 15,
   "meg_qc/calculation/initial_meg_qc.py::check_chosen_ch_types": 14,
   "meg_qc/calculation/initial_meg_qc.py::chs_dict_to_csv": 26,
-  "meg_qc/calculation/initial_meg_qc.py::get_all_config_params": 21,
+  "meg_qc/calculation/initial_meg_qc.py::get_all_config_params": 20,
   "meg_qc/calculation/initial_meg_qc.py::initial_processing": 20,
   "meg_qc/calculation/initial_meg_qc.py::load_data": 29,
   "meg_qc/calculation/meg_qc_pipeline.py::_compute_one_recording": 31,
@@ -162,6 +162,7 @@
   "meg_qc/bids_digitization.py": 67.39,
   "meg_qc/bids_files.py": 25.48,
   "meg_qc/calculation/brain_areas.py": 70.79,
+  "meg_qc/calculation/eeg_reference.py": 23.99,
   "meg_qc/calculation/initial_meg_qc.py": 0.0,
   "meg_qc/calculation/meg_qc_pipeline.py": 3.47,
   "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py": 0.0,
@@ -171,6 +172,7 @@
   "meg_qc/calculation/metrics/STD_meg_qc.py": 42.71,
   "meg_qc/calculation/metrics/aperiodic.py": 51.64,
   "meg_qc/calculation/metrics/blinks.py": 48.4,
+  "meg_qc/calculation/metrics/drift_meg_qc.py": 62.24,
   "meg_qc/calculation/metrics/muscle_meg_qc.py": 51.28,
   "meg_qc/calculation/metrics/physio_leads.py": 56.48,
   "meg_qc/calculation/metrics/summary_report_GQI.py": 40.27,
@@ -180,6 +182,7 @@
   "meg_qc/calculation/recording_size.py": 55.72,
   "meg_qc/calculation/references.py": 52.91,
   "meg_qc/calculation/resource_budget.py": 57.98,
+  "meg_qc/calculation/robust_reference.py": 46.78,
   "meg_qc/create_dataset_plots.py": 77.0,
   "meg_qc/create_dataset_qc_plots.py": 67.3,
   "meg_qc/create_multi_dataset_plots.py": 61.9,
@@ -339,13 +342,20 @@
   "meg_qc/calculation/brain_areas.py": [
    "meg_qc.calculation.positions"
   ],
+  "meg_qc/calculation/eeg_reference.py": [
+   "meg_qc.calculation.positions",
+   "meg_qc.calculation.robust_reference"
+  ],
   "meg_qc/calculation/initial_meg_qc.py": [
    "meg_qc.calculation.brain_areas",
+   "meg_qc.calculation.eeg_reference",
    "meg_qc.calculation.metrics.Head_meg_qc",
    "meg_qc.calculation.metrics.aperiodic",
+   "meg_qc.calculation.metrics.drift_meg_qc",
    "meg_qc.calculation.metrics.physio_leads",
    "meg_qc.calculation.objects",
    "meg_qc.calculation.positions",
+   "meg_qc.calculation.robust_reference",
    "meg_qc.outputs",
    "meg_qc.outputs.kinds",
    "meg_qc.outputs.location",
@@ -355,6 +365,7 @@
   "meg_qc/calculation/meg_qc_pipeline.py": [
    "meg_qc",
    "meg_qc.bids_files",
+   "meg_qc.calculation.eeg_reference",
    "meg_qc.calculation.initial_meg_qc",
    "meg_qc.calculation.metrics.ECG_EOG_meg_qc",
    "meg_qc.calculation.metrics.Head_meg_qc",
@@ -369,7 +380,6 @@
    "meg_qc.derivative_description",
    "meg_qc.logs",
    "meg_qc.outputs",
-   "meg_qc.outputs.files",
    "meg_qc.outputs.kinds",
    "meg_qc.outputs.location",
    "meg_qc.plotting.universal_plots",
@@ -409,6 +419,10 @@
   ],
   "meg_qc/calculation/metrics/aperiodic.py": [],
   "meg_qc/calculation/metrics/blinks.py": [],
+  "meg_qc/calculation/metrics/drift_meg_qc.py": [
+   "meg_qc.calculation.objects",
+   "meg_qc.plotting.universal_html_report"
+  ],
   "meg_qc/calculation/metrics/muscle_meg_qc.py": [
    "meg_qc.calculation.initial_meg_qc",
    "meg_qc.miscellaneous.optimizations.artifact_detection_ancp",
@@ -439,6 +453,7 @@
   "meg_qc/calculation/resource_budget.py": [
    "meg_qc.calculation.recording_size"
   ],
+  "meg_qc/calculation/robust_reference.py": [],
   "meg_qc/create_dataset_plots.py": [
    "meg_qc.outputs",
    "meg_qc.plotting.report_flags",
@@ -1192,11 +1207,12 @@
   ]
  },
  "blast_radius": {
-  "meg_qc/__init__.py": 82,
+  "meg_qc/__init__.py": 83,
   "meg_qc/__main__.py": 0,
   "meg_qc/bids_digitization.py": 10,
   "meg_qc/bids_files.py": 9,
   "meg_qc/calculation/brain_areas.py": 18,
+  "meg_qc/calculation/eeg_reference.py": 18,
   "meg_qc/calculation/initial_meg_qc.py": 17,
   "meg_qc/calculation/meg_qc_pipeline.py": 5,
   "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py": 6,
@@ -1206,22 +1222,24 @@
   "meg_qc/calculation/metrics/STD_meg_qc.py": 7,
   "meg_qc/calculation/metrics/aperiodic.py": 18,
   "meg_qc/calculation/metrics/blinks.py": 19,
+  "meg_qc/calculation/metrics/drift_meg_qc.py": 18,
   "meg_qc/calculation/metrics/muscle_meg_qc.py": 6,
   "meg_qc/calculation/metrics/physio_leads.py": 18,
   "meg_qc/calculation/metrics/summary_report_GQI.py": 5,
   "meg_qc/calculation/objects.py": 29,
-  "meg_qc/calculation/positions.py": 45,
+  "meg_qc/calculation/positions.py": 46,
   "meg_qc/calculation/recording_progress.py": 6,
   "meg_qc/calculation/recording_size.py": 7,
   "meg_qc/calculation/references.py": 6,
   "meg_qc/calculation/resource_budget.py": 6,
+  "meg_qc/calculation/robust_reference.py": 19,
   "meg_qc/create_dataset_plots.py": 0,
   "meg_qc/create_dataset_qc_plots.py": 0,
   "meg_qc/create_multi_dataset_plots.py": 0,
   "meg_qc/create_plots.py": 0,
   "meg_qc/derivative_description.py": 10,
   "meg_qc/get_config.py": 0,
-  "meg_qc/logs.py": 77,
+  "meg_qc/logs.py": 78,
   "meg_qc/miscellaneous/GUI/_update_helper.py": 2,
   "meg_qc/miscellaneous/GUI/jobs_spin_box.py": 1,
   "meg_qc/miscellaneous/GUI/log_panel.py": 1,
@@ -1245,19 +1263,19 @@
   "meg_qc/miscellaneous/examples/run_calculation_module.py": 0,
   "meg_qc/miscellaneous/examples/run_plotting_module.py": 0,
   "meg_qc/miscellaneous/optimizations/artifact_detection_ancp.py": 7,
-  "meg_qc/outputs/__init__.py": 77,
+  "meg_qc/outputs/__init__.py": 78,
   "meg_qc/outputs/columns.py": 45,
   "meg_qc/outputs/convert.py": 3,
   "meg_qc/outputs/convert_changes.py": 5,
   "meg_qc/outputs/convert_plan.py": 4,
   "meg_qc/outputs/dataset_files.py": 12,
-  "meg_qc/outputs/files.py": 77,
+  "meg_qc/outputs/files.py": 78,
   "meg_qc/outputs/foreign.py": 11,
-  "meg_qc/outputs/kinds.py": 81,
-  "meg_qc/outputs/layout_bids.py": 78,
-  "meg_qc/outputs/layout_meegqc.py": 79,
-  "meg_qc/outputs/location.py": 77,
-  "meg_qc/outputs/names.py": 80,
+  "meg_qc/outputs/kinds.py": 82,
+  "meg_qc/outputs/layout_bids.py": 79,
+  "meg_qc/outputs/layout_meegqc.py": 80,
+  "meg_qc/outputs/location.py": 78,
+  "meg_qc/outputs/names.py": 81,
   "meg_qc/outputs/released.py": 5,
   "meg_qc/outputs/report_row.py": 6,
   "meg_qc/outputs/split_reports.py": 15,
@@ -1290,7 +1308,7 @@
   "meg_qc/plotting/tab_processes.py": 9,
   "meg_qc/plotting/topomap_2d.py": 29,
   "meg_qc/plotting/trace_arrays.py": 40,
-  "meg_qc/plotting/universal_html_report.py": 10,
+  "meg_qc/plotting/universal_html_report.py": 19,
   "meg_qc/plotting/universal_plots.py": 28,
   "meg_qc/plugins/__init__.py": 0,
   "meg_qc/plugins/api.py": 60,
@@ -1301,7 +1319,7 @@
   "meg_qc/plugins/megnet/applies.py": 1,
   "meg_qc/plugins/megnet/run.py": 1,
   "meg_qc/plugins/registry.py": 56,
-  "meg_qc/preferences.py": 79,
+  "meg_qc/preferences.py": 80,
   "meg_qc/raw_dataset.py": 15,
   "meg_qc/report/__init__.py": 0,
   "meg_qc/report/build.py": 8,
@@ -1354,7 +1372,7 @@
   "meg_qc/summaries.py": 42,
   "meg_qc/systems.py": 61,
   "meg_qc/test.py": 2,
-  "meg_qc/timing.py": 77
+  "meg_qc/timing.py": 78
  },
  "duplication": {
   "lines": 37707,
@@ -1362,7 +1380,7 @@
   "ratio": 0.65
  },
  "coverage": {
-  "line": 67.29,
-  "branch": 52.55
+  "line": 83.63,
+  "branch": 71.53
  }
 }

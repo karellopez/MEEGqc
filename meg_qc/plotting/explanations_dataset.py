@@ -56,8 +56,9 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             "channels, epochs and maps.",
             "A recording far above the others of its task, or a task whose recordings all sit apart from the others, "
             "is the one to open first.",
-            "[Filtering] l_freq and [Filtering] h_freq change every value, [PSD] psd_step_size the spectra and "
-            "[Muscle] muscle_freqs the muscle score.",
+            "[Filtering] l_freq changes every value but those of the heartbeats and blinks, [Filtering] h_freq the "
+            "standard deviation and peak-to-peak amplitude, [PSD] psd_step_size the spectra and [Muscle] "
+            "muscle_freqs the muscle score.",
             ds + "dataset_overview.OverviewPages", fig + "groups.distribution",
             "meg_qc.summaries.dataset_recordings"),
         make(
@@ -198,8 +199,8 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             "channels far above its others.",
             "A point alone in a corner is a recording to open (its hover names it); a task whose points all sit apart "
             "from the others is a task to check.",
-            "No setting changes it beyond those of its measure: [Filtering] l_freq and [Filtering] h_freq change "
-            "every value.",
+            "No setting changes it beyond those of its measure: [Filtering] l_freq changes every value but those of "
+            "the heartbeats and blinks, [Filtering] h_freq the standard deviation and peak-to-peak amplitude.",
             ds + "dataset_measures.MeasurePages", fig + "groups.fingerprint"),
         make(
             "dataset_flags",

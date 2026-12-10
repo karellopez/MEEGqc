@@ -138,8 +138,8 @@ RUN_NAME = "{started}_{run}[-{n}]"
 #: What each value in a template may be. ``source`` and ``plugin`` follow
 #: meg_qc.plugins.api.NAME_PATTERN (a test keeps the two equal); ``stamp`` is
 #: :data:`STAMP_FORMAT`, ``started`` :data:`STARTED_FORMAT`; ``step`` the
-#: steps that made a temporary copy, in order (``FILTERED``, and
-#: ``FILTERED_MUSCLE_FILTERED`` for the muscle metric's copy of that copy);
+#: steps that made a temporary copy, in order (``SPECTRAL``, ``AMPLITUDE``, and
+#: ``SPECTRAL_MUSCLE_FILTERED`` for the muscle metric's copy of that copy);
 #: ``report`` the metric of a per-metric report of 0.6.4 (``STDs``,
 #: ``PtPsManual``, ``stimulus``: the desc it was written under);
 #: ``any`` is free text of released versions' names (a dataset name), matched
@@ -359,6 +359,9 @@ KINDS: Tuple[Kind, ...] = (
     _recording("muscle", "Muscle"),
     _recording("head_positions", "Head"),
     _recording("head_motion", "HeadMotion", since="1.2.0"),
+    # Each channel's drift, the slow part below [Drift] freq_max, with that
+    # slow part kept (meg_qc.calculation.metrics.drift_meg_qc).
+    _recording("drift_per_channel", "Drift", since="M3.3c2n"),
     # The summaries of a recording's results (meg_qc.summaries), written
     # after its metrics (the last kinds of a recording's folder).
     _recording("channel_summary", "ChannelSummary", since="M2.3"),

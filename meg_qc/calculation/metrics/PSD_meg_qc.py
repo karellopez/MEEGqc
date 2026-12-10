@@ -1003,8 +1003,8 @@ SLOPE_COLUMNS = ("name", "type", "exponent", "offset", "r_squared", "method", "f
 SLOPE_DESCRIPTION = (
     "The aperiodic (1/f) slope of the power spectrum: power ~ 10^offset / f^exponent between slope_freq_min and "
     "slope_freq_max ([PSD]), fitted on a Welch power spectrum of its own with bins slope_step_size apart (the data "
-    "the PSD uses), the bins within 2 Hz of the line frequency and its harmonics and those a filter of "
-    "[Filtering] changes by more than 1 percent left out. linear: a straight line through log10 power against "
+    "the PSD uses), the bins within 2 Hz of the line frequency and its harmonics and those the high-pass of "
+    "[Filtering] (l_freq; the spectra are not low-passed) changes by more than 1 percent left out. linear: a straight line through log10 power against "
     "log10 frequency; specparam or fooof: the aperiodic part of their model, which fits rhythmic peaks apart. Per "
     "channel type: exponent, offset (log10 power at 1 Hz, in the channels' SI units squared per Hz) and "
     "r_squared of the fit of the type's average power spectrum (the mean of its channels' power), the "

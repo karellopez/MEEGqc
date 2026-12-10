@@ -10,7 +10,7 @@ import pandas as pd
 import copy
 import zlib
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional
 from meg_qc.calculation.objects import QC_derivative, QC_channel
 from meg_qc.outputs import Analysis, Recording, analysis_for, find, newest_first, path_for
@@ -20,9 +20,13 @@ from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
 from meg_qc.systems import family, recording_system
 from meg_qc.calculation.brain_areas import areas_by_position
 from meg_qc.calculation.positions import bank_named, digitization, has_position, place_eeg
+from meg_qc.calculation.eeg_reference import AppliedReference, apply_reference, parse_method as parse_reference
 
 # Canonical set of channel types the package can process.
 SUPPORTED_CH_TYPES = {'mag', 'grad', 'eeg'}
+#: MNE's channel types MEEGqc analyzes as its EEG channels: csd is an EEG
+#: channel after a Laplacian reference ([EEG] reference_method).
+EEG_TYPES = {'eeg': 'eeg', 'csd': 'eeg'}
 
 
 class SettingError(ValueError):
@@ -341,6 +345,78 @@ def correlation_threshold(section) -> float:
     return value
 
 
+def _switch(section, key: str, default: bool) -> bool:
+    """A measure's switch of ``[GENERAL]``: its default when the key is
+    missing or blank (a settings file of an earlier version), else True or
+    False; anything else is a SettingError."""
+    text = str(section.get(key, '') or '').strip()
+    if not text:
+        return default
+    try:
+        return section.getboolean(key)
+    except ValueError:
+        raise _setting_error(section.name, key, text, "it must be True or False") from None
+
+
+def drift_settings(section) -> dict:
+    """``[Drift]``: ``freq_max`` (Hz) and ``drift_lvl``, each its default
+    when missing or blank (settings files of 1.2.0 and earlier have no such
+    section); a value MEEGqc cannot use is a SettingError."""
+    from meg_qc.calculation.metrics.drift_meg_qc import DEFAULTS
+    out = {}
+    for key, default in DEFAULTS.items():
+        text = str(section.get(key, '') or '').strip()
+        value = _number('Drift', key, text) if text else float(default)
+        if key == 'freq_max' and not value > 0:
+            raise _setting_error('Drift', key, text, "it must be a positive number of hertz (0.1, for example)")
+        if key == 'drift_lvl' and value < 0:
+            raise _setting_error('Drift', key, text, "it must be zero or a positive number")
+        out[key] = value
+    return out
+
+
+def _optional_section(config, name: str):
+    """A section a settings file may lack (files of earlier versions): the
+    section, else an empty one (every key its default)."""
+    return config[name] if name in config else {}
+
+
+def _text(section, key: str, default: str) -> str:
+    return str(section.get(key, '') or '').strip() or default
+
+
+def _robust_settings(section) -> dict:
+    """The robust average's thresholds of ``[EEG]`` (``robust_*``), each
+    PREP's default when missing or blank; a negative number, or iterations
+    that are not a whole number, is a SettingError."""
+    from meg_qc.calculation.robust_reference import DEFAULTS as ROBUST
+    out = {}
+    for key, default in ROBUST.items():
+        text = _text(section, key, '')
+        value = _number('EEG', key, text) if text else default
+        whole = isinstance(default, int)
+        if value < 0 or (whole and value != int(value)):
+            raise _setting_error('EEG', key, text, "it must be a whole number" if whole else "it must be a positive number")
+        out[key] = int(value) if whole else float(value)
+    return out
+
+
+def eeg_settings(section) -> dict:
+    """``[EEG]``: the reference (``reference_method``, as written; read by
+    :mod:`meg_qc.calculation.eeg_reference`), its bipolar pairs and the
+    robust average's thresholds, and the montage; each its default when
+    missing or blank. A value MEEGqc cannot use is a SettingError."""
+    from meg_qc.calculation.eeg_reference import DEFAULT_METHOD, DEFAULT_PAIRS, parse_pairs
+    out = {'reference_method': _text(section, 'reference_method', DEFAULT_METHOD),
+           'montage': _text(section, 'montage', 'auto'),
+           'bipolar_pairs': _text(section, 'bipolar_pairs', DEFAULT_PAIRS)}
+    try:
+        parse_pairs(out['bipolar_pairs'])
+    except ValueError as why:
+        raise _setting_error('EEG', 'bipolar_pairs', out['bipolar_pairs'], str(why)) from None
+    return {**out, **_robust_settings(section)}
+
+
 def get_all_config_params(config_file_path: str):
     """
     Parse all the parameters from config and put into a python dictionary
@@ -395,6 +471,8 @@ def get_all_config_params(config_file_path: str):
     run_EOG = default_section.getboolean('EOG')
     run_Head = default_section.getboolean('Head')
     run_Muscle = default_section.getboolean('Muscle')
+    # Drift (absent from settings files of 1.2.0 and earlier: measured).
+    run_Drift = _switch(default_section, 'Drift', True)
 
     tmin = _number_or(default_section, 'data_crop_tmin', 0)
     tmax = _number_or(default_section, 'data_crop_tmax', None)
@@ -411,6 +489,7 @@ def get_all_config_params(config_file_path: str):
         'run_EOG': run_EOG,
         'run_Head': run_Head,
         'run_Muscle': run_Muscle,
+        'run_Drift': run_Drift,
         'crop_tmin': tmin,
         'crop_tmax': tmax,
         'output_format': output_format})
@@ -537,13 +616,10 @@ def get_all_config_params(config_file_path: str):
         'muscle_freqs_eeg': muscle_freqs_eeg,
         'min_length_good': muscle_section.getfloat('min_length_good')})
 
+    all_qc_params['Drift'] = drift_settings(_optional_section(config, 'Drift'))
+
     # ── EEG-specific settings (optional section) ───────────────────────
-    eeg_settings = {'reference_method': 'average', 'montage': 'auto'}
-    if 'EEG' in config:
-        eeg_sec = config['EEG']
-        eeg_settings['reference_method'] = eeg_sec.get('reference_method', 'average').strip()
-        eeg_settings['montage'] = eeg_sec.get('montage', 'auto').strip()
-    all_qc_params['EEG_settings'] = eeg_settings
+    all_qc_params['EEG_settings'] = eeg_settings(_optional_section(config, 'EEG'))
 
     # ── Plugins: each may own one section of settings.ini ─────────────
     all_qc_params['PLUGINS'] = plugin_settings_for_run(config)
@@ -880,7 +956,38 @@ def _build_epoch_summary_html(event_summary: dict) -> str:
     return html
 
 
-def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None):
+def _eeg_picks(data) -> Optional[List[str]]:
+    """The EEG channels of ``data`` (csd channels after a Laplacian
+    reference: :data:`EEG_TYPES`), None without any."""
+    kinds = [kind for kind in EEG_TYPES if kind in data]
+    return data.copy().pick(kinds).ch_names if kinds else None
+
+
+def _events_at(events: np.ndarray, source, data) -> np.ndarray:
+    """``events`` found in ``source`` as samples of ``data``: the same
+    times (from each one's first sample), at ``data``'s rate."""
+    if source is data or source.info['sfreq'] == data.info['sfreq']:
+        return events
+    seconds = (events[:, 0] - source.first_samp) / source.info['sfreq']
+    out = events.copy()
+    out[:, 0] = np.round(seconds * data.info['sfreq']).astype(int) + data.first_samp
+    return out
+
+
+def _found_events(data, events_data, stim_channel, event_dur: float) -> np.ndarray:
+    """``mne.find_events`` on the stimulus channels of ``events_data`` (the
+    recording at its own rate; ``data`` when None), as samples of ``data``.
+    A stimulus channel resampled is no longer the one recorded: its short
+    pulses merge or split, and its noise becomes events (ds000246's UPPT001:
+    0 events at 2400 Hz, 217 at 1000 Hz), so events are found before the
+    resampling, as MNE advises, and only their times carried over."""
+    source = data if events_data is None else events_data
+    events = mne.find_events(source, stim_channel=stim_channel, min_duration=event_dur, uint_cast=True,
+                             verbose=False)
+    return _events_at(events, source, data)
+
+
+def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None, events_data: mne.io.Raw = None):
     """
     Epoch MEG data based on the parameters provided in the config file.
 
@@ -900,6 +1007,10 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None):
         MEG data to be epoched.
     file_path : str, optional
         Path to the original MEG file, used to locate the BIDS events TSV.
+    events_data : mne.io.Raw, optional
+        The same recording at its own rate when ``data`` was resampled: its
+        stimulus channels are the ones events are found on
+        (:func:`_found_events`).
 
     Returns
     -------
@@ -933,7 +1044,7 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None):
 
     picks_magn = data.copy().pick('mag').ch_names if 'mag' in data else None
     picks_grad = data.copy().pick('grad').ch_names if 'grad' in data else None
-    picks_eeg = data.copy().pick('eeg').ch_names if 'eeg' in data else None
+    picks_eeg = _eeg_picks(data)
 
     epochs_grad, epochs_mag, epochs_eeg = None, None, None
     epoching_mode = 'stim'
@@ -1026,8 +1137,7 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None):
                 else:
                     print(f'___MEGqc___: Warning: only noisy stim channels found; trying anyway: {stim_channel}')
             try:
-                events = mne.find_events(data, stim_channel=stim_channel,
-                                         min_duration=event_dur, uint_cast=True, verbose=False)
+                events = _found_events(data, events_data, stim_channel, event_dur)
                 print(f'___MEGqc___: find_events → {len(events)} events, '
                       f'IDs={np.unique(events[:, 2]).tolist() if len(events) else []}')
                 if len(events) < min_event_count:
@@ -1180,9 +1290,10 @@ def choose_channels(raw: mne.io.Raw):
 
     channels = {'mag': [], 'grad': [], 'eeg': []}
 
-    # Loop over all channel indexes
+    # Loop over all channel indexes. EEG channels after a Laplacian reference
+    # are csd channels (V/m²): MEEGqc analyzes them as its EEG channels.
     for ch_idx, ch_name in enumerate(raw.info['ch_names']):
-        ch_type = mne.channel_type(raw.info, ch_idx)
+        ch_type = EEG_TYPES.get(mne.channel_type(raw.info, ch_idx), mne.channel_type(raw.info, ch_idx))
         if ch_type in channels:
             channels[ch_type].append(ch_name)
 
@@ -1226,30 +1337,26 @@ class PreparedRecording:
     """A recording analyzed whole, read from its own file instead of a copy.
 
     Initial processing writes a cropped copy of the recording, after its
-    header steps (:func:`prepare_header`), for the metrics that read it
-    unfiltered (ECG, EOG, head motion). When the whole recording is analyzed
-    that copy would be the recording again, so none is written: the metrics
-    read the recording itself through :func:`load_data`, which applies the
-    same header steps. Never a file to delete."""
+    header steps (:func:`prepare_header`) and its EEG reference, for the
+    metrics that read it unfiltered (ECG, EOG, head motion). When the whole
+    recording is analyzed that copy would be the recording again, so none is
+    written: the metrics read the recording itself through
+    :func:`load_data`, which applies the same header steps and the same
+    reference (``reference``: the one worked out the first time, so the
+    robust average's channels are not found again). Never a file to delete."""
 
     path: str
     eeg_settings: Optional[dict] = None
-
-
-def reference_needs_data(eeg_settings: Optional[dict]) -> bool:
-    """REST rewrites the data, so it needs them in memory; the average
-    reference is a projector and needs only the header."""
-    method = str((eeg_settings or {}).get('reference_method', 'average')).strip().upper()
-    return bool(eeg_settings) and method == 'REST'
+    reference: Optional[AppliedReference] = field(default=None, compare=False)
 
 
 def prepare_header(raw, file_path: str, meg_system: str, eeg_settings: Optional[dict] = None):
     """The header steps every reading of a recording gets, in this order:
-    channel types from channels.tsv, the CTF channel types, the EEG
+    channel types from channels.tsv, the CTF channel types and the EEG
     electrodes' positions (:func:`meg_qc.calculation.positions.place_eeg`:
     the recording's own, else its dataset's, else a standard montage by the
-    channels' names) and the EEG average reference (REST, which needs the
-    data, is the caller's: see :func:`reference_needs_data`).
+    channels' names). The EEG reference rewrites the data, so it is applied
+    once they are read (:func:`meg_qc.calculation.eeg_reference.apply_reference`).
 
     Returns ``(raw, channels, notes)``: the recording, its channels by type
     and the texts the report shows for an EEG recording."""
@@ -1273,9 +1380,6 @@ def prepare_header_placed(raw, file_path: str, meg_system: str, eeg_settings: Op
     if meg_system == 'EEG' and eeg_settings:
         raw, placement = place_eeg(raw, file_path, eeg_settings, apply_eeg_montage)
         notes.append(placement.sentence)
-        if not reference_needs_data(eeg_settings):
-            raw, ref_str = apply_eeg_reference(raw, eeg_settings)
-            notes.append(ref_str)
         if bids_correction_str:
             notes.append(bids_correction_str)
         # Again: the montage may have renamed channels.
@@ -1283,12 +1387,20 @@ def prepare_header_placed(raw, file_path: str, meg_system: str, eeg_settings: Op
     return raw, channels, notes, placement
 
 
+def references_eeg(meg_system: str, eeg_settings: Optional[dict]) -> bool:
+    """True when an EEG reference step runs on the recording (an EEG
+    recording with EEG settings; ``none`` too: it says what was kept)."""
+    return meg_system == 'EEG' and bool(eeg_settings)
+
+
 def _load_prepared(source: PreparedRecording, preload: bool):
     raw, shielding_str, meg_system, modality = load_data(source.path, preload=preload)
     raw, _channels, _notes = prepare_header(raw, source.path, meg_system, source.eeg_settings)
-    if meg_system == 'EEG' and reference_needs_data(source.eeg_settings):
-        raw.load_data()
-        raw, _ref = apply_eeg_reference(raw, source.eeg_settings)
+    if references_eeg(meg_system, source.eeg_settings):
+        method, _named = parse_reference(source.eeg_settings.get('reference_method'))
+        if method != 'none':
+            raw.load_data()
+        raw, _ref = apply_reference(raw, source.eeg_settings, source.path, known=source.reference)
     return raw, shielding_str, meg_system, modality
 
 
@@ -1938,6 +2050,24 @@ def _standard_montage(name: str):
     return montage, (f' (MNE: "{said}")' if said else '')
 
 
+def _matched(names, montage) -> set:
+    """The channel names ``montage`` places, matched ignoring case as MNE's
+    ``set_montage(match_case=False)`` matches them (no montage MNE ships has
+    two names equal but for case)."""
+    known = {name.lower() for name in montage.ch_names}
+    return {name for name in names if name.lower() in known}
+
+
+def _unmatched(names, matched) -> str:
+    """The channels a montage left without a position, as the montage
+    sentence names them ("" when none)."""
+    left = [name for name in names if name not in matched]
+    if not left:
+        return ''
+    shown = ', '.join(left[:10]) + (f' and {len(left) - 10} more' if len(left) > 10 else '')
+    return f'; without a position: {shown}'
+
+
 def apply_eeg_montage(raw, eeg_settings):
     """
     Detect and apply a standard EEG montage for topomap plotting.
@@ -1975,14 +2105,14 @@ def apply_eeg_montage(raw, eeg_settings):
         for candidate in _AUTO_MONTAGES:
             try:
                 montage = mne.channels.make_standard_montage(candidate)
-                montage_ch_names = set(montage.ch_names)
-                overlap = set(eeg_ch_names) & montage_ch_names
+                overlap = _matched(eeg_ch_names, montage)
                 if len(overlap) >= len(eeg_ch_names) * 0.5:  # 50% match threshold
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")
-                        raw.set_montage(montage, on_missing='warn')
+                        raw.set_montage(montage, on_missing='warn', match_case=False)
                     montage_str = (f'Auto-detected montage: {candidate} '
-                                   f'({len(overlap)}/{len(eeg_ch_names)} channels matched)')
+                                   f'({len(overlap)}/{len(eeg_ch_names)} channels matched'
+                                   f'{_unmatched(eeg_ch_names, overlap)})')
                     print(f'___MEGqc___: {montage_str}')
                     return raw, montage_str
             except Exception:
@@ -2004,19 +2134,18 @@ def apply_eeg_montage(raw, eeg_settings):
             for candidate in _AUTO_MONTAGES:
                 try:
                     montage = mne.channels.make_standard_montage(candidate)
-                    montage_ch_names = set(montage.ch_names)
-                    overlap = set(stripped_names) & montage_ch_names
+                    overlap = _matched(stripped_names, montage)
                     if len(overlap) >= len(eeg_ch_names) * 0.5:
                         # Rename channels in the raw object
                         raw.rename_channels(stripped_map)
                         with warnings.catch_warnings():
                             warnings.simplefilter("ignore")
-                            raw.set_montage(montage, on_missing='warn')
+                            raw.set_montage(montage, on_missing='warn', match_case=False)
                         montage_str = (
                             f'Auto-detected montage: {candidate} '
                             f'({len(overlap)}/{len(eeg_ch_names)} channels matched '
                             f'after stripping reference suffixes from '
-                            f'{len(stripped_map)} channel(s))')
+                            f'{len(stripped_map)} channel(s){_unmatched(stripped_names, overlap)})')
                         print(f'___MEGqc___: {montage_str}')
                         return raw, montage_str
                 except Exception:
@@ -2030,7 +2159,7 @@ def apply_eeg_montage(raw, eeg_settings):
             montage, mne_said = _standard_montage(montage_name)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                raw.set_montage(montage, on_missing='warn')
+                raw.set_montage(montage, on_missing='warn', match_case=False)
             montage_str = f'Applied montage: {montage_name}' + mne_said
             print(f'___MEGqc___: {montage_str}')
         except Exception as e:
@@ -2045,7 +2174,7 @@ def apply_eeg_montage(raw, eeg_settings):
                     raw.rename_channels(eeg_ch_stripped)
                     with warnings.catch_warnings():
                         warnings.simplefilter("ignore")
-                        raw.set_montage(montage, on_missing='warn')
+                        raw.set_montage(montage, on_missing='warn', match_case=False)
                     montage_str = (f'Applied montage: {montage_name} '
                                    f'(after stripping reference suffixes from '
                                    f'{len(eeg_ch_stripped)} channel(s))')
@@ -2059,52 +2188,6 @@ def apply_eeg_montage(raw, eeg_settings):
                 print(f'___MEGqc___: WARNING: {montage_str}')
 
     return raw, montage_str
-
-
-def apply_eeg_reference(raw, eeg_settings):
-    """
-    Apply EEG re-referencing.
-
-    Parameters
-    ----------
-    raw : mne.io.Raw
-        Raw EEG data.
-    eeg_settings : dict
-        Settings with 'reference_method'.
-
-    Returns
-    -------
-    raw : mne.io.Raw
-        Re-referenced data (in-place).
-    ref_str : str
-        Description.
-    """
-    ref_method = eeg_settings.get('reference_method', 'average')
-    ref_str = ''
-
-    if ref_method == 'none':
-        ref_str = 'EEG reference: original (no re-referencing applied).'
-    elif ref_method == 'average':
-        try:
-            raw.set_eeg_reference('average', projection=True)
-            ref_str = 'EEG reference: common average reference applied.'
-        except Exception as e:
-            ref_str = f'EEG average reference failed ({e}), keeping original reference.'
-    elif ref_method.upper() == 'REST':
-        try:
-            raw.set_eeg_reference('REST')
-            ref_str = 'EEG reference: REST (Reference Electrode Standardization Technique) applied.'
-        except Exception as e:
-            try:
-                raw.set_eeg_reference('average', projection=True)
-                ref_str = f'REST reference failed ({e}), fell back to average reference.'
-            except Exception as e2:
-                ref_str = f'EEG reference failed ({e2}), keeping original reference.'
-    else:
-        ref_str = f'Unknown reference method: {ref_method}, skipping re-referencing.'
-
-    print(f'___MEGqc___: {ref_str}')
-    return raw, ref_str
 
 
 #: The colors of the EEG electrodes' brain areas.
@@ -2389,9 +2472,9 @@ def save_meg_with_suffix(
     run. The subject is the recording's (its name), not a folder of the path.
 
     ``file_path`` is what ``raw`` was made from: the recording itself, or a
-    temporary copy of it (the muscle metric filters the filtered copy again),
+    temporary copy of it (the muscle metric filters the spectral copy again),
     whose steps are kept in front of ``final_suffix``
-    (``..._FILTERED_MUSCLE_FILTERED.fif``). The BIDS ``split`` entity is left
+    (``..._SPECTRAL_MUSCLE_FILTERED.fif``). The BIDS ``split`` entity is left
     out, as in every output name: MNE reads a split recording's parts as one.
     """
     name = re.sub(r"_split-\d+", "", os.path.splitext(os.path.basename(os.fspath(file_path)))[0])
@@ -2555,26 +2638,128 @@ def _low_pass_edge(h_freq: Optional[float], sfreq: float) -> Optional[float]:
     return h_freq
 
 
-def _filter(raw, filtering_settings: dict, meg_system: str) -> Optional[float]:
-    """Filter the loaded ``raw`` in place between ``[Filtering] l_freq`` and
-    ``h_freq``, and say so; return the low-pass edge used (None: none).
+#: The MNE channel types each family's filters run on: MEG recordings filter
+#: their MEG channels only (their EEG channels, as recorded); an EEG
+#: recording its EEG channels (csd after a Laplacian reference).
+FILTERED_TYPES = {'EEG': ['eeg', 'csd']}
 
-    MNE reads an ``l_freq`` of 0, like a blank one, as no high-pass filter.
-    With neither edge MNE has nothing to filter: its FIR filter then passes
-    the data unchanged and its IIR filter (MEEGqc's default method) fails
-    (KeyError 'padlen', MNE 1.13), so the data are left as they are."""
-    l_freq = filtering_settings['l_freq']
-    h_freq = _low_pass_edge(filtering_settings['h_freq'], raw.info['sfreq'])
-    if h_freq is None and not l_freq:
-        print('___MEGqc___: ', 'Data not filtered: l_freq and h_freq in [Filtering] ask for neither a '
-                               'high-pass nor a low-pass filter.')
+
+def _filtered_picks(raw, meg_system: str):
+    """The channel types :data:`FILTERED_TYPES` names that ``raw`` has."""
+    wanted = FILTERED_TYPES.get(meg_system, ['meg'])
+    if wanted == ['meg']:
+        return 'meg'
+    present = [kind for kind in wanted if kind in raw]
+    return present or wanted[0]
+
+
+def spectral_filtering(filtering_settings: dict) -> dict:
+    """``[Filtering]`` as the copy the spectral measures read is filtered:
+    its high-pass only. PSD, the aperiodic slope and muscle choose their
+    frequency range with their own settings; a low-pass would bend the top
+    of it (the 140 Hz IIR low-pass kept 90 % of the power at 100 Hz, 64 % at
+    120, 25 % at 140)."""
+    return {**filtering_settings, 'h_freq': None}
+
+
+#: How far each channel is mirrored at both of its ends before a filter, in
+#: periods of the filter's edge (30 s for a 0.1 Hz high-pass), but at least
+#: :data:`FILTER_MIRROR_SECONDS`. MNE pads a channel by odd reflection, which
+#: puts the padding around twice the edge sample: a recording that ends on a
+#: large signal (continuous head localization, nanotesla at 293 Hz) meets a
+#: step there. A 0.1 Hz high-pass rang with it for tens of seconds into the
+#: data, and the 140 Hz low-pass passed it into the last milliseconds. A
+#: mirror (even reflection) has no step; three periods let the high-pass's
+#: slow tail die out before the data begin.
+FILTER_MIRROR_PERIODS = 3
+#: The shortest mirror, in seconds: a low-pass's three periods are
+#: milliseconds, and MNE's IIR filter pads by its own estimate of the
+#: ringing, which a mirror must cover.
+FILTER_MIRROR_SECONDS = 1.0
+#: The most a chunk of channels takes once mirrored, in bytes (a longer
+#: channel goes alone); MNE then filters it one channel at a time.
+FILTER_CHUNK_BYTES = 32 * 2 ** 20
+
+
+def _mirror_samples(edge: float, sfreq: float) -> int:
+    """The samples each channel is mirrored by at both ends for a filter
+    whose edge is ``edge`` Hz (:data:`FILTER_MIRROR_PERIODS`, at least
+    :data:`FILTER_MIRROR_SECONDS`)."""
+    return int(np.ceil(max(FILTER_MIRROR_PERIODS / edge, FILTER_MIRROR_SECONDS) * sfreq))
+
+
+def _row_chunks(rows, samples: int):
+    """``rows`` in chunks of at most :data:`FILTER_CHUNK_BYTES` for
+    ``samples`` float64 samples a row (at least one row a chunk)."""
+    size = max(1, FILTER_CHUNK_BYTES // (8 * samples))
+    for first in range(0, len(rows), size):
+        yield rows[first:first + size]
+
+
+def mirrored_filter(block: np.ndarray, sfreq: float, l_freq: Optional[float], h_freq: Optional[float],
+                    method: str, mirror: int, verbose=False) -> np.ndarray:
+    """``block`` (channels x samples) filtered by MNE's design for
+    ``method`` (``l_freq`` a high-pass edge, ``h_freq`` a low-pass edge, Hz),
+    each channel mirrored by ``mirror`` samples at both ends first (a
+    recording shorter than that, mirrored again and again) and the mirror
+    cut off after; MNE's own short padding then falls on the mirror."""
+    padded = mne.filter.filter_data(np.pad(block, ((0, 0), (mirror, mirror)), mode='reflect'), sfreq, l_freq,
+                                    h_freq, method=method, iir_params=None, copy=False, verbose=verbose)
+    return padded[:, mirror:mirror + block.shape[1]]
+
+
+def _filter_mirrored(raw, l_freq: Optional[float], h_freq: Optional[float], method: str, meg_system: str) -> None:
+    """Filter the loaded ``raw`` in place as ``raw.filter`` does it (the
+    same channels, MNE's design for ``method``, each stretch between
+    ``edge`` and ``bad_acq_skip`` annotations on its own,
+    ``info['highpass']``/``info['lowpass']`` set when every data channel is
+    filtered), but each channel mirrored at its ends first
+    (:func:`mirrored_filter`, :data:`FILTER_MIRROR_PERIODS`), in chunks of
+    channels (:data:`FILTER_CHUNK_BYTES`). One edge a call: ``l_freq`` or
+    ``h_freq``.
+
+    MNE's own steps for it are private (``_filt_check_picks``,
+    ``_filt_update_info``, ``_annotations_starts_stops``): MNE is pinned to
+    one version, and a test calls each as this does."""
+    from mne.annotations import _annotations_starts_stops
+    from mne.filter import _filt_check_picks, _filt_update_info
+
+    update_info, rows = _filt_check_picks(raw.info, _filtered_picks(raw, meg_system), l_freq, h_freq)
+    sfreq = raw.info['sfreq']
+    mirror = _mirror_samples(l_freq if l_freq is not None else h_freq, sfreq)
+    starts, stops = _annotations_starts_stops(raw, ('edge', 'bad_acq_skip'), invert=True)
+    verbose = None
+    for start, stop in zip(starts, stops):
+        for chunk in _row_chunks(rows, stop - start + 2 * mirror):
+            raw._data[chunk, start:stop] = mirrored_filter(raw._data[chunk, start:stop], sfreq, l_freq, h_freq,
+                                                           method, mirror, verbose)
+            verbose = False
+    _filt_update_info(raw.info, update_info, l_freq, h_freq)
+
+
+def _highpass(raw, filtering_settings: dict, meg_system: str) -> Optional[float]:
+    """High-pass the loaded ``raw`` in place at ``[Filtering] l_freq``
+    (:func:`_filter_mirrored`) and say so; return the edge (None: 0 or
+    blank, no high-pass: the drift kept)."""
+    l_freq = filtering_settings['l_freq'] or None
+    if l_freq is None:
+        print('___MEGqc___: ', 'No high-pass filter: [Filtering] l_freq is 0, so the slow drift stays in the data.')
         return None
-    raw.filter(l_freq=l_freq, h_freq=h_freq, picks='eeg' if meg_system == 'EEG' else 'meg',
-               method=filtering_settings['method'], iir_params=None)
+    _filter_mirrored(raw, l_freq, None, filtering_settings['method'], meg_system)
+    print('___MEGqc___: ', 'Data high-passed at', l_freq, 'Hz.')
+    return l_freq
+
+
+def _lowpass(raw, filtering_settings: dict, meg_system: str) -> Optional[float]:
+    """Low-pass the loaded ``raw`` in place at ``[Filtering] h_freq`` (below
+    the Nyquist frequency; :func:`_filter_mirrored`) and say so; return the
+    edge (None: none)."""
+    h_freq = _low_pass_edge(filtering_settings['h_freq'], raw.info['sfreq'])
     if h_freq is None:
-        print('___MEGqc___: ', 'Data filtered from', l_freq, 'Hz up: no low-pass filter.')
-    else:
-        print('___MEGqc___: ', 'Data filtered from', l_freq, 'to', h_freq, 'Hz.')
+        print('___MEGqc___: ', 'No low-pass filter: [Filtering] h_freq is empty.')
+        return None
+    _filter_mirrored(raw, None, h_freq, filtering_settings['method'], meg_system)
+    print('___MEGqc___: ', 'Data low-passed at', h_freq, 'Hz.')
     return h_freq
 
 
@@ -2610,29 +2795,42 @@ def resampling_target(sfreq: float, downsample_to_hz, h_freq: Optional[float], f
 
 
 def filter_and_resample(raw, filtering_settings: dict, meg_system: str, save) -> tuple:
-    """Filter the cropped recording ``raw`` (changed in place) and resample
-    it, as ``[Filtering]`` asks (:func:`resampling_target`); without
-    filtering it is loaded first. ``save(raw, step)`` writes a temporary copy
-    and returns its path. Returns ``(filtered path, resampled path, the
-    resampling sentence)``: the resampled path is the filtered one when the
-    recording is not resampled, and without filtering both are the copy of
-    the cropped recording."""
+    """Filter the cropped, referenced recording ``raw`` (loaded; changed in
+    place) by kind of measure, and resample it, as ``[Filtering]`` asks.
+    ``save(raw, step)`` writes a temporary copy and returns its path.
+    Returns ``(spectral path, amplitude path, the resampling sentence)``:
+
+    - the SPECTRAL copy (PSD, the aperiodic slope, muscle): high-passed at
+      ``l_freq`` only (:func:`spectral_filtering`);
+    - the AMPLITUDE copy (the whole-recording and per-epoch STD and PtP, the
+      epochs cut from it): high-passed, then low-passed at ``h_freq``, then
+      resampled (:func:`resampling_target`); the spectral copy itself when
+      neither changes it.
+
+    Without filtering (``apply_filtering`` False) nothing is filtered, as
+    before: the copy of the cropped recording serves the spectral measures,
+    and, resampled, the amplitude ones."""
     filtered = filtering_settings['apply_filtering'] is True
     if filtered:
-        h_freq = _filter(raw, filtering_settings, meg_system)
-        filtered_path = save(raw, "FILTERED")
+        _highpass(raw, filtering_settings, meg_system)
+        spectral_path = save(raw, "SPECTRAL")
+        h_freq = _lowpass(raw, filtering_settings, meg_system)
     else:
         print('___MEGqc___: ', 'Data not filtered.')
-        # Load data into memory before any saving or resampling
-        raw.load_data()
         h_freq = None
-        # No filtering: the copy of the cropped recording serves as the filtered one.
-        filtered_path = save(raw, "CROPPED")
+        # No filtering: the copy of the cropped recording serves every measure.
+        spectral_path = save(raw, "CROPPED")
     target, resample_str = resampling_target(raw.info['sfreq'], filtering_settings['downsample_to_hz'],
                                              h_freq, filtered)
-    resampled_path = filtered_path if target is None else save(raw.resample(sfreq=target), "FILTERED_RESAMPLED")
+    if target is not None:
+        raw.resample(sfreq=target)
+        amplitude_path = save(raw, "AMPLITUDE_RESAMPLED")
+    elif h_freq is not None:
+        amplitude_path = save(raw, "AMPLITUDE")
+    else:
+        amplitude_path = spectral_path
     print('___MEGqc___: ', resample_str)
-    return filtered_path, resampled_path, resample_str
+    return spectral_path, amplitude_path, resample_str
 
 
 def _digitization_derivs(info_file, info, file_path, placement, channels: dict) -> list:
@@ -2648,8 +2846,69 @@ def _digitization_derivs(info_file, info, file_path, placement, channels: dict) 
     return [QC_derivative(content=table, name='Digitization', content_type='df')]
 
 
+def positions_record(raw, placement) -> dict:
+    """What the simple metrics keep of where an EEG recording's electrodes
+    are: how many of its EEG channels have a position, which have none, and
+    the sentence that says where they came from."""
+    eeg = [i for i in range(len(raw.ch_names)) if mne.channel_type(raw.info, i) == 'eeg']
+    unplaced = [raw.ch_names[i] for i in eeg if not has_position(raw.info['chs'][i]['loc'])]
+    sources = {}
+    for source in (placement.sources.values() if placement else ()):
+        sources[source] = sources.get(source, 0) + 1
+    return {'electrodes': len(eeg), 'placed': len(eeg) - len(unplaced), 'unplaced': unplaced,
+            'sources': sources, 'description': placement.sentence if placement else ''}
+
+
+@dataclass
+class DriftResult:
+    """The drift measure of a recording, computed in initial processing
+    (:mod:`meg_qc.calculation.metrics.drift_meg_qc`): its tables, its simple
+    metrics block, the report's sentence and, when it failed, the error the
+    pipeline records as it records a metric's."""
+
+    derivs: list = field(default_factory=list)
+    simple: object = field(default_factory=list)
+    note: str = ''
+    error: Optional[dict] = None
+
+    def errors(self, file: str) -> list:
+        """The metric errors of the recording ``file`` so far: drift's, when it failed."""
+        return [dict(self.error, file=file)] if self.error else []
+
+
+def _drift(default_settings: dict, drift_settings: Optional[dict], filtering_settings: dict, channels: dict,
+           chs_by_lobe: dict, raw, m_or_g_chosen) -> DriftResult:
+    """Drift of the loaded, referenced, not yet filtered recording, when
+    ``[GENERAL] Drift`` asks for it; a failure is recorded, never fatal (the
+    other measures stand without it)."""
+    if not default_settings.get('run_Drift') or not drift_settings:
+        return DriftResult()
+    from meg_qc.calculation.metrics.drift_meg_qc import DRIFT_meg_qc
+    import traceback
+    import datetime as dt
+    try:
+        high_pass = (filtering_settings['l_freq'] or None) if filtering_settings['apply_filtering'] is True else None
+        derivs, simple, note = DRIFT_meg_qc(drift_settings, channels, chs_by_lobe, raw, m_or_g_chosen,
+                                            high_pass=high_pass)
+        return DriftResult(derivs, simple, note)
+    except Exception as exc:  # noqa: BLE001 - one measure failing leaves the others
+        print(f'___MEGqc___: Drift failed: {type(exc).__name__}: {exc}')
+        return DriftResult(note=f'⚠ Drift metric failed: {type(exc).__qualname__}: {exc}', error={
+            'metric': 'Drift', 'error_type': type(exc).__qualname__, 'error_message': str(exc),
+            'traceback': traceback.format_exc(), 'timestamp': dt.datetime.now().isoformat(timespec='seconds')})
+
+
+def _at_own_rate(spectral_path, amplitude_path):
+    """The recording at its own rate, for finding its events, when the
+    amplitude copy the epochs are cut from was resampled: the spectral copy,
+    read lazily (only its stimulus channels are read); None when the two are
+    one file."""
+    return None if amplitude_path == spectral_path else load_data(spectral_path)[0]
+
+
 def initial_processing(default_settings: dict, filtering_settings: dict, epoching_params: dict, file_path: str,
-                       analysis: Analysis, recording: Recording, eeg_settings: dict = None):
+                       analysis: Analysis, recording: Recording, eeg_settings: dict = None,
+                       drift_settings: dict = None):
     """
     Here all the initial actions needed to analyze MEG or EEG data are done:
 
@@ -2677,17 +2936,24 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     recording : meg_qc.outputs.Recording
         The recording, as its outputs and temporary copies are named.
     eeg_settings : dict, optional
-        EEG-specific settings (montage, reference_method). Only used when modality is EEG.
+        EEG-specific settings (montage, the reference and its options). Only used when modality is EEG.
+    drift_settings : dict, optional
+        ``[Drift]`` (:func:`drift_settings`); drift is measured when it is
+        given and ``default_settings['run_Drift']`` is True.
 
     Returns
     -------
     tuple
         (meg_system, dict_epochs_mg, chs_by_lobe, channels,
-         raw_cropped_filtered_path, raw_cropped_filtered_resampled_path,
+         spectral copy path, amplitude copy path (the "filtered" and the
+         "filtered, resampled" paths of earlier versions),
          raw_cropped_path, raw_path, info_derivs, stim_deriv,
          event_summary_deriv,
          shielding_str, epoching_str, sensors_derivs, m_or_g_chosen,
-         m_or_g_skipped_str, lobes_color_coding_str, resample_str)
+         m_or_g_skipped_str, lobes_color_coding_str, resample_str,
+         drift (:class:`DriftResult`), eeg_record (what the simple metrics'
+         ``EEG`` block holds: the electrodes' positions and the reference;
+         None for a MEG recording))
     """
 
     print('___MEGqc___: ', 'Reading data from file:', file_path)
@@ -2701,32 +2967,14 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # sensors and their coil types before any is retyped (CTF).
     info_file = raw.info.copy()
 
-    # Channel types (channels.tsv, CTF), EEG positions and average reference.
-    raw, channels, eeg_notes, placement = prepare_header_placed(raw, file_path, meg_system, eeg_settings)
-
-    # Turn channel names into objects:
-    channels_objs = {key: [QC_channel(name=ch_name, type=key) for ch_name in value] for key, value in channels.items()}
-
-    # Channel locations, then the brain areas (a cap numbered by banks has
-    # its areas by where its electrodes are):
-    channels_objs = add_3d_ch_locations(raw, channels_objs)
-    channels_objs, lobes_color_coding_str = assign_channels_properties(channels_objs, meg_system, system)
-
-    # Check if there are channels to analyze according to info in config file:
-    m_or_g_chosen, m_or_g_skipped_str = check_chosen_ch_types(m_or_g_chosen=default_settings['m_or_g_chosen'],
-                                                              channels_objs=channels_objs)
-
-    # Sort channels by lobe - this will be used often for plotting
-    chs_by_lobe = sort_channels_by_lobe(channels_objs)
-    print('___MEGqc___: ', 'Channels sorted by lobe.')
-
-    # A copy: when the whole recording is analyzed, filtering and resampling
-    # change this recording's own info, and RawInfo describes the recording.
-    info = raw.info.copy()
-    info_derivs = [QC_derivative(content=info, name='RawInfo', content_type='info', fig_order=-1)]
+    # Channel types (channels.tsv, CTF) and the EEG electrodes' positions.
+    raw, channels_placed, eeg_notes, placement = prepare_header_placed(raw, file_path, meg_system, eeg_settings)
     # Where everything is: landmarks, head coils, head shape, electrodes,
-    # sensors and the device, each with where it came from.
-    digitization_derivs = _digitization_derivs(info_file, raw.info, file_path, placement, channels)
+    # sensors and the device, each with where it came from: the electrodes
+    # as placed, before a bipolar or Laplacian reference changes the channels.
+    digitization_derivs = _digitization_derivs(info_file, raw.info, file_path, placement, channels_placed)
+    eeg_record = ({'positions': positions_record(raw, placement)}
+                  if references_eeg(meg_system, eeg_settings) else None)
     del info_file
 
     # Crop the data to calculate faster. The recording is read lazily, so
@@ -2739,30 +2987,62 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     whole_recording = tmin <= 0 and tmax >= tmax_possible
     raw_cropped = raw if whole_recording else raw.copy().crop(tmin=tmin, tmax=tmax)
 
-    # REST rewrites the data, so it comes once they are read (cropped).
-    if meg_system == 'EEG' and reference_needs_data(eeg_settings):
-        raw_cropped.load_data()
-        raw_cropped, ref_str = apply_eeg_reference(raw_cropped, eeg_settings)
-        eeg_notes.insert(1, ref_str)
-    if meg_system == 'EEG' and eeg_settings:
+    stim_deriv, stim_channel_event_counts = stim_data_to_df(raw_cropped, epoching_params)
+
+    # The data are read once, after the crop, and the EEG reference is
+    # applied to them before anything reads them or a copy is made: every
+    # measure reads the same referenced signal.
+    raw_cropped.load_data()
+    reference = None
+    if references_eeg(meg_system, eeg_settings):
+        raw_cropped, reference = apply_reference(raw_cropped, eeg_settings, file_path)
+        eeg_notes.insert(1, reference.sentence)
+        eeg_record['reference'] = reference.as_json()
         # EEG has no active shielding: the report shows the montage and reference.
         shielding_str = ''.join(f'<p>{note}</p>' for note in eeg_notes)
 
-    stim_deriv, stim_channel_event_counts = stim_data_to_df(raw_cropped, epoching_params)
+    # The channels as analyzed (a bipolar reference makes its pairs the
+    # channels, a Laplacian leaves out the electrodes it has no value for):
+    channels = choose_channels(raw_cropped)
+    channels_objs = {key: [QC_channel(name=ch_name, type=key) for ch_name in value] for key, value in channels.items()}
 
-    # Data filtering:
+    # Channel locations, then the brain areas (a cap numbered by banks, and
+    # bipolar pairs, have their areas by where they are):
+    channels_objs = add_3d_ch_locations(raw_cropped, channels_objs)
+    channels_objs, lobes_color_coding_str = assign_channels_properties(channels_objs, meg_system, system)
+    if reference is not None and reference.applied == 'bipolar':
+        channels_objs, lobes_color_coding_str = _eeg_lobes_by_position(channels_objs)
+
+    # Check if there are channels to analyze according to info in config file:
+    m_or_g_chosen, m_or_g_skipped_str = check_chosen_ch_types(m_or_g_chosen=default_settings['m_or_g_chosen'],
+                                                              channels_objs=channels_objs)
+
+    # Sort channels by lobe - this will be used often for plotting
+    chs_by_lobe = sort_channels_by_lobe(channels_objs)
+    print('___MEGqc___: ', 'Channels sorted by lobe.')
+
+    # A copy: when the whole recording is analyzed, filtering and resampling
+    # change this recording's own info, and RawInfo describes the recording
+    # as analyzed (referenced, not filtered).
+    info = raw_cropped.info.copy()
+    info_derivs = [QC_derivative(content=info, name='RawInfo', content_type='info', fig_order=-1)]
+
+    # Drift: on the referenced recording before the high-pass, from the data
+    # in memory (no copy).
+    drift = _drift(default_settings, drift_settings, filtering_settings, channels, chs_by_lobe, raw_cropped,
+                   m_or_g_chosen)
+
+    # The unfiltered recording for ECG, EOG and head motion: a copy when
+    # cropped, the recording itself (read again with the same header steps
+    # and reference) when it is analyzed whole.
     if filtering_settings['apply_filtering'] is True:
-        raw_cropped.load_data()  # Data has to be loaded into memory before filtering:
-        # The unfiltered recording for ECG, EOG and head motion: a copy when
-        # cropped, the recording itself (read again with the same header
-        # steps) when it is analyzed whole.
         if whole_recording:
-            raw_cropped_path = PreparedRecording(path=file_path, eeg_settings=eeg_settings)
+            raw_cropped_path = PreparedRecording(path=file_path, eeg_settings=eeg_settings, reference=reference)
         else:
             raw_cropped_path = save_meg_with_suffix(file_path, analysis, recording, raw_cropped, final_suffix="CROPPED")
 
-    # Filtered and resampled in place; without filtering, the copy of the
-    # cropped recording is the unfiltered recording too.
+    # Filtered by kind of measure and resampled, in place; without filtering,
+    # the copy of the cropped recording is the unfiltered recording too.
     raw_cropped_filtered_path, raw_cropped_filtered_resampled_path, resample_str = filter_and_resample(
         raw_cropped, filtering_settings, meg_system,
         save=lambda data, step: save_meg_with_suffix(file_path, analysis, recording, data, final_suffix=step))
@@ -2772,16 +3052,18 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     del raw_cropped, raw
     gc.collect()
 
-    # Load data. The copy is a FIF file whatever the recording was, so what
-    # load_data says of it describes the copy, not the recording: the
-    # recording's own family and notes (read above, from its file: active
-    # shielding, the EEG positions and reference) are kept.
-    raw_cropped_filtered, _copy_notes, _copy_system, _modality = load_data(raw_cropped_filtered_path)
+    # The epochs are cut from the amplitude copy (low-passed and resampled),
+    # the copy the whole-recording STD and PtP read. The copy is a FIF file
+    # whatever the recording was, so what load_data says of it describes the
+    # copy, not the recording: the recording's own family and notes (read
+    # above, from its file: active shielding, the EEG positions and
+    # reference) are kept.
+    raw_cropped_filtered, _copy_notes, _copy_system, _modality = load_data(raw_cropped_filtered_resampled_path)
+    events_data = _at_own_rate(raw_cropped_filtered_path, raw_cropped_filtered_resampled_path)
 
-    # Apply epoching: USE NON RESAMPLED DATA. Or should we resample after epoching?
-    # Since sampling freq is 1kHz and resampling is 500Hz, it s not that much of a win...
-
-    dict_epochs_mg = Epoch_meg(epoching_params, data=raw_cropped_filtered, file_path=file_path)
+    dict_epochs_mg = Epoch_meg(epoching_params, data=raw_cropped_filtered, file_path=file_path,
+                               events_data=events_data)
+    del events_data
     event_summary = dict_epochs_mg.get('event_summary', {})
     epoch_onset_times_s = dict_epochs_mg.get('epoch_onset_times_s')
 
@@ -2838,7 +3120,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
             raw_cropped_path, raw_path, info_derivs, stim_deriv,
             event_summary_deriv,
             shielding_str, epoching_str, sensors_derivs, m_or_g_chosen,
-            m_or_g_skipped_str, lobes_color_coding_str, resample_str)
+            m_or_g_skipped_str, lobes_color_coding_str, resample_str, drift, eeg_record)
 
 
 def chs_dict_to_csv(chs_by_lobe: dict, file_name_prefix: str):
