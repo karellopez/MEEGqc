@@ -30,11 +30,8 @@ import numpy as np
 from meg_qc.miscellaneous.optimizations.artifact_detection_ancp import annotate_muscle_zscore
 from typing import List
 from meg_qc.plotting.universal_plots import QC_derivative
-from meg_qc.calculation.initial_meg_qc import (
-    load_data,
-    remove_fif_and_splits,
-    save_meg_with_suffix,
-)
+from meg_qc.calculation.initial_meg_qc import remove_fif_and_splits, save_meg_with_suffix
+from meg_qc.calculation.loading import load_data
 
 def find_powerline_noise_short(raw, psd_params, psd_params_internal, m_or_g_chosen, channels):
 
@@ -117,6 +114,28 @@ def make_simple_metric_muscle(m_or_g_decided: str, z_scores_dict: dict, muscle_s
     return simple_metric
 
 
+def _powerline_in_muscle_range(noisy_freqs_global: dict, muscle_freqs: List) -> list:
+    """The power line frequencies (50, 60 Hz) the PSD found noisy, and
+    their harmonics in the muscle range (``muscle_freqs``)."""
+    # - collect all values in moisy_freqs_global into one list:
+    noisy_freqs=[]
+    for key in noisy_freqs_global.keys():
+        noisy_freqs.extend(np.round(noisy_freqs_global[key], 1))
+
+    # - detect power line freqs and their harmonics
+    powerline=[50, 60]
+
+    #Were the power line freqs found in this data?
+    powerline_found = [x for x in powerline if x in noisy_freqs]
+
+    # add harmonics of powerline freqs to the list of noisy freqs IF they are in range of muscle artifacts [110-140Hz]:
+    for freq in powerline_found:
+        for i in range(1, 3):
+            if freq*i not in powerline_found and muscle_freqs[0]<freq*i<muscle_freqs[1]:
+                powerline_found.append(freq*i)
+    return powerline_found
+
+
 def filter_noise_before_muscle_detection(raw: mne.io.Raw, noisy_freqs_global: dict, muscle_freqs: List = [110, 140]):
 
     """
@@ -143,26 +162,7 @@ def filter_noise_before_muscle_detection(raw: mne.io.Raw, noisy_freqs_global: di
 
     #Find out if the data contains powerline noise freqs or other noisy in range of muscle artifacts - notch filter them before muscle artifact detection:
 
-    # - collect all values in moisy_freqs_global into one list:
-    noisy_freqs=[]
-    for key in noisy_freqs_global.keys():
-        noisy_freqs.extend(np.round(noisy_freqs_global[key], 1))
-    
-    
-    # - detect power line freqs and their harmonics
-    powerline=[50, 60]
-
-    #Were the power line freqs found in this data?
-    powerline_found = [x for x in powerline if x in noisy_freqs]
-
-    # add harmonics of powerline freqs to the list of noisy freqs IF they are in range of muscle artifacts [110-140Hz]:
-    for freq in powerline_found:
-        for i in range(1, 3):
-            if freq*i not in powerline_found and muscle_freqs[0]<freq*i<muscle_freqs[1]:
-                powerline_found.append(freq*i)
-
-
-    noisy_freqs_all = powerline_found
+    noisy_freqs_all = _powerline_in_muscle_range(noisy_freqs_global, muscle_freqs)
 
     #(issue almost never happens, but might):
     # find Nyquist frequency for this data to check if the noisy freqs are not higher than it (otherwise filter will fail):
@@ -172,11 +172,9 @@ def filter_noise_before_muscle_detection(raw: mne.io.Raw, noisy_freqs_global: di
     # - notch filter the data (it has to be preloaded before. done in the parent function):
     if noisy_freqs_all==[]:
         print('___MEGqc___: ', 'No powerline noise found in data or PSD artifacts detection was not performed. Notch filtering skipped.')
-    elif (len(noisy_freqs_all))>0:
+    else:
         print('___MEGqc___: ', 'Powerline noise was found in data. Notch filtering at: ', noisy_freqs_all, ' Hz')
         raw.notch_filter(noisy_freqs_all)
-    else:
-        print('Something went wrong with powerline frequencies. Notch filtering skipped. Check parameter noisy_freqs_all')
 
     return raw
 

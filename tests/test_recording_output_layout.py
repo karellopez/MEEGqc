@@ -50,7 +50,7 @@ def test_recording_derivative_output_layout(tmp_path, output_layout, profile):
 
 def test_the_data_decides_the_modality_of_the_results(tmp_path):
     """A ``_meg`` file that holds EEG channels only is read as EEG (the
-    safeguard of initial_meg_qc.load_data): its results are EEG files."""
+    safeguard of loading.load_data): its results are EEG files."""
     analysis = analysis_for(tmp_path / "ds", create=True, calculation=True)
     result = {"meg_system": "EEG",
               "QC_derivs": {"STD": [QC_derivative(pd.DataFrame({"a": [1]}), "STDs", "df")]}}

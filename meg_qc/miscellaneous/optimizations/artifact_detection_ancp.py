@@ -3,11 +3,8 @@
 # License: BSD-3-Clause
 # Copyright the MNE-Python contributors.
 import gc
-from meg_qc.calculation.initial_meg_qc import (
-    load_data,
-    remove_fif_and_splits,
-    save_meg_with_suffix,
-)
+from meg_qc.calculation.initial_meg_qc import remove_fif_and_splits, save_meg_with_suffix
+from meg_qc.calculation.loading import load_data
 import numpy as np
 from scipy.ndimage import distance_transform_edt, label
 from scipy.signal import find_peaks

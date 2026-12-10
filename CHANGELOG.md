@@ -8,6 +8,20 @@ Updates page.
 
 ### Fixed
 
+- A recording cut into fixed-length epochs no longer says that a negative number of events was dropped or merged
+  ("-180 event(s) dropped or merged", ds000246): fixed-length epochs are cut, not found at events, so none is
+  dropped or merged. Their event summary counts them alike before and after, and the log says "Events: 180, all used
+  in epochs."
+- The EEG reference's sentence (the recording's notes and its simple metrics' `EEG` block) says which data it
+  reaches: "Applied to the EEG channels' data before any measure reads them: drift, ECG and EOG read them unfiltered;
+  STD, PtP, PSD, the aperiodic slope and muscle filtered." It said "applied to the data before every measure".
+- An EEG recording's notes no longer say "There are no gradiometers in this data set: check parameter ch_types in
+  config file. Analysis will be done for: EEG channels." (ds007338): an EEG recording has no MEG channels, so the MEG
+  types the settings name are passed over without a word while another type is analyzed. A recording that lacks a
+  type it could have (a MEG recording without EEG channels) still says so.
+- An EEG recording whose ECG channel is found by its name and held by a projector not yet applied (an average EEG
+  reference) removes that projector and uses the channel: the removal assigned the projectors, which MNE refuses,
+  and the ECG metric failed. A projector already applied cannot be removed; the metric is then skipped, said.
 - A 3-D map's channel names and QC marks follow a turn while it is made: they moved only when the drag ended. The
   page now draws them from the camera the turn reports, once a frame, and the marks are drawn over the scene by the
   page (a mark moved inside the scene during a drag stopped the turn: plotly draws a scene again from its own camera).
@@ -1228,3 +1242,15 @@ Updates page.
   (`scripts/explain_outputs.py`). `corpus_runs.py --full` is the end phase's before and after.
   Ruff now refuses a `# noqa` that silences nothing, and the quality check counts every `# noqa`
   of the package with its reason (`CONTRIBUTING.md`, "How to test").
+- For contributors: the calculation (`meg_qc/calculation/` and its `metrics/`) meets the code-quality standard, its
+  values unchanged: no function above cyclomatic complexity 10, no module above 1,000 source lines, no duplicated
+  block, no import cycle. Its long modules are split by purpose: the settings file is read in
+  `calculation/settings_reading.py`, a recording in `calculation/loading.py`, the filters are
+  `calculation/filtering.py`, the brain areas `calculation/lobes.py`, a raw dataset's recordings
+  `calculation/raw_recordings.py`, the ECG and EOG measures by their reference
+  `calculation/metrics/ECG_EOG_references.py`; the GQI summary's flattening is in `summary_report_GQI.py`. Callers
+  import from the new places. Synthetic recordings with heartbeats, blinks, muscle bursts and stimulus pulses of known
+  times (`tests/fixtures/synthetic_meeg.py`) test the calculation without data: 97.6 % of its lines and 92.3 % of its
+  branches run, measured as CI measures (78.6 % and 67.4 % before). Its functions may not rise above complexity 10
+  again (the quality check's owner `Q1` is done). No test opens a browser: `tests/conftest.py` makes Plotly's
+  `show()` and the `webbrowser` openers fail the test.

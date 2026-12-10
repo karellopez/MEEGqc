@@ -16,6 +16,8 @@ import pytest
 
 from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.outputs import Analysis, recording_from_raw
+from meg_qc.calculation import loading
+from meg_qc.calculation import settings_reading
 
 SETTINGS = os.path.join(os.path.dirname(os.path.dirname(imq.__file__)), "settings", "settings.ini")
 TESTING = Path(mne.get_config("MNE_DATASETS_TESTING_PATH") or Path.home() / "mne_data") / "MNE-testing-data"
@@ -23,7 +25,7 @@ MAXSHIELD = TESTING / "SSS" / "test_move_anon_raw.fif"
 
 
 def _process(tmp_path, path, **default):
-    settings = imq.get_all_config_params(SETTINGS)
+    settings = settings_reading.get_all_config_params(SETTINGS)
     settings["default"].update(default)
     analysis = Analysis(root=tmp_path / "out" / "MEEGqc", source=tmp_path / "out" / "MEEGqc", dataset=tmp_path / "ds")
     out = imq.initial_processing(settings["default"], settings["Filtering"], settings["Epoching"], path, analysis,
@@ -48,7 +50,7 @@ def test_the_recording_s_note_is_kept_not_the_copy_s(tmp_path, monkeypatch):
     """Whatever the copy's reading says, the notes are those the reading of
     the recording itself gave."""
     path = _recording(tmp_path, "meg", ["MEG0111", "MEG0112", "MEG0113"], ["mag", "grad", "grad"])
-    real = imq.load_data
+    real = loading.load_data
 
     def recording_says(file_path, preload=False):
         raw, _notes, family, modality = real(file_path, preload)
@@ -76,19 +78,19 @@ def test_a_maxshield_recording_s_note_is_kept(tmp_path):
     """MNE's MaxShield test recording (internal active shielding: MNE reads it
     only with allow_maxshield): the note is said, and kept through initial
     processing (its first 5 s)."""
-    raw, notes, family, modality = imq.load_data(str(MAXSHIELD))
-    assert (notes, family, modality) == (imq.MAXSHIELD_NOTE, "Triux", "meg")
+    raw, notes, family, modality = loading.load_data(str(MAXSHIELD))
+    assert (notes, family, modality) == (loading.MAXSHIELD_NOTE, "Triux", "meg")
     folder = tmp_path / "ds" / "sub-01" / "meg"
     folder.mkdir(parents=True)
     path = folder / "sub-01_task-rest_meg.fif"
     os.symlink(MAXSHIELD, path)
     family, notes = _process(tmp_path, str(path), crop_tmin=0, crop_tmax=5)
     assert family == "Triux"
-    assert notes == imq.MAXSHIELD_NOTE
+    assert notes == loading.MAXSHIELD_NOTE
 
 
 def test_the_maxshield_note_is_spelled_right():
     for word in ("measurements", "shielding", "assessing"):
-        assert word in imq.MAXSHIELD_NOTE
+        assert word in loading.MAXSHIELD_NOTE
     for typo in ("measuremnts", "shileding", "assesing"):
-        assert typo not in imq.MAXSHIELD_NOTE
+        assert typo not in loading.MAXSHIELD_NOTE

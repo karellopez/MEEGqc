@@ -279,7 +279,7 @@ def test_a_recording_s_summary_records_what_computed_it(calculated, tmp_path):
     """The version and the SHA-256 of the settings snapshot that lists the
     recording: the snapshot as written (here completed with a plugin's
     section the settings file lacks), which a run knows before writing it."""
-    from meg_qc.calculation.initial_meg_qc import settings_snapshot
+    from meg_qc.calculation.settings_reading import settings_snapshot
     from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot, _write_profile_manifest
 
     given = tmp_path / "given.ini"

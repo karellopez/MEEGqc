@@ -727,7 +727,7 @@ def test_the_components_figure_marks_the_components_used(meg):
 def test_ctf_midline_sensors_are_in_their_brain_area_not_reference():
     from types import SimpleNamespace
 
-    from meg_qc.calculation.initial_meg_qc import add_CTF_lobes
+    from meg_qc.calculation.lobes import add_CTF_lobes
     from meg_qc.report.palette import area_color
 
     names = ["MZF01-4408", "MZC02-4408", "MZP01-4408", "MZO02-4408", "MLF11-4408", "MRT21-4408", "BG1-4408"]

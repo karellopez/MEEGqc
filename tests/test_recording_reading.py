@@ -9,6 +9,8 @@ import pytest
 
 from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.outputs import Analysis, recording_from_raw
+from meg_qc.calculation import loading
+from meg_qc.calculation import settings_reading
 
 mne = pytest.importorskip("mne")
 
@@ -27,14 +29,14 @@ def _fif(folder, name="sub-01_task-rest_meg.fif", seconds=20.0, sfreq=500.0):
 
 
 def test_recordings_are_read_lazily(tmp_path):
-    raw, _, meg_system, _ = imq.load_data(_fif(str(tmp_path)))
+    raw, _, meg_system, _ = loading.load_data(_fif(str(tmp_path)))
     assert raw.preload is False and meg_system == "Triux"
 
 
 def test_a_prepared_recording_reads_the_recording_itself(tmp_path):
     path = _fif(str(tmp_path))
-    raw, _, _, _ = imq.load_data(imq.PreparedRecording(path=path))
-    direct, _, _, _ = imq.load_data(path)
+    raw, _, _, _ = loading.load_data(loading.PreparedRecording(path=path))
+    direct, _, _, _ = loading.load_data(path)
     assert np.array_equal(raw.get_data(), direct.get_data())
     assert raw.ch_names == direct.ch_names
 
@@ -57,14 +59,14 @@ def test_only_meegqc_intermediates_are_deleted(tmp_path):
     imq.remove_fif_and_splits(str(cropped))
     assert not list(tmp.iterdir())
 
-    imq.remove_fif_and_splits(imq.PreparedRecording(path=str(own)))
+    imq.remove_fif_and_splits(loading.PreparedRecording(path=str(own)))
     assert own.exists()
 
 
 @pytest.fixture
 def settings():
     from importlib.resources import files
-    params = imq.get_all_config_params(str(files("meg_qc") / "settings" / "settings.ini"))
+    params = settings_reading.get_all_config_params(str(files("meg_qc") / "settings" / "settings.ini"))
     params["default"]["m_or_g_chosen"] = ["mag"]
     return params
 
@@ -86,7 +88,7 @@ def test_a_recording_analyzed_whole_is_not_copied(tmp_path, settings):
     out = str(tmp_path / "derivatives")
     result = _process(path, out, settings)
     cropped = result[6]
-    assert isinstance(cropped, imq.PreparedRecording) and cropped.path == path
+    assert isinstance(cropped, loading.PreparedRecording) and cropped.path == path
     written = sorted(os.path.basename(p) for p in glob.glob(os.path.join(out, ".tmp", "*", "*.fif")))
     assert written and not any("CROPPED" in name for name in written), written
 
@@ -97,7 +99,7 @@ def test_a_cropped_recording_is_still_copied(tmp_path, settings):
     out = str(tmp_path / "derivatives")
     cropped = _process(path, out, settings)[6]
     assert isinstance(cropped, str) and cropped.endswith("_CROPPED.fif") and os.path.isfile(cropped)
-    raw, _, _, _ = imq.load_data(cropped)
+    raw, _, _, _ = loading.load_data(cropped)
     assert raw.times[-1] == pytest.approx(10.0, abs=0.01)
 
 
@@ -128,7 +130,7 @@ def test_a_copy_of_a_copy_keeps_the_steps_that_made_it(tmp_path):
     after both steps, in the same subject folder."""
     path = _fif(str(tmp_path / "ds"))
     out = tmp_path / "out" / "MEEGqc"
-    raw, _, _, _ = imq.load_data(path)
+    raw, _, _, _ = loading.load_data(path)
     rec = recording_from_raw(path)
     first = imq.save_meg_with_suffix(path, _analysis(out), rec, raw, "FILTERED")
     second = imq.save_meg_with_suffix(first, _analysis(out), rec, raw, "MUSCLE_FILTERED")
@@ -147,6 +149,6 @@ def test_an_eeg_recording_gets_its_montage_under_mne_s_current_names():
     with warnings.catch_warnings():
         warnings.simplefilter("error", FutureWarning)
         warnings.simplefilter("error", DeprecationWarning)
-        raw, text = imq.apply_eeg_montage(raw, {"montage": "auto"})
+        raw, text = loading.apply_eeg_montage(raw, {"montage": "auto"})
     assert text.startswith("Auto-detected montage: colin27_1005 (12/12 channels matched")
     assert set(raw.get_montage().get_positions()["ch_pos"]) == set(names)

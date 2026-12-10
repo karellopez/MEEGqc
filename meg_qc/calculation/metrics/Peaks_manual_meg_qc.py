@@ -54,8 +54,8 @@ from meg_qc.plotting.universal_plots import assign_epoched_std_ptp_to_channels
 from meg_qc.plotting.universal_html_report import simple_metric_basic
 from meg_qc.calculation.metrics.STD_meg_qc import make_dict_global_std_ptp, make_dict_local_std_ptp, \
     get_big_small_std_ptp_all_data, get_noisy_flat_std_ptp_epochs
-from meg_qc.calculation.initial_meg_qc import chs_dict_to_csv
-from meg_qc.calculation.initial_meg_qc import load_data
+from meg_qc.calculation.objects import chs_dict_to_csv
+from meg_qc.calculation.loading import load_data
 
 #: Samples put end to end at once (8 MB of float64): bounds the memory the
 #: computation needs beside the data.

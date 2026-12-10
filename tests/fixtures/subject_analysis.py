@@ -119,7 +119,7 @@ def _flags(names, values, multiplier, flat):
 
 
 def _reference(name: str, source: str = "recorded", label: str = "", every: float = 0.9) -> pd.DataFrame:
-    from meg_qc.calculation.metrics.ECG_EOG_meg_qc import _build_reference_df
+    from meg_qc.calculation.metrics.ECG_EOG_references import _build_reference_df
 
     n = int(SECONDS * SFREQ)
     beats = np.arange(100, n - 100, int(every * SFREQ))
@@ -386,7 +386,7 @@ def analysis(dataset: Path, *, gqi_attempts: int = 2, summaries: bool = True) ->
     analysis_ = analysis_for(str(dataset), create=True)
     for seed, raw in enumerate(MEG + EEG):
         _write_one(analysis_, raw, contents(raw, seed))
-    from meg_qc.calculation.initial_meg_qc import settings_snapshot
+    from meg_qc.calculation.settings_reading import settings_snapshot
     from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot
 
     _write_settings_snapshot(analysis_, settings_snapshot(SETTINGS, analysis_.layout), list(MEG + EEG))

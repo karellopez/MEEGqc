@@ -10,6 +10,8 @@ import pytest
 
 from meg_qc.calculation import eeg_reference as ER
 from meg_qc.calculation import initial_meg_qc as imq
+from meg_qc.calculation import loading
+from meg_qc.calculation import settings_reading
 
 mne = pytest.importorskip("mne")
 
@@ -81,17 +83,17 @@ def test_the_bipolar_pairs_are_a_set_or_pairs_written_out():
 
 def test_the_settings_file_reads_the_new_keys_and_refuses_bad_pairs(tmp_path):
     text = open(os.path.join(os.path.dirname(imq.__file__), "..", "settings", "settings.ini")).read()
-    params = imq.get_all_config_params(_ini(tmp_path, text))
+    params = settings_reading.get_all_config_params(_ini(tmp_path, text))
     eeg = params["EEG_settings"]
     assert eeg["reference_method"] == "average" and eeg["bipolar_pairs"] == "longitudinal"
     assert eeg["robust_deviation_threshold"] == 5.0 and eeg["robust_max_iterations"] == 4
     bad = text.replace("bipolar_pairs = longitudinal", "bipolar_pairs = diagonal")
-    with pytest.raises(imq.SettingError, match="bipolar_pairs"):
-        imq.get_all_config_params(_ini(tmp_path, bad, "bad.ini"))
+    with pytest.raises(settings_reading.SettingError, match="bipolar_pairs"):
+        settings_reading.get_all_config_params(_ini(tmp_path, bad, "bad.ini"))
     # A settings file of 1.2.0 has none of them: the defaults.
     old = "\n".join(line for line in text.splitlines()
                     if not line.startswith(("bipolar_pairs", "robust_")))
-    assert imq.get_all_config_params(_ini(tmp_path, old, "old.ini"))["EEG_settings"]["bipolar_pairs"] == "longitudinal"
+    assert settings_reading.get_all_config_params(_ini(tmp_path, old, "old.ini"))["EEG_settings"]["bipolar_pairs"] == "longitudinal"
 
 
 def _ini(tmp_path, text, name="s.ini"):
@@ -109,7 +111,7 @@ def test_average_is_mne_s_average_and_sums_to_zero():
     assert np.allclose(raw.get_data(), expected, rtol=0, atol=1e-18)
     assert np.abs(raw.get_data().sum(axis=0)).max() < 1e-16
     assert out.applied == "average" and out.unit == "V" and not raw.info["projs"]
-    assert "applied to the data before every measure" in out.sentence
+    assert "Applied to the EEG channels' data before any measure reads them" in out.sentence
 
 
 def test_bad_channels_are_left_out_of_the_average_but_referenced_and_never_marked(tmp_path):
@@ -172,7 +174,7 @@ def test_laplacian_is_mne_s_csd_of_the_placed_good_electrodes(tmp_path):
     assert raw.ch_names == expected.ch_names and np.allclose(raw.get_data(), expected.get_data(), rtol=1e-9)
     assert set(raw.get_channel_types()) == {"csd"} and out.unit == "V/m²" and out.left_out == ["O1"]
     # Every EEG measure still takes them as its EEG channels.
-    assert imq.choose_channels(raw)["eeg"] == raw.ch_names
+    assert loading.choose_channels(raw)["eeg"] == raw.ch_names
 
 
 def test_bipolar_pairs_are_differences_placed_between_their_electrodes():
@@ -248,7 +250,7 @@ def _eeg_recording(tmp_path, seconds=60.0, crop=False):
 
 def _processed(tmp_path, method="average", crop=None):
     from meg_qc.outputs import Analysis, recording_from_raw
-    params = imq.get_all_config_params(os.path.join(os.path.dirname(imq.__file__), "..", "settings",
+    params = settings_reading.get_all_config_params(os.path.join(os.path.dirname(imq.__file__), "..", "settings",
                                                     "settings.ini"))
     params["default"]["m_or_g_chosen"] = ["eeg"]
     params["EEG_settings"]["reference_method"] = method
@@ -273,16 +275,16 @@ def test_every_copy_and_the_epochs_hold_the_average_reference(tmp_path, crop):
     spectral, amplitude, unfiltered = result[4], result[5], result[6]
     # The copies are FIF files of single precision: zero to a few parts in ten million of the signal.
     for copy in (spectral, amplitude, unfiltered):
-        data = imq.load_data(copy)[0].get_data(picks="eeg")
+        data = loading.load_data(copy)[0].get_data(picks="eeg")
         assert np.abs(data.sum(axis=0)).max() < 1e-6 * np.abs(data).max(), copy
-    assert isinstance(unfiltered, imq.PreparedRecording) is (crop is None)
+    assert isinstance(unfiltered, loading.PreparedRecording) is (crop is None)
     epochs = result[1]["eeg"].get_data()
     assert np.abs(epochs.sum(axis=1)).max() < 1e-6 * np.abs(epochs).max()
     info = result[8][0].content
     assert not info["projs"] and info["custom_ref_applied"]
     record = result[19]
     assert record["reference"]["applied"] == "average" and record["positions"]["unplaced"] == []
-    assert "applied to the data before every measure" in result[11]
+    assert "Applied to the EEG channels' data before any measure reads them" in result[11]
 
 
 def test_drift_is_measured_on_the_referenced_recording_before_the_high_pass(tmp_path):
@@ -302,7 +304,7 @@ def test_a_laplacian_runs_through_initial_processing_as_csd_channels(tmp_path):
     channels, epochs = result[3], result[1]
     assert channels["eeg"] == NAMES and epochs["eeg"] is not None
     assert result[19]["reference"]["unit"] == "V/m²"
-    assert set(imq.load_data(result[5])[0].get_channel_types(picks=NAMES)) == {"csd"}
+    assert set(loading.load_data(result[5])[0].get_channel_types(picks=NAMES)) == {"csd"}
 
 
 def test_bipolar_pairs_are_the_channels_of_every_measure_and_placed_by_their_areas(tmp_path):
@@ -317,11 +319,11 @@ def test_montage_names_are_matched_ignoring_case(tmp_path):
     """C3: FP1, FPZ, CZ are Fp1, Fpz, Cz (ds_007176 lost ten electrodes)."""
     names = ["FP1", "FPZ", "FP2", "FZ", "CZ", "PZ", "OZ", "C3", "C4", "O1"]
     raw = mne.io.RawArray(np.zeros((len(names), 100)), mne.create_info(names, SFREQ, "eeg"), verbose=False)
-    raw, said = imq.apply_eeg_montage(raw, {"montage": "auto"})
+    raw, said = loading.apply_eeg_montage(raw, {"montage": "auto"})
     assert all(imq.has_position(ch["loc"]) for ch in raw.info["chs"])
     assert "(10/10 channels matched)" in said and raw.ch_names == names
     raw = mne.io.RawArray(np.zeros((3, 100)), mne.create_info(["CZ", "PZ", "XYZ"], SFREQ, "eeg"), verbose=False)
-    raw, said = imq.apply_eeg_montage(raw, {"montage": "auto"})
+    raw, said = loading.apply_eeg_montage(raw, {"montage": "auto"})
     assert "(2/3 channels matched; without a position: XYZ)" in said
 
 
@@ -398,6 +400,6 @@ def test_a_recording_whose_rest_fails_is_analyzed_on_its_recorded_reference(monk
     assert record["applied"] == "none" and "REST's forward model" in record["not_possible"]
     assert "was not possible: MNE could not compute REST's forward model" in result[11]
     for index in (4, 5):  # the spectral and the amplitude copy
-        made = imq.load_data(result[index])[0].get_data(picks="eeg")
-        assert np.array_equal(made, imq.load_data(as_none[index])[0].get_data(picks="eeg"))
+        made = loading.load_data(result[index])[0].get_data(picks="eeg")
+        assert np.array_equal(made, loading.load_data(as_none[index])[0].get_data(picks="eeg"))
     assert result[1]["eeg"] is not None

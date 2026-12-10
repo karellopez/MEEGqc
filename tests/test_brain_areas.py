@@ -15,6 +15,8 @@ import pytest
 from meg_qc.calculation import brain_areas as B
 from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.calculation.objects import QC_channel
+from meg_qc.calculation import lobes as calc_lobes
+from meg_qc.calculation import settings_reading
 
 
 def _montage(kind):
@@ -47,7 +49,7 @@ def test_a_projected_position_has_bids_manager_s_area(x, y, expected):
 ])
 def test_an_area_is_named_as_every_eeg_electrode_s(side, lobe, name):
     assert B.area_name(side, lobe) == name
-    assert name in imq.EEG_LOBE_COLORS
+    assert name in calc_lobes.EEG_LOBE_COLORS
 
 
 def test_the_projection_is_mne_s_topographic_one():
@@ -100,11 +102,11 @@ def _lobes(objs):
 
 def test_a_biosemi_cap_has_its_areas_by_position_never_by_its_names():
     positions = _montage("biosemi128")
-    objs, said = imq.assign_channels_properties(_channels(list(positions), positions), "EEG", "EEG")
+    objs, said = calc_lobes.assign_channels_properties(_channels(list(positions), positions), "EEG", "EEG")
     lobes = _lobes(objs)
     expected = B.areas_by_position(positions)
     assert {n: lobe for n, (lobe, _c) in lobes.items()} == expected
-    assert all(color == imq.EEG_LOBE_COLORS[lobe] for lobe, color in lobes.values())
+    assert all(color == calc_lobes.EEG_LOBE_COLORS[lobe] for lobe, color in lobes.values())
     # Its A1 is not the left mastoid and its C bank is not the central row.
     assert lobes["A1"][0] != "Reference" and "Reference" not in {lobe for lobe, _c in lobes.values()}
     assert {lobes[f"C{k}"][0] for k in range(1, 33)} != {"Central"}
@@ -116,7 +118,7 @@ def test_a_biosemi_cap_has_its_areas_by_position_never_by_its_names():
 
 def test_an_egi_cap_has_its_areas_by_position():
     positions = _montage("GSN-HydroCel-129")
-    lobes = _lobes(imq.assign_channels_properties(_channels(list(positions), positions), "EEG", "EEG")[0])
+    lobes = _lobes(calc_lobes.assign_channels_properties(_channels(list(positions), positions), "EEG", "EEG")[0])
     assert {n: lobe for n, (lobe, _c) in lobes.items()} == B.areas_by_position(positions)
     assert "Extra" not in {lobe for lobe, _c in lobes.values()}
 
@@ -125,12 +127,12 @@ def test_a_bank_named_electrode_without_a_position_is_extra():
     positions = _montage("biosemi128")
     names = [f"A{k}" for k in range(1, 33)] + [f"B{k}" for k in range(1, 33)]
     placed = {n: positions[n] for n in names[:40]}
-    objs, said = imq.assign_channels_properties(_channels(names, placed), "EEG", "EEG")
+    objs, said = calc_lobes.assign_channels_properties(_channels(names, placed), "EEG", "EEG")
     lobes = _lobes(objs)
     assert {lobes[n][0] for n in names[40:]} == {"Extra"}
     assert {n: lobes[n][0] for n in names[:40]} == B.areas_by_position(placed)
     assert "24 of its 64 electrodes have no position" in said
-    nothing = _lobes(imq.assign_channels_properties(_channels(names), "EEG", "EEG")[0])
+    nothing = _lobes(calc_lobes.assign_channels_properties(_channels(names), "EEG", "EEG")[0])
     assert {lobe for lobe, _c in nothing.values()} == {"Extra"}
 
 
@@ -146,7 +148,7 @@ def test_a_10_20_cap_keeps_its_areas_by_name():
                 "A1": "Reference", "A2": "Reference", "M1": "Reference", "Nz": "Reference", "EXG1": "Extra",
                 "VEOG": "Extra"}
     for positions in (None, {n: np.array([0.0, 0.0, 0.09]) for n in names}):
-        objs, said = imq.assign_channels_properties(_channels(names, positions), "EEG", "EEG")
+        objs, said = calc_lobes.assign_channels_properties(_channels(names, positions), "EEG", "EEG")
         assert {n: lobe for n, (lobe, _c) in _lobes(objs).items()} == expected
         assert said == "Color coding by brain region based on standard 10-20/10-10 EEG electrode nomenclature."
 
@@ -166,7 +168,7 @@ def test_initial_processing_places_a_bank_named_cap(tmp_path):
     path = tmp_path / "ds" / "sub-01" / "eeg" / "sub-01_task-rest_eeg.fif"
     path.parent.mkdir(parents=True)
     raw.save(path, verbose=False)
-    settings = imq.get_all_config_params(os.path.join(os.path.dirname(os.path.dirname(imq.__file__)), "settings",
+    settings = settings_reading.get_all_config_params(os.path.join(os.path.dirname(os.path.dirname(imq.__file__)), "settings",
                                                       "settings.ini"))
     analysis = Analysis(root=tmp_path / "out" / "MEEGqc", source=tmp_path / "out" / "MEEGqc", dataset=tmp_path / "ds")
     out = imq.initial_processing(settings["default"], settings["Filtering"], settings["Epoching"], str(path), analysis,

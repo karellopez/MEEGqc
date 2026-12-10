@@ -1388,7 +1388,7 @@ def run_gqi_dispatch(
     # that cannot be read stops the run with a sentence that says why,
     # before any folder or log is made (it used to stop with KeyError
     # 'ch_types' after making the first dataset's MEEGqc folder and log).
-    from meg_qc.calculation.meg_qc_pipeline import _read_settings
+    from meg_qc.calculation.settings_reading import _read_settings
     for cfg_path in dict.fromkeys(cfg_paths.values()):
         _read_settings(cfg_path)
 

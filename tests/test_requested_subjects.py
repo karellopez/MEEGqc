@@ -4,7 +4,7 @@ is one it lacks (M3.0e). The run's messages are pinned in
 test_calculation_run_text."""
 import pytest
 
-from meg_qc.calculation.meg_qc_pipeline import check_sub_list, requested_subjects
+from meg_qc.calculation.raw_recordings import check_sub_list, requested_subjects
 
 AVAILABLE = ["01", "02", "03"]
 

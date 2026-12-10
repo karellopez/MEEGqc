@@ -128,7 +128,7 @@ def test_the_dataset_report_s_gradiometer_tab_says_ft_for_a_ctf_dataset(tmp_path
 # Item C: the correlation threshold
 # --------------------------------------------------------------------------- #
 def _gqi_settings(text=None):
-    from meg_qc.calculation.initial_meg_qc import _SettingsFile, correlation_threshold
+    from meg_qc.calculation.settings_reading import _SettingsFile, correlation_threshold
     config = _SettingsFile()
     config.read(SETTINGS)
     if text is None:
@@ -139,7 +139,7 @@ def _gqi_settings(text=None):
 
 
 def test_the_threshold_is_a_setting_with_the_value_it_had():
-    from meg_qc.calculation.initial_meg_qc import SettingError, get_all_config_params
+    from meg_qc.calculation.settings_reading import SettingError, get_all_config_params
     assert get_all_config_params(str(SETTINGS))["GlobalQualityIndex"]["correlation_threshold"] == 0.8
     assert _gqi_settings(None) == 0.8 and _gqi_settings("") == 0.8 and _gqi_settings("0.6") == 0.6
     for bad in ("1.5", "-0.1", "high"):
@@ -167,7 +167,7 @@ def test_the_threshold_counts_the_channels_the_gqi_and_the_summaries_count():
 
 
 def test_a_gqi_attempt_counts_with_its_threshold_and_names_it(tmp_path):
-    from meg_qc.calculation.meg_qc_pipeline import flatten_summary_metrics
+    from meg_qc.calculation.metrics.summary_report_GQI import flatten_summary_metrics
     from meg_qc.calculation.metrics.summary_report_GQI import create_summary_report
     analysis = Analysis(root=tmp_path / "MEEGqc", source=tmp_path / "MEEGqc", dataset=tmp_path)
     rec = recording_from_raw(RAW)

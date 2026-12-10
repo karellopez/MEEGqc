@@ -147,7 +147,7 @@ def test_a_recording_s_files_are_the_bytes_and_names_ancpbids_wrote(tmp_path):
 
 
 def test_the_settings_snapshot_is_the_given_file_with_the_plugins_sections(tmp_path):
-    from meg_qc.calculation.initial_meg_qc import settings_snapshot
+    from meg_qc.calculation.settings_reading import settings_snapshot
     from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot
     from meg_qc.plugins.registry import with_plugin_sections
 

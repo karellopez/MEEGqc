@@ -9,7 +9,8 @@ import re
 from typing import Dict, List, Optional, Tuple, Union
 
 from meg_qc.plotting.universal_plots import QC_derivative, get_tit_and_unit
-from meg_qc.calculation.initial_meg_qc import (chs_dict_to_csv,load_data)
+from meg_qc.calculation.loading import load_data
+from meg_qc.calculation.objects import chs_dict_to_csv
 from meg_qc.calculation.metrics import aperiodic
 from meg_qc.plotting.universal_html_report import simple_metric_basic
 from meg_qc.summaries import mains_frequency
@@ -1142,6 +1143,47 @@ def with_slope(raw, psd_params: dict, filtering: Optional[dict], names_by_type: 
 
 
 #%%
+def _lists_by_type(m_or_g_chosen: List, n: int) -> tuple:
+    """``n`` dictionaries, each with an empty list for every channel type."""
+    return tuple({k: [] for k in m_or_g_chosen} for _ in range(n))
+
+
+def _fmax_below_nyquist(raw, psd_params: dict) -> float:
+    """``[PSD] freq_max``, clamped below the recording's Nyquist frequency
+    (said), so data of a low sampling rate do not fail."""
+    # Clamp fmax to Nyquist to prevent ValueError with low-sampling-rate data
+    nyquist = raw.info['sfreq'] / 2.0
+    fmax_safe = min(psd_params['freq_max'], nyquist - 1.0)
+    if fmax_safe < psd_params['freq_max']:
+        print(f'___MEGqc___: PSD fmax clamped from {psd_params["freq_max"]} Hz to '
+              f'{fmax_safe} Hz (Nyquist = {nyquist} Hz).')
+    return fmax_safe
+
+
+def _type_spectrum(raw, m_or_g: str, picks, **psd_kwargs) -> tuple:
+    """The amplitude spectrum (the square root of MNE's PSD) of the channels
+    ``picks`` of one type: ``(spectra, frequencies, channel names)``."""
+    spectrum = raw.compute_psd(picks=picks, **psd_kwargs)
+    # compute_psd() can return fewer channels than were requested (e.g. a
+    # name in `channels` is not present in this recording, or is dropped as
+    # bad). Every consumer below indexes the psds array positionally, so
+    # they must all use the channels the spectrum actually contains -
+    # otherwise psds[ch_n] runs off the end and the whole PSD metric is lost.
+    psd_ch_names = list(spectrum.ch_names)
+    # Spectrum.get_data() drops channels marked bad unless picks are given
+    # explicitly, so the array would have fewer rows than ch_names and every
+    # positional lookup below (psds[ch_n]) would run off the end. Ask for the
+    # channels by name so rows and names always line up, and so bad channels
+    # - which a QC tool specifically wants to report on - are not silently
+    # excluded from the PSD.
+    psds, freqs = spectrum.get_data(picks=psd_ch_names, return_freqs=True)
+    psds = np.sqrt(psds)  # amplitude of the noise in this band. without sqrt it is power.
+    if len(psd_ch_names) != len(psds):
+        print(f'___MEGqc___: PSD row/name mismatch for {m_or_g}: '
+              f'{len(psds)} rows vs {len(psd_ch_names)} names.')
+    return psds, freqs, psd_ch_names
+
+
 def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_by_lobe: dict, data_path:str, m_or_g_chosen: List, helper_plots: bool, filtering: Optional[dict] = None):
     
     """
@@ -1214,12 +1256,8 @@ def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_b
     derivs_psd = []
     # Initialize dicts with keys for all requested channel types (mag, grad, eeg)
     mean_brain_waves_dict = {k: {} for k in m_or_g_chosen}
-    noise_ampl_global = {k: [] for k in m_or_g_chosen}
-    noise_ampl_relative_to_all_signal_global = {k: [] for k in m_or_g_chosen}
-    noisy_freqs_global = {k: [] for k in m_or_g_chosen}
-    noise_ampl_local = {k: [] for k in m_or_g_chosen}
-    noise_ampl_relative_to_all_signal_local = {k: [] for k in m_or_g_chosen}
-    noisy_freqs_local = {k: [] for k in m_or_g_chosen}
+    (noise_ampl_global, noise_ampl_relative_to_all_signal_global, noisy_freqs_global, noise_ampl_local,
+     noise_ampl_relative_to_all_signal_local, noisy_freqs_local) = _lists_by_type(m_or_g_chosen, 6)
     names_by_type = {}
 
     method = psd_params_internal['method']
@@ -1228,35 +1266,15 @@ def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_b
 
     nfft, nperseg = get_nfft_nperseg(raw, psd_params['psd_step_size'])
 
-    # Clamp fmax to Nyquist to prevent ValueError with low-sampling-rate data
-    nyquist = raw.info['sfreq'] / 2.0
-    fmax_safe = min(psd_params['freq_max'], nyquist - 1.0)
-    if fmax_safe < psd_params['freq_max']:
-        print(f'___MEGqc___: PSD fmax clamped from {psd_params["freq_max"]} Hz to '
-              f'{fmax_safe} Hz (Nyquist = {nyquist} Hz).')
+    fmax_safe = _fmax_below_nyquist(raw, psd_params)
 
     chs_by_lobe_psd=copy.deepcopy(chs_by_lobe)
 
     for m_or_g in m_or_g_chosen:
 
-        spectrum = raw.compute_psd(method=method, fmin=psd_params['freq_min'], fmax=fmax_safe, picks=channels[m_or_g], n_fft=nfft, n_per_seg=nperseg)
-        # compute_psd() can return fewer channels than were requested (e.g. a
-        # name in `channels` is not present in this recording, or is dropped as
-        # bad). Every consumer below indexes the psds array positionally, so
-        # they must all use the channels the spectrum actually contains -
-        # otherwise psds[ch_n] runs off the end and the whole PSD metric is lost.
-        psd_ch_names = list(spectrum.ch_names)
-        # Spectrum.get_data() drops channels marked bad unless picks are given
-        # explicitly, so the array would have fewer rows than ch_names and every
-        # positional lookup below (psds[ch_n]) would run off the end. Ask for the
-        # channels by name so rows and names always line up, and so bad channels
-        # - which a QC tool specifically wants to report on - are not silently
-        # excluded from the PSD.
-        psds[m_or_g], freqs[m_or_g] = spectrum.get_data(picks=psd_ch_names, return_freqs=True)
-        psds[m_or_g]=np.sqrt(psds[m_or_g]) # amplitude of the noise in this band. without sqrt it is power.
-        if len(psd_ch_names) != len(psds[m_or_g]):
-            print(f'___MEGqc___: PSD row/name mismatch for {m_or_g}: '
-                  f'{len(psds[m_or_g])} rows vs {len(psd_ch_names)} names.')
+        psds[m_or_g], freqs[m_or_g], psd_ch_names = _type_spectrum(
+            raw, m_or_g, channels[m_or_g], method=method, fmin=psd_params['freq_min'], fmax=fmax_safe, n_fft=nfft,
+            n_per_seg=nperseg)
 
         # Add psds and freqs into chs_by_lobe dict:
         chs_by_lobe_psd[m_or_g] = assign_psds_to_channels(chs_by_lobe_psd[m_or_g], freqs[m_or_g], psds[m_or_g], psd_ch_names)

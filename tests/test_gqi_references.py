@@ -5,7 +5,7 @@ import json
 import pytest
 
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
-from meg_qc.calculation.meg_qc_pipeline import flatten_summary_metrics
+from meg_qc.calculation.metrics.summary_report_GQI import flatten_summary_metrics
 from meg_qc.outputs import Found, recording_from_raw
 
 

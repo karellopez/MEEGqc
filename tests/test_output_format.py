@@ -16,7 +16,6 @@ import pandas as pd
 import pytest
 
 import meg_qc
-from meg_qc.calculation import initial_meg_qc as init
 from meg_qc.derivative_description import write_description
 from meg_qc.outputs import (
     LAYOUTS, Analysis, MixedLayouts, analyses_in, analyses_near, analysis_for, beside, detect, held,
@@ -24,6 +23,7 @@ from meg_qc.outputs import (
 )
 from meg_qc.outputs import formats
 from meg_qc.outputs import kinds as K
+from meg_qc.calculation import settings_reading as calc_settings_reading
 
 REPO = Path(__file__).resolve().parents[1]
 SETTINGS = Path(meg_qc.__file__).parent / "settings"
@@ -86,7 +86,7 @@ def test_the_package_settings_choose_the_meegqc_layout_in_general():
     config = configparser.ConfigParser()
     config.read_string(text)
     assert config["GENERAL"]["output_format"] == "meegqc" == formats.DEFAULT_OUTPUT_FORMAT
-    assert init.get_all_config_params(str(SETTINGS / "settings.ini"))["default"]["output_format"] == "meegqc"
+    assert calc_settings_reading.get_all_config_params(str(SETTINGS / "settings.ini"))["default"]["output_format"] == "meegqc"
     # Its comment says both values, the command line's flag over it and
     # what it is not (output_layout).
     comment = text.split("[GENERAL]", 1)[1].split("output_format = meegqc", 1)[0].rsplit("data_crop_tmax", 1)[1]
@@ -100,18 +100,19 @@ def test_the_package_settings_choose_the_meegqc_layout_in_general():
                          ids=["absent", "bids", "case and spaces", "meegqc", "blank"])
 def test_a_settings_file_chooses_either_layout_or_the_default(tmp_path, line, layout):
     path = _settings(tmp_path, line)
-    assert init.get_all_config_params(str(path))["default"]["output_format"] == layout
-    assert init.output_format_in(path) == layout
+    assert calc_settings_reading.get_all_config_params(str(path))["default"]["output_format"] == layout
+    assert calc_settings_reading.output_format_in(path) == layout
 
 
 def test_an_older_settings_file_keeps_it_in_its_default_section(tmp_path):
     path = tmp_path / "old.ini"
     path.write_text("[DEFAULT]\nch_types = mag\noutput_format = bids\n", encoding="utf-8")
-    assert init.output_format_in(path) == "bids"
+    assert calc_settings_reading.output_format_in(path) == "bids"
 
 
 def test_a_value_that_names_no_layout_stops_the_run_with_the_accepted_ones(tmp_path):
-    from meg_qc.calculation.meg_qc_pipeline import _read_settings, make_derivative_meg_qc
+    from meg_qc.calculation.settings_reading import _read_settings
+    from meg_qc.calculation.meg_qc_pipeline import make_derivative_meg_qc
     path = _settings(tmp_path, "output_format = nifti")
     accepted = ("is not a file layout: the accepted ones are meegqc (the MEEGqc layout, the default) and bids "
                 "(the BIDS layout).")
@@ -123,7 +124,7 @@ def test_a_value_that_names_no_layout_stops_the_run_with_the_accepted_ones(tmp_p
         make_derivative_meg_qc(str(path), str(SETTINGS / "settings_internal.ini"), str(ds))
     assert not (ds / "derivatives").exists(), "refused before anything is written"
     with pytest.raises(ValueError, match="'nifti' \\(output_format chosen for this run\\) is not a file layout"):
-        init.output_format_of_run("nifti", {}, "provided", (str(ds),))
+        calc_settings_reading.output_format_of_run("nifti", {}, "provided", (str(ds),))
 
 
 # --------------------------------------------------------------------------- #
@@ -181,20 +182,20 @@ def test_the_run_s_choice_wins_then_the_latest_snapshot_then_the_given_file(tmp_
     from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot
     ds = _dataset(tmp_path)
     given = {"default": {"output_format": "meegqc"}}
-    assert init.output_format_of_run("BIDS", given, "provided", (ds,)) == "bids"
-    assert init.output_format_of_run(None, given, "provided", (ds,)) == "meegqc"
-    assert init.output_format_of_run(None, {"default": {}}, "provided", (ds,)) == "meegqc"
+    assert calc_settings_reading.output_format_of_run("BIDS", given, "provided", (ds,)) == "bids"
+    assert calc_settings_reading.output_format_of_run(None, given, "provided", (ds,)) == "meegqc"
+    assert calc_settings_reading.output_format_of_run(None, {"default": {}}, "provided", (ds,)) == "meegqc"
     # latest_saved runs with the analysis's newest snapshot: its layout.
-    assert init.output_format_of_run(None, given, "latest_saved", (ds,)) == "meegqc", "no analysis yet"
+    assert calc_settings_reading.output_format_of_run(None, given, "latest_saved", (ds,)) == "meegqc", "no analysis yet"
     analysis = _calculated(ds, "bids")
-    _write_settings_snapshot(analysis, init.settings_snapshot(SETTINGS / "settings.ini", "bids"), [])
-    assert init.output_format_of_run(None, given, "latest_saved", (ds,)) == "bids"
-    assert init.output_format_of_run(None, given, "provided", (ds,)) == "meegqc"
+    _write_settings_snapshot(analysis, calc_settings_reading.settings_snapshot(SETTINGS / "settings.ini", "bids"), [])
+    assert calc_settings_reading.output_format_of_run(None, given, "latest_saved", (ds,)) == "bids"
+    assert calc_settings_reading.output_format_of_run(None, given, "provided", (ds,)) == "meegqc"
 
 
 @pytest.mark.parametrize("chosen", [None, "bids"], ids=["the settings'", "chosen"])
 def test_a_calculation_writes_the_chosen_layout_and_its_snapshot_and_manifest_say_so(tmp_path, chosen):
-    from meg_qc.calculation.initial_meg_qc import settings_snapshot
+    from meg_qc.calculation.settings_reading import settings_snapshot
     from meg_qc.test import run_calculation_dispatch
     ds = _dataset(tmp_path, recording=b"not a FIF file" * 100)
     given = SETTINGS / "settings.ini"
@@ -234,14 +235,14 @@ def test_the_settings_snapshot_says_the_layout_the_run_wrote(tmp_path, text, lay
     assert formats.recorded(text, layout) == expected
     given = tmp_path / "given.ini"
     given.write_bytes(text.encode("utf-8"))
-    snapshot = init.settings_snapshot(given, layout)
+    snapshot = calc_settings_reading.settings_snapshot(given, layout)
     if expected == text:
         # Unchanged: only the installed plugins' sections it lacks added.
-        assert snapshot == init.settings_snapshot(given)
+        assert snapshot == calc_settings_reading.settings_snapshot(given)
     if "[" in text:
         parsed = tmp_path / "parsed.ini"
         parsed.write_bytes(snapshot)
-        assert init.output_format_in(parsed) == layout
+        assert calc_settings_reading.output_format_in(parsed) == layout
 
 
 # --------------------------------------------------------------------------- #

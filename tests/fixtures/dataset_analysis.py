@@ -25,7 +25,7 @@ EEG = SA.EEG + ("sub-02_task-oddball_eeg.set",)
 
 def analysis(dataset: Path, *, gqi_attempts: int = 2):
     """The synthetic dataset's analysis (see the module's text)."""
-    from meg_qc.calculation.initial_meg_qc import settings_snapshot
+    from meg_qc.calculation.settings_reading import settings_snapshot
     from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot
     from meg_qc.calculation.metrics import summary_report_GQI as gqi
     from meg_qc.outputs import analysis_for

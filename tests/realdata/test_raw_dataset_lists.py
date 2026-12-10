@@ -21,7 +21,7 @@ pytestmark = pytest.mark.realdata
 
 ancpbids = pytest.importorskip("ancpbids")
 
-from meg_qc.calculation.meg_qc_pipeline import check_sub_list, get_files_list, list_raw_recordings
+from meg_qc.calculation.raw_recordings import check_sub_list, get_files_list, list_raw_recordings
 from meg_qc.outputs import recording_from_raw
 from meg_qc.raw_dataset import load_raw_dataset
 

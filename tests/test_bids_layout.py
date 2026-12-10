@@ -73,7 +73,7 @@ def _content(kind_name, tmp_path):
         timings = timing.timings_of(units, span=timing.Span(0.0, 2.0), name="ds", process=7)
         return list(timings.levels if kind_name == "timings" else timings.stages)
     if kind_name == "used_settings":
-        from meg_qc.calculation.initial_meg_qc import settings_snapshot
+        from meg_qc.calculation.settings_reading import settings_snapshot
         given = tmp_path / "given.ini"
         given.write_text(SETTINGS.read_text(encoding="utf-8"), encoding="utf-8")
         return settings_snapshot(given)

@@ -158,6 +158,34 @@ def usable_bytes(
 
 
 # ── the budget ──────────────────────────────────────────────────────────────
+def _sizes_largest_first(candidates: Sequence, sizes: Optional[Sequence[int]]) -> list:
+    """The candidates' data in memory (``sizes``, else :func:`memory_bytes`),
+    largest first, an unmeasurable file charged the median known size rather
+    than zero; ``[]`` when none can be measured."""
+    if sizes is None:
+        sizes = [memory_bytes(c) for c in candidates]
+    known = sorted((s for s in sizes if s > 0), reverse=True)
+    if not known:
+        return []
+    # Unmeasurable files are charged the median known size rather than zero.
+    median = known[len(known) // 2]
+    return sorted((s if s > 0 else median for s in sizes), reverse=True)
+
+
+def _packed(full: Sequence[int], usable: float, expansion: float) -> int:
+    """How many of the recordings ``full`` (largest first) fit together in
+    ``usable`` bytes, each needing :func:`need_bytes` (the first always)."""
+    total = 0.0
+    take = 0
+    for s in full:
+        cost = need_bytes(s, expansion)
+        if take >= 1 and total + cost > usable:
+            break
+        total += cost
+        take += 1
+    return take
+
+
 def memory_budget(
     candidates: Sequence,
     *,
@@ -192,26 +220,11 @@ def memory_budget(
     if avail is None:
         return n, "memory unknown (psutil unavailable) - not limiting"
 
-    if sizes is None:
-        sizes = [memory_bytes(c) for c in candidates]
-    known = sorted((s for s in sizes if s > 0), reverse=True)
-    if not known:
+    full = _sizes_largest_first(candidates, sizes)
+    if not full:
         return n, "sizes unknown - not limiting"
 
-    # Unmeasurable files are charged the median known size rather than zero.
-    median = known[len(known) // 2]
-    full = sorted((s if s > 0 else median for s in sizes), reverse=True)
-
-    total = 0.0
-    take = 0
-    for s in full:
-        cost = need_bytes(s, expansion)
-        if take >= 1 and total + cost > usable:
-            break
-        total += cost
-        take += 1
-
-    take = max(1, min(take, n))
+    take = max(1, min(_packed(full, usable, expansion), n))
     return take, _explained(avail, mem_reserve_gb, mem_fraction, usable, full[0], expansion, take, n)
 
 

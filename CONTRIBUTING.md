@@ -485,6 +485,22 @@ tests: 152 of those change only the words or the keys of what is stored
 `robust_reference.py` are details of PREP's criteria that the PyPREP oracle
 tests (skipped without PyPREP) are there to catch.
 
+After step Q1 (2026-12-10, the same setup), with the tests Q1 added
+(`test_eeg_reference_words.py`, `_methods.py`, `_cases.py`,
+`test_robust_reference_parts.py`, `test_drift_values.py`):
+
+| Module | Mutants | Caught | Timed out | Survived (and suspicious) | Not reached | Caught of those reached |
+|---|---:|---:|---:|---:|---:|---:|
+| `calculation/eeg_reference.py` | 1,100 | 1,004 | 2 | 94 | 0 | 91.5 % |
+| `calculation/robust_reference.py` | 769 | 712 | 4 | 53 | 0 | 93.1 % |
+| `calculation/metrics/drift_meg_qc.py` | 345 | 326 | 0 | 19 | 0 | 94.5 % |
+
+Of the 166 survivors, 142 cannot change any result (MNE's `verbose`, its
+defaults written out, a dtype the data have already, a boundary a measured
+value never meets exactly, a cache key's scale) and 24 are missing tests,
+16 of them details of PREP's criteria and loop that the PyPREP oracle tests
+catch. The three runs took about four minutes together.
+
 ## Writing code
 
 - Engine code (`meg_qc/calculation`, `meg_qc/plotting`, `meg_qc/timing.py`,

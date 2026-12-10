@@ -7,6 +7,21 @@ import pandas as pd
 from typing import List, Union
 
 
+#: The column of the channel table each attribute of a :class:`QC_channel` fills.
+_COLUMN_OF = {
+    'name': 'Name', 'type': 'Type', 'lobe': 'Lobe', 'lobe_color': 'Lobe Color', 'system': 'System', 'loc': 'Sensor_location',
+    'time_series': 'Time series', 'std_overall': 'STD all', 'std_epoch': 'STD epoch', 'ptp_overall': 'PtP all', 'ptp_epoch': 'PtP epoch',
+    'psd': 'PSD', 'freq': 'Freq', 'mean_ecg': 'mean_ecg', 'mean_ecg_smoothed': 'smoothed_mean_ecg', 'mean_eog': 'mean_eog',
+    'mean_eog_smoothed': 'smoothed_mean_eog', 'ecg_corr_coeff': 'ecg_corr_coeff', 'ecg_pval': 'ecg_pval', 'ecg_amplitude_ratio': 'ecg_amplitude_ratio',
+    'ecg_similarity_score': 'ecg_similarity_score', 'eog_corr_coeff': 'eog_corr_coeff', 'eog_pval': 'eog_pval', 'eog_amplitude_ratio': 'eog_amplitude_ratio',
+    'eog_similarity_score': 'eog_similarity_score', 'muscle': 'Muscle', 'head': 'Head'
+}
+#: The attributes holding a series by time, each with the attribute holding
+#: its times (a smoothed mean wave has its mean wave's times).
+_TIMES_OF = {'mean_ecg': 'ecg_time', 'mean_ecg_smoothed': 'ecg_time', 'mean_eog': 'eog_time',
+             'mean_eog_smoothed': 'eog_time', 'muscle': 'muscle_time', 'head': 'head_time'}
+
+
 class QC_channel:
 
     """ 
@@ -135,50 +150,29 @@ class QC_channel:
         return self.name + f' (type: {self.type}, lobe area: {self.lobe}, color code: {self.lobe_color}, location: {self.loc}, metrics_assigned: {", ".join([all_metrics_names[i] for i in non_none_indexes])}, | ecg_corr_coeff {self.ecg_corr_coeff}, eog_corr_coeff {self.eog_corr_coeff}, ecg_amplitude_ratio {self.ecg_amplitude_ratio}, eog_amplitude_ratio {self.eog_amplitude_ratio}, ecg_similarity_score {self.ecg_similarity_score}, eog_similarity_score {self.eog_similarity_score})'
     
 
+    def _series_columns(self, attr: str, column_name: str, value) -> dict:
+        """The columns of an attribute holding a series: a spectrum by
+        frequency (``PSD_Hz_<f>``), a mean ECG or EOG wave, muscle or head
+        by time (``<column>_sec_<t>``), any other by its index."""
+        if attr.lower() == 'psd':
+            freqs = getattr(self, 'freq')
+            return {f'{column_name}_Hz_{freqs[i]}': [v] for i, v in enumerate(value)}
+        if attr in _TIMES_OF:
+            times = getattr(self, _TIMES_OF[attr])
+            return {f'{column_name}_sec_{times[i]}': [v] for i, v in enumerate(value)}
+        return {f'{column_name}_{i}': [v] for i, v in enumerate(value)}
+
     def to_df(self):
 
         """
         Returns the object as a pandas DataFrame. To be later exported into a tsv file.
         """
-        
-        data_dict = {}
-        attr_to_column = {
-            'name': 'Name', 'type': 'Type', 'lobe': 'Lobe', 'lobe_color': 'Lobe Color', 'system': 'System', 'loc': 'Sensor_location',
-            'time_series': 'Time series', 'std_overall': 'STD all', 'std_epoch': 'STD epoch', 'ptp_overall': 'PtP all', 'ptp_epoch': 'PtP epoch',
-            'psd': 'PSD', 'freq': 'Freq', 'mean_ecg': 'mean_ecg', 'mean_ecg_smoothed': 'smoothed_mean_ecg', 'mean_eog': 'mean_eog',
-            'mean_eog_smoothed': 'smoothed_mean_eog', 'ecg_corr_coeff': 'ecg_corr_coeff', 'ecg_pval': 'ecg_pval', 'ecg_amplitude_ratio': 'ecg_amplitude_ratio',
-            'ecg_similarity_score': 'ecg_similarity_score', 'eog_corr_coeff': 'eog_corr_coeff', 'eog_pval': 'eog_pval', 'eog_amplitude_ratio': 'eog_amplitude_ratio',
-            'eog_similarity_score': 'eog_similarity_score', 'muscle': 'Muscle', 'head': 'Head'
-        }
 
-        for attr, column_name in attr_to_column.items():
+        data_dict = {}
+        for attr, column_name in _COLUMN_OF.items():
             value = getattr(self, attr)
             if isinstance(value, (list, np.ndarray)):
-                if attr.lower() == 'psd':
-                    freqs = getattr(self, 'freq')
-                    data_dict.update({f'{column_name}_Hz_{freqs[i]}': [v] for i, v in enumerate(value)})
-                # elif attr.lower() in ['mean_ecg', 'mean_eog', 'muscle', 'head']:
-                #     times = getattr(self, f'{attr.split("_")[-1]}_time') #will take part of the string before _time
-                #     data_dict.update({f'{column_name}_sec_{times[i]}': [v] for i, v in enumerate(value)})
-
-                elif 'mean_ecg' in attr or 'mean_eog' in attr or 'muscle' == attr or 'head' == attr:
-                    if attr == 'mean_ecg':
-                        times = getattr(self, 'ecg_time') #attr can be 'mean_ecg', etc
-                    elif attr == 'mean_eog':
-                        times = getattr(self, 'eog_time') #attr can be 'mean_ecg', etc
-                    elif attr == 'head':
-                        times = getattr(self, 'head_time') #attr can be 'mean_ecg', etc
-                    elif attr == 'muscle':
-                        times = getattr(self, 'muscle_time') #attr can be 'mean_ecg', etc
-                    
-                    for i, v in enumerate(value):
-                        t = times[i]
-                        data_dict[f'{column_name}_sec_{t}'] = [v]
-
-                else: #TODO: here maybe change to elif std/ptp?
-                    for i, v in enumerate(value):
-                        data_dict[f'{column_name}_{i}'] = [v]
-
+                data_dict.update(self._series_columns(attr, column_name, value))
             else:
                 data_dict[column_name] = [value]
 
@@ -349,3 +343,55 @@ class QC_derivative:
         figure_report = self.convert_fig_to_html()
 
         return """<br></br>"""+ figure_report + """<p>"""+self.description_for_user+"""</p>"""
+
+
+#: A column that holds a whole series as one value, and the start of the
+#: columns that hold it one value each (an epoch, a frequency, a time): when
+#: those exist, the single column is left out of the table.
+_SERIES_COLUMNS = (('STD epoch', 'STD epoch_'), ('PtP epoch', 'PtP epoch_'), ('PSD', 'PSD_'), ('ECG', 'ECG_'),
+                   ('EOG', 'EOG_'))
+
+
+def _has_numbered(df: pd.DataFrame, prefix: str) -> bool:
+    """Whether ``df`` has a column named ``prefix`` and a number."""
+    return any(col.startswith(prefix) and col[len(prefix):].isdigit() for col in df.columns)
+
+
+def chs_dict_to_csv(chs_by_lobe: dict, file_name_prefix: str):
+    """
+    Convert dictionary with channels objects to a data frame and save it as a csv file.
+
+    Parameters
+    ----------
+    chs_by_lobe : dict
+        Dictionary with channel objects for each channel type: mag, grad. And by lobe. Each obj hold info about the channel name,
+        lobe area and color code, locations and (in the future) pther info, like: if it has noise of any sort.
+    file_name_prefix : str
+        Prefix for the file name. Example: 'Sensors' will result in file name 'Sensors.csv'.
+
+    Returns
+    -------
+    df_deriv : list
+        List with data frames with sensors info.
+
+    """
+
+    # Extract chs_by_lobe into a data frame
+    chs_by_lobe_df = {k1: {k2: pd.concat([channel.to_df() for channel in v2]) for k2, v2 in v1.items()} for k1, v1 in
+                      chs_by_lobe.items()}
+
+    its = []
+    for ch_type, content in chs_by_lobe_df.items():
+        for lobe, items in content.items():
+            its.append(items)
+
+    df_fin = pd.concat(its)
+
+    # if df already contains columns like 'STD epoch_' with numbers, 'STD epoch' needs to be removed from the data frame:
+    for single, prefix in _SERIES_COLUMNS:
+        if single in df_fin and _has_numbered(df_fin, prefix):
+            df_fin = df_fin.drop(columns=single)
+
+    df_deriv = [QC_derivative(content=df_fin, name=file_name_prefix, content_type='df')]
+
+    return df_deriv

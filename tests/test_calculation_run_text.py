@@ -19,6 +19,8 @@ import pytest
 from meg_qc.calculation import meg_qc_pipeline as pipe
 from meg_qc.calculation.recording_progress import RecordingProgress
 from meg_qc.timing import Run
+from meg_qc.calculation import raw_recordings
+from meg_qc.calculation import settings_reading
 
 REPO = Path(__file__).resolve().parents[1]
 SETTINGS = REPO / "meg_qc" / "settings" / "settings.ini"
@@ -80,7 +82,7 @@ class Recorder:
                            sorted(kwargs), sub, name, kwargs["duration_format"],
                            self.rel(analysis.root), len(kwargs["settings_sha256"]),
                            kwargs["all_qc_params"]["default"]["m_or_g_chosen"],
-                           kwargs["internal_qc_params"] == pipe.get_internal_config_params(str(INTERNAL))])
+                           kwargs["internal_qc_params"] == settings_reading.get_internal_config_params(str(INTERNAL))])
         (Path(analysis.root) / ".tmp").mkdir(exist_ok=True)
         outcome = self.outcomes.get(f"{sub}/{name.split('_')[1]}", "ok")
         if outcome == "none":
@@ -139,7 +141,7 @@ def _install(monkeypatch, recorder, *, guard=None, fail=()):
             raise OSError("no room for the timings")
         return end_log(analysis, run_file, units, **kwargs)
 
-    listing = pipe.get_files_list
+    listing = raw_recordings.get_files_list
 
     def files_list(sid, recordings, m_or_g_chosen=None):
         if "listing" in fail and sid == "02":

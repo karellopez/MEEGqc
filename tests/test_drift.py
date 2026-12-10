@@ -10,6 +10,7 @@ from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.calculation.metrics import drift_meg_qc as D
 from meg_qc.calculation.objects import QC_channel
 from meg_qc.outputs import columns
+from meg_qc.calculation import settings_reading
 
 mne = pytest.importorskip("mne")
 
@@ -118,14 +119,14 @@ def test_the_settings_and_their_defaults(tmp_path):
     text = open(os.path.join(os.path.dirname(imq.__file__), "..", "settings", "settings.ini")).read()
     path = tmp_path / "s.ini"
     path.write_text(text)
-    params = imq.get_all_config_params(str(path))
+    params = settings_reading.get_all_config_params(str(path))
     assert params["Drift"] == {"freq_max": 0.1, "drift_lvl": 1.0} and params["default"]["run_Drift"] is True
     assert params["Filtering"]["l_freq"] == 0.1
     # A settings file of 1.2.0: no Drift switch, no [Drift] section (the file's last).
     old = "\n".join(line for line in text.split("\n[Drift]\n")[0].splitlines() if not line.startswith("Drift ="))
     path.write_text(old)
-    params = imq.get_all_config_params(str(path))
+    params = settings_reading.get_all_config_params(str(path))
     assert params["Drift"] == D.DEFAULTS and params["default"]["run_Drift"] is True
     path.write_text(text.replace("freq_max = 0.1", "freq_max = 0"))
-    with pytest.raises(imq.SettingError, match="freq_max"):
-        imq.get_all_config_params(str(path))
+    with pytest.raises(settings_reading.SettingError, match="freq_max"):
+        settings_reading.get_all_config_params(str(path))

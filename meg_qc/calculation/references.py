@@ -117,7 +117,7 @@ def recording_as_recorded(data_file, default_settings: dict, analysis: Analysis)
     projectors applied, as every measure reads the data (the path is then
     such a copy too).
     """
-    from meg_qc.calculation.initial_meg_qc import _apply_bids_channel_types, load_data
+    from meg_qc.calculation.loading import _apply_bids_channel_types, load_data
 
     raw, _, _, _ = load_data(str(data_file), preload=False)
     raw, _ = _apply_bids_channel_types(raw, str(data_file))
@@ -188,6 +188,43 @@ def prepare_references(plugin_settings: Dict[str, dict], *, run_ecg: bool, run_e
     return refs
 
 
+def _why_not_applied(provider, raw, params) -> str:
+    """Why a plugin's reference does not apply to the recording (its own
+    words); a failure to tell is a reason too. ``""`` when it applies."""
+    try:
+        return provider.applies_to(raw, params)
+    except Exception as exc:
+        return f"could not check the recording ({type(exc).__name__}: {exc})"
+
+
+def _provider_result(plugin, provider, params, analysis, raw, path_of) -> ReferenceResult:
+    """A plugin's reference computed in its cache folder: its result; a
+    failure, or anything not a ReferenceResult, as a failed one."""
+    try:
+        work_dir = os.path.abspath(path_for(analysis, "temp_plugin_cache", plugin=plugin.name))
+        os.makedirs(work_dir, exist_ok=True)
+        result = provider.compute(raw, params, data_path=str(path_of()), work_dir=work_dir)
+    except Exception as exc:
+        traceback.print_exc()
+        result = ReferenceResult("failed", f"{plugin.label} failed: {type(exc).__name__}: {exc}")
+    if not isinstance(result, ReferenceResult):
+        result = ReferenceResult("failed", f"{plugin.label} returned {type(result).__name__}, "
+                                           "not a ReferenceResult")
+    return result
+
+
+def _take_result(ref: SyntheticReference, plugin, result: ReferenceResult, n_times: int) -> None:
+    """A plugin's result into its reference: status, reason, details and
+    signals (stretched to the recording's length), said."""
+    ref.status, ref.reason = result.status, result.reason
+    ref.details = dict(getattr(result, "details", None) or {})
+    ref.signals = {"ECG": _fit(result.ecg, n_times), "EOG": _fit(result.eog, n_times)}
+    found = [k for k in KINDS if ref.signals.get(k) is not None]
+    detail = (f"; {' and '.join(found) or 'no'} reference found" if result.status == "ok" else "")
+    print(f"___MEGqc___: {plugin.label}: {result.status}{detail}"
+          + (f" - {result.reason}" if result.reason else ""))
+
+
 def _computer(plugin, params, analysis, recording):
     """How one plugin's reference is computed, when it is needed."""
 
@@ -199,32 +236,13 @@ def _computer(plugin, params, analysis, recording):
             return
         raw, path_of = data
         provider = plugin.reference_provider
-        try:
-            why_not = provider.applies_to(raw, params)
-        except Exception as exc:
-            why_not = f"could not check the recording ({type(exc).__name__}: {exc})"
+        why_not = _why_not_applied(provider, raw, params)
         if why_not:
             ref.status, ref.reason = "skipped", why_not
             print(f"___MEGqc___: {plugin.label} skipped - {why_not}")
             return
         print(f"___MEGqc___: Computing {plugin.label} reference signals...")
-        try:
-            work_dir = os.path.abspath(path_for(analysis, "temp_plugin_cache", plugin=plugin.name))
-            os.makedirs(work_dir, exist_ok=True)
-            result = provider.compute(raw, params, data_path=str(path_of()), work_dir=work_dir)
-        except Exception as exc:
-            traceback.print_exc()
-            result = ReferenceResult("failed", f"{plugin.label} failed: {type(exc).__name__}: {exc}")
-        if not isinstance(result, ReferenceResult):
-            result = ReferenceResult("failed", f"{plugin.label} returned {type(result).__name__}, "
-                                               "not a ReferenceResult")
-        ref.status, ref.reason = result.status, result.reason
-        ref.details = dict(getattr(result, "details", None) or {})
-        ref.signals = {"ECG": _fit(result.ecg, raw.n_times), "EOG": _fit(result.eog, raw.n_times)}
-        found = [k for k in KINDS if ref.signals.get(k) is not None]
-        detail = (f"; {' and '.join(found) or 'no'} reference found" if result.status == "ok" else "")
-        print(f"___MEGqc___: {plugin.label}: {result.status}{detail}"
-              + (f" - {result.reason}" if result.reason else ""))
+        _take_result(ref, plugin, _provider_result(plugin, provider, params, analysis, raw, path_of), raw.n_times)
 
     return compute
 

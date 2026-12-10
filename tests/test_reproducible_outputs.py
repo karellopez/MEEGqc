@@ -25,6 +25,7 @@ from meg_qc.outputs.location import stored_path
 from meg_qc.plotting import lazy_figures
 from meg_qc.plotting import meg_qc_dataset_plots as dsp
 from meg_qc.summaries import amplitude_scale_unit, run_records
+from meg_qc.calculation import lobes as calc_lobes
 
 SETTINGS = Path(__file__).resolve().parents[1] / "meg_qc" / "settings" / "settings.ini"
 
@@ -301,7 +302,7 @@ def test_mag_and_grad_of_one_recording_are_stacked_together(tmp_path, report_ref
 # --------------------------------------------------------------------------- #
 _LOBE_SCRIPT = textwrap.dedent("""
     import json
-    from meg_qc.calculation.initial_meg_qc import sort_channels_by_lobe
+    from meg_qc.calculation.lobes import sort_channels_by_lobe
     from meg_qc.calculation.objects import QC_channel
     lobes = ["Right Frontal", "Left Frontal", "Right Temporal", "Left Temporal",
              "Right Parietal", "Left Parietal", "Right Occipital", "Left Occipital",
@@ -333,7 +334,7 @@ def test_other_systems_color_each_channel_the_same_way_every_time():
     def colors(seed):
         random.seed(seed)
         chans = {"mag": [QC_channel(name=f"CH{i:03d}", type="mag") for i in range(12)]}
-        out, _ = imq.assign_channels_properties(chans, "KIT", "KIT")
+        out, _ = calc_lobes.assign_channels_properties(chans, "KIT", "KIT")
         return [(ch.name, ch.lobe_color) for ch in out["mag"]]
     first = colors(1)
     assert first == colors(2)

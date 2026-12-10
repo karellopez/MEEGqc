@@ -134,7 +134,7 @@ class Owner:
 OWNERS = (
     Owner("M5", "the desktop GUI (miscellaneous/GUI/), deleted when M5's new GUI replaces it",
           ("miscellaneous/GUI/",), release=False),
-    Owner("Q1", "the calculation and its metrics (calculation/)", ("calculation/",), release=True),
+    Owner("Q1", "the calculation and its metrics (calculation/)", ("calculation/",), release=True, done=True),
     Owner("Q2", "everything else: the plots, the summaries, the reports, the outputs and the rest",
           (), release=True),
 )

@@ -17,6 +17,8 @@ from scipy.signal import find_peaks
 
 import meg_qc
 from meg_qc.calculation.metrics import Peaks_manual_meg_qc as ptp
+from meg_qc.calculation import loading
+from meg_qc.calculation import settings_reading as calc_settings_reading
 
 SFREQ = 1000.0
 REPO = Path(__file__).resolve().parents[1]
@@ -191,7 +193,7 @@ def test_the_epochs_table_equals_each_epoch_and_channel_alone(monkeypatch):
 
 
 def test_the_settings_have_no_numba_version_and_an_old_file_is_told(tmp_path, capsys):
-    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    from meg_qc.calculation.settings_reading import get_all_config_params
     text = (Path(meg_qc.__file__).parent / "settings" / "settings.ini").read_text()
     assert "numba" not in text.lower()
     old = tmp_path / "settings.ini"
@@ -250,7 +252,7 @@ def test_epochs_pair_peaks_at_their_own_rate(tmp_path):
     path = tmp_path / "ds" / "sub-01" / "meg" / "sub-01_task-rest_meg.fif"
     path.parent.mkdir(parents=True)
     mne.io.RawArray(data, info, verbose=False).save(path, verbose=False)
-    params = imq.get_all_config_params(str(REPO / "meg_qc" / "settings" / "settings.ini"))
+    params = calc_settings_reading.get_all_config_params(str(REPO / "meg_qc" / "settings" / "settings.ini"))
     params["default"]["m_or_g_chosen"] = ["mag"]
     out = tmp_path / "derivatives"
     (_, epochs, chs_by_lobe, channels, _, resampled_path, *_), _ = quiet(
@@ -258,7 +260,7 @@ def test_epochs_pair_peaks_at_their_own_rate(tmp_path):
         epoching_params=params["Epoching"], file_path=str(path), analysis=Analysis(root=out, source=out,
                                                                                    dataset=out.parent),
         recording=recording_from_raw(str(path)), eeg_settings=params.get("EEG_settings"))
-    whole_recording = imq.load_data(resampled_path)[0]
+    whole_recording = loading.load_data(resampled_path)[0]
     assert (epochs["mag"].info["sfreq"], whole_recording.info["sfreq"]) == (1000.0, 1000.0)
     settings = dict(params["PTP_manual"], max_pair_dist_sec=0.01)
     lvl, names = settings["ptp_thresh_lvl"], channels["mag"]

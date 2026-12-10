@@ -34,7 +34,11 @@ from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.calculation import preparation as prep
 from meg_qc.calculation import references
 from meg_qc.calculation.metrics import ECG_EOG_meg_qc as ee
+from meg_qc.calculation.metrics import ECG_EOG_references as refs
 from meg_qc.outputs import Analysis, recording_from_raw
+from meg_qc.calculation import filtering as calc_filtering
+from meg_qc.calculation import loading
+from meg_qc.calculation import settings_reading
 
 mne = pytest.importorskip("mne")
 
@@ -43,7 +47,7 @@ SFREQ = 250.0
 
 
 def _settings(**default):
-    params = imq.get_all_config_params(SETTINGS)
+    params = settings_reading.get_all_config_params(SETTINGS)
     params["default"].update(default)
     return params
 
@@ -110,14 +114,14 @@ def _projected(data):
 # C.1 projectors
 # --------------------------------------------------------------------------- #
 def test_the_projectors_setting_is_off_by_default_and_read_from_general(tmp_path):
-    assert imq.get_all_config_params(SETTINGS)["default"]["apply_projectors"] is False
+    assert settings_reading.get_all_config_params(SETTINGS)["default"]["apply_projectors"] is False
     text = Path(SETTINGS).read_text(encoding="utf-8")
     older = tmp_path / "old.ini"
     older.write_text(text.replace("apply_projectors = False\n", ""), encoding="utf-8")
-    assert imq.get_all_config_params(str(older))["default"]["apply_projectors"] is False
+    assert settings_reading.get_all_config_params(str(older))["default"]["apply_projectors"] is False
     on = tmp_path / "on.ini"
     on.write_text(text.replace("apply_projectors = False", "apply_projectors = True"), encoding="utf-8")
-    assert imq.get_all_config_params(str(on))["default"]["apply_projectors"] is True
+    assert settings_reading.get_all_config_params(str(on))["default"]["apply_projectors"] is True
 
 
 def test_a_projector_record_names_what_the_file_holds_and_what_was_applied(capsys):
@@ -150,7 +154,7 @@ def test_the_epochs_never_apply_a_projector_the_file_holds_unapplied(strategy):
 
 def test_the_eog_and_plugin_epochs_read_the_data_as_recorded():
     raw = _meg_eeg(seconds=12.0)
-    epochs = ee._epochs_at(raw, [500, 1000], ["MEG0111", "MEG0121"], -0.2, 0.4)
+    epochs = refs._epochs_at(raw, [500, 1000], ["MEG0111", "MEG0121"], -0.2, 0.4)
     assert np.array_equal(epochs.get_data()[0], raw.get_data(picks=["MEG0111", "MEG0121"], start=450, stop=601))
 
 
@@ -165,15 +169,15 @@ def test_apply_projectors_projects_every_copy_the_measures_read(tmp_path, crop):
     result = _process(path, tmp_path, params)
     assert result[20]["PROJECTORS"]["applied"] == ["empty room PCA-v1"]
     for copy in (result[4], result[5], result[6]):
-        data = imq.load_data(copy)[0].get_data(picks=["MEG0111", "MEG0121"])
+        data = loading.load_data(copy)[0].get_data(picks=["MEG0111", "MEG0121"])
         assert np.abs(data.sum(axis=0)).max() < 1e-6 * np.abs(data).max(), copy
-    assert isinstance(result[6], imq.PreparedRecording) is (crop is None)
+    assert isinstance(result[6], loading.PreparedRecording) is (crop is None)
     mag = result[1]["mag"].get_data()
     assert np.abs(mag.sum(axis=1)).max() < 1e-6 * np.abs(mag).max()
     params["default"]["apply_projectors"] = False
     plain = _process(path, tmp_path / "off", params)
     assert plain[20]["PROJECTORS"]["applied"] == []
-    assert np.abs(imq.load_data(plain[5])[0].get_data(picks=["MEG0111", "MEG0121"]).sum(axis=0)).max() > 1e-13
+    assert np.abs(loading.load_data(plain[5])[0].get_data(picks=["MEG0111", "MEG0121"]).sum(axis=0)).max() > 1e-13
 
 
 @pytest.mark.parametrize("crop", [None, 15.0], ids=["whole", "cropped"])
@@ -204,9 +208,9 @@ def test_a_meg_recording_filters_its_eeg_channels_as_mne_does_mirrored(capsys):
     eeg = raw.get_data(picks="eeg").copy()
     mne_raw = raw.copy()
     settings = _settings()["Filtering"]
-    assert imq._filtered_picks(raw, "Triux") == ["meg", "eeg"]
-    imq._highpass(raw, settings, "Triux")
-    imq._lowpass(raw, settings, "Triux")
+    assert calc_filtering._filtered_picks(raw, "Triux") == ["meg", "eeg"]
+    calc_filtering._highpass(raw, settings, "Triux")
+    calc_filtering._lowpass(raw, settings, "Triux")
     def mirrored(data, mirrors):
         for edges, seconds in mirrors:
             pad = int(np.ceil(seconds * SFREQ))
@@ -225,7 +229,7 @@ def test_a_meg_recording_filters_its_eeg_channels_as_mne_does_mirrored(capsys):
     assert np.std(got[:, inner], axis=1) == pytest.approx(np.std(mne_raw.get_data(picks="eeg")[:, inner], axis=1),
                                                            rel=0.02)
     assert np.std(got, axis=1).max() < 0.5 * np.std(eeg, axis=1).min()   # the drift is gone
-    assert imq._filtered_picks(_meg_eeg(eeg=False), "CTF") == ["meg"]
+    assert calc_filtering._filtered_picks(_meg_eeg(eeg=False), "CTF") == ["meg"]
 
 
 # --------------------------------------------------------------------------- #
@@ -275,8 +279,8 @@ def test_channels_typed_n_a_keep_the_file_s_type_else_their_name_s(tmp_path, cap
     path = _eeg_with_tsv(tmp_path, names, file_types, ["n/a"] * 6 + ["n/a", "EOG"])
     with open(path.replace("_eeg.fif", "_channels.tsv"), "a") as tsv:   # a channel the recording does not have
         tsv.write("EKG9\tn/a\tV\n")
-    raw = imq.load_data(path)[0]
-    raw, said = imq._apply_bids_channel_types(raw, path)
+    raw = loading.load_data(path)[0]
+    raw, said = loading._apply_bids_channel_types(raw, path)
     assert dict(zip(raw.ch_names, raw.get_channel_types())) == {
         "Cz": "eeg", "Fz": "eeg", "E1": "eog", "E2": "eog", "EKG1": "ecg", "Chin1": "emg", "MISC1": "misc",
         "HEOG": "eog"}
@@ -286,10 +290,10 @@ def test_channels_typed_n_a_keep_the_file_s_type_else_their_name_s(tmp_path, cap
 
 def test_a_channels_tsv_without_n_a_says_what_it_said_before(tmp_path):
     path = _eeg_with_tsv(tmp_path, ["Cz", "VEOG"], ["eeg", "eeg"], ["EEG", "VEOG"])
-    raw, said = imq._apply_bids_channel_types(imq.load_data(path)[0], path)
+    raw, said = loading._apply_bids_channel_types(loading.load_data(path)[0], path)
     assert said == "Corrected channel types from BIDS channels.tsv for 1 channel(s): VEOG→eog"
     path = _eeg_with_tsv(tmp_path / "b", ["Cz", "Fz"], ["eeg", "eeg"], ["EEG", "EEG"])
-    assert imq._apply_bids_channel_types(imq.load_data(path)[0], path)[1] == ""
+    assert loading._apply_bids_channel_types(loading.load_data(path)[0], path)[1] == ""
 
 
 @pytest.mark.parametrize("applied", [False, True], ids=["unapplied", "applied"])
@@ -332,7 +336,7 @@ def test_a_typical_amplitude_no_sensor_records_is_warned_about_never_rescaled(ca
     raw = _meg_eeg(stim=False, projector=False)
     raw._data[4:6] *= 8e6     # EEG of about 80 V
     before = raw.get_data().copy()
-    channels = imq.choose_channels(raw)
+    channels = loading.choose_channels(raw)
     record = prep.amplitude_check(raw, channels)
     assert np.array_equal(raw.get_data(), before)
     eeg = record["eeg"]
@@ -411,10 +415,10 @@ def test_no_chpi_no_meg_no_record(monkeypatch):
 
 
 def test_the_chpi_setting_is_on_by_default_and_read_from_filtering(tmp_path):
-    assert imq.get_all_config_params(SETTINGS)["Filtering"]["remove_chpi"] is True
+    assert settings_reading.get_all_config_params(SETTINGS)["Filtering"]["remove_chpi"] is True
     older = tmp_path / "old.ini"
     older.write_text(Path(SETTINGS).read_text(encoding="utf-8").replace("remove_chpi = True\n", ""), encoding="utf-8")
-    assert imq.get_all_config_params(str(older))["Filtering"]["remove_chpi"] is True
+    assert settings_reading.get_all_config_params(str(older))["Filtering"]["remove_chpi"] is True
 
 
 def test_initial_processing_records_its_steps(tmp_path, monkeypatch):
@@ -464,7 +468,7 @@ def test_the_glob_fallback_takes_the_same_eeg_file_whatever_the_hash_seed(tmp_pa
     folder.mkdir(parents=True)
     for ext in (".set", ".edf"):
         (folder / f"sub-01_task-rest_eeg{ext}").write_bytes(b"")
-    code = ("import sys; from meg_qc.calculation.meg_qc_pipeline import RawRecordings, get_files_list; "
+    code = ("import sys; from meg_qc.calculation.raw_recordings import RawRecordings, get_files_list; "
             f"r = RawRecordings(dataset_path={str(tmp_path / 'ds')!r}, has_fif=False, has_ctf=False, meg={{}}, "
             "eeg={'01': ('sub-01_task-rest_eeg.json',)}, fif={}, ctf={}); "
             "print([p.rsplit('.', 1)[1] for p in get_files_list('01', r, ['eeg'])])")
@@ -477,7 +481,7 @@ def test_the_glob_fallback_takes_the_same_eeg_file_whatever_the_hash_seed(tmp_pa
 
 
 def test_the_fallback_looks_in_sessions_and_finds_nothing_without_a_file(tmp_path):
-    from meg_qc.calculation.meg_qc_pipeline import eeg_files_by_glob
+    from meg_qc.calculation.raw_recordings import eeg_files_by_glob
     folder = tmp_path / "sub-02" / "ses-1" / "eeg"
     folder.mkdir(parents=True)
     (folder / "sub-02_ses-1_task-rest_eeg.bdf").write_bytes(b"")
@@ -552,7 +556,7 @@ def test_a_ctf_header_cut_short_is_said_and_the_recording_left_out(tmp_path, mon
     monkeypatch.setattr(mne.io, "read_raw_ctf", cut_short)
     folder = _ds_folder(tmp_path, 4096)
     with pytest.raises(OSError) as raised:
-        imq.load_data(folder)
+        loading.load_data(folder)
     text = str(raised.value)
     assert text.startswith("The CTF recording sub-01_task-rest_meg.ds cannot be read: its header file "
                            "sub-01_task-rest_meg.res4 (4,096 bytes) ends before what it declares (MNE: IndexError: "
@@ -570,6 +574,6 @@ def test_a_ctf_clock_failure_is_read_again_ignoring_the_clock(tmp_path, monkeypa
         return "raw"
 
     monkeypatch.setattr(mne.io, "read_raw_ctf", clock)
-    assert imq._read_ctf(_ds_folder(tmp_path, 10), False) == "raw" and calls == [None, "ignore"]
+    assert loading._read_ctf(_ds_folder(tmp_path, 10), False) == "raw" and calls == [None, "ignore"]
     assert "retrying with system_clock='ignore'" in capsys.readouterr().out
-    assert "its header file x_meg.res4 ends before" in imq._ctf_unreadable(str(tmp_path / "x_meg.ds"), IndexError("i"))
+    assert "its header file x_meg.res4 ends before" in loading._ctf_unreadable(str(tmp_path / "x_meg.ds"), IndexError("i"))

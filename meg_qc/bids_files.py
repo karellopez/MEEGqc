@@ -163,7 +163,7 @@ class Computed:
 
     @classmethod
     def from_settings(cls, all_qc_params: Mapping) -> "Computed":
-        """From the parsed settings (``initial_meg_qc.get_all_config_params``)."""
+        """From the parsed settings (``settings_reading.get_all_config_params``)."""
         default = all_qc_params.get("default") or {}
         muscle = all_qc_params.get("Muscle") or {}
         thresholds = muscle.get("threshold_muscle") or []

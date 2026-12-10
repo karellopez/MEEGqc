@@ -154,6 +154,27 @@ def blink_amplitude(y: np.ndarray, p: int, rate: float) -> float:
     return a
 
 
+def _blinks_of_polarity(y: np.ndarray, c: np.ndarray, rate: float, noise: float) -> list:
+    """The blinks of a signal turned so they point up (``y`` its shape,
+    ``c`` its candidates' band): ``[(sample, amplitude)]``."""
+    peaks, _ = find_peaks(c, prominence=CANDIDATE_PROMINENCE * noise if noise > 0 else None,
+                          distance=max(1, int(0.25 * rate)))
+    found = [(p, blink_amplitude(y, int(p), rate)) for p in peaks]
+    # A blink stands far above the noise; a smaller blink-shaped bump is noise.
+    return [(p, a) for p, a in found if a > 0 and a >= MIN_TIMES_NOISE * noise]
+
+
+def _blinks_either_way(shape: np.ndarray, cand: np.ndarray, rate: float, noise: float) -> tuple:
+    """The polarity that finds more blinks (up first, on a tie), and its
+    blinks: ``(polarity, [(sample, amplitude)])``."""
+    best = None
+    for polarity in (1, -1):
+        found = _blinks_of_polarity(shape * polarity, cand * polarity, rate, noise)
+        if best is None or len(found) > len(best[1]):
+            best = (polarity, found)
+    return best
+
+
 def channel_blinks(name: str, signal: np.ndarray, sfreq: float) -> ChannelBlinks:
     """The blinks of one channel (``signal`` in volts), with the polarity
     that finds more of them, and why they are not blinks when they are not."""
@@ -163,17 +184,7 @@ def channel_blinks(name: str, signal: np.ndarray, sfreq: float) -> ChannelBlinks
         return ChannelBlinks(name=name, problem="the channel is flat or too short")
     shape, cand, rate, step = _prepare(signal, sfreq)
     noise = 1.4826 * float(np.median(np.abs(cand - np.median(cand))))
-    best = None
-    for polarity in (1, -1):
-        y, c = shape * polarity, cand * polarity
-        peaks, _ = find_peaks(c, prominence=CANDIDATE_PROMINENCE * noise if noise > 0 else None,
-                              distance=max(1, int(0.25 * rate)))
-        found = [(p, blink_amplitude(y, int(p), rate)) for p in peaks]
-        # A blink stands far above the noise; a smaller blink-shaped bump is noise.
-        found = [(p, a) for p, a in found if a > 0 and a >= MIN_TIMES_NOISE * noise]
-        if best is None or len(found) > len(best[1]):
-            best = (polarity, found)
-    polarity, found = best
+    polarity, found = _blinks_either_way(shape, cand, rate, noise)
     events = np.asarray([p for p, _ in found], dtype=int) * step
     amplitude = float(np.median([a for _, a in found])) if found else 0.0
     result = ChannelBlinks(name=name, events=events, polarity=polarity,

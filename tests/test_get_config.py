@@ -4,6 +4,7 @@ import shutil
 import subprocess
 
 import pytest
+from meg_qc.calculation import settings_reading as calc_settings_reading
 
 
 def test_get_config_writes_valid_ini(tmp_path):
@@ -35,7 +36,7 @@ def _settings_with(tmp_path, section, key, value):
 
 
 def test_eeg_typed_channels_default_to_suggest(tmp_path):
-    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    from meg_qc.calculation.settings_reading import get_all_config_params
     params = get_all_config_params(_settings_with(tmp_path, "GENERAL", "ch_types", "mag, grad"))
     assert params["ECG"]["eeg_typed_channels"] == "suggest"
     assert params["EOG"]["eeg_typed_channels"] == "suggest"
@@ -44,7 +45,7 @@ def test_eeg_typed_channels_default_to_suggest(tmp_path):
 
 
 def test_a_mistyped_eeg_typed_channels_stops_with_a_sentence(tmp_path):
-    from meg_qc.calculation.initial_meg_qc import SettingError, get_all_config_params
+    from meg_qc.calculation.settings_reading import SettingError, get_all_config_params
     with pytest.raises(SettingError) as caught:
         get_all_config_params(_settings_with(tmp_path, "EOG", "eeg_typed_channels", "always"))
     assert str(caught.value) == "[EOG] eeg_typed_channels = always: it must be one of off, suggest, use"
@@ -105,7 +106,7 @@ def _raw_settings_with(tmp_path, section, key, value):
 def test_an_invalid_setting_is_named_with_its_value_and_why(tmp_path, section, key, value, sentence):
     """M3.0b item 6: every invalid value made the parser return None, which
     its callers reported as a ch_types problem."""
-    from meg_qc.calculation.initial_meg_qc import SettingError, get_all_config_params
+    from meg_qc.calculation.settings_reading import SettingError, get_all_config_params
     with pytest.raises(SettingError) as caught:
         get_all_config_params(_raw_settings_with(tmp_path, section, key, value))
     assert str(caught.value) == sentence
@@ -120,7 +121,7 @@ def test_an_invalid_setting_is_named_with_its_value_and_why(tmp_path, section, k
     ("GlobalQualityIndex", None, "the section [GlobalQualityIndex] is missing"),
 ])
 def test_a_missing_setting_is_named(tmp_path, section, key, sentence):
-    from meg_qc.calculation.initial_meg_qc import SettingError, get_all_config_params
+    from meg_qc.calculation.settings_reading import SettingError, get_all_config_params
     with pytest.raises(SettingError) as caught:
         get_all_config_params(_settings_without(tmp_path, section, key))
     assert str(caught.value) == sentence
@@ -129,7 +130,7 @@ def test_a_missing_setting_is_named(tmp_path, section, key, sentence):
 def test_what_may_be_blank_or_false_still_reads(tmp_path):
     """The tolerant readings are kept: a blank crop end, no filter
     frequency, downsample_to_hz = False."""
-    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    from meg_qc.calculation.settings_reading import get_all_config_params
     path = _raw_settings_with(tmp_path, "Filtering", "downsample_to_hz", "False")
     cp = configparser.RawConfigParser()
     cp.read(path)
@@ -150,7 +151,7 @@ def test_what_may_be_blank_or_false_still_reads(tmp_path):
 def test_downsample_to_hz_0_is_false_as_the_reader_meant(tmp_path, value, expected):
     """M3.0e: 0 is one of the reader's spellings of False (skip resampling);
     it was read as 0 Hz, because the whole number was read first."""
-    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    from meg_qc.calculation.settings_reading import get_all_config_params
     read = get_all_config_params(_raw_settings_with(tmp_path, "Filtering", "downsample_to_hz", value))
     assert read["Filtering"]["downsample_to_hz"] == expected
     assert type(read["Filtering"]["downsample_to_hz"]) is type(expected)
@@ -162,7 +163,7 @@ def test_downsample_to_hz_0_is_false_as_the_reader_meant(tmp_path, value, expect
 def test_a_blank_filter_edge_is_no_filter(tmp_path, key, value, expected):
     """M3.0c (a): a blank (or absent) filter edge stays None, as before; a
     number is read as before."""
-    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    from meg_qc.calculation.settings_reading import get_all_config_params
     path = (_settings_without(tmp_path, "Filtering", key) if value is None
             else _raw_settings_with(tmp_path, "Filtering", key, value))
     assert get_all_config_params(path)["Filtering"][key] == expected
@@ -174,7 +175,7 @@ def test_a_blank_filter_edge_is_no_filter(tmp_path, key, value, expected):
 def test_a_blank_epoching_strategy_is_auto(tmp_path, value, expected):
     """M3.0c (a): a blank (or absent) strategy stays auto, a known one is
     read in lower case, as before."""
-    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    from meg_qc.calculation.settings_reading import get_all_config_params
     path = (_settings_without(tmp_path, "Epoching", "epoching_strategy") if value is None
             else _raw_settings_with(tmp_path, "Epoching", "epoching_strategy", value))
     assert get_all_config_params(path)["Epoching"]["epoching_strategy"] == expected
@@ -185,7 +186,7 @@ def test_the_shipped_settings_still_read(tmp_path):
     high-pass of decision 18) and strategy."""
     from importlib.resources import files
 
-    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    from meg_qc.calculation.settings_reading import get_all_config_params
     params = get_all_config_params(str(files("meg_qc") / "settings" / "settings.ini"))
     assert (params["Filtering"]["l_freq"], params["Filtering"]["h_freq"]) == (0.1, 140.0)
     assert params["Epoching"]["epoching_strategy"] == "auto"
@@ -194,14 +195,12 @@ def test_the_shipped_settings_still_read(tmp_path):
 def test_a_programming_error_is_not_read_as_an_invalid_setting(tmp_path, monkeypatch):
     """Only what the parsing raises is a setting's fault: anything else is
     not caught (it was reported as an invalid setting)."""
-    from meg_qc.calculation import initial_meg_qc
-
     def broken(_config):
         raise AttributeError("a bug")
 
-    monkeypatch.setattr(initial_meg_qc, "plugin_settings_for_run", broken)
+    monkeypatch.setattr(calc_settings_reading, "plugin_settings_for_run", broken)
     with pytest.raises(AttributeError, match="a bug"):
-        initial_meg_qc.get_all_config_params(_settings_with(tmp_path, "GENERAL", "ch_types", "mag"))
+        calc_settings_reading.get_all_config_params(_settings_with(tmp_path, "GENERAL", "ch_types", "mag"))
 
 
 def test_a_conversion_says_which_setting_of_a_snapshot_it_cannot_use(tmp_path):

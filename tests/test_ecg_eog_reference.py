@@ -22,6 +22,7 @@ import pandas as pd
 import pytest
 
 from meg_qc.calculation.metrics import ECG_EOG_meg_qc as ee
+from meg_qc.calculation.metrics import ECG_EOG_references as refs
 
 def _ch(name, r, p=0.01):
     return SimpleNamespace(name=name, corr_coef=r, p_value=p, main_peak_magnitude=abs(r))
@@ -55,7 +56,7 @@ def test_simple_metric_with_a_plugin_reference_names_it():
     ("reconstructed-bad", "mne_reconstructed"), ("correlation_megnet", "megnet"),
     ("correlation_anyplugin", "anyplugin")])
 def test_the_source_of_each_method(method, source):
-    assert ee._source_from_method(method) == source
+    assert refs._source_from_method(method) == source
 
 
 # ── the QC report's provenance ────────────────────────────────────────────
@@ -136,7 +137,7 @@ def test_heartbeats_are_found_in_a_component_of_either_sign_despite_a_jump(sign)
     """The recorded channels' ``mean + k * std`` peaks found 2 of 384 beats in
     MOUS's MEGnet cardiac component, whose zero-padded end is one huge step."""
     sig, truth = _heartbeat_component(sign=sign)
-    out, events, _ = ee._preprocess_synthetic_reference(sig, 'ECG', 250.0, {}, 40)
+    out, events, _ = refs._preprocess_synthetic_reference(sig, 'ECG', 250.0, {}, 40)
     assert _share_found(events, truth, 20) > 0.95
     assert len(events) < 1.1 * len(truth)
     # Turned so its beats point up, for the mean heartbeat and the plots.
@@ -146,7 +147,7 @@ def test_heartbeats_are_found_in_a_component_of_either_sign_despite_a_jump(sign)
 @pytest.mark.parametrize("sign", [-1.0, 1.0])
 def test_blinks_are_found_in_a_component_of_either_sign_despite_a_jump(sign):
     sig, truth = _blink_component(sign=sign)
-    out, events, _ = ee._preprocess_synthetic_reference(sig, 'EOG', 250.0, {}, 20)
+    out, events, _ = refs._preprocess_synthetic_reference(sig, 'EOG', 250.0, {}, 20)
     assert _share_found(events, truth, 60) > 0.95
     assert len(events) <= len(truth) + 2
     assert np.median(out[truth]) > np.median(out)
@@ -155,15 +156,15 @@ def test_blinks_are_found_in_a_component_of_either_sign_despite_a_jump(sign):
 def test_a_component_without_blinks_gives_few_events():
     rng = np.random.default_rng(3)
     sig = rng.normal(size=250 * 180)
-    _, events, _ = ee._preprocess_synthetic_reference(sig, 'EOG', 250.0, {}, 20)
+    _, events, _ = refs._preprocess_synthetic_reference(sig, 'EOG', 250.0, {}, 20)
     assert len(events) / 3.0 < 3      # per minute
 
 
 def test_event_agreement_counts_both_ways():
-    out = ee._event_agreement([100, 200, 300, 900], [101, 205, 600], 1000.0, 0.01)
+    out = refs._event_agreement([100, 200, 300, 900], [101, 205, 600], 1000.0, 0.01)
     assert out == {'agreement_precision': 0.5, 'agreement_recall': round(2 / 3, 3),
                    'agreement_tolerance_ms': 10}
-    assert ee._event_agreement([], [1, 2], 1000.0, 0.01) == {}
+    assert refs._event_agreement([], [1, 2], 1000.0, 0.01) == {}
 
 
 # ── how a plugin's reference is used: always, or only when needed ─────────
@@ -209,13 +210,13 @@ def ecg_parts(monkeypatch):
     """ECG_meg_qc with its data and its main analysis replaced: records which
     plugin analyses run, and how."""
     calls = []
-    monkeypatch.setattr(ee, 'load_data', lambda path: (None, '', 'Triux', 'meg'))
+    monkeypatch.setattr(refs, 'load_data', lambda path: (None, '', 'Triux', 'meg'))
 
     def analyze(raw, kind, ref, *, as_main, compare_with=None, **kw):
         calls.append(('main' if as_main else 'own', ref.source, compare_with))
         return [SimpleNamespace(name=f'{kind}channel{"" if as_main else ref.source}')], \
             {'n_events': 5, 'events_rate_per_min': 60.0, 'mean_waveform_ok': True}, 'text', True
-    monkeypatch.setattr(ee, '_analyze_plugin_reference', analyze)
+    monkeypatch.setattr(refs, '_analyze_plugin_reference', analyze)
     return calls
 
 
@@ -224,7 +225,7 @@ def _main(outcome):
     (it failed its checks) or 'missing' (no ECG at all)."""
     def fake(raw, params, internal, channels, lobes, chosen, references):
         events = (np.array([10, 20]), 'recorded ECG') if outcome == 'ok' else (np.array([], int), 'recorded ECG')
-        stand_in = None if outcome == 'ok' else ee.stand_in_reference(references, 'ECG')
+        stand_in = None if outcome == 'ok' else refs.stand_in_reference(references, 'ECG')
         if stand_in is not None:
             return [], {'description': 'stood in'}, 'stood in', [], stand_in, events
         return [], {'description': outcome}, outcome, [], None, events
@@ -233,16 +234,16 @@ def _main(outcome):
 
 @pytest.mark.parametrize("outcome", ["ok", "failed", "missing"])
 def test_always_runs_whatever_the_main_reference_did(ecg_parts, monkeypatch, outcome):
-    monkeypatch.setattr(ee, '_ecg_main', _main(outcome))
-    derivs, simple, text, _ = ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('always')])
+    monkeypatch.setattr(refs, '_ecg_main', _main(outcome))
+    derivs, simple, text, _ = refs.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('always')])
     assert [c[:2] for c in ecg_parts] == [('own', 'fake')]
     assert 'ECGchannelfake' in {d.name for d in derivs}
     assert simple['plugin_references']['fake']['n_events'] == 5
 
 
 def test_always_is_compared_with_the_recorded_reference_when_there_is_one(ecg_parts, monkeypatch):
-    monkeypatch.setattr(ee, '_ecg_main', _main('ok'))
-    ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('always')])
+    monkeypatch.setattr(refs, '_ecg_main', _main('ok'))
+    refs.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[_Ref('always')])
     (_, _, compare_with), = ecg_parts
     assert compare_with[1] == 'recorded ECG' and list(compare_with[0]) == [10, 20]
 
@@ -254,9 +255,9 @@ def test_fallback_runs_only_when_the_main_reference_is_missing_or_fails(
     """With ``fallback`` the plugin is computed and stands in (its files also
     under its own name) only when the recording's own reference is missing or
     fails; otherwise it never runs."""
-    monkeypatch.setattr(ee, '_ecg_main', _main(outcome))
+    monkeypatch.setattr(refs, '_ecg_main', _main(outcome))
     ref = _Ref('fallback')
-    _, _, text, _ = ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[ref])
+    _, _, text, _ = refs.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[ref])
     assert [c[:2] for c in ecg_parts] == expected
     assert ref.computations == computed
     if outcome == 'ok':
@@ -264,9 +265,9 @@ def test_fallback_runs_only_when_the_main_reference_is_missing_or_fails(
 
 
 def test_a_plugin_without_a_reference_says_why(ecg_parts, monkeypatch):
-    monkeypatch.setattr(ee, '_ecg_main', _main('ok'))
+    monkeypatch.setattr(refs, '_ecg_main', _main('ok'))
     ref = _Ref('always', has_signal=False, reason='no component was classified as cardiac')
-    _, _, text, _ = ee.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[ref])
+    _, _, text, _ = refs.ECG_meg_qc({}, {}, 'x.fif', {}, {}, ['mag'], references=[ref])
     assert ecg_parts == []
     assert 'Fake gave no ECG reference: no component was classified as cardiac.' in text
 
@@ -277,7 +278,7 @@ def _no_recorded_ecg(monkeypatch, plugin_ok):
     """_ecg_main on a recording without an ECG channel: which of the plugin
     and the reconstruction ran, in order."""
     order = []
-    monkeypatch.setattr(ee, 'get_ECG_data_choose_method',
+    monkeypatch.setattr(refs, 'get_ECG_data_choose_method',
                         lambda raw, params, reconstruct=True: ('needs_reconstruction', 'No ECG channel found. ', '',
                                                                np.array([]), np.array([])))
 
@@ -285,17 +286,17 @@ def _no_recorded_ecg(monkeypatch, plugin_ok):
         order.append('plugin')
         return [], {'description': 'plugin', 'n_events': 5, 'events_rate_per_min': 60.0,
                     'mean_waveform_ok': plugin_ok}, 'plugin', plugin_ok
-    monkeypatch.setattr(ee, '_analyze_plugin_reference', analyze)
+    monkeypatch.setattr(refs, '_analyze_plugin_reference', analyze)
 
     def reconstructed(raw, params):
         order.append('reconstruction')
         return 'reconstructed-bad', 'The ECG is reconstructed from the magnetometers. ', 'ECG rec', \
             np.zeros(2000), np.array([100, 900])
-    monkeypatch.setattr(ee, '_reconstructed_ecg', reconstructed)
+    monkeypatch.setattr(refs, '_reconstructed_ecg', reconstructed)
     raw = SimpleNamespace(info={'sfreq': 1000.0}, ch_names=[])
     internal = {'ecg_epoch_tmin': -0.04, 'ecg_epoch_tmax': 0.04}
     params = {'norm_lvl': 1, 'gaussian_sigma': 4, 'thresh_lvl_peakfinder': 5}
-    out = ee._ecg_main(raw, params, internal, {}, {}, ['mag'], [_Ref('fallback')])
+    out = refs._ecg_main(raw, params, internal, {}, {}, ['mag'], [_Ref('fallback')])
     return order, out
 
 

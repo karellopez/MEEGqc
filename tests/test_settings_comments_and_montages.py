@@ -13,8 +13,8 @@ import mne
 import numpy as np
 import pytest
 
-from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.outputs import columns
+from meg_qc.calculation import loading
 
 #: A comment whose stated default its value no longer is, reported and not
 #: changed (the value is what MEEGqc computes with): [ECG] allowed_range_of_peaks_stds
@@ -83,7 +83,7 @@ def test_a_renamed_montage_is_read_as_mne_reads_it_and_mne_s_warning_is_said(old
     names = ["Fp1", "Fp2", "C3", "C4", "O1", "O2", "Cz"]
     with warnings.catch_warnings():
         warnings.simplefilter("error")          # MNE's warning is caught and said, never raised nor lost
-        raw, said = imq.apply_eeg_montage(_eeg(names), {"montage": old})
+        raw, said = loading.apply_eeg_montage(_eeg(names), {"montage": old})
     assert said.startswith(f"Applied montage: {old} (MNE: ") and new in said and "deprecated" in said
     as_mne_reads = _eeg(names)
     as_mne_reads.set_montage(mne.channels.make_standard_montage(new))
@@ -92,5 +92,5 @@ def test_a_renamed_montage_is_read_as_mne_reads_it_and_mne_s_warning_is_said(old
 
 
 def test_a_montage_mne_does_not_rename_says_nothing_more():
-    raw, said = imq.apply_eeg_montage(_eeg(["Fp1", "Fp2", "Cz"]), {"montage": "colin27_1020"})
+    raw, said = loading.apply_eeg_montage(_eeg(["Fp1", "Fp2", "Cz"]), {"montage": "colin27_1020"})
     assert said == "Applied montage: colin27_1020"

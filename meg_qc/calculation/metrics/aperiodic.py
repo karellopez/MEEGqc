@@ -253,7 +253,7 @@ def _left_out_sentence(f: np.ndarray, keep: np.ndarray, l_freq, h_freq) -> str:
 def filter_response(freqs, sfreq: float, filtering: Optional[dict]) -> Tuple[Optional[np.ndarray], str]:
     """Which bins of ``freqs`` keep their power within :data:`FILTER_TOLERANCE`
     of what it was under the filter ``filtering`` (``[Filtering]`` as MEEGqc
-    reads it, and as :func:`meg_qc.calculation.initial_meg_qc._filter`
+    reads it, and as :func:`meg_qc.calculation.filtering.filter_and_resample`
     applies it: MNE's filter, its default zero phase, an IIR filter forward
     and backward), and a sentence saying which bins it leaves out (""
     when none). ``(None, "")`` without filtering."""

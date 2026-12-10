@@ -2,7 +2,6 @@
 """Utilities for generating Global Quality Index reports."""
 
 import configparser
-from statistics import mean
 from typing import Optional, Dict
 
 import pandas as pd
@@ -11,6 +10,7 @@ from meg_qc.outputs import (
     Analysis, Found, Recording, beside, found_for, listed_as, listed_name, next_attempt, path_for, read, scan,
     select, write,
 )
+from meg_qc.calculation.settings_reading import _read_settings
 from meg_qc.outputs.kinds import MODALITIES
 from meg_qc.summaries import (
     CORRELATION_THRESHOLD, bad_channel_percent, channel_types_of, high_correlations, mean_or_none, muscle_percent,
@@ -160,6 +160,257 @@ def is_synthetic(source: str) -> bool:
     return str(source).strip().lower() not in ("recorded", "correlation_recorded", "none", "unknown", "")
 
 
+#: The words the GQI summary's tables name each channel type by.
+_SENSOR_NAMES = {"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}
+
+#: The GQI's default thresholds and weights, overridden by the settings.
+_DEFAULT_THRESHOLDS = {
+    "ch": {"start": 5.0, "end": 30.0, "weight": 0.32},
+    "corr": {"start": 5.0, "end": 25.0, "weight": 0.24},
+    "mus": {"start": 1.0, "end": 10.0, "weight": 0.24},
+    "psd": {"start": 1.0, "end": 5.0, "weight": 0.2},
+}
+
+
+def _channel_table(source) -> pd.DataFrame:
+    """A table of the noisy and flat channels of each type."""
+    rows = []
+    for sensor_type in ["mag", "grad", "eeg"]:
+        data_for_sensor = _safe_dict(_safe_dict(source).get(sensor_type))
+        n_noisy = data_for_sensor.get("number_of_noisy_ch")
+        p_noisy = data_for_sensor.get("percent_of_noisy_ch")
+        n_flat = data_for_sensor.get("number_of_flat_ch")
+        p_flat = data_for_sensor.get("percent_of_flat_ch")
+        rows.append({"Metric": "Noisy Channels", sensor_type: _format_count_percent(n_noisy, p_noisy)})
+        rows.append({"Metric": "Flat Channels", sensor_type: _format_count_percent(n_flat, p_flat)})
+    df = pd.DataFrame(rows)
+    df = df.groupby("Metric").first().reset_index()
+    return df.rename(columns=_SENSOR_NAMES)
+
+
+def _stored_or(stored, counted):
+    """A total as the metrics stored it, else as counted."""
+    return counted if stored is None else stored
+
+
+def _epoch_totals(data_for_sensor: dict) -> tuple:
+    """A channel type's noisy and flat epochs, their counts and shares: as
+    stored, else counted from the per-epoch details."""
+    total_noisy = data_for_sensor.get("total_num_noisy_ep")
+    total_noisy_pct = data_for_sensor.get("total_perc_noisy_ep")
+    total_flat = data_for_sensor.get("total_num_flat_ep")
+    total_flat_pct = data_for_sensor.get("total_perc_flat_ep")
+
+    details = data_for_sensor.get("details")
+    if isinstance(details, list) and details:
+        total_epochs = len(details)
+        noisy_count = sum(1 for item in details if item.get("epoch_too_noisy") is True)
+        flat_count = sum(1 for item in details if item.get("epoch_too_flat") is True)
+        total_noisy = _stored_or(total_noisy, noisy_count)
+        total_flat = _stored_or(total_flat, flat_count)
+        total_noisy_pct = _stored_or(total_noisy_pct, round(noisy_count / total_epochs * 100, 1))
+        total_flat_pct = _stored_or(total_flat_pct, round(flat_count / total_epochs * 100, 1))
+
+    return total_noisy, total_noisy_pct, total_flat, total_flat_pct
+
+
+def _epoch_table(source) -> pd.DataFrame:
+    """A table of the noisy and flat epochs of each type."""
+    rows = []
+    for sensor_type in ["mag", "grad", "eeg"]:
+        data_for_sensor = _safe_dict(_safe_dict(source).get(sensor_type))
+        total_noisy, total_noisy_pct, total_flat, total_flat_pct = _epoch_totals(data_for_sensor)
+        rows.append(
+            {
+                "Sensor Type": _SENSOR_NAMES.get(sensor_type, sensor_type.upper()),
+                "Noisy Epochs": _format_count_percent(total_noisy, total_noisy_pct),
+                "Flat Epochs": _format_count_percent(total_flat, total_flat_pct),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _amplitude_part(data: dict, key: str, whole: str, epochs: str, level: str):
+    """STD's or PtP's part of the summary (``key``: ``STD`` or
+    ``PTP_MANUAL``): its channel table, its epoch table, its level and its
+    epochs' multiplier (``NA`` when the measure is absent; a CTF recording's
+    from its gradiometers)."""
+    if not bool(data.get(key)):
+        return pd.DataFrame(), pd.DataFrame(), "NA", "NA"
+    # ``<epochs>`` can be ``null`` in the metrics JSON: ``_safe_dict`` gives a
+    # dictionary before the multiplier is requested.
+    return (_channel_table(data[key][whole]), _epoch_table(_safe_dict(data[key].get(epochs, {}))),
+            _get_sensor_param(data.get(key, {}), whole, level),
+            _get_sensor_param(data.get(key, {}), epochs, "noisy_channel_multiplier"))
+
+
+def _psd_table(noise_mag, noise_grad, noise_eeg=None) -> pd.DataFrame:
+    """A table with global PSD noise percentages."""
+    df = pd.DataFrame([
+        {"Metric": "Noise Power", "mag": noise_mag, "grad": noise_grad, "eeg": noise_eeg}
+    ])
+
+    def _fmt_noise(val):
+        return f"{val:.2f}%" if val is not None else "NA"
+
+    df["mag"] = df["mag"].map(_fmt_noise)
+    df["grad"] = df["grad"].map(_fmt_noise)
+    df["eeg"] = df["eeg"].map(_fmt_noise)
+    return df.rename(columns=_SENSOR_NAMES)
+
+
+def _thresholds_of(gqi_settings: Optional[dict]) -> dict:
+    """The GQI's thresholds and weights: the defaults, each part overridden
+    by the settings' when given."""
+    thresholds = {key: dict(value) for key, value in _DEFAULT_THRESHOLDS.items()}
+    if gqi_settings is not None:
+        # Override defaults with user supplied thresholds when available
+        for key, val in gqi_settings.items():
+            if isinstance(val, dict):
+                thresholds[key] = {**thresholds.get(key, {}), **val}
+    return thresholds
+
+
+def _quality(M, start, end) -> float:
+    """Linear quality value between ``start`` and ``end`` thresholds."""
+    if M <= start:
+        return 1.0
+    if M >= end:
+        return 0.0
+    f = (M - start) / (end - start)
+    return 1.0 - f
+
+
+def _quality_or_one(M, part: dict) -> float:
+    """The quality of a measure (:func:`_quality` within its part's range),
+    1 when it was not measured."""
+    return _quality(M, part["start"], part["end"]) if M is not None else 1.0
+
+
+def _correlation_table(data: dict, section: str, contamination_key: str, threshold: float):
+    """A table with the channels whose |correlation| with the ECG or EOG
+    lies above ``threshold`` (its column named after it): no count ("NA")
+    for a channel type the recording lacks, of which it has 0 channels. The
+    percentages the GQI averages are every type's, as GQI 1 has always
+    averaged them (0 for a type the recording lacks). ``(table,
+    percentages)``; an empty table when the measure is absent."""
+    if not bool(data.get(section)):
+        return pd.DataFrame(), []
+    results = []
+    percentages = []
+    has = channel_types_of(data)
+    for sensor_type, high_corr, total, percent in high_correlations(data, section, contamination_key, threshold):
+        percentages.append(percent)
+        results.append(
+            {
+                "Sensor Type": _SENSOR_NAMES.get(sensor_type, sensor_type.upper()),
+                high_correlation_column(threshold): (f"{high_corr} ({percent:.1f}%)"
+                                                     if has is None or sensor_type in has else "NA"),
+                "Total Channels": total,
+            }
+        )
+    return pd.DataFrame(results), percentages
+
+
+def _is_noisy(desc: str) -> bool:
+    """Return ``True`` if the description indicates a noisy channel."""
+    noisy_markers = ["too noisy", "does not have expected", "can not be detected"]
+    return any(m in desc for m in noisy_markers)
+
+
+def _correlation_quality(noisy: bool, pct, weight: float, part: dict) -> float:
+    """The quality of the ECG's or EOG's correlations: 0.5 for a noisy
+    reference, else :func:`_quality` of the share of channels highly
+    correlated; 1 when it does not count (no weight)."""
+    return (
+        0.5 if noisy else _quality(pct, part["start"], part["end"])
+        if weight
+        else 1.0
+    )
+
+
+def _gqi(thresholds: dict, weights: dict, qualities: dict, compute_gqi: bool) -> tuple:
+    """The GQI from each part's quality and weight (scaled to 0 to 100), and
+    each part's penalty; ``(None, {})`` when it is not computed."""
+    # Sum of weights used for normalizing the GQI calculation
+    weights_sum = (
+        thresholds["ch"]["weight"] + weights["ecg"] + weights["eog"] + thresholds["mus"]["weight"]
+        + thresholds["psd"]["weight"]
+    )
+    if weights_sum == 0:
+        weights_sum = 1.0
+    if not compute_gqi:
+        return None, {}
+    q_ch, q_corr_ecg, q_corr_eog, q_mus, q_psd = (qualities[k] for k in ("ch", "ecg", "eog", "mus", "psd"))
+    # Weighted combination of quality scores scaled to 0-100
+    GQI = round(
+        100.0
+        * (
+            thresholds["ch"]["weight"] * q_ch
+            + weights["ecg"] * q_corr_ecg
+            + weights["eog"] * q_corr_eog
+            + thresholds["mus"]["weight"] * q_mus
+            + thresholds["psd"]["weight"] * q_psd
+        )
+        / weights_sum,
+        2,
+    )
+    # Penalties reflect the individual contribution of each metric
+    penalties = {
+        "ch": 100 * thresholds["ch"]["weight"] * (1 - q_ch) / weights_sum,
+        "corr": 100 * (weights["ecg"] * (1 - q_corr_ecg) + weights["eog"] * (1 - q_corr_eog)) / weights_sum,
+        "mus": 100 * thresholds["mus"]["weight"] * (1 - q_mus) / weights_sum,
+        "psd": 100 * thresholds["psd"]["weight"] * (1 - q_psd) / weights_sum,
+    }
+    return GQI, penalties
+
+
+def _switches(data: dict, gqi_settings: Optional[dict]) -> tuple:
+    """Whether the GQI is computed (STD, PSD and PtP are needed) and
+    whether the ECG and EOG correlations count in it (both must be there)."""
+    compute_gqi = True
+    include_corr = True
+    if gqi_settings is not None:
+        # Override default behavior when configuration is provided
+        compute_gqi = gqi_settings.get("compute_gqi", True)
+        include_corr = gqi_settings.get("include_ecg_eog", True)
+
+    # If correlation metrics are missing treat it as disabled
+    if not (bool(data.get("ECG")) and bool(data.get("EOG"))):
+        include_corr = False
+
+    # Only compute GQI when mandatory metrics are available
+    compute_gqi = (
+        compute_gqi
+        and bool(data.get("STD"))
+        and bool(data.get("PSD"))
+        and bool(data.get("PTP_MANUAL"))
+    )
+    return compute_gqi, include_corr
+
+
+def _references_of(json_file: Found, data: dict, gqi_settings: Optional[dict]) -> dict:
+    """Where each reference came from (recorded, mne_reconstructed or a
+    plugin's name), and whether the settings leave it out of the GQI."""
+    exclude_synthetic = bool((gqi_settings or {}).get("exclude_synthetic_references", False))
+    ecg_source = reference_source(json_file, "ECG", data) if bool(data.get("ECG")) else "none"
+    eog_source = reference_source(json_file, "EOG", data) if bool(data.get("EOG")) else "none"
+    return {
+        "ecg_signal_source": ecg_source,
+        "eog_signal_source": eog_source,
+        "ecg_left_out_of_gqi": exclude_synthetic and is_synthetic(ecg_source),
+        "eog_left_out_of_gqi": exclude_synthetic and is_synthetic(eog_source),
+    }
+
+
+def _correlation_weights(thresholds: dict, include_corr: bool, data: dict, references: dict) -> dict:
+    """The correlation weight split equally between ECG and EOG: each its
+    half when it counts (included, present, not left out), else 0."""
+    weight_corr_each = thresholds["corr"]["weight"] / 2
+    return {kind: weight_corr_each if include_corr and bool(data.get(kind.upper()))
+            and not references[f"{kind}_left_out_of_gqi"] else 0.0 for kind in ("ecg", "eog")}
+
+
 def create_summary_report(
     json_file: Found,
     file_name: str = "first_sight_report.json",
@@ -188,322 +439,57 @@ def create_summary_report(
 
     # Retrieve nested structures safely in case metrics were not computed
     muscle = _safe_dict(data.get("MUSCLE"))
-    psd = _safe_dict(data.get("PSD"))
-    psd_global = _safe_dict(psd.get("PSD_global"))
-
-    # Number of events used when computing the muscle metric
-    total_events = muscle.get("total_number_of_events")
+    psd_global = _safe_dict(_safe_dict(data.get("PSD")).get("PSD_global"))
 
     # Percentage of power attributed to noise for each sensor type (the
     # measures are computed in meg_qc.summaries, which stores them too)
-    noisy_power_mag = noise_power_percent(psd_global, "mag")
-    noisy_power_grad = noise_power_percent(psd_global, "grad")
-    noisy_power_eeg = noise_power_percent(psd_global, "eeg")
-
+    noise = {kind: noise_power_percent(psd_global, kind) for kind in ("mag", "grad", "eeg")}
     # Average noise level across available sensor types. For CTF data only the
     # gradiometer branch is available, but Elekta data (mag+grad) keeps the
     # original averaging behavior unchanged. EEG data adds another branch.
-    noise_values = [v for v in [noisy_power_mag, noisy_power_grad, noisy_power_eeg] if v is not None]
-    if noise_values:
-        M_psd = mean(noise_values)
-    else:
-        M_psd = None
+    M_psd = mean_or_none([v for v in noise.values() if v is not None])
 
-    # Determine which metrics are available
-    std_present = bool(data.get("STD"))
-    psd_present = bool(data.get("PSD"))
-    ptp_present = bool(data.get("PTP_MANUAL"))
-    ecg_present = bool(data.get("ECG"))
-    eog_present = bool(data.get("EOG"))
-
-    compute_gqi = True
-    include_corr = True
+    compute_gqi, include_corr = _switches(data, gqi_settings)
     # The absolute correlation above which a channel counts as highly
     # correlated ([GlobalQualityIndex] correlation_threshold).
     threshold = correlation_threshold_of(gqi_settings)
-    if gqi_settings is not None:
-        # Override default behavior when configuration is provided
-        compute_gqi = gqi_settings.get("compute_gqi", True)
-        include_corr = gqi_settings.get("include_ecg_eog", True)
 
-    # If correlation metrics are missing treat it as disabled
-    if not (ecg_present and eog_present):
-        include_corr = False
-
-    # Only compute GQI when mandatory metrics are available
-    compute_gqi = (
-        compute_gqi
-        and std_present
-        and psd_present
-        and ptp_present
-    )
-
-    def build_summary_table(source):
-        """Return a table summarizing noisy and flat channels."""
-        rows = []
-        sensor_map = {"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}
-        for sensor_type in ["mag", "grad", "eeg"]:
-            data_for_sensor = _safe_dict(_safe_dict(source).get(sensor_type))
-            n_noisy = data_for_sensor.get("number_of_noisy_ch")
-            p_noisy = data_for_sensor.get("percent_of_noisy_ch")
-            n_flat = data_for_sensor.get("number_of_flat_ch")
-            p_flat = data_for_sensor.get("percent_of_flat_ch")
-            rows.append({"Metric": "Noisy Channels", sensor_type: _format_count_percent(n_noisy, p_noisy)})
-            rows.append({"Metric": "Flat Channels", sensor_type: _format_count_percent(n_flat, p_flat)})
-        df = pd.DataFrame(rows)
-        df = df.groupby("Metric").first().reset_index()
-        return df.rename(columns=sensor_map)
-
-    def build_epoch_summary(source):
-        """Return a table summarizing noisy and flat epochs."""
-        def _resolve_epoch_totals(data_for_sensor):
-            total_noisy = data_for_sensor.get("total_num_noisy_ep")
-            total_noisy_pct = data_for_sensor.get("total_perc_noisy_ep")
-            total_flat = data_for_sensor.get("total_num_flat_ep")
-            total_flat_pct = data_for_sensor.get("total_perc_flat_ep")
-
-            details = data_for_sensor.get("details")
-            if isinstance(details, list) and details:
-                total_epochs = len(details)
-                noisy_count = sum(1 for item in details if item.get("epoch_too_noisy") is True)
-                flat_count = sum(1 for item in details if item.get("epoch_too_flat") is True)
-                if total_noisy is None:
-                    total_noisy = noisy_count
-                if total_flat is None:
-                    total_flat = flat_count
-                if total_noisy_pct is None:
-                    total_noisy_pct = round(noisy_count / total_epochs * 100, 1)
-                if total_flat_pct is None:
-                    total_flat_pct = round(flat_count / total_epochs * 100, 1)
-
-            return total_noisy, total_noisy_pct, total_flat, total_flat_pct
-
-        rows = []
-        sensor_map = {"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}
-        for sensor_type in ["mag", "grad", "eeg"]:
-            data_for_sensor = _safe_dict(_safe_dict(source).get(sensor_type))
-            total_noisy, total_noisy_pct, total_flat, total_flat_pct = _resolve_epoch_totals(data_for_sensor)
-            rows.append(
-                {
-                    "Sensor Type": sensor_map.get(sensor_type, sensor_type.upper()),
-                    "Noisy Epochs": _format_count_percent(
-                        total_noisy,
-                        total_noisy_pct,
-                    ),
-                    "Flat Epochs": _format_count_percent(
-                        total_flat,
-                        total_flat_pct,
-                    ),
-                }
-            )
-        return pd.DataFrame(rows)
-
-    if std_present:
-        general_df = build_summary_table(data["STD"]["STD_all_time_series"])
-        std_epoch_df = build_epoch_summary(_safe_dict(data["STD"].get("STD_epoch", {})))
-        std_lvl = _get_sensor_param(data.get("STD", {}), "STD_all_time_series", "std_lvl")
-        # ``STD_epoch`` can be ``null`` in the metrics JSON. Applying ``_safe_dict``
-        # twice ensures we always operate on a dictionary before requesting the
-        # sensor multiplier. For CTF data the value is taken from gradiometers.
-        std_epoch_lvl = _get_sensor_param(
-            data.get("STD", {}), "STD_epoch", "noisy_channel_multiplier"
-        )
-    else:
-        general_df = pd.DataFrame()
-        std_epoch_df = pd.DataFrame()
-        std_lvl = "NA"
-        std_epoch_lvl = "NA"
-
-    if ptp_present:
-        ptp_df = build_summary_table(data["PTP_MANUAL"]["ptp_manual_all"])
-        ptp_epoch_df = build_epoch_summary(_safe_dict(data["PTP_MANUAL"].get("ptp_manual_epoch", {})))
-        ptp_lvl = _get_sensor_param(data.get("PTP_MANUAL", {}), "ptp_manual_all", "ptp_lvl")
-        # ``ptp_manual_epoch`` can also be ``null``. By wrapping the nested
-        # ``get`` calls with ``_safe_dict`` we ensure a default dictionary and
-        # avoid ``AttributeError`` when extracting the multiplier. For CTF data
-        # the gradiometer entry is used instead of failing on the missing mag.
-        ptp_epoch_lvl = _get_sensor_param(
-            data.get("PTP_MANUAL", {}), "ptp_manual_epoch", "noisy_channel_multiplier"
-        )
-    else:
-        ptp_df = pd.DataFrame()
-        ptp_epoch_df = pd.DataFrame()
-        ptp_lvl = "NA"
-        ptp_epoch_lvl = "NA"
-
-    def build_psd_summary(noise_mag, noise_grad, noise_eeg=None):
-        """Return a table with global PSD noise percentages."""
-        df = pd.DataFrame([
-            {"Metric": "Noise Power", "mag": noise_mag, "grad": noise_grad, "eeg": noise_eeg}
-        ])
-
-        def _fmt_noise(val):
-            return f"{val:.2f}%" if val is not None else "NA"
-
-        df["mag"] = df["mag"].map(_fmt_noise)
-        df["grad"] = df["grad"].map(_fmt_noise)
-        df["eeg"] = df["eeg"].map(_fmt_noise)
-        return df.rename(columns={"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"})
-
-    psd_df = build_psd_summary(noisy_power_mag, noisy_power_grad, noisy_power_eeg)
-
-    # Default thresholds and weights for the GQI formula
-    thresholds = {
-        "ch": {"start": 5.0, "end": 30.0, "weight": 0.32},
-        "corr": {"start": 5.0, "end": 25.0, "weight": 0.24},
-        "mus": {"start": 1.0, "end": 10.0, "weight": 0.24},
-        "psd": {"start": 1.0, "end": 5.0, "weight": 0.2},
-    }
-    if gqi_settings is not None:
-        # Override defaults with user supplied thresholds when available
-        for key, val in gqi_settings.items():
-            if isinstance(val, dict):
-                thresholds[key] = {**thresholds.get(key, {}), **val}
-
-    def quality_q(M, start, end):
-        """Linear quality value between ``start`` and ``end`` thresholds."""
-        if M <= start:
-            return 1.0
-        if M >= end:
-            return 0.0
-        f = (M - start) / (end - start)
-        return 1.0 - f
-
-    def count_high_correlations_from_details(section, contamination_key):
-        """Return a table with channels having |corr| above the threshold for
-        ECG/EOG (its column named after it): no count ("NA") for a channel
-        type the recording lacks, of which it has 0 channels. The percentages
-        the GQI averages are every type's, as GQI 1 has always averaged them
-        (0 for a type the recording lacks)."""
-        results = []
-        percentages = []
-        sensor_map = {"mag": "MAGNETOMETERS", "grad": "GRADIOMETERS", "eeg": "EEG CHANNELS"}
-        has = channel_types_of(data)
-        for sensor_type, high_corr, total, percent in high_correlations(data, section, contamination_key,
-                                                                         threshold):
-            percentages.append(percent)
-            results.append(
-                {
-                    "Sensor Type": sensor_map.get(sensor_type, sensor_type.upper()),
-                    high_correlation_column(threshold): (f"{high_corr} ({percent:.1f}%)"
-                                                         if has is None or sensor_type in has else "NA"),
-                    "Total Channels": total,
-                }
-            )
-        return pd.DataFrame(results), percentages
+    general_df, std_epoch_df, std_lvl, std_epoch_lvl = _amplitude_part(
+        data, "STD", "STD_all_time_series", "STD_epoch", "std_lvl")
+    ptp_df, ptp_epoch_df, ptp_lvl, ptp_epoch_lvl = _amplitude_part(
+        data, "PTP_MANUAL", "ptp_manual_all", "ptp_manual_epoch", "ptp_lvl")
+    psd_df = _psd_table(noise["mag"], noise["grad"], noise["eeg"])
+    thresholds = _thresholds_of(gqi_settings)
 
     # Summaries of ECG and EOG channel correlations
-    if ecg_present:
-        ecg_df, ecg_percents = count_high_correlations_from_details(
-            "ECG", "all_channels_ranked_by_ECG_contamination_level"
-        )
-    else:
-        ecg_df, ecg_percents = pd.DataFrame(), []
-
-    if eog_present:
-        eog_df, eog_percents = count_high_correlations_from_details(
-            "EOG", "all_channels_ranked_by_EOG_contamination_level"
-        )
-    else:
-        eog_df, eog_percents = pd.DataFrame(), []
-
-    def is_noisy(desc: str) -> bool:
-        """Return ``True`` if the description indicates a noisy channel."""
-        noisy_markers = ["too noisy", "does not have expected", "can not be detected"]
-        return any(m in desc for m in noisy_markers)
-
-    ecg_desc = str(_safe_dict(data.get("ECG")).get("description", "")).lower()
-    eog_desc = str(_safe_dict(data.get("EOG")).get("description", "")).lower()
-    ecg_noisy = is_noisy(ecg_desc)
-    eog_noisy = is_noisy(eog_desc)
+    ecg_df, ecg_percents = _correlation_table(data, "ECG", "all_channels_ranked_by_ECG_contamination_level",
+                                              threshold)
+    eog_df, eog_percents = _correlation_table(data, "EOG", "all_channels_ranked_by_EOG_contamination_level",
+                                              threshold)
 
     # Average percentage of bad (noisy or flat) channels for STD and PTP
-    std_pct = bad_channel_percent(data["STD"].get("STD_all_time_series")) if std_present else None
-    ptp_pct = bad_channel_percent(data["PTP_MANUAL"].get("ptp_manual_all")) if ptp_present else None
-
-    vals = [v for v in (std_pct, ptp_pct) if v is not None]
-    bad_pct = mean(vals) if vals else None
-
+    std_pct = bad_channel_percent(data["STD"].get("STD_all_time_series")) if bool(data.get("STD")) else None
+    ptp_pct = bad_channel_percent(data["PTP_MANUAL"].get("ptp_manual_all")) if bool(data.get("PTP_MANUAL")) else None
+    bad_pct = mean_or_none([v for v in (std_pct, ptp_pct) if v is not None])
     ecg_pct = mean_or_none(ecg_percents)
     eog_pct = mean_or_none(eog_percents)
 
-    # Where each reference came from (recorded, mne_reconstructed or a
-    # plugin's name), and whether the settings leave it out of the GQI.
-    exclude_synthetic = bool((gqi_settings or {}).get("exclude_synthetic_references", False))
-    ecg_source = reference_source(json_file, "ECG", data) if ecg_present else "none"
-    eog_source = reference_source(json_file, "EOG", data) if eog_present else "none"
-    ecg_left_out = exclude_synthetic and is_synthetic(ecg_source)
-    eog_left_out = exclude_synthetic and is_synthetic(eog_source)
-
-    # Correlation weight is split equally between ECG and EOG
-    weight_corr_each = thresholds["corr"]["weight"] / 2
-    weight_ecg = weight_corr_each if include_corr and ecg_present and not ecg_left_out else 0.0
-    weight_eog = weight_corr_each if include_corr and eog_present and not eog_left_out else 0.0
-
-    # Quality score for ECG and EOG correlations
-    q_corr_ecg = (
-        0.5 if ecg_noisy else quality_q(ecg_pct, thresholds["corr"]["start"], thresholds["corr"]["end"])
-        if weight_ecg
-        else 1.0
-    )
-    q_corr_eog = (
-        0.5 if eog_noisy else quality_q(eog_pct, thresholds["corr"]["start"], thresholds["corr"]["end"])
-        if weight_eog
-        else 1.0
-    )
-
-    muscle_events = _safe_dict(muscle.get("zscore_thresholds")).get("number_muscle_events")
+    references = _references_of(json_file, data, gqi_settings)
+    weights = _correlation_weights(thresholds, include_corr, data, references)
     muscle_pct = muscle_percent(muscle)
-
-    if bad_pct is not None:
-        q_ch = quality_q(bad_pct, thresholds["ch"]["start"], thresholds["ch"]["end"])
-    else:
-        q_ch = 1.0
-
-    if muscle_pct is not None:
-        q_mus = quality_q(muscle_pct, thresholds["mus"]["start"], thresholds["mus"]["end"])
-    else:
-        q_mus = 1.0
-
-    if M_psd is not None:
-        q_psd = quality_q(M_psd, thresholds["psd"]["start"], thresholds["psd"]["end"])
-    else:
-        q_psd = 1.0
-
-    # Sum of weights used for normalizing the GQI calculation
-    weights_sum = (
-        thresholds["ch"]["weight"] + weight_ecg + weight_eog + thresholds["mus"]["weight"] + thresholds["psd"]["weight"]
-    )
-    if weights_sum == 0:
-        weights_sum = 1.0
-
-    if compute_gqi:
-        # Weighted combination of quality scores scaled to 0-100
-        GQI = round(
-            100.0
-            * (
-                thresholds["ch"]["weight"] * q_ch
-                + weight_ecg * q_corr_ecg
-                + weight_eog * q_corr_eog
-                + thresholds["mus"]["weight"] * q_mus
-                + thresholds["psd"]["weight"] * q_psd
-            )
-            / weights_sum,
-            2,
-        )
-        # Penalties reflect the individual contribution of each metric
-        penalties = {
-            "ch": 100 * thresholds["ch"]["weight"] * (1 - q_ch) / weights_sum,
-            "corr": 100 * (weight_ecg * (1 - q_corr_ecg) + weight_eog * (1 - q_corr_eog)) / weights_sum,
-            "mus": 100 * thresholds["mus"]["weight"] * (1 - q_mus) / weights_sum,
-            "psd": 100 * thresholds["psd"]["weight"] * (1 - q_psd) / weights_sum,
-        }
-    else:
-        GQI = None
-        penalties = {}
+    qualities = {
+        "ch": _quality_or_one(bad_pct, thresholds["ch"]),
+        "ecg": _correlation_quality(_is_noisy(str(_safe_dict(data.get("ECG")).get("description", "")).lower()),
+                                    ecg_pct, weights["ecg"], thresholds["corr"]),
+        "eog": _correlation_quality(_is_noisy(str(_safe_dict(data.get("EOG")).get("description", "")).lower()),
+                                    eog_pct, weights["eog"], thresholds["corr"]),
+        "mus": _quality_or_one(muscle_pct, thresholds["mus"]),
+        "psd": _quality_or_one(M_psd, thresholds["psd"]),
+    }
+    GQI, penalties = _gqi(thresholds, weights, qualities, compute_gqi)
 
     # Collate all results into a JSON-friendly structure
-    summary_data = {
+    return {
         "file_name": file_name,
         "GQI": GQI,
         "STD_time_series": general_df.to_dict(orient="records"),
@@ -513,14 +499,10 @@ def create_summary_report(
         "ECG_correlation_summary": ecg_df.to_dict(orient="records"),
         "EOG_correlation_summary": eog_df.to_dict(orient="records"),
         "PSD_noise_summary": psd_df.to_dict(orient="records"),
-        "Muscle_events": {"# Muscle Events": muscle_events, "total_number_of_events": total_events},
+        "Muscle_events": {"# Muscle Events": _safe_dict(muscle.get("zscore_thresholds")).get("number_muscle_events"),
+                          "total_number_of_events": muscle.get("total_number_of_events")},
         "GQI_penalties": penalties,
-        "references": {
-            "ecg_signal_source": ecg_source,
-            "eog_signal_source": eog_source,
-            "ecg_left_out_of_gqi": ecg_left_out,
-            "eog_left_out_of_gqi": eog_left_out,
-        },
+        "references": references,
         "GQI_metrics": {
             "bad_pct": bad_pct,
             "std_pct": std_pct,
@@ -537,8 +519,6 @@ def create_summary_report(
             "ptp_epoch_lvl": ptp_epoch_lvl,
         },
     }
-
-    return summary_data
 
 def _group_table(rows) -> pd.DataFrame:
     """A GQI group table from its rows (one per recording), ``task`` first."""
@@ -574,7 +554,6 @@ def generate_gqi_summary(analysis: Analysis, config_file: str) -> None:
     """
     # Load user configuration to retrieve GQI settings: a file that cannot
     # be read stops here, with a sentence, before anything is written.
-    from meg_qc.calculation.meg_qc_pipeline import _read_settings, flatten_summary_metrics
     qc_params = _read_settings(config_file)
     gqi_params = qc_params.get("GlobalQualityIndex")
 
@@ -622,3 +601,110 @@ def generate_gqi_summary(analysis: Analysis, config_file: str) -> None:
     from meg_qc.derivative_description import write_description
     write_description(analysis, "Global Quality Index")
     print(f"Attempt {attempt} completed: {len(metrics)} recording(s) summarized in {analysis.root}")
+
+
+def _parse_count_percent(val: str):
+    """Return ``(count, percent)`` from strings like ``"10 (5.0%)"``."""
+    if not isinstance(val, str):
+        return val, None
+    try:
+        if "(" in val and "%" in val:
+            count_str, rest = val.split("(", 1)
+            count = float(count_str.strip())
+            percent = float(rest.strip().strip(")% "))
+            return count, percent
+        if val.endswith("%"):
+            return None, float(val.strip("%"))
+        return float(val), None
+    except Exception:
+        return None, None
+
+
+def _parse_percent(val: str):
+    """Parse a percentage string like ``"10.5%"``."""
+    if isinstance(val, str):
+        try:
+            return float(val.strip().strip("%"))
+        except Exception:
+            return None
+    return float(val)
+
+
+#: The columns of a GQI summary's tables by channel type, and the short
+#: name each type has in the flattened row.
+_TYPE_COLUMNS = [("MAGNETOMETERS", "mag"), ("GRADIOMETERS", "grad"), ("EEG CHANNELS", "eeg")]
+
+
+def _sensor_key(sensor_type_str):
+    """Map human-readable sensor names to short keys."""
+    if sensor_type_str == "MAGNETOMETERS":
+        return "mag"
+    elif sensor_type_str == "GRADIOMETERS":
+        return "grad"
+    elif sensor_type_str == "EEG CHANNELS":
+        return "eeg"
+    return sensor_type_str.lower().replace(" ", "_")
+
+
+def _time_series_columns(row: dict, items, prefix: str) -> None:
+    """The noisy and flat channels of the whole recording (``<prefix>_ts_``)."""
+    for item in items:
+        metric = item.get("Metric", "").replace(" ", "_").lower()
+        for col_name, short in _TYPE_COLUMNS:
+            num, pct = _parse_count_percent(item.get(col_name, ""))
+            row[f"{prefix}_ts_{metric}_{short}_num"] = num
+            row[f"{prefix}_ts_{metric}_{short}_percentage"] = pct
+
+
+def _epoch_columns(row: dict, items, prefix: str) -> None:
+    """The noisy and flat epochs of each channel type (``<prefix>_ep_``)."""
+    for item in items:
+        sensor = _sensor_key(item.get("Sensor Type", ""))
+        num_noisy, pct_noisy = _parse_count_percent(item.get("Noisy Epochs", ""))
+        num_flat, pct_flat = _parse_count_percent(item.get("Flat Epochs", ""))
+        row[f"{prefix}_ep_{sensor}_noisy_num"] = num_noisy
+        row[f"{prefix}_ep_{sensor}_noisy_percentage"] = pct_noisy
+        row[f"{prefix}_ep_{sensor}_flat_num"] = num_flat
+        row[f"{prefix}_ep_{sensor}_flat_percentage"] = pct_flat
+
+
+def _correlation_columns(row: dict, items, prefix: str) -> None:
+    """The channels highly correlated with the ECG or EOG, by channel type."""
+    for item in items:
+        sensor = _sensor_key(item.get("Sensor Type", ""))
+        num, pct = _parse_count_percent(high_correlations_cell(item))
+        total = item.get("Total Channels")
+        row[f"{prefix}_{sensor}_high_corr_num"] = num
+        row[f"{prefix}_{sensor}_high_corr_percentage"] = pct
+        row[f"{prefix}_{sensor}_total_channels"] = total
+
+
+def flatten_summary_metrics(js: dict) -> dict:
+    """Flatten one GlobalSummaryReport JSON into numeric columns."""
+    row = {}
+    if js.get("GQI") is not None:
+        row["GQI"] = js.get("GQI")
+
+    _time_series_columns(row, js.get("STD_time_series", []), "STD")
+    _time_series_columns(row, js.get("PTP_time_series", []), "PTP")
+    _epoch_columns(row, js.get("STD_epoch_summary", []), "STD")
+    _epoch_columns(row, js.get("PTP_epoch_summary", []), "PTP")
+    _correlation_columns(row, js.get("ECG_correlation_summary", []), "ECG")
+    _correlation_columns(row, js.get("EOG_correlation_summary", []), "EOG")
+
+    for item in js.get("PSD_noise_summary", []):
+        row["PSD_noise_mag_percentage"] = _parse_percent(item.get("MAGNETOMETERS", "0"))
+        row["PSD_noise_grad_percentage"] = _parse_percent(item.get("GRADIOMETERS", "0"))
+
+    muscle = js.get("Muscle_events", {})
+    row["Muscle_events_num"] = muscle.get("# Muscle Events")
+    row["Muscle_events_total"] = muscle.get("total_number_of_events")
+
+    for prefix, key in (("GQI_penalty_", "GQI_penalties"), ("GQI_", "GQI_metrics"), ("param_", "parameters")):
+        for name, val in js.get(key, {}).items():
+            row[f"{prefix}{name}"] = val
+
+    # Where the ECG and EOG references came from, and whether the GQI left them out.
+    row.update(js.get("references", {}))
+
+    return row

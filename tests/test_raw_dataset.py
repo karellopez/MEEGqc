@@ -18,11 +18,13 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from meg_qc.calculation import raw_recordings as calc_raw_recordings
 
 ancpbids = pytest.importorskip("ancpbids")
 
 from meg_qc.calculation import meg_qc_pipeline as pipe
-from meg_qc.calculation.meg_qc_pipeline import check_sub_list, get_files_list, list_raw_recordings
+from meg_qc.calculation import settings_reading
+from meg_qc.calculation.raw_recordings import check_sub_list, get_files_list, list_raw_recordings
 from meg_qc.raw_dataset import load_raw_dataset
 
 REPO = Path(__file__).resolve().parents[1]
@@ -110,10 +112,10 @@ def test_a_recordings_subject_is_read_from_either_form_of_ancpbids():
     """ancpbids 0.4 holds an artifact's entities as a dict, 0.3 as a list of
     entity objects, and MEEGqc's range admits both."""
     from types import SimpleNamespace as Obj
-    assert pipe._subject_of(Obj(entities={"sub": "01", "task": "rest"})) == "01"
-    assert pipe._subject_of(Obj(entities=[Obj(key="task", value="rest"), Obj(key="sub", value="01")])) == "01"
-    assert pipe._subject_of(Obj(entities={"task": "rest"})) is None
-    assert pipe._subject_of(Obj(entities=[])) is None
+    assert calc_raw_recordings._subject_of(Obj(entities={"sub": "01", "task": "rest"})) == "01"
+    assert calc_raw_recordings._subject_of(Obj(entities=[Obj(key="task", value="rest"), Obj(key="sub", value="01")])) == "01"
+    assert calc_raw_recordings._subject_of(Obj(entities={"task": "rest"})) is None
+    assert calc_raw_recordings._subject_of(Obj(entities=[])) is None
 
 
 def test_a_pickle_in_the_dataset_folder_is_never_read(tmp_path):
@@ -281,7 +283,7 @@ def test_the_calculation_lists_the_dataset_once(tmp_path, monkeypatch):
 
     def counted_walk(top, *args, **kwargs):
         # The calculation's own walks of the dataset (ancpbids walks it to load it).
-        if Path(top) == path and sys._getframe(1).f_globals.get("__name__") == pipe.__name__:
+        if Path(top) == path and sys._getframe(1).f_globals.get("__name__") in (pipe.__name__, calc_raw_recordings.__name__):
             counts["walk"] += 1
         return walk(top, *args, **kwargs)
 
@@ -302,7 +304,7 @@ def test_the_calculation_lists_the_dataset_once(tmp_path, monkeypatch):
     monkeypatch.setattr(pipe.os, "walk", counted_walk)
     monkeypatch.setattr(pipe, "Parallel", Queue)
     monkeypatch.setattr(pipe, "get_internal_config_params", lambda where: {})
-    monkeypatch.setattr(pipe, "get_all_config_params",
+    monkeypatch.setattr(settings_reading, "get_all_config_params",
                         lambda where: {"default": {"m_or_g_chosen": ["mag", "grad"]}})
     monkeypatch.setattr(pipe, "generate_gqi_summary", lambda *a, **k: None)
     pipe.make_derivative_meg_qc(str(settings), "internal.ini", str(path), n_jobs=1, memory_guard=False)

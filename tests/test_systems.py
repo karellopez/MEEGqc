@@ -15,6 +15,9 @@ import pytest
 from meg_qc import systems as S
 from meg_qc.bids_files import bids_channel_type
 from meg_qc.summaries import amplitude_scale_unit
+from meg_qc.calculation import loading
+from meg_qc.calculation import lobes
+from meg_qc.calculation import settings_reading
 
 
 def _chs(coils, kind=1):
@@ -123,7 +126,7 @@ def test_initial_processing_keeps_the_recording_s_own_system(tmp_path, monkeypat
     from meg_qc.outputs import Analysis, recording_from_raw
 
     path = _meg_recording(str(tmp_path / "ds"))
-    real = imq.load_data
+    real = loading.load_data
 
     def copy_says_eeg(file_path, preload=False):
         raw, shielding, system, modality = real(file_path, preload)
@@ -132,7 +135,7 @@ def test_initial_processing_keeps_the_recording_s_own_system(tmp_path, monkeypat
         return raw, shielding, system, modality
 
     monkeypatch.setattr(imq, "load_data", copy_says_eeg)
-    settings = imq.get_all_config_params(str(imq.os.path.join(
+    settings = settings_reading.get_all_config_params(str(imq.os.path.join(
         imq.os.path.dirname(imq.os.path.dirname(imq.__file__)), "settings", "settings.ini")))
     analysis = Analysis(root=tmp_path / "out" / "MEEGqc", source=tmp_path / "out" / "MEEGqc", dataset=tmp_path / "ds")
     out = imq.initial_processing(settings["default"], settings["Filtering"], settings["Epoching"], path,
@@ -189,24 +192,23 @@ def test_a_ctf_recording_stored_as_fif_is_ctf(tmp_path):
     """ds_007353's MEG recordings are a CTF 275's, stored as FIF: their family is
     CTF (it was Triux, by the format), so their axial gradiometers are typed
     grad, for the readings of the recording itself (ECG, EOG, head motion) too."""
-    from meg_qc.calculation import initial_meg_qc as imq
 
     names = [f"MLC{k:02d}-4504" for k in range(11, 17)] + [f"MRF{k:02d}-4504" for k in range(11, 15)]
     ctf = _saved(tmp_path, "sub-01_task-x_meg.fif", names, ["mag"] * len(names), 5001 | (3 << 16))
-    raw, notes, family, modality = imq.load_data(ctf)
+    raw, notes, family, modality = loading.load_data(ctf)
     assert (family, modality, notes) == ("CTF", "meg", "")
-    raw, channels, _notes = imq.prepare_header(raw, ctf, family)
+    raw, channels, _notes = loading.prepare_header(raw, ctf, family)
     assert sorted(channels["grad"]) == sorted(names) and channels["mag"] == []
-    prepared, _n, family, _m = imq.load_data(imq.PreparedRecording(ctf))
+    prepared, _n, family, _m = loading.load_data(loading.PreparedRecording(ctf))
     assert family == "CTF" and set(prepared.get_channel_types(picks="meg")) == {"grad"}
     # A MEGIN recording stored as FIF stays in the MEGIN family, and a system
     # MEEGqc groups no brain areas for is OTHER, whatever its format.
     megin = _saved(tmp_path, "sub-01_task-y_meg.fif", ["MEG0111", "MEG0112", "MEG0113"], ["mag", "grad", "grad"], 3012)
-    assert imq.load_data(megin)[2] == "Triux"
+    assert loading.load_data(megin)[2] == "Triux"
     kit = _saved(tmp_path, "sub-01_task-z_meg.fif", ["MEG 001", "MEG 002"], ["mag", "mag"], 6001)
-    assert imq.load_data(kit)[2] == "OTHER"
+    assert loading.load_data(kit)[2] == "OTHER"
     eeg = _saved(tmp_path, "sub-01_task-w_eeg.fif", ["Fz", "Cz"], ["eeg", "eeg"], 0)
-    assert imq.load_data(eeg)[2] == "EEG"
+    assert loading.load_data(eeg)[2] == "EEG"
 
 
 CTF_TESTING = mne.get_config("MNE_DATASETS_TESTING_PATH") or str(Path.home() / "mne_data")
@@ -218,16 +220,15 @@ CTF_DS = Path(CTF_TESTING) / "MNE-testing-data" / "CTF" / "testdata_ctf.ds"
 def test_a_ctf_recording_reads_alike_as_ds_and_as_fif():
     """MNE's CTF test recording and its FIF copy: the same family, the same
     channels typed grad, the same brain areas and system for every channel."""
-    from meg_qc.calculation import initial_meg_qc as imq
     from meg_qc.calculation.objects import QC_channel
 
     def channels_of(path):
-        raw, _notes, family, modality = imq.load_data(str(path))
+        raw, _notes, family, modality = loading.load_data(str(path))
         system = S.recording_system(raw.info, modality)
-        raw, channels, _n = imq.prepare_header(raw, str(path), family)
+        raw, channels, _n = loading.prepare_header(raw, str(path), family)
         objs = {k: [QC_channel(name=n, type=k) for n in v] for k, v in channels.items()}
-        objs = imq.add_3d_ch_locations(raw, objs)
-        objs, _said = imq.assign_channels_properties(objs, family, system)
+        objs = lobes.add_3d_ch_locations(raw, objs)
+        objs, _said = lobes.assign_channels_properties(objs, family, system)
         return family, {ch.name: (ch.type, ch.lobe, ch.lobe_color, ch.system) for v in objs.values() for ch in v}
 
     family_ds, as_ds = channels_of(CTF_DS)

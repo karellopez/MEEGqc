@@ -19,6 +19,9 @@ import pytest
 
 from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.outputs import Analysis, recording_from_raw
+from meg_qc.calculation import filtering as calc_filtering
+from meg_qc.calculation import loading
+from meg_qc.calculation import settings_reading
 
 mne = pytest.importorskip("mne")
 
@@ -41,7 +44,7 @@ def _raw(sfreq: float, seconds: float = 8.0, kind: str = "mag"):
 def _settings(**changes) -> dict:
     """The shipped ``[Filtering]`` settings (apply_filtering True, l_freq 0.1,
     h_freq 140, downsample_to_hz 1000, iir), with ``changes``."""
-    filtering = dict(imq.get_all_config_params(str(SETTINGS))["Filtering"])
+    filtering = dict(settings_reading.get_all_config_params(str(SETTINGS))["Filtering"])
     filtering.update(changes)
     return filtering
 
@@ -60,7 +63,7 @@ class Saved:
 
 def _run(raw, filtering, capsys, meg_system="Triux"):
     saved = Saved()
-    paths = imq.filter_and_resample(raw, filtering, meg_system, saved)
+    paths = calc_filtering.filter_and_resample(raw, filtering, meg_system, saved)
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("___MEGqc___")]
     return paths, saved.copies, lines
 
@@ -106,11 +109,11 @@ KEEP_IN_MIND = ('Data resampled to 250 Hz. Keep in mind: resampling to less than
     (1000.0, 1000, None, True, None, 'Data not resampled: its sampling rate is already the 1000 Hz asked for. '),
 ])
 def test_the_rate_chosen_and_its_sentence(sfreq, downsample, h_freq, filtered, target, sentence):
-    assert imq.resampling_target(sfreq, downsample, h_freq, filtered) == (target, sentence)
+    assert calc_filtering.resampling_target(sfreq, downsample, h_freq, filtered) == (target, sentence)
 
 
 def test_a_rate_that_is_not_whole_is_said_as_it_is():
-    assert imq.resampling_target(512.5, 1000, 140.0, True)[1] == (
+    assert calc_filtering.resampling_target(512.5, 1000, 140.0, True)[1] == (
         'Data not resampled: its sampling rate, 512.5 Hz, is below the 1000 Hz asked for. ')
 
 
@@ -152,15 +155,15 @@ def test_the_spectral_copy_is_high_passed_only_and_the_amplitude_copy_low_passed
         saved[step] = (data.get_data().copy(), dict(data.info))
         return step
 
-    imq.filter_and_resample(raw, _settings(), "Triux", save)
+    calc_filtering.filter_and_resample(raw, _settings(), "Triux", save)
     spectral, spectral_info = saved["SPECTRAL"]
     amplitude, amplitude_info = saved["AMPLITUDE"]
     assert (spectral_info["highpass"], spectral_info["lowpass"]) == (0.1, 500.0)
     assert (amplitude_info["highpass"], amplitude_info["lowpass"]) == (0.1, 140.0)
     # Both filters with each channel mirrored at its ends (3.3c2n).
-    expected = imq.mirrored_filter(original, 1000.0, 0.1, None, "iir", imq._mirror_samples(0.1, 1000.0))
+    expected = calc_filtering.mirrored_filter(original, 1000.0, 0.1, None, "iir", calc_filtering._mirror_samples(0.1, 1000.0))
     assert np.allclose(spectral, expected, rtol=0, atol=1e-20)
-    low = imq.mirrored_filter(expected, 1000.0, None, 140.0, "iir", imq._mirror_samples(140.0, 1000.0))
+    low = calc_filtering.mirrored_filter(expected, 1000.0, None, 140.0, "iir", calc_filtering._mirror_samples(140.0, 1000.0))
     assert np.allclose(amplitude, low, rtol=0, atol=1e-20)
 
 
@@ -268,7 +271,7 @@ def _fif(folder: Path, sfreq: float, seconds: float = 20.0, sub: str = "01") -> 
 
 
 def _process(tmp_path, sfreq, **filtering):
-    params = imq.get_all_config_params(str(SETTINGS))
+    params = settings_reading.get_all_config_params(str(SETTINGS))
     params["default"]["m_or_g_chosen"] = ["mag"]
     params["Filtering"].update(filtering)
     path = _fif(tmp_path / "ds", sfreq)
@@ -292,7 +295,7 @@ def test_the_report_string_and_the_recording_the_metrics_read(tmp_path, sfreq, r
     assert resampled_path != filtered_path
     assert written == sorted(["sub-01_task-rest_meg_SPECTRAL.fif",
                               f"sub-01_task-rest_meg_AMPLITUDE{'_RESAMPLED' if resampled else ''}.fif"])
-    data, _, _, _ = imq.load_data(resampled_path)
+    data, _, _, _ = loading.load_data(resampled_path)
     assert data.info["sfreq"] == (1000.0 if resampled else sfreq)
     # The epochs and the event summary are of the amplitude copy (3.3c2n:
     # the epochs are cut from it), at its rate.
@@ -384,7 +387,7 @@ def _read(tmp_path, value) -> dict:
     text = re.sub(r"(?m)^downsample_to_hz = .*$", f"downsample_to_hz = {value}", Path(str(SETTINGS)).read_text())
     path = tmp_path / "settings.ini"
     path.write_text(text)
-    return imq.get_all_config_params(str(path))["Filtering"]
+    return settings_reading.get_all_config_params(str(path))["Filtering"]
 
 
 @pytest.mark.parametrize("value, read, target, copies, sentence", [
@@ -399,7 +402,7 @@ def test_downsample_to_hz_through_the_reader_and_the_resampling(tmp_path, capsys
     and without filtering or a low-pass edge asked MNE for 0 Hz)."""
     filtering = _read(tmp_path, value)
     assert filtering["downsample_to_hz"] == read and type(filtering["downsample_to_hz"]) is type(read)
-    assert imq.resampling_target(2400.0, filtering["downsample_to_hz"], 140.0, True) == (target, sentence)
+    assert calc_filtering.resampling_target(2400.0, filtering["downsample_to_hz"], 140.0, True) == (target, sentence)
     raw = _raw(2400.0)
     (filtered, resampled, said), saved, lines = _run(raw, filtering, capsys)
     assert saved == copies and said == sentence and lines[-1] == f"___MEGqc___:  {sentence}"
@@ -417,7 +420,7 @@ def test_downsample_to_hz_0_never_asks_for_0_hz(tmp_path, capsys, filtering):
 
 
 def test_a_negative_downsample_to_hz_stops_with_a_sentence(tmp_path):
-    with pytest.raises(imq.SettingError) as caught:
+    with pytest.raises(settings_reading.SettingError) as caught:
         _read(tmp_path, "-1000")
     assert str(caught.value) == ("[Filtering] downsample_to_hz = -1000: it must be a whole number of hertz (1000, "
                                  "for example), or False to skip resampling")
@@ -434,8 +437,8 @@ def test_a_settings_file_without_downsample_to_hz_stops_before_any_recording(tmp
     path = tmp_path / "settings.ini"
     path.write_text(re.sub(r"(?m)^downsample_to_hz = .*\n", "", text))
     assert "downsample_to_hz =" in text and "downsample_to_hz =" not in path.read_text()
-    with pytest.raises(imq.SettingError) as caught:
-        imq.get_all_config_params(str(path))
+    with pytest.raises(settings_reading.SettingError) as caught:
+        settings_reading.get_all_config_params(str(path))
     assert str(caught.value) == "[Filtering] downsample_to_hz is missing"
     dataset = tmp_path / "ds"
     (dataset / "sub-01" / "meg").mkdir(parents=True)
@@ -455,9 +458,9 @@ def test_the_spectral_measures_are_told_their_copy_has_no_low_pass():
     import inspect
     from meg_qc.calculation import meg_qc_pipeline as pipe
     from meg_qc.calculation.metrics import aperiodic
-    spectral = imq.spectral_filtering(_settings())
+    spectral = calc_filtering.spectral_filtering(_settings())
     assert spectral["h_freq"] is None and spectral["l_freq"] == 0.1 and _settings()["h_freq"] == 140.0
-    assert "filtering=spectral_filtering(all_qc_params['Filtering'])" in inspect.getsource(pipe._compute_one_recording)
+    assert "filtering=spectral_filtering(run.all_qc_params['Filtering'])" in inspect.getsource(pipe._psd_of)
     freqs = np.arange(0.25, 140.25, 0.25)
     keep, said = aperiodic.filter_response(freqs, 1000.0, spectral)
     assert keep[freqs >= 0.5].all() and "low-pass" not in said
@@ -481,7 +484,7 @@ def _pulses(tmp_path, width: int, sfreq: float = 2400.0, seconds: float = 20.0) 
 
 
 def _epoched(tmp_path, path):
-    params = imq.get_all_config_params(str(SETTINGS))
+    params = settings_reading.get_all_config_params(str(SETTINGS))
     params["default"]["m_or_g_chosen"] = ["mag"]
     out = tmp_path / "derivatives"
     result = imq.initial_processing(

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 from scipy.signal import find_peaks
 
-from meg_qc.calculation.initial_meg_qc import load_data, prepare_header
+from meg_qc.calculation.loading import load_data, prepare_header
 from meg_qc.calculation.metrics import Peaks_manual_meg_qc as ptp
 
 pytestmark = pytest.mark.realdata

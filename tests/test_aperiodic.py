@@ -163,7 +163,7 @@ def test_a_type_s_global_value_is_the_fit_of_its_average_spectrum():
 
 
 def _settings(text_by_key=None):
-    from meg_qc.calculation.initial_meg_qc import _SettingsFile
+    from meg_qc.calculation.settings_reading import _SettingsFile
     config = _SettingsFile()
     config.read(SETTINGS)
     for key, value in (text_by_key or {}).items():
@@ -175,7 +175,7 @@ def _settings(text_by_key=None):
 
 
 def test_the_settings_are_read_with_their_defaults():
-    from meg_qc.calculation.initial_meg_qc import SettingError, slope_settings
+    from meg_qc.calculation.settings_reading import SettingError, slope_settings
     assert slope_settings(_settings()["PSD"]) == A.DEFAULTS
     # A settings file of MEEGqc 1.2.0 has none of them: the defaults.
     old = _settings({key: None for key in A.DEFAULTS})

@@ -5,7 +5,8 @@ import copy
 from typing import List
 from meg_qc.plotting.universal_plots import QC_derivative, assign_epoched_std_ptp_to_channels
 from meg_qc.plotting.universal_html_report import simple_metric_basic
-from meg_qc.calculation.initial_meg_qc import (chs_dict_to_csv,load_data)
+from meg_qc.calculation.loading import load_data
+from meg_qc.calculation.objects import chs_dict_to_csv
 
 
 def get_std_all_data(data: mne.io.Raw, channels: List):

@@ -670,7 +670,9 @@ def _sentence(out: AppliedReference, n_eeg: int) -> str:
     recorded = f" (recorded against {out.recorded})" if _stated(out.recorded) else ""
     excluded = (f"; left out of it: {_listed(out.excluded)}" if out.excluded else "")
     left = (f" Left out of every measure: {_listed(out.left_out)}." if out.left_out else "")
-    return f"EEG reference: {_what(out, n_eeg)}, applied to the data before every measure{recorded}{excluded}.{left}"
+    return (f"EEG reference: {_what(out, n_eeg)}{recorded}{excluded}. Applied to the EEG channels' data before any "
+            f"measure reads them: drift, ECG and EOG read them unfiltered; STD, PtP, PSD, the aperiodic slope and "
+            f"muscle filtered.{left}")
 
 
 def _case(raw, settings: dict, file_path, known: Optional[AppliedReference]) -> _Case:

@@ -17,7 +17,7 @@ import mne
 import numpy as np
 
 from meg_qc.calculation import positions as P
-from meg_qc.calculation.initial_meg_qc import apply_eeg_montage, prepare_header_placed
+from meg_qc.calculation.loading import apply_eeg_montage, prepare_header_placed
 
 
 # --------------------------------------------------------------------------- #

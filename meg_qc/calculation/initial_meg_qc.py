@@ -4,729 +4,28 @@ import glob
 import shutil
 import gc
 import mne
-import configparser
 import numpy as np
 import pandas as pd
-import copy
-import zlib
-import warnings
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import List, Optional
-from meg_qc.calculation.objects import QC_derivative, QC_channel
-from meg_qc.outputs import Analysis, Recording, analysis_for, find, newest_first, path_for
+from meg_qc.calculation.objects import QC_derivative, QC_channel, chs_dict_to_csv
+from meg_qc.outputs import Analysis, Recording, path_for
 from meg_qc.outputs.kinds import OLD_TEMPORARY, TEMPORARY
-from meg_qc.outputs.location import OUTPUT_FORMAT, output_format_named, stored_path
-from meg_qc.plugins.registry import settings_for_run as plugin_settings_for_run
-from meg_qc.systems import family, recording_system
-from meg_qc.calculation.brain_areas import areas_by_position
-from meg_qc.calculation.channel_types import apply_channel_types
-from meg_qc.calculation.positions import bank_named, digitization, has_position, place_eeg
-from meg_qc.calculation.eeg_reference import AppliedReference, apply_reference, parse_method as parse_reference
+from meg_qc.outputs.location import stored_path
+from meg_qc.systems import recording_system
+from meg_qc.calculation.positions import digitization, has_position
+from meg_qc.calculation.eeg_reference import apply_reference
+from meg_qc.calculation.filtering import filter_and_resample
+from meg_qc.calculation.lobes import (
+    _eeg_lobes_by_position, add_3d_ch_locations, assign_channels_properties, sort_channels_by_lobe,
+)
+from meg_qc.calculation.loading import (
+    EEG_TYPES, PreparedRecording, choose_channels, first_split_part, load_data, prepare_header_placed,
+    references_eeg,
+)
 from meg_qc.calculation.preparation import amplitude_check, projectors, remove_chpi
-
-# Canonical set of channel types the package can process.
-SUPPORTED_CH_TYPES = {'mag', 'grad', 'eeg'}
-#: MNE's channel types MEEGqc analyzes as its EEG channels: csd is an EEG
-#: channel after a Laplacian reference ([EEG] reference_method).
-EEG_TYPES = {'eeg': 'eeg', 'csd': 'eeg'}
-
-
-class SettingError(ValueError):
-    """A setting of a settings file that MEEGqc cannot use. The message
-    names its section and key, its value and why: ``[STD] std_lvl = high:
-    it must be a whole number``, ``[Filtering] method is missing``, ``the
-    section [STD] is missing``."""
-
-
-def _setting_error(section: str, key: Optional[str] = None, value: Optional[str] = None,
-                   why: str = "") -> SettingError:
-    if key is None:
-        return SettingError(f"the section [{section}] is missing")
-    if value is None:
-        return SettingError(f"[{section}] {key} is missing")
-    shown = f"[{section}] {key} = {value}" if str(value).strip() else f"[{section}] {key} is empty"
-    return SettingError(f"{shown}: {why}")
-
-
-class _SettingsFile(configparser.ConfigParser):
-    """A settings file whose readings name the setting they fail on
-    (:class:`SettingError`): a missing section or key, a value that is not
-    of its type, a value configparser cannot interpolate."""
-
-    def __getitem__(self, section):
-        if section != self.default_section and not self.has_section(section):
-            raise _setting_error(section)
-        return _Section(self, section)
-
-    def get(self, section, option, **kwargs):
-        try:
-            return super().get(section, option, **kwargs)
-        except configparser.InterpolationError as exc:
-            raise _setting_error(section, option, super().get(section, option, raw=True),
-                                 f"it cannot be read ({exc.message})") from None
-
-    def _typed(self, read, what: str, section, option, **kwargs):
-        try:
-            return read(section, option, **kwargs)
-        except SettingError:
-            raise
-        except ValueError:
-            raise _setting_error(section, option, self.get(section, option, raw=True),
-                                 f"it must be {what}") from None
-
-    def getint(self, section, option, **kwargs):
-        return self._typed(super().getint, "a whole number", section, option, **kwargs)
-
-    def getfloat(self, section, option, **kwargs):
-        return self._typed(super().getfloat, "a number", section, option, **kwargs)
-
-    def getboolean(self, section, option, **kwargs):
-        return self._typed(super().getboolean, "true or false", section, option, **kwargs)
-
-
-class _Section(configparser.SectionProxy):
-    """A section of a :class:`_SettingsFile`: a missing key is a SettingError."""
-
-    def __getitem__(self, key):
-        if not self.parser.has_option(self.name, key):
-            raise _setting_error(self.name, key)
-        return self.parser.get(self.name, key)
-
-
-def _required_number(section, key: str) -> float:
-    """The number ``section[key]`` holds; missing or blank, a SettingError
-    (the GQI weights are summed)."""
-    value = _number_or(section, key, None)
-    if value is None:
-        raise _setting_error(section.name, key, "", "it must be a number")
-    return value
-
-
-def _numbers(section_name: str, key: str, text: str) -> List[float]:
-    """The comma-separated numbers of a setting's ``text``."""
-    try:
-        return [float(item) for item in str(text).split(',')]
-    except ValueError:
-        raise _setting_error(section_name, key, text, "it must be numbers separated by commas") from None
-
-
-def _number(section_name: str, key: str, text) -> float:
-    """The number a setting's ``text`` is."""
-    try:
-        return float(text)
-    except ValueError:
-        raise _setting_error(section_name, key, str(text), "it must be a number") from None
-
-
-def _number_or(section, key: str, empty):
-    """The number ``section[key]`` holds; ``empty`` when it is blank."""
-    text = section[key]
-    return _number(section.name, key, text) if text else empty
-
-
-def _report_ignored_settings(config: configparser.ConfigParser) -> None:
-    """Name the settings this MEEGqc does not read, so a changed behavior is
-    never silent: a typo, a plugin that is not installed, or an option that
-    moved (MEGnet's megnet_* keys in [ECG]/[EOG] are now its plugin's
-    [MEGNET] section)."""
-    from meg_qc.plugins.registry import plugins as installed_plugins
-
-    known = configparser.ConfigParser()
-    known.read(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            'settings', 'settings.ini'))
-    plugin_keys = {}
-    for plugin in installed_plugins():
-        if plugin.settings_section:
-            own = configparser.ConfigParser()
-            own.read_string(plugin.default_settings)
-            plugin_keys[plugin.settings_section] = (
-                set(own[plugin.settings_section]) if plugin.settings_section in own else set())
-    shared = set(config.defaults())
-    ignored = []
-    for section in config.sections():
-        if section in plugin_keys:
-            ignored += [f'[{section}] {key}' for key in config[section]
-                        if key not in plugin_keys[section] and key not in shared]
-            continue
-        if section not in known:
-            ignored.append(f'[{section}]')
-            continue
-        ignored += [f'[{section}] {key}' for key in config[section]
-                    if key not in known[section] and key not in shared]
-    if not ignored:
-        return
-    print('___MEGqc___: These settings are not used by this MEEGqc and are ignored: '
-          + ', '.join(ignored) + '.')
-    if any('megnet' in item.lower() and not item.startswith('[MEGNET]') for item in ignored):
-        print('___MEGqc___: MEGnet is a plugin now: install it with '
-              '`meegqc-plugins install megnet`; its options are its [MEGNET] section '
-              '(ecg/eog = off, fallback or always).')
-
-
-def settings_snapshot(given, output_format: Optional[str] = None) -> bytes:
-    """The bytes of the settings snapshot a run on the settings file
-    ``given`` writes (``used_settings``): the file, completed with the
-    section (or keys) of every installed plugin it lacks (the plugin then ran
-    with those defaults, and the copy should say so), and saying the file
-    layout the run wrote (``output_format``, when given: the command line or
-    the GUI may have chosen another than the file's, or the file may be
-    older than the setting). Byte for byte when nothing is missing or other;
-    otherwise in the file's own encoding (configparser reads with the
-    locale's, so a Windows file saved as ANSI is not UTF-8)."""
-    import locale
-    from meg_qc.outputs.location import formats
-    from meg_qc.plugins.registry import with_plugin_sections
-
-    with open(given, "rb") as src:
-        data = src.read()
-    # latin-1 decodes any bytes and writes them back unchanged: the last resort.
-    for encoding in ("utf-8", locale.getpreferredencoding(False), "latin-1"):
-        try:
-            text = data.decode(encoding)
-            break
-        except (UnicodeDecodeError, LookupError):
-            continue
-    else:
-        return data
-    completed = with_plugin_sections(text)
-    if output_format is not None:
-        completed = formats.recorded(completed, output_format)
-    return data if completed == text else completed.encode(encoding)
-
-
-def output_format_in(config_file_path) -> str:
-    """The file layout a settings file chooses: its ``[GENERAL]
-    output_format`` (``[DEFAULT]`` in an older file without ``[GENERAL]``),
-    the default when it has none (files of 1.2.0 and earlier). A value that
-    names no layout is refused with a ValueError naming the accepted ones."""
-    config = configparser.ConfigParser()
-    config.read(config_file_path)
-    section = config["GENERAL"] if "GENERAL" in config else config["DEFAULT"]
-    return output_format_named(section.get(OUTPUT_FORMAT), f"{OUTPUT_FORMAT} in {config_file_path}")
-
-
-def output_format_of_run(chosen: Optional[str], given_settings: dict, config_policy: str, where: tuple) -> str:
-    """The file layout one dataset's calculation writes: ``chosen`` for the
-    whole run when given (``run-meegqc --output_format``, the GUI's "File
-    layout"); else the one the settings it runs with choose: with
-    ``existing_config_policy`` "latest_saved" the newest settings snapshot of
-    its analysis (``where``: the arguments that name the analysis for
-    :func:`meg_qc.outputs.analysis_for`), when there is one; else the given
-    settings' (``given_settings``, :func:`get_all_config_params`; the
-    default when they name none)."""
-    if chosen is not None:
-        return output_format_named(chosen, f"{OUTPUT_FORMAT} chosen for this run")
-    if str(config_policy or "").strip().lower() == "latest_saved":
-        newest = _newest_snapshot(where)
-        if newest is not None:
-            return output_format_in(newest)
-    return output_format_named(given_settings.get("default", {}).get("output_format"))
-
-
-def _newest_snapshot(where: tuple):
-    """The newest settings snapshot of the analysis ``where`` names (read
-    only); None when it holds none or is not there yet."""
-    try:
-        analysis = analysis_for(*where, calculation=True)
-    except FileNotFoundError:
-        return None
-    snapshots = newest_first(find(analysis, "used_settings"))
-    return snapshots[0].path if snapshots else None
-
-
-def _filter_edge(section, key: str, why: str) -> Optional[float]:
-    """``[Filtering] l_freq`` or ``h_freq`` in hertz; None when it is blank or
-    not there. A value that is not a number is a SettingError saying ``why``
-    (it was read as None too)."""
-    text = section.get(key, '')
-    if not text.strip():
-        return None
-    try:
-        return float(text)
-    except ValueError:
-        raise _setting_error('Filtering', key, text, why) from None
-
-
-def _downsample_to_hz(section):
-    """``[Filtering] downsample_to_hz``: the whole number of hertz to
-    resample to, or False to skip resampling (False, 0, no, none or blank;
-    0 was kept as 0 Hz). A negative number or any other value is a
-    SettingError, and so is a missing key, as for the section's other keys
-    (it was read as None, and every recording failed at the resampling)."""
-    why = "it must be a whole number of hertz (1000, for example), or False to skip resampling"
-    text = section['downsample_to_hz']
-    try:
-        rate = section.getint('downsample_to_hz')
-    except (ValueError, TypeError):
-        if text.strip().lower() in ('false', 'no', 'none', ''):
-            return False
-        raise _setting_error('Filtering', 'downsample_to_hz', text, why) from None
-    if rate < 0:
-        raise _setting_error('Filtering', 'downsample_to_hz', text, why)
-    return False if rate == 0 else rate
-
-
-#: The epoching strategies MEEGqc knows, the default first: 'auto' (events,
-#: with a fixed-length fallback when too few events are found), 'events'
-#: (events only, no fallback), 'fixed' (fixed-length segmentation whatever
-#: the events).
-_EPOCHING_STRATEGIES = ('auto', 'events', 'fixed')
-
-
-def _epoching_strategy(section) -> str:
-    """``[Epoching] epoching_strategy``, in lower case: one of
-    :data:`_EPOCHING_STRATEGIES`, 'auto' when it is blank or not there; any
-    other value is a SettingError that names the strategies (it was read as
-    'auto' too)."""
-    text = section.get('epoching_strategy', '')
-    strategy = text.strip().lower() or _EPOCHING_STRATEGIES[0]
-    if strategy not in _EPOCHING_STRATEGIES:
-        raise _setting_error('Epoching', 'epoching_strategy', text,
-                             f"it must be one of {', '.join(_EPOCHING_STRATEGIES)}")
-    return strategy
-
-
-def _eeg_typed_mode(section, kind: str) -> str:
-    """``[ECG]``/``[EOG] eeg_typed_channels``: off, suggest (default) or use."""
-    from meg_qc.calculation.metrics.physio_leads import MODES
-    mode = (section.get('eeg_typed_channels', '') or 'suggest').strip().lower()
-    if mode not in MODES:
-        raise _setting_error(kind, 'eeg_typed_channels', mode, f"it must be one of {', '.join(MODES)}")
-    return mode
-
-
-def _slope_value(section, key: str, default):
-    """One of the slope's settings of ``[PSD]``: its default when missing or
-    blank, the method in lower case and one MEEGqc knows, a number positive
-    (the poor-fit limit from 0 to 1)."""
-    from meg_qc.calculation.metrics.aperiodic import METHODS
-    text = str(section.get(key, '') or '').strip()
-    if key == 'slope_method':
-        if (text.lower() or default) not in METHODS:
-            raise _setting_error('PSD', key, text, f"it must be one of {', '.join(METHODS)}")
-        return text.lower() or default
-    value = _number('PSD', key, text) if text else float(default)
-    limits = (0.0, 1.0) if key == 'slope_poor_r_squared' else (1e-12, float('inf'))
-    if not limits[0] <= value <= limits[1]:
-        raise _setting_error('PSD', key, text, "it must be a number from 0 to 1" if key == 'slope_poor_r_squared'
-                             else "it must be a positive number")
-    return value
-
-
-def slope_settings(section) -> dict:
-    """The aperiodic slope's settings of ``[PSD]`` (``slope_freq_min``,
-    ``slope_freq_max``, ``slope_method``, ``slope_step_size``,
-    ``slope_poor_r_squared``), each its default when missing or blank (files
-    of MEEGqc 1.2.0 and earlier have none of them); a value MEEGqc cannot use is a
-    SettingError."""
-    from meg_qc.calculation.metrics.aperiodic import DEFAULTS
-    out = {key: _slope_value(section, key, default) for key, default in DEFAULTS.items()}
-    if out['slope_freq_max'] <= out['slope_freq_min']:
-        raise _setting_error('PSD', 'slope_freq_max', str(out['slope_freq_max']),
-                             f"it must be above slope_freq_min ({out['slope_freq_min']:g} Hz)")
-    return out
-
-
-#: ``[GlobalQualityIndex] correlation_threshold`` when a settings file has none
-#: (files of MEEGqc 1.2.0 and earlier: the threshold was fixed at it).
-DEFAULT_CORRELATION_THRESHOLD = 0.8
-
-
-def correlation_threshold(section) -> float:
-    """``[GlobalQualityIndex] correlation_threshold``: the absolute correlation
-    with the ECG or EOG above which a channel counts as highly correlated, a
-    number from 0 to 1; :data:`DEFAULT_CORRELATION_THRESHOLD` when the key is
-    missing or blank. Anything else is a SettingError."""
-    text = section.get('correlation_threshold', '')
-    if not str(text).strip():
-        return DEFAULT_CORRELATION_THRESHOLD
-    value = _number('GlobalQualityIndex', 'correlation_threshold', text)
-    if not 0.0 <= value <= 1.0:
-        raise _setting_error('GlobalQualityIndex', 'correlation_threshold', text,
-                             "it must be a number from 0 to 1 (an absolute correlation)")
-    return value
-
-
-def _switch(section, key: str, default: bool) -> bool:
-    """A measure's switch of ``[GENERAL]``: its default when the key is
-    missing or blank (a settings file of an earlier version), else True or
-    False; anything else is a SettingError."""
-    text = str(section.get(key, '') or '').strip()
-    if not text:
-        return default
-    try:
-        return section.getboolean(key)
-    except ValueError:
-        raise _setting_error(section.name, key, text, "it must be True or False") from None
-
-
-def drift_settings(section) -> dict:
-    """``[Drift]``: ``freq_max`` (Hz) and ``drift_lvl``, each its default
-    when missing or blank (settings files of 1.2.0 and earlier have no such
-    section); a value MEEGqc cannot use is a SettingError."""
-    from meg_qc.calculation.metrics.drift_meg_qc import DEFAULTS
-    out = {}
-    for key, default in DEFAULTS.items():
-        text = str(section.get(key, '') or '').strip()
-        value = _number('Drift', key, text) if text else float(default)
-        if key == 'freq_max' and not value > 0:
-            raise _setting_error('Drift', key, text, "it must be a positive number of hertz (0.1, for example)")
-        if key == 'drift_lvl' and value < 0:
-            raise _setting_error('Drift', key, text, "it must be zero or a positive number")
-        out[key] = value
-    return out
-
-
-def _optional_section(config, name: str):
-    """A section a settings file may lack (files of earlier versions): the
-    section, else an empty one (every key its default)."""
-    return config[name] if name in config else {}
-
-
-def _text(section, key: str, default: str) -> str:
-    return str(section.get(key, '') or '').strip() or default
-
-
-def _robust_settings(section) -> dict:
-    """The robust average's thresholds of ``[EEG]`` (``robust_*``), each
-    PREP's default when missing or blank; a negative number, or iterations
-    that are not a whole number, is a SettingError."""
-    from meg_qc.calculation.robust_reference import DEFAULTS as ROBUST
-    out = {}
-    for key, default in ROBUST.items():
-        text = _text(section, key, '')
-        value = _number('EEG', key, text) if text else default
-        whole = isinstance(default, int)
-        if value < 0 or (whole and value != int(value)):
-            raise _setting_error('EEG', key, text, "it must be a whole number" if whole else "it must be a positive number")
-        out[key] = int(value) if whole else float(value)
-    return out
-
-
-def eeg_settings(section) -> dict:
-    """``[EEG]``: the reference (``reference_method``, as written; read by
-    :mod:`meg_qc.calculation.eeg_reference`), its bipolar pairs and the
-    robust average's thresholds, and the montage; each its default when
-    missing or blank. A value MEEGqc cannot use is a SettingError."""
-    from meg_qc.calculation.eeg_reference import DEFAULT_METHOD, DEFAULT_PAIRS, parse_pairs
-    out = {'reference_method': _text(section, 'reference_method', DEFAULT_METHOD),
-           'montage': _text(section, 'montage', 'auto'),
-           'bipolar_pairs': _text(section, 'bipolar_pairs', DEFAULT_PAIRS)}
-    try:
-        parse_pairs(out['bipolar_pairs'])
-    except ValueError as why:
-        raise _setting_error('EEG', 'bipolar_pairs', out['bipolar_pairs'], str(why)) from None
-    return {**out, **_robust_settings(section)}
-
-
-def get_all_config_params(config_file_path: str):
-    """
-    Parse all the parameters from config and put into a python dictionary
-    divided by sections. Parsing approach can be changed here, which
-    will not affect working of other functions.
-
-
-    Parameters
-    ----------
-    config_file_path: str
-        The path to the config file.
-
-    Returns
-    -------
-    all_qc_params: dict
-        A dictionary with all the parameters from the config file.
-
-    Raises
-    ------
-    SettingError
-        For a setting MEEGqc cannot use (a missing section or key, a value
-        that is not of its type or names nothing MEEGqc knows), naming its
-        section and key, its value and why.
-
-    """
-
-    all_qc_params = {}
-
-    config = _SettingsFile()
-    config.read(config_file_path)
-
-    # Backward/forward compatible handling:
-    # older configs relied on DEFAULT, while newer public configs use [GENERAL].
-    if "GENERAL" in config:
-        default_section = config["GENERAL"]
-    else:
-        default_section = config["DEFAULT"]
-
-    m_or_g_chosen = default_section['ch_types']
-    if not any(chosen.strip() in SUPPORTED_CH_TYPES for chosen in m_or_g_chosen.split(",")):
-        raise _setting_error(default_section.name, 'ch_types', m_or_g_chosen,
-                             "it names none of the channel types MEEGqc analyzes ("
-                             + ", ".join(sorted(SUPPORTED_CH_TYPES)) + ")")
-    m_or_g_chosen = [chosen.strip() for chosen in m_or_g_chosen.split(",")]
-
-    # TODO: save list of mags and grads here and use later everywhere? because for CTF types are messed up.
-
-    run_STD = default_section.getboolean('STD')
-    run_PSD = default_section.getboolean('PSD')
-    run_PTP_manual = default_section.getboolean('PTP_manual')
-    run_ECG = default_section.getboolean('ECG')
-    run_EOG = default_section.getboolean('EOG')
-    run_Head = default_section.getboolean('Head')
-    run_Muscle = default_section.getboolean('Muscle')
-    # Drift (absent from settings files of 1.2.0 and earlier: measured).
-    run_Drift = _switch(default_section, 'Drift', True)
-
-    tmin = _number_or(default_section, 'data_crop_tmin', 0)
-    tmax = _number_or(default_section, 'data_crop_tmax', None)
-    # The file layout of the outputs (absent from settings files of 1.2.0 and
-    # earlier: the default). A value that names no layout stops the run.
-    output_format = output_format_named(default_section.get(OUTPUT_FORMAT),
-                                        f"{OUTPUT_FORMAT} in {config_file_path}")
-    default_params = dict({
-        'm_or_g_chosen': m_or_g_chosen,
-        'run_STD': run_STD,
-        'run_PSD': run_PSD,
-        'run_PTP_manual': run_PTP_manual,
-        'run_ECG': run_ECG,
-        'run_EOG': run_EOG,
-        'run_Head': run_Head,
-        'run_Muscle': run_Muscle,
-        'run_Drift': run_Drift,
-        'crop_tmin': tmin, 'crop_tmax': tmax,
-        # The file's unapplied projectors (absent from settings files of 1.2.0
-        # and earlier: not applied; meg_qc.calculation.preparation).
-        'apply_projectors': _switch(default_section, 'apply_projectors', False),
-        'output_format': output_format})
-    all_qc_params['default'] = default_params
-
-    filtering_section = config['Filtering']
-    lfreq = _filter_edge(filtering_section, 'l_freq',
-                         "it must be a number of hertz (0, for example), or empty for no high-pass filter")
-    hfreq = _filter_edge(filtering_section, 'h_freq',
-                         "it must be a number of hertz (140, for example), or empty for no low-pass filter")
-
-    downsample_val = _downsample_to_hz(filtering_section)
-
-    all_qc_params['Filtering'] = dict({
-        'apply_filtering': filtering_section.getboolean('apply_filtering'),
-        'l_freq': lfreq, 'h_freq': hfreq,
-        'method': filtering_section['method'],
-        # The cHPI coils' sines removed first (absent from settings files of 1.2.0 and earlier: removed).
-        'remove_chpi': _switch(filtering_section, 'remove_chpi', True),
-        'downsample_to_hz': downsample_val})
-
-    epoching_section = config['Epoching']
-    stim_channel = epoching_section['stim_channel']
-    stim_channel = stim_channel.replace(" ", "")
-    stim_channel = stim_channel.split(",")
-    if stim_channel == ['']:
-        stim_channel = None
-
-    # preferred_stim_channels: combined trigger channels preferred over individual bit channels.
-    # Split on comma, strip surrounding whitespace from each token, preserve internal spaces
-    # (e.g. "STI 101" is a valid channel name with an internal space).
-    preferred_raw = epoching_section.get('preferred_stim_channels', '')
-    preferred_stim_channels = [c.strip() for c in preferred_raw.split(',') if c.strip()]
-
-    # noisy_stim_channels: channels known to carry DC-offset noise rather than real events.
-    noisy_raw = epoching_section.get('noisy_stim_channels', '')
-    noisy_stim_channels = [c.strip() for c in noisy_raw.split(',') if c.strip()]
-
-    epoching_strategy = _epoching_strategy(epoching_section)
-
-    epoching_params = dict({
-        'event_dur': epoching_section.getfloat('event_dur'),
-        'epoch_tmin': epoching_section.getfloat('epoch_tmin'),
-        'epoch_tmax': epoching_section.getfloat('epoch_tmax'),
-        'stim_channel': stim_channel,
-        'preferred_stim_channels': preferred_stim_channels,
-        'noisy_stim_channels': noisy_stim_channels,
-        'event_repeated': epoching_section['event_repeated'],
-        'epoching_strategy': epoching_strategy,
-        'fixed_epoch_duration': epoching_section.getfloat('fixed_epoch_duration'),
-        'fixed_epoch_overlap': epoching_section.getfloat('fixed_epoch_overlap')})
-    all_qc_params['Epoching'] = epoching_params
-
-    std_section = config['STD']
-    all_qc_params['STD'] = dict({
-        'std_lvl': std_section.getint('std_lvl'),
-        'allow_percent_noisy_flat_epochs': std_section.getfloat('allow_percent_noisy_flat_epochs'),
-        'noisy_channel_multiplier': std_section.getfloat('noisy_channel_multiplier'),
-        'flat_multiplier': std_section.getfloat('flat_multiplier'), })
-
-    psd_section = config['PSD']
-    freq_min = _number_or(psd_section, 'freq_min', 0)
-    freq_max = _number_or(psd_section, 'freq_max', np.inf)
-
-    all_qc_params['PSD'] = dict({
-        'freq_min': freq_min,
-        'freq_max': freq_max,
-        'psd_step_size': psd_section.getfloat('psd_step_size'),
-        **slope_settings(psd_section)})
-
-    ptp_manual_section = config['PTP_manual']
-    all_qc_params['PTP_manual'] = dict({
-        'max_pair_dist_sec': ptp_manual_section.getfloat('max_pair_dist_sec'),
-        'ptp_thresh_lvl': ptp_manual_section.getfloat('ptp_thresh_lvl'),
-        'allow_percent_noisy_flat_epochs': ptp_manual_section.getfloat('allow_percent_noisy_flat_epochs'),
-        'ptp_top_limit': ptp_manual_section.getfloat('ptp_top_limit'),
-        'ptp_bottom_limit': ptp_manual_section.getfloat('ptp_bottom_limit'),
-        'std_lvl': ptp_manual_section.getfloat('std_lvl'),
-        'noisy_channel_multiplier': ptp_manual_section.getfloat('noisy_channel_multiplier'),
-        'flat_multiplier': ptp_manual_section.getfloat('flat_multiplier')})
-
-
-    ecg_section = config['ECG']
-    ecg_fixed_ch = ecg_section.get('fixed_channel_names', '')
-    ecg_fixed_ch = [name.strip() for name in ecg_fixed_ch.split(',') if name.strip()]
-    all_qc_params['ECG'] = dict({
-        'drop_bad_ch': ecg_section.getboolean('drop_bad_ch'),
-        'n_breaks_bursts_allowed_per_10min': ecg_section.getint('n_breaks_bursts_allowed_per_10min'),
-        'allowed_range_of_peaks_stds': ecg_section.getfloat('allowed_range_of_peaks_stds'),
-        'norm_lvl': ecg_section.getfloat('norm_lvl'),
-        'gaussian_sigma': ecg_section.getint('gaussian_sigma'),
-        'thresh_lvl_peakfinder': ecg_section.getfloat('thresh_lvl_peakfinder'),
-        'height_multiplier': ecg_section.getfloat('height_multiplier'),
-        'fixed_channel_names': ecg_fixed_ch,
-        'eeg_typed_channels': _eeg_typed_mode(ecg_section, 'ECG')})
-
-    eog_section = config['EOG']
-    eog_fixed_ch = eog_section.get('fixed_channel_names', '')
-    eog_fixed_ch = [name.strip() for name in eog_fixed_ch.split(',') if name.strip()]
-    all_qc_params['EOG'] = dict({
-        'norm_lvl': eog_section.getfloat('norm_lvl'),
-        'gaussian_sigma': eog_section.getint('gaussian_sigma'),
-        'thresh_lvl_peakfinder': eog_section.getfloat('thresh_lvl_peakfinder'),
-        'fixed_channel_names': eog_fixed_ch,
-        'eeg_typed_channels': _eeg_typed_mode(eog_section, 'EOG')})
-
-    from meg_qc.calculation.metrics.Head_meg_qc import DEFAULTS as _HEAD_DEFAULTS
-    head_section = config['Head_movement'] if 'Head_movement' in config else {}
-    all_qc_params['Head'] = {}
-    for key, default in _HEAD_DEFAULTS.items():
-        value = _number('Head_movement', key, head_section.get(key, '') or default)
-        all_qc_params['Head'][key] = int(value) if isinstance(default, int) else value
-
-    muscle_section = config['Muscle']
-    # separate values in list_thresholds based on coma, remove spaces and convert them to floats:
-    list_thresholds = _numbers('Muscle', 'threshold_muscle', muscle_section['threshold_muscle'])
-    muscle_freqs = _numbers('Muscle', 'muscle_freqs', muscle_section['muscle_freqs'])
-    muscle_freqs_eeg = _numbers('Muscle', 'muscle_freqs_eeg', muscle_section.get('muscle_freqs_eeg', '20, 100'))
-
-    all_qc_params['Muscle'] = dict({
-        'threshold_muscle': list_thresholds,
-        'min_distance_between_different_muscle_events': muscle_section.getfloat(
-            'min_distance_between_different_muscle_events'),
-        'muscle_freqs': muscle_freqs,
-        'muscle_freqs_eeg': muscle_freqs_eeg,
-        'min_length_good': muscle_section.getfloat('min_length_good')})
-
-    all_qc_params['Drift'] = drift_settings(_optional_section(config, 'Drift'))
-
-    # ── EEG-specific settings (optional section) ───────────────────────
-    all_qc_params['EEG_settings'] = eeg_settings(_optional_section(config, 'EEG'))
-
-    # ── Plugins: each may own one section of settings.ini ─────────────
-    all_qc_params['PLUGINS'] = plugin_settings_for_run(config)
-    _report_ignored_settings(config)
-
-    gqi_section = config['GlobalQualityIndex']
-
-    compute_gqi = gqi_section.getboolean('compute_gqi', fallback=True)
-    include_corr = gqi_section.getboolean('include_ecg_eog', fallback=True)
-
-    weights = {
-        'ch': _required_number(gqi_section, 'bad_ch_weight'),
-        'corr': _required_number(gqi_section, 'correlation_weight'),
-        'mus': _required_number(gqi_section, 'muscle_weight'),
-        'psd': _required_number(gqi_section, 'psd_noise_weight'),
-    }
-    total_w = sum(weights.values())
-    if total_w == 0:
-        total_w = 1
-    weights = {k: v / total_w for k, v in weights.items()}
-    all_qc_params['GlobalQualityIndex'] = {
-        'compute_gqi': compute_gqi,
-        'include_ecg_eog': include_corr,
-        'exclude_synthetic_references': gqi_section.getboolean('exclude_synthetic_references', fallback=False),
-        'correlation_threshold': correlation_threshold(gqi_section),
-        'ch':   {
-            'start': gqi_section.getfloat('bad_ch_start'),
-            'end': gqi_section.getfloat('bad_ch_end'),
-            'weight': weights['ch']
-        },
-        'corr': {
-            'start': gqi_section.getfloat('correlation_start'),
-            'end': gqi_section.getfloat('correlation_end'),
-            'weight': weights['corr']
-        },
-        'mus':  {
-            'start': gqi_section.getfloat('muscle_start'),
-            'end': gqi_section.getfloat('muscle_end'),
-            'weight': weights['mus']
-        },
-        'psd':  {
-            'start': gqi_section.getfloat('psd_noise_start'),
-            'end': gqi_section.getfloat('psd_noise_end'),
-            'weight': weights['psd']
-        },
-    }
-
-    return all_qc_params
-
-
-def get_internal_config_params(config_file_name: str):
-    """
-    Parse all the parameters from config and put into a python dictionary
-    divided by sections. Parsing approach can be changed here, which
-    will not affect working of other functions.
-    These are internal parameters, NOT to be changed by the user.
-
-
-    Parameters
-    ----------
-    config_file_name: str
-        The name of the config file.
-
-    Returns
-    -------
-    internal_qc_params: dict
-        A dictionary with all the parameters.
-
-    """
-
-    internal_qc_params = {}
-
-    config = configparser.ConfigParser()
-    config.read(config_file_name)
-
-    ecg_section = config['ECG']
-    internal_qc_params['ECG'] = dict({
-        'max_n_peaks_allowed_for_ch': ecg_section.getint('max_n_peaks_allowed_for_ch'),
-        'max_n_peaks_allowed_for_avg': ecg_section.getint('max_n_peaks_allowed_for_avg'),
-        'ecg_epoch_tmin': ecg_section.getfloat('ecg_epoch_tmin'),
-        'ecg_epoch_tmax': ecg_section.getfloat('ecg_epoch_tmax'),
-        'before_t0': ecg_section.getfloat('before_t0'),
-        'after_t0': ecg_section.getfloat('after_t0'),
-        'window_size_for_mean_threshold_method': ecg_section.getfloat('window_size_for_mean_threshold_method')})
-
-    eog_section = config['EOG']
-    internal_qc_params['EOG'] = dict({
-        'max_n_peaks_allowed_for_ch': eog_section.getint('max_n_peaks_allowed_for_ch'),
-        'max_n_peaks_allowed_for_avg': eog_section.getint('max_n_peaks_allowed_for_avg'),
-        'eog_epoch_tmin': eog_section.getfloat('eog_epoch_tmin'),
-        'eog_epoch_tmax': eog_section.getfloat('eog_epoch_tmax'),
-        'before_t0': eog_section.getfloat('before_t0'),
-        'after_t0': eog_section.getfloat('after_t0'),
-        'window_size_for_mean_threshold_method': eog_section.getfloat('window_size_for_mean_threshold_method')})
-
-    psd_section = config['PSD']
-    internal_qc_params['PSD'] = dict({
-        'method': psd_section.get('method'),
-        'prominence_lvl_pos_avg': psd_section.getint('prominence_lvl_pos_avg'),
-        'prominence_lvl_pos_channels': psd_section.getint('prominence_lvl_pos_channels')})
-
-    return internal_qc_params
+from meg_qc.calculation.settings_reading import SUPPORTED_CH_TYPES
 
 
 def stim_data_to_df(raw: mne.io.Raw, epoching_params: dict = None):
@@ -791,6 +90,49 @@ def stim_data_to_df(raw: mne.io.Raw, epoching_params: dict = None):
     return stim_deriv, stim_channel_event_counts
 
 
+def _event_ids(df: pd.DataFrame):
+    """Each event's id, from a BIDS events table: its numeric ``value``,
+    else its ``trial_type`` coded 1, 2, ... in order of appearance, else 1;
+    and the trial type of each id (``{}`` when there are none)."""
+    id_to_trial_type = {}
+    # Event IDs: prefer numeric 'value', else encode 'trial_type' strings
+    if 'value' in df.columns:
+        event_vals = pd.to_numeric(df['value'], errors='coerce').fillna(0).astype(int).values
+        # Build id → trial_type from TSV if both columns present
+        if 'trial_type' in df.columns:
+            for val, tt in zip(event_vals, df['trial_type'].fillna('').values):
+                if val not in id_to_trial_type and tt:
+                    id_to_trial_type[int(val)] = str(tt)
+    elif 'trial_type' in df.columns:
+        unique_types = {t: i + 1 for i, t in enumerate(df['trial_type'].dropna().unique())}
+        event_vals = df['trial_type'].map(unique_types).fillna(0).astype(int).values
+        id_to_trial_type = {v: k for k, v in unique_types.items()}
+        print('___MEGqc___: BIDS events TSV trial_type → id mapping:', unique_types)
+    else:
+        event_vals = np.ones(len(df), dtype=int)
+    return event_vals, id_to_trial_type
+
+
+def _events_within(df: pd.DataFrame, event_vals, data: mne.io.Raw) -> Optional[np.ndarray]:
+    """The events of a BIDS events table as an MNE events array (absolute
+    samples of ``data``), those within the data only; None when none is."""
+    sfreq = data.info['sfreq']
+    first_samp = data.first_samp
+    onset_samples = (np.round(df['onset'].values * sfreq) + first_samp).astype(int)
+
+    valid = (onset_samples >= first_samp) & (onset_samples <= data.last_samp)
+    onset_samples = onset_samples[valid]
+    event_vals = event_vals[valid]
+
+    if len(onset_samples) == 0:
+        return None
+
+    return np.column_stack([
+        onset_samples,
+        np.zeros(len(onset_samples), dtype=int),
+        event_vals,
+    ]).astype(int)
+
 
 def _read_bids_events_tsv(file_path: str, data: mne.io.Raw):
     """
@@ -803,7 +145,6 @@ def _read_bids_events_tsv(file_path: str, data: mne.io.Raw):
     tsv_path : str or None
     id_to_trial_type : dict  {int event_id → str trial_type label} or {}
     """
-    import re
     tsv_path = re.sub(
         r'(_(meg|eeg))?\.(fif|fif\.gz|raw|raw\.gz|set|edf|bdf\.gz|bdf|mff|nxe|ds|sqd|con|vhdr|cnt)$',
         '_events.tsv',
@@ -818,41 +159,10 @@ def _read_bids_events_tsv(file_path: str, data: mne.io.Raw):
         if 'onset' not in df.columns:
             return None, None, {}
 
-        sfreq = data.info['sfreq']
-        first_samp = data.first_samp
-
-        id_to_trial_type = {}
-
-        # Event IDs: prefer numeric 'value', else encode 'trial_type' strings
-        if 'value' in df.columns:
-            event_vals = pd.to_numeric(df['value'], errors='coerce').fillna(0).astype(int).values
-            # Build id → trial_type from TSV if both columns present
-            if 'trial_type' in df.columns:
-                for val, tt in zip(event_vals, df['trial_type'].fillna('').values):
-                    if val not in id_to_trial_type and tt:
-                        id_to_trial_type[int(val)] = str(tt)
-        elif 'trial_type' in df.columns:
-            unique_types = {t: i + 1 for i, t in enumerate(df['trial_type'].dropna().unique())}
-            event_vals = df['trial_type'].map(unique_types).fillna(0).astype(int).values
-            id_to_trial_type = {v: k for k, v in unique_types.items()}
-            print('___MEGqc___: BIDS events TSV trial_type → id mapping:', unique_types)
-        else:
-            event_vals = np.ones(len(df), dtype=int)
-
-        onset_samples = (np.round(df['onset'].values * sfreq) + first_samp).astype(int)
-
-        valid = (onset_samples >= first_samp) & (onset_samples <= data.last_samp)
-        onset_samples = onset_samples[valid]
-        event_vals = event_vals[valid]
-
-        if len(onset_samples) == 0:
+        event_vals, id_to_trial_type = _event_ids(df)
+        events = _events_within(df, event_vals, data)
+        if events is None:
             return None, None, {}
-
-        events = np.column_stack([
-            onset_samples,
-            np.zeros(len(onset_samples), dtype=int),
-            event_vals,
-        ]).astype(int)
 
         print(f'___MEGqc___: BIDS events TSV: {tsv_path} → {len(events)} events, '
               f'IDs={np.unique(events[:, 2]).tolist()}')
@@ -992,6 +302,219 @@ def _found_events(data, events_data, stim_channel, event_dur: float) -> np.ndarr
     return _events_at(events, source, data)
 
 
+@dataclass
+class _Epoching:
+    """What :func:`Epoch_meg` has made so far: the epochs of each channel
+    type, the mode (``stim`` or ``fixed_length``) and the events the stimulus
+    epochs were cut at (before MNE drops or merges any)."""
+
+    mag: object = None
+    grad: object = None
+    eeg: object = None
+    mode: str = 'stim'
+    raw_events: Optional[np.ndarray] = None
+
+    def reference(self):
+        """The epochs the event summary counts: the magnetometers', else
+        the gradiometers', else the EEG channels'."""
+        return self.mag if self.mag is not None else (self.grad if self.grad is not None else self.eeg)
+
+
+#: The channel types epoched, each with the word the log names it by.
+_EPOCHED_TYPES = (('mag', 'magnetometers'), ('grad', 'gradiometers'), ('eeg', 'EEG'))
+
+
+def _fixed_length_epochs(data, epoching_params: dict, picks, channel_type: str):
+    """Fixed-length epochs of ``data``'s channels ``picks`` (``[Epoching]
+    fixed_epoch_duration`` and ``fixed_epoch_overlap``); None, said, for a
+    duration or an overlap that cannot be used."""
+    fixed_epoch_duration = epoching_params['fixed_epoch_duration']
+    fixed_epoch_overlap = epoching_params['fixed_epoch_overlap']
+    if fixed_epoch_duration <= 0:
+        print('___MEGqc___: Fixed-length epoch duration must be positive.')
+        return None
+    if fixed_epoch_overlap < 0:
+        print('___MEGqc___: Fixed-length epoch overlap must be >= 0.')
+        return None
+    if fixed_epoch_overlap >= fixed_epoch_duration:
+        print('___MEGqc___: Fixed-length epoch overlap must be smaller than duration.')
+        return None
+    epochs = mne.make_fixed_length_epochs(
+        data, duration=fixed_epoch_duration, overlap=fixed_epoch_overlap, preload=True, proj=False)
+    if picks:
+        epochs.pick(picks)
+    print(f'___MEGqc___: Fixed-length epochs created for {channel_type}: {len(epochs)} epochs.')
+    return epochs
+
+
+def _fall_back_to_fixed_length(state: _Epoching, data, epoching_params: dict, picks: dict, reason: str) -> None:
+    """Fixed-length epochs of every channel type in place of event epochs,
+    said with ``reason``; with ``epoching_strategy = events`` none (the
+    epoched metrics are skipped), said."""
+    if epoching_params.get('epoching_strategy', 'auto') == 'events':
+        print('___MEGqc___: ', reason,
+              '(epoching_strategy="events": no fixed-length fallback; epoched metrics skipped)')
+        return
+    print(f'___MEGqc___: {reason} Falling back to fixed-length epoching.')
+    state.mode = 'fixed_length'
+    for kind, label in _EPOCHED_TYPES:
+        if picks[kind]:
+            setattr(state, kind, _fixed_length_epochs(data, epoching_params, picks[kind], label))
+
+
+def _stim_epochs(state: _Epoching, data, events: np.ndarray, epoching_params: dict, picks: dict) -> None:
+    """Epochs of every channel type at ``events`` (``[Epoching] epoch_tmin``,
+    ``epoch_tmax``, ``event_repeated``), the data as they are (no projector
+    applied), said."""
+    for kind, _label in _EPOCHED_TYPES:
+        if picks[kind]:
+            setattr(state, kind, mne.Epochs(data, events, picks=picks[kind], tmin=epoching_params['epoch_tmin'],
+                                            tmax=epoching_params['epoch_tmax'], preload=True, baseline=None,
+                                            proj=False, event_repeated=epoching_params['event_repeated']))
+    parts = [f'{kind}: {len(getattr(state, kind))}' for kind, _label in _EPOCHED_TYPES
+             if getattr(state, kind) is not None]
+    print(f'___MEGqc___: Epochs created: {", ".join(parts)}')
+
+
+def _stim_channels_chosen(stim_channel: List[str], epoching_params: dict) -> List[str]:
+    """Of the stimulus channels found, those to find events on: the
+    preferred ones (``[Epoching] preferred_stim_channels``, combined channels
+    such as STI101), else all but the noisy ones (``noisy_stim_channels``),
+    else all of them, said."""
+    # Build case-insensitive sets from config lists (fall back to empty sets if keys are absent)
+    _preferred = {ch.upper() for ch in epoching_params.get('preferred_stim_channels', [])}
+    _noisy = {ch.upper() for ch in epoching_params.get('noisy_stim_channels', [])}
+    clean = [ch for ch in stim_channel if ch.upper() not in _noisy]
+    preferred = [ch for ch in clean if ch.upper() in _preferred]
+    if preferred:
+        print(f'___MEGqc___: Using preferred stim channel(s): {preferred}')
+        return preferred
+    if clean:
+        print(f'___MEGqc___: Using stim channel(s) (noise channels excluded): {clean}')
+        return clean
+    print(f'___MEGqc___: Warning: only noisy stim channels found; trying anyway: {stim_channel}')
+    return stim_channel
+
+
+def _epochs_at_found_events(state: _Epoching, data, epoching_params: dict, picks: dict, stim_channel,
+                            user_specified_stim: bool, events_data, min_event_count: int) -> None:
+    """Epochs at the events ``mne.find_events`` finds on the stimulus
+    channels; fixed-length epochs (:func:`_fall_back_to_fixed_length`) when
+    there are none, too few events, or the finding or the epoching fails."""
+    if not stim_channel:
+        _fall_back_to_fixed_length(state, data, epoching_params, picks, 'No stimulus channels detected.')
+        return
+    if not user_specified_stim:
+        stim_channel = _stim_channels_chosen(stim_channel, epoching_params)
+    try:
+        events = _found_events(data, events_data, stim_channel, epoching_params['event_dur'])
+        print(f'___MEGqc___: find_events → {len(events)} events, '
+              f'IDs={np.unique(events[:, 2]).tolist() if len(events) else []}')
+        if len(events) < min_event_count:
+            _fall_back_to_fixed_length(state, data, epoching_params, picks,
+                                       f'Only {len(events)} event(s) found (minimum required: {min_event_count}).')
+        else:
+            state.raw_events = events
+            _stim_epochs(state, data, events, epoching_params, picks)
+    except Exception as exc:
+        _fall_back_to_fixed_length(state, data, epoching_params, picks, f'mne.find_events failed ({exc}).')
+
+
+def _ids_counted(events: np.ndarray) -> dict:
+    """How many events of each id ``events`` (an MNE events array) holds."""
+    return dict(Counter(int(x) for x in events[:, 2]))
+
+
+def _epochs_counted(state: _Epoching) -> dict:
+    """The events the epochs hold by id (after MNE dropped or merged any);
+    fixed-length epochs without events as one synthetic id."""
+    ep_ref = state.reference()
+    if ep_ref is not None and hasattr(ep_ref, 'events') and len(ep_ref.events):
+        return _ids_counted(ep_ref.events)
+    if state.mode == 'fixed_length' and ep_ref is not None:
+        # Fixed-length epochs have one synthetic event ID (0 or 1); represent as total
+        return {0: len(ep_ref)}
+    return {}
+
+
+def _event_counts(state: _Epoching):
+    """The events of each id before MNE drops or merges any (``count before
+    merge``) and those its epochs hold (``count after merge``). Fixed-length
+    epochs are cut, not found at events: none was dropped or merged (up to
+    1.2.0 their synthetic events were counted after and none before, so the
+    notes said "-180 event(s) dropped or merged")."""
+    count_after = _epochs_counted(state)
+    if state.mode == 'fixed_length':
+        return dict(count_after), count_after
+    if state.raw_events is not None and len(state.raw_events):
+        return _ids_counted(state.raw_events), count_after
+    return {}, count_after
+
+
+def _event_summary(state: _Epoching, source: str, id_to_trial_type: dict) -> dict:
+    """The EventSummary's ``event_summary``: where the events came from,
+    their counts by id before and after MNE dropped or merged any, said."""
+    count_before, count_after = _event_counts(state)
+    all_ids = sorted(set(list(count_before.keys()) + list(count_after.keys())))
+    total_before = sum(count_before.values())
+    total_after = sum(count_after.values())
+
+    event_summary = {
+        'source': source,
+        'id_to_trial_type': id_to_trial_type,
+        'count_before_merge': count_before,
+        'count_after_merge': count_after,
+        'total_before_merge': total_before,
+        'total_after_merge': total_after,
+        'dropped_count': total_before - total_after,
+        'all_ids': all_ids,
+    }
+    if total_before != total_after:
+        print(f'___MEGqc___: Events before merge/drop: {total_before}, '
+              f'used in epochs: {total_after} '
+              f'(dropped/merged: {total_before - total_after})')
+    else:
+        print(f'___MEGqc___: Events: {total_before}, all used in epochs.')
+    return event_summary
+
+
+def _epoch_onsets(state: _Epoching, data) -> Optional[List[float]]:
+    """The epochs' onsets in seconds from the start of ``data``: those of
+    the first channel type with epochs (None without any)."""
+    first_samp = getattr(data, 'first_samp', 0)
+    for ep_obj in [state.mag, state.grad, state.eeg]:
+        if ep_obj is not None and len(ep_obj.events):
+            return ((ep_obj.events[:, 0] - first_samp) / data.info['sfreq']).tolist()
+    return None
+
+
+def _stim_channels_available(data, stim_channel):
+    """The stimulus channels events are found on: those the settings name
+    (``[Epoching] stim_channel``), else every channel typed stim, said."""
+    if stim_channel is None:
+        picks_stim = mne.pick_types(data.info, stim=True)
+        stim_channel = [data.info['chs'][ch]['ch_name'] for ch in picks_stim]
+    print('___MEGqc___: ', 'Stimulus channels available:', stim_channel)
+    return stim_channel
+
+
+def _epoch_picks(data) -> dict:
+    """The channels of each type epoched (None for a type ``data`` lacks)."""
+    return {'mag': data.copy().pick('mag').ch_names if 'mag' in data else None,
+            'grad': data.copy().pick('grad').ch_names if 'grad' in data else None,
+            'eeg': _eeg_picks(data)}
+
+
+def _tsv_events(file_path, data, user_specified_stim: bool):
+    """The events of the recording's BIDS ``*_events.tsv`` and its trial
+    types by id (``(None, {})`` without one, or when the settings name the
+    stimulus channels)."""
+    if file_path is not None and not user_specified_stim:
+        bids_events, _bids_tsv, id_to_trial_type = _read_bids_events_tsv(file_path, data)
+        return bids_events, id_to_trial_type
+    return None, {}
+
+
 def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None, events_data: mne.io.Raw = None):
     """
     Epoch MEG data based on the parameters provided in the config file.
@@ -1022,199 +545,77 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None, events_d
     dict_epochs_mg : dict
         Keys: 'mag', 'grad', 'epoching_mode', 'epoch_onset_times_s', 'event_summary'
     """
-    from collections import Counter
-
-    event_dur = epoching_params['event_dur']
-    epoch_tmin = epoching_params['epoch_tmin']
-    epoch_tmax = epoching_params['epoch_tmax']
     stim_channel = epoching_params['stim_channel']
     # epoching_strategy: 'auto' (events + fixed-length fallback), 'events' (events
     # only, no fallback), 'fixed' (force fixed-length regardless of events).
     epoching_strategy = epoching_params.get('epoching_strategy', 'auto')
-    fixed_epoch_duration = epoching_params['fixed_epoch_duration']
-    fixed_epoch_overlap = epoching_params['fixed_epoch_overlap']
     # In 'auto' at least 2 events are needed before falling back; otherwise 1.
     min_event_count = 2 if epoching_strategy == 'auto' else 1
 
-    # Build case-insensitive sets from config lists (fall back to empty sets if keys are absent)
-    _preferred = {ch.upper() for ch in epoching_params.get('preferred_stim_channels', [])}
-    _noisy = {ch.upper() for ch in epoching_params.get('noisy_stim_channels', [])}
-
     user_specified_stim = stim_channel is not None
-
-    if stim_channel is None:
-        picks_stim = mne.pick_types(data.info, stim=True)
-        stim_channel = [data.info['chs'][ch]['ch_name'] for ch in picks_stim]
-    print('___MEGqc___: ', 'Stimulus channels available:', stim_channel)
-
-    picks_magn = data.copy().pick('mag').ch_names if 'mag' in data else None
-    picks_grad = data.copy().pick('grad').ch_names if 'grad' in data else None
-    picks_eeg = _eeg_picks(data)
-
-    epochs_grad, epochs_mag, epochs_eeg = None, None, None
-    epoching_mode = 'stim'
-    # Track raw events array (before Epochs applies event_repeated / boundary drop)
-    # so we can report "n events before merge" separately from "n epochs used".
-    _raw_events = None
-    _id_to_trial_type = {}
-
-    def _make_fixed_length_epochs(picks, channel_type):
-        if fixed_epoch_duration <= 0:
-            print('___MEGqc___: Fixed-length epoch duration must be positive.')
-            return None
-        if fixed_epoch_overlap < 0:
-            print('___MEGqc___: Fixed-length epoch overlap must be >= 0.')
-            return None
-        if fixed_epoch_overlap >= fixed_epoch_duration:
-            print('___MEGqc___: Fixed-length epoch overlap must be smaller than duration.')
-            return None
-        epochs = mne.make_fixed_length_epochs(
-            data, duration=fixed_epoch_duration, overlap=fixed_epoch_overlap, preload=True, proj=False)
-        if picks:
-            epochs.pick(picks)
-        print(f'___MEGqc___: Fixed-length epochs created for {channel_type}: {len(epochs)} epochs.')
-        return epochs
-
-    def _apply_fixed_length_fallback(reason):
-        if epoching_strategy == 'events':
-            print('___MEGqc___: ', reason,
-                  '(epoching_strategy="events": no fixed-length fallback; epoched metrics skipped)')
-            return
-        print(f'___MEGqc___: {reason} Falling back to fixed-length epoching.')
-        nonlocal epoching_mode, epochs_mag, epochs_grad, epochs_eeg
-        epoching_mode = 'fixed_length'
-        if picks_magn:
-            epochs_mag = _make_fixed_length_epochs(picks_magn, 'magnetometers')
-        if picks_grad:
-            epochs_grad = _make_fixed_length_epochs(picks_grad, 'gradiometers')
-        if picks_eeg:
-            epochs_eeg = _make_fixed_length_epochs(picks_eeg, 'EEG')
-
-    def _make_stim_epochs(events):
-        nonlocal epochs_mag, epochs_grad, epochs_eeg
-        if picks_magn:
-            epochs_mag = mne.Epochs(data, events, picks=picks_magn, tmin=epoch_tmin, tmax=epoch_tmax,
-                                    preload=True, baseline=None, proj=False,
-                                    event_repeated=epoching_params['event_repeated'])
-        if picks_grad:
-            epochs_grad = mne.Epochs(data, events, picks=picks_grad, tmin=epoch_tmin, tmax=epoch_tmax,
-                                     preload=True, baseline=None, proj=False,
-                                     event_repeated=epoching_params['event_repeated'])
-        if picks_eeg:
-            epochs_eeg = mne.Epochs(data, events, picks=picks_eeg, tmin=epoch_tmin, tmax=epoch_tmax,
-                                    preload=True, baseline=None, proj=False,
-                                    event_repeated=epoching_params['event_repeated'])
-        parts = []
-        if epochs_mag is not None:
-            parts.append(f'mag: {len(epochs_mag)}')
-        if epochs_grad is not None:
-            parts.append(f'grad: {len(epochs_grad)}')
-        if epochs_eeg is not None:
-            parts.append(f'eeg: {len(epochs_eeg)}')
-        print(f'___MEGqc___: Epochs created: {", ".join(parts)}')
+    stim_channel = _stim_channels_available(data, stim_channel)
+    picks = _epoch_picks(data)
+    # Tracks the raw events array (before Epochs applies event_repeated /
+    # boundary drop) so "n events before merge" is reported apart from "n
+    # epochs used".
+    state = _Epoching()
 
     # ── 1. Try BIDS events TSV (most reliable) ────────────────────────────────
-    bids_events = None
-    if file_path is not None and not user_specified_stim:
-        bids_events, bids_tsv, _id_to_trial_type = _read_bids_events_tsv(file_path, data)
+    bids_events, _id_to_trial_type = _tsv_events(file_path, data, user_specified_stim)
+    from_tsv = bids_events is not None and len(bids_events) >= min_event_count
 
     if epoching_strategy == 'fixed':
         # Force fixed-length segmentation regardless of any events in the data.
-        _apply_fixed_length_fallback('epoching_strategy="fixed": forcing fixed-length epochs.')
-    elif bids_events is not None and len(bids_events) >= min_event_count:
+        _fall_back_to_fixed_length(state, data, epoching_params, picks,
+                                   'epoching_strategy="fixed": forcing fixed-length epochs.')
+    elif from_tsv:
         print(f'___MEGqc___: Using BIDS events TSV ({len(bids_events)} events).')
-        _raw_events = bids_events
-        _make_stim_epochs(bids_events)
+        state.raw_events = bids_events
+        _stim_epochs(state, data, bids_events, epoching_params, picks)
     else:
         # ── 2. mne.find_events fallback ───────────────────────────────────────
-        if not stim_channel:
-            _apply_fixed_length_fallback('No stimulus channels detected.')
-        else:
-            if not user_specified_stim:
-                clean = [ch for ch in stim_channel if ch.upper() not in _noisy]
-                preferred = [ch for ch in clean if ch.upper() in _preferred]
-                if preferred:
-                    stim_channel = preferred
-                    print(f'___MEGqc___: Using preferred stim channel(s): {stim_channel}')
-                elif clean:
-                    stim_channel = clean
-                    print(f'___MEGqc___: Using stim channel(s) (noise channels excluded): {stim_channel}')
-                else:
-                    print(f'___MEGqc___: Warning: only noisy stim channels found; trying anyway: {stim_channel}')
-            try:
-                events = _found_events(data, events_data, stim_channel, event_dur)
-                print(f'___MEGqc___: find_events → {len(events)} events, '
-                      f'IDs={np.unique(events[:, 2]).tolist() if len(events) else []}')
-                if len(events) < min_event_count:
-                    _apply_fixed_length_fallback(
-                        f'Only {len(events)} event(s) found (minimum required: {min_event_count}).')
-                else:
-                    _raw_events = events
-                    _make_stim_epochs(events)
-            except Exception as exc:
-                _apply_fixed_length_fallback(f'mne.find_events failed ({exc}).')
+        _epochs_at_found_events(state, data, epoching_params, picks, stim_channel, user_specified_stim,
+                                events_data, min_event_count)
 
     # ── Build per-ID event summary ─────────────────────────────────────────────
-    # count_before_merge: from the raw events array before mne.Epochs drops anything
-    # count_after_merge: from epochs.events after boundary-drop + event_repeated handling
-    ep_ref = epochs_mag if epochs_mag is not None else (epochs_grad if epochs_grad is not None else epochs_eeg)
-    if _raw_events is not None and len(_raw_events):
-        count_before = dict(Counter(int(x) for x in _raw_events[:, 2]))
-    else:
-        count_before = {}
-
-    if ep_ref is not None and hasattr(ep_ref, 'events') and len(ep_ref.events):
-        count_after = dict(Counter(int(x) for x in ep_ref.events[:, 2]))
-    elif epoching_mode == 'fixed_length' and ep_ref is not None:
-        # Fixed-length epochs have one synthetic event ID (0 or 1); represent as total
-        n = len(ep_ref)
-        count_after = {0: n}
-        count_before = {0: n}
-    else:
-        count_after = {}
-
-    all_ids = sorted(set(list(count_before.keys()) + list(count_after.keys())))
-    total_before = sum(count_before.values())
-    total_after = sum(count_after.values())
-
-    event_summary = {
-        'source': 'bids_tsv' if (bids_events is not None and len(bids_events) >= min_event_count)
-                  else ('find_events' if _raw_events is not None else 'fixed_length'),
-        'id_to_trial_type': _id_to_trial_type,
-        'count_before_merge': count_before,
-        'count_after_merge': count_after,
-        'total_before_merge': total_before,
-        'total_after_merge': total_after,
-        'dropped_count': total_before - total_after,
-        'all_ids': all_ids,
-    }
-    if total_before != total_after:
-        print(f'___MEGqc___: Events before merge/drop: {total_before}, '
-              f'used in epochs: {total_after} '
-              f'(dropped/merged: {total_before - total_after})')
-    else:
-        print(f'___MEGqc___: Events: {total_before}, all used in epochs.')
-
-    # ── Assemble return dict ───────────────────────────────────────────────────
-    first_samp = getattr(data, 'first_samp', 0)
-    epoch_onset_times_s = None
-    for ep_obj in [epochs_mag, epochs_grad, epochs_eeg]:
-        if ep_obj is not None and len(ep_obj.events):
-            epoch_onset_times_s = (
-                (ep_obj.events[:, 0] - first_samp) / data.info['sfreq']
-            ).tolist()
-            break
+    source = 'bids_tsv' if from_tsv else ('find_events' if state.raw_events is not None else 'fixed_length')
+    event_summary = _event_summary(state, source, _id_to_trial_type)
 
     return {
-        'mag': epochs_mag,
-        'grad': epochs_grad,
-        'eeg': epochs_eeg,
-        'epoching_mode': epoching_mode,
-        'epoch_onset_times_s': epoch_onset_times_s,
+        'mag': state.mag,
+        'grad': state.grad,
+        'eeg': state.eeg,
+        'epoching_mode': state.mode,
+        'epoch_onset_times_s': _epoch_onsets(state, data),
         'event_summary': event_summary,
     }
 
 
+#: The words a sentence names each channel type by.
+_TYPE_LABELS = {'mag': 'magnetometers', 'grad': 'gradiometers', 'eeg': 'EEG channels'}
+
+
+def _meg_type_of_eeg_recording(ch: str, channels_objs: dict) -> bool:
+    """Whether ``ch`` is a MEG type and the recording has no MEG channel at
+    all (an EEG recording)."""
+    return ch in ('mag', 'grad') and not any(channels_objs.get(t) for t in ('mag', 'grad'))
+
+
+def _absent_type_sentence(ch: str, m_or_g_chosen: List, channels_objs: dict) -> str:
+    """What the notes say of a channel type chosen that the recording lacks
+    (``ch``), with the types the analysis will be done for. Nothing (``""``)
+    when an EEG recording, which has no MEG channel by nature, lacks a MEG
+    type and is analyzed for other types: up to 1.2.0 its notes said "There
+    are no gradiometers in this data set: check parameter ch_types in config
+    file"."""
+    remaining = [t for t in m_or_g_chosen if t != ch and t in channels_objs and len(channels_objs[t]) > 0]
+    label = _TYPE_LABELS.get(ch, ch)
+    if remaining and _meg_type_of_eeg_recording(ch, channels_objs):
+        return ''
+    if remaining:
+        return (f"There are no {label} in this data set: check parameter ch_types in config file. "
+                f"Analysis will be done for: {', '.join(_TYPE_LABELS.get(r, r) for r in remaining)}.")
+    return f"There are no {label} in this data set."
 
 
 def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
@@ -1253,18 +654,12 @@ def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
         skipped_str = "No valid channel types to analyze. Check parameter ch_types in config file."
         raise ValueError(skipped_str)
 
-    type_labels = {'mag': 'magnetometers', 'grad': 'gradiometers', 'eeg': 'EEG channels'}
-
     for ch in list(m_or_g_chosen):  # iterate copy since we may modify the list
         if ch in channels_objs and len(channels_objs[ch]) == 0:
-            remaining = [t for t in m_or_g_chosen if t != ch and t in channels_objs and len(channels_objs[t]) > 0]
-            label = type_labels.get(ch, ch)
-            if remaining:
-                skipped_str = (f"There are no {label} in this data set: check parameter ch_types in config file. "
-                               f"Analysis will be done for: {', '.join(type_labels.get(r, r) for r in remaining)}.")
-            else:
-                skipped_str = f"There are no {label} in this data set."
-            print(f'___MEGqc___: {skipped_str}')
+            said = _absent_type_sentence(ch, m_or_g_chosen, channels_objs)
+            if said:
+                skipped_str = said
+                print(f'___MEGqc___: {skipped_str}')
             m_or_g_chosen.remove(ch)
 
     if not any(channels_objs.get(ch) for ch in SUPPORTED_CH_TYPES):
@@ -1276,1143 +671,7 @@ def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
     return m_or_g_chosen, skipped_str
 
 
-def choose_channels(raw: mne.io.Raw):
-    """
-    Separate channels by 'mag', 'grad', and 'eeg'.
-    Done this way, because pick() or pick_types() sometimes gets wrong results, especially for CTF data.
-
-    Parameters
-    ----------
-    raw : mne.io.Raw
-        MEG or EEG data
-
-    Returns
-    -------
-    channels : dict
-        dict with ch names separated by mag, grad, and eeg
-
-    """
-
-    channels = {'mag': [], 'grad': [], 'eeg': []}
-
-    # Loop over all channel indexes. EEG channels after a Laplacian reference
-    # are csd channels (V/m²): MEEGqc analyzes them as its EEG channels.
-    for ch_idx, ch_name in enumerate(raw.info['ch_names']):
-        ch_type = EEG_TYPES.get(mne.channel_type(raw.info, ch_idx), mne.channel_type(raw.info, ch_idx))
-        if ch_type in channels:
-            channels[ch_type].append(ch_name)
-
-    return channels
-
-
-def change_ch_type_CTF(raw, channels):
-    """
-    For CTF data channels types and units need to be changed from mag to grad.
-
-    Parameters
-    ----------
-    channels : dict
-        dict with ch names separated by mag and grad
-
-    Returns
-    -------
-    channels : dict
-        dict with ch names separated by mag and grad UPDATED
-
-    """
-
-    # Create a copy of the channels['mag'] list to iterate over
-    mag_channels_copy = channels['mag'][:]
-
-    for ch_name in mag_channels_copy:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            raw.set_channel_types({ch_name: 'grad'})
-        channels['grad'].append(ch_name)
-        # Remove from mag list
-        channels['mag'].remove(ch_name)
-
-    print('___MEGqc___: Types of channels changed from mag to grad for CTF data.')
-
-    return channels, raw
-
-
-@dataclass(frozen=True)
-class PreparedRecording:
-    """A recording analyzed whole, read from its own file instead of a copy.
-
-    Initial processing writes a cropped copy of the recording, after its
-    header steps (:func:`prepare_header`) and its EEG reference, for the
-    metrics that read it unfiltered (ECG, EOG, head motion). When the whole
-    recording is analyzed that copy would be the recording again, so none is
-    written: the metrics read the recording itself through
-    :func:`load_data`, which applies the same header steps and the same
-    reference (``reference``: the one worked out the first time, so the
-    robust average's channels are not found again) and the file's projectors
-    when ``projectors`` ([GENERAL] apply_projectors). Never a file to delete."""
-
-    path: str
-    eeg_settings: Optional[dict] = None
-    reference: Optional[AppliedReference] = field(default=None, compare=False)
-    projectors: bool = False
-
-
-def prepare_header(raw, file_path: str, meg_system: str, eeg_settings: Optional[dict] = None):
-    """The header steps every reading of a recording gets, in this order:
-    channel types from channels.tsv, the CTF channel types and the EEG
-    electrodes' positions (:func:`meg_qc.calculation.positions.place_eeg`:
-    the recording's own, else its dataset's, else a standard montage by the
-    channels' names). The EEG reference rewrites the data, so it is applied
-    once they are read (:func:`meg_qc.calculation.eeg_reference.apply_reference`).
-
-    Returns ``(raw, channels, notes)``: the recording, its channels by type
-    and the texts the report shows for an EEG recording."""
-    raw, channels, notes, _placement = prepare_header_placed(raw, file_path, meg_system, eeg_settings)
-    return raw, channels, notes
-
-
-def prepare_header_placed(raw, file_path: str, meg_system: str, eeg_settings: Optional[dict] = None):
-    """:func:`prepare_header` and where an EEG recording's electrodes came
-    from: ``(raw, channels, notes, placement)``, the placement a
-    :class:`meg_qc.calculation.positions.Placement` (None for a MEG
-    recording, whose sensors are placed by its own file)."""
-    # This must happen before choose_channels() so that non-EEG channels
-    # (EOG, EMG, ECG, MISC) are not misclassified as EEG by MNE.
-    raw, bids_correction_str = _apply_bids_channel_types(raw, file_path)
-    channels = choose_channels(raw)
-    if meg_system == 'CTF':  # ONLY FOR CTF: axial gradiometers typed as such.
-        channels, raw = change_ch_type_CTF(raw, channels)
-    notes = []
-    placement = None
-    if meg_system == 'EEG' and eeg_settings:
-        raw, placement = place_eeg(raw, file_path, eeg_settings, apply_eeg_montage)
-        notes.append(placement.sentence)
-        if bids_correction_str:
-            notes.append(bids_correction_str)
-        # Again: the montage may have renamed channels.
-        channels = choose_channels(raw)
-    return raw, channels, notes, placement
-
-
-def references_eeg(meg_system: str, eeg_settings: Optional[dict]) -> bool:
-    """True when an EEG reference step runs on the recording (an EEG
-    recording with EEG settings; ``none`` too: it says what was kept)."""
-    return meg_system == 'EEG' and bool(eeg_settings)
-
-
-def _load_prepared(source: PreparedRecording, preload: bool):
-    raw, shielding_str, meg_system, modality = load_data(source.path, preload=preload)
-    raw, _channels, _notes = prepare_header(raw, source.path, meg_system, source.eeg_settings)
-    if source.projectors:
-        raw.apply_proj(verbose=False)
-    if references_eeg(meg_system, source.eeg_settings):
-        method, _named = parse_reference(source.eeg_settings.get('reference_method'))
-        if method != 'none':
-            raw.load_data()
-        raw, _ref = apply_reference(raw, source.eeg_settings, source.path, known=source.reference)
-    return raw, shielding_str, meg_system, modality
-
-
-#: What the report says of a FIF recording made with MEGIN's internal active
-#: shielding (MNE reads it only with ``allow_maxshield``).
-MAXSHIELD_NOTE = ('<p>This FIF file contains Internal Active Shielding data. Quality measurements calculated on this '
-                  'data should not be compared to the measurements calculated on the data without active shielding, '
-                  'since in the current case environmental noise reduction was already partially performed by '
-                  'shielding, which normally should not be done before assessing the quality.</p>')
-
-
-def _ctf_unreadable(file_path: str, exc: Exception) -> str:
-    """Why the CTF recording ``file_path`` cannot be read: its header file
-    (``.res4``) ends before what it declares."""
-    name = os.path.basename(file_path.rstrip('/\\'))
-    res4 = os.path.join(file_path, name[:-3] + '.res4')
-    size = f' ({os.path.getsize(res4):,} bytes)' if os.path.isfile(res4) else ''
-    return (f'The CTF recording {name} cannot be read: its header file {os.path.basename(res4)}{size} ends before '
-            f'what it declares (MNE: {type(exc).__name__}: {exc}). The file is very likely incomplete (cut short '
-            'when it was copied); the recording is left out.')
-
-
-def _read_ctf(file_path: str, preload: bool):
-    """MNE's reading of the CTF recording (``.ds`` folder) ``file_path``.
-
-    MNE walks the CTF system-clock channel to decide how many samples are
-    valid and gives up on the whole recording if that channel is zero from
-    the first sample, even when the .meg4 exactly matches the geometry
-    declared in the .res4: read again ignoring the clock, as the FIF branch
-    reads again for MaxShield. A header MNE reads past the end of (ds_MNI
-    MPN0000002: two res4 files of 786,432 and 1,277,952 bytes, where a
-    complete one of that system is about 3.2 MB) is an OSError that says so
-    (:func:`_ctf_unreadable`), and the recording is left out as any file
-    that cannot be read."""
-    try:
-        try:
-            return mne.io.read_raw_ctf(file_path, preload=preload, verbose='ERROR')
-        except (OSError, RuntimeError) as ctf_exc:
-            print(f"___MEGqc___: CTF read failed ({ctf_exc}); retrying with system_clock='ignore'...")
-            return mne.io.read_raw_ctf(file_path, preload=preload, system_clock='ignore', verbose='ERROR')
-    except IndexError as exc:
-        raise OSError(_ctf_unreadable(file_path, exc)) from exc
-
-
-def load_data(file_path, preload: bool = False):
-    """
-    Load MEG or EEG data from a file.
-
-    Parameters
-    ----------
-    file_path : str or PreparedRecording
-        Path to the data file (FIF, CTF .ds, EDF, BDF, BrainVision, EEGLAB, EGI,
-        Neuroscan), or a :class:`PreparedRecording`: the recording itself with
-        the header steps of initial processing applied again.
-    preload : bool
-        Read the data into memory now. By default only the header is read and
-        the data are read when used, whatever the format (they used to be
-        read at once for every format but FIF, which made the copies in
-        initial processing copy the data: 2.6 times a CTF recording's size).
-
-    Returns
-    -------
-    raw : mne.io.Raw
-        Loaded data.
-    shielding_str : str
-        String with information about active shielding (empty for EEG).
-    meg_system : str
-        The system's family (:func:`meg_qc.systems.family`): 'Triux' (MEGIN),
-        'CTF', 'EEG' or 'OTHER', decided from the recording's coils, never
-        from its file's format (a CTF recording stored as FIF is 'CTF').
-    modality : str
-        'meg' or 'eeg', from the BIDS suffix (a ``_meg`` file without MEG
-        channels is EEG).
-
-    """
-    if isinstance(file_path, PreparedRecording):
-        return _load_prepared(file_path, preload)
-
-    shielding_str = ''
-    modality = 'meg'
-
-    def _resolve_split_fif_path(path: str) -> str:
-        """Return the first available FIF split created by MNE.
-
-        Large FIF files may be written in numbered chunks ("-1.fif", "-2.fif",
-        etc.) or with BIDS-style split labels ("split-01"). When the requested
-        path points to the unsuffixed name (or to a missing chunk), try to find
-        the lowest-index split part so reading succeeds without manual cleanup.
-        """
-
-        if os.path.isfile(path):
-            return path
-
-        base_dir = os.path.dirname(path) or '.'
-        filename = os.path.basename(path)
-        name, ext = os.path.splitext(filename)
-
-        if ext.lower() != '.fif':
-            return path
-
-        candidates = glob.glob(os.path.join(base_dir, f"{name}*{ext}"))
-
-        split_candidates = []
-        for candidate in candidates:
-            cand_base = os.path.basename(candidate)
-            split_match = re.search(r'split-(\d+)', cand_base)
-            numbered_match = re.search(r'-(\d+)\.fif$', cand_base)
-
-            if split_match:
-                split_candidates.append((int(split_match.group(1)), candidate))
-            elif numbered_match:
-                split_candidates.append((int(numbered_match.group(1)), candidate))
-
-        if split_candidates:
-            split_candidates.sort(key=lambda x: x[0])
-            return split_candidates[0][1]
-
-        return path
-
-    # Normalize for extension checks
-    fp_lower = file_path.lower()
-
-    if os.path.isdir(file_path) and file_path.endswith('.ds'):
-        # It's a CTF data directory.
-        # BIDS suffix is the primary modality classifier (same logic as FIF):
-        # files named *_eeg.ds are independent EEG recordings; *_meg.ds are MEG.
-        _bids_suffix_is_eeg_ctf = '_eeg.' in os.path.basename(file_path).lower()
-        modality = 'eeg' if _bids_suffix_is_eeg_ctf else 'meg'
-
-        print("___MEGqc___: ", "Loading CTF data...")
-        raw = _read_ctf(file_path, preload)
-        print(f"___MEGqc___: Recording duration: {raw.times[-1] / 60:.2f} min")
-
-        # ── Safeguard: reclassify CTF .ds with BIDS suffix _meg but 0 MEG chs ─
-        # Same logic as the FIF safeguard: only fires when a *_meg.ds file has
-        # literally zero mag/grad channels. Normal CTF MEG files that carry a
-        # few EEG electrodes alongside the MEG sensors stay as MEG.
-        if modality == 'meg':
-            _has_any_meg_ch = any(
-                mne.channel_type(raw.info, idx) in ('mag', 'grad')
-                for idx in range(len(raw.info['ch_names']))
-            )
-            if not _has_any_meg_ch:
-                modality = 'eeg'
-                print('___MEGqc___: CTF .ds file has suffix _meg but contains no MEG channels: '
-                      'reclassifying as independent EEG recording (safeguard).')
-
-        if _bids_suffix_is_eeg_ctf:
-            print('___MEGqc___: CTF .ds file classified as independent EEG recording (BIDS suffix _eeg).')
-
-    elif file_path.endswith('.fif'):
-        # It's a FIF file.  The BIDS suffix in the filename is the primary
-        # modality classifier: files named ``*_meg.fif`` are MEG recordings
-        # (even if they contain a few EEG electrodes), while files named
-        # ``*_eeg.fif`` are independent EEG recordings stored in FIF format.
-        _bids_suffix_is_eeg = '_eeg.' in os.path.basename(file_path).lower()
-        modality = 'eeg' if _bids_suffix_is_eeg else 'meg'
-
-        print("___MEGqc___: ", "Loading FIF data...")
-        try:
-            resolved_path = _resolve_split_fif_path(file_path)
-            if resolved_path != file_path:
-                print(f"___MEGqc___: Using split FIF part: {resolved_path}")
-
-            raw = mne.io.read_raw_fif(resolved_path, on_split_missing='ignore', verbose='ERROR')
-            splits_detected = len(raw._raw_extras)
-            recording_duration_min = raw.times[-1] / 60
-            if splits_detected > 1:
-                print(f"___MEGqc___: Split FIF detected with {splits_detected} parts; MNE has merged the splits.")
-                print(f"___MEGqc___: Recording duration: {recording_duration_min:.2f} min")
-            else:
-                print(f"___MEGqc___: Recording duration: {recording_duration_min:.2f} min")
-        except Exception:
-            resolved_path = _resolve_split_fif_path(file_path)
-            if resolved_path != file_path:
-                print(f"___MEGqc___: Using split FIF part: {resolved_path}")
-
-            raw = mne.io.read_raw_fif(resolved_path, allow_maxshield=True, on_split_missing='ignore', verbose='ERROR')
-            splits_detected = len(raw._raw_extras)
-            recording_duration_min = raw.times[-1] / 60
-            if splits_detected > 1:
-                print(f"___MEGqc___: Split FIF detected with {splits_detected} parts; MNE has merged the splits.")
-                print(f"___MEGqc___: Recording duration: {recording_duration_min:.2f} min")
-            else:
-                print(f"___MEGqc___: Recording duration: {recording_duration_min:.2f} min")
-            shielding_str = MAXSHIELD_NOTE
-
-        # ── Safeguard: reclassify FIF with BIDS suffix _meg but no MEG chs ─
-        # Extremely rare edge case: a file named *_meg.fif that has zero
-        # mag/grad channels.  We fall back to EEG only when there are truly
-        # no MEG channels.  This never fires for normal MEG files that
-        # happen to carry a few EEG electrodes alongside the MEG sensors.
-        if modality == 'meg':
-            _has_any_meg_ch = any(
-                mne.channel_type(raw.info, idx) in ('mag', 'grad')
-                for idx in range(len(raw.info['ch_names']))
-            )
-            if not _has_any_meg_ch:
-                modality = 'eeg'
-                print('___MEGqc___: FIF file has suffix _meg but contains no MEG channels: '
-                      'reclassifying as independent EEG recording (safeguard).')
-
-        if _bids_suffix_is_eeg:
-            print('___MEGqc___: FIF file classified as independent EEG recording (BIDS suffix _eeg).')
-
-    # ──── EEG FORMATS ──────────────────────────────────────────────────────
-    elif fp_lower.endswith('.edf'):
-        print("___MEGqc___: Loading EDF data...")
-        raw = mne.io.read_raw_edf(file_path, preload=preload, verbose='ERROR')
-        modality = 'eeg'
-
-    elif fp_lower.endswith('.bdf'):
-        print("___MEGqc___: Loading BDF data...")
-        raw = mne.io.read_raw_bdf(file_path, preload=preload, verbose='ERROR')
-        modality = 'eeg'
-
-    elif fp_lower.endswith('.vhdr'):
-        print("___MEGqc___: Loading BrainVision data...")
-        raw = mne.io.read_raw_brainvision(file_path, preload=preload, verbose='ERROR')
-        modality = 'eeg'
-
-    elif fp_lower.endswith('.set'):
-        print("___MEGqc___: Loading EEGLAB data...")
-        raw = mne.io.read_raw_eeglab(file_path, preload=preload, verbose='ERROR')
-        modality = 'eeg'
-
-    elif os.path.isdir(file_path) and fp_lower.endswith('.mff'):
-        print("___MEGqc___: Loading EGI/MFF data...")
-        raw = mne.io.read_raw_egi(file_path, preload=preload, verbose='ERROR')
-        modality = 'eeg'
-
-    elif fp_lower.endswith('.cnt'):
-        print("___MEGqc___: Loading Neuroscan CNT data...")
-        raw = mne.io.read_raw_cnt(file_path, preload=preload, verbose='ERROR')
-        modality = 'eeg'
-    # ──── END EEG FORMATS ──────────────────────────────────────────────────
-
-    else:
-        raise ValueError(
-            f"Unsupported file format or file does not exist: {file_path}. "
-            "Supported formats: .fif, .ds (CTF), .edf, .bdf, .vhdr, .set, .mff, .cnt")
-
-    if modality == 'eeg':
-        print(f"___MEGqc___: Recording duration: {raw.times[-1] / 60:.2f} min")
-
-    # The family from the recording's coils, whatever its format.
-    return raw, shielding_str, family(recording_system(raw.info, modality)), modality
-
-
-def add_3d_ch_locations(raw, channels_objs):
-    """
-    Add channel locations to the MEG channels objects.
-
-    Parameters
-    ----------
-    raw : mne.io.Raw
-        MEG data.
-    channels_objs : dict
-        Dictionary with MEG channels.
-
-    Returns
-    -------
-    channels_objs : dict
-        Dictionary with MEG channels with added locations.
-
-    """
-
-    # Create a dictionary to store the channel locations
-    ch_locs = {ch['ch_name']: ch['loc'][:3] for ch in raw.info['chs']}
-    # why [:3]?  to Get only the x, y, z coordinates (first 3 values), there are also rotations, etc storred in loc.
-
-    # Iterate through the channel names and add the locations
-    for key, value in channels_objs.items():
-        for ch in value:
-            ch.loc = ch_locs[ch.name]
-
-    return channels_objs
-
-
-#: A CTF midline sensor's area by the start of its name (MZF frontal, MZC central, MZP parietal, MZO occipital):
-#: they are axial gradiometers on the midline, not reference sensors.
-_CTF_MIDLINE = {'MZF': 'Frontal', 'MZC': 'Central', 'MZP': 'Parietal', 'MZO': 'Occipital'}
-
-
-def add_CTF_lobes(channels_objs):
-    # Initialize dictionary to store channels by lobe and side
-    lobes_ctf = {
-        'Left Frontal': [],
-        'Right Frontal': [],
-        'Left Temporal': [],
-        'Right Temporal': [],
-        'Left Parietal': [],
-        'Right Parietal': [],
-        'Left Occipital': [],
-        'Right Occipital': [],
-        'Central': [],
-        # The midline sensors (MZF, MZC, MZP, MZO), in the areas their names give.
-        'Frontal': [],
-        'Parietal': [],
-        'Occipital': [],
-        'Reference': [],
-        'EEG/EOG/ECG': [],
-        'Extra': []  # Add 'Extra' lobe
-    }
-
-    # Iterate through the channel names and categorize them
-    for key, value in channels_objs.items():
-        for ch in value:
-            categorized = False  # Track if the channel is categorized
-            # Magnetometers (assuming they start with 'M')
-            # Even though they all have to be grads for CTF!!!
-            if ch.name.startswith('MLF'):  # Left Frontal
-                lobes_ctf['Left Frontal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('MRF'):  # Right Frontal
-                lobes_ctf['Right Frontal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('MLT'):  # Left Temporal
-                lobes_ctf['Left Temporal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('MRT'):  # Right Temporal
-                lobes_ctf['Right Temporal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('MLP'):  # Left Parietal
-                lobes_ctf['Left Parietal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('MRP'):  # Right Parietal
-                lobes_ctf['Right Parietal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('MLO'):  # Left Occipital
-                lobes_ctf['Left Occipital'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('MRO'):  # Right Occipital
-                lobes_ctf['Right Occipital'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('MLC') or ch.name.startswith('MRC'):  # Central (Midline)
-                lobes_ctf['Central'].append(ch.name)
-                categorized = True
-            elif ch.name[:3] in _CTF_MIDLINE:  # midline axial gradiometers
-                lobes_ctf[_CTF_MIDLINE[ch.name[:3]]].append(ch.name)
-                categorized = True
-            elif ch.name in ['Cz', 'Pz', 'ECG', 'VEOG', 'HEOG']:  # EEG/EOG/ECG channels
-                lobes_ctf['EEG/EOG/ECG'].append(ch.name)
-                categorized = True
-
-            # Gradiometers (assuming they have a different prefix or suffix, such as 'G')
-            elif ch.name.startswith('GLF'):  # Left Frontal Gradiometers
-                lobes_ctf['Left Frontal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('GRF'):  # Right Frontal Gradiometers
-                lobes_ctf['Right Frontal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('GLT'):  # Left Temporal Gradiometers
-                lobes_ctf['Left Temporal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('GRT'):  # Right Temporal Gradiometers
-                lobes_ctf['Right Temporal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('GLP'):  # Left Parietal Gradiometers
-                lobes_ctf['Left Parietal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('GRP'):  # Right Parietal Gradiometers
-                lobes_ctf['Right Parietal'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('GLO'):  # Left Occipital Gradiometers
-                lobes_ctf['Left Occipital'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('GRO'):  # Right Occipital Gradiometers
-                lobes_ctf['Right Occipital'].append(ch.name)
-                categorized = True
-            elif ch.name.startswith('GLC') or ch.name.startswith('GRC'):  # Central (Midline) Gradiometers
-                lobes_ctf['Central'].append(ch.name)
-                categorized = True
-
-            # If the channel was not categorized, add it to 'Extra'
-            if not categorized:
-                lobes_ctf['Extra'].append(ch.name)
-
-    lobe_colors = {
-        'Left Frontal': '#1f77b4',
-        'Right Frontal': '#ff7f0e',
-        'Left Temporal': '#2ca02c',
-        'Right Temporal': '#9467bd',
-        'Left Parietal': '#e377c2',
-        'Right Parietal': '#d62728',
-        'Left Occipital': '#bcbd22',
-        'Right Occipital': '#17becf',
-        'Central': '#8c564b',
-        'Frontal': EEG_LOBE_COLORS['Frontal'],
-        'Parietal': EEG_LOBE_COLORS['Parietal'],
-        'Occipital': EEG_LOBE_COLORS['Occipital'],
-        'Reference': '#7f7f7f',
-        'EEG/EOG/ECG': '#bcbd22',
-        'Extra': '#d3d3d3'
-    }
-
-    lobes_color_coding_str = 'Color coding by lobe is applied as per CTF system.'
-    for key, value in channels_objs.items():
-        for ch in value:
-            for lobe in lobes_ctf.keys():
-                if ch.name in lobes_ctf[lobe]:
-                    ch.lobe = lobe
-                    ch.lobe_color = lobe_colors[lobe]
-
-    return channels_objs, lobes_color_coding_str
-
-
-def add_Triux_lobes(channels_objs):
-    lobes_treux = {
-        'Left Frontal': ['MEG0621', 'MEG0622', 'MEG0623', 'MEG0821', 'MEG0822', 'MEG0823', 'MEG0121', 'MEG0122',
-                         'MEG0123', 'MEG0341', 'MEG0342', 'MEG0343', 'MEG0321', 'MEG0322', 'MEG0323', 'MEG0331',
-                         'MEG0332', 'MEG0333', 'MEG0643', 'MEG0642', 'MEG0641', 'MEG0611', 'MEG0612', 'MEG0613',
-                         'MEG0541', 'MEG0542', 'MEG0543', 'MEG0311', 'MEG0312', 'MEG0313', 'MEG0511', 'MEG0512',
-                         'MEG0513', 'MEG0521', 'MEG0522', 'MEG0523', 'MEG0531', 'MEG0532', 'MEG0533'],
-        'Right Frontal': ['MEG0811', 'MEG0812', 'MEG0813', 'MEG0911', 'MEG0912', 'MEG0913', 'MEG0921', 'MEG0922',
-                          'MEG0923', 'MEG0931', 'MEG0932', 'MEG0933', 'MEG0941', 'MEG0942', 'MEG0943', 'MEG1011',
-                          'MEG1012', 'MEG1013', 'MEG1021', 'MEG1022', 'MEG1023', 'MEG1031', 'MEG1032', 'MEG1033',
-                          'MEG1211', 'MEG1212', 'MEG1213', 'MEG1221', 'MEG1222', 'MEG1223', 'MEG1231', 'MEG1232',
-                          'MEG1233', 'MEG1241', 'MEG1242', 'MEG1243', 'MEG1411', 'MEG1412', 'MEG1413'],
-        'Left Temporal': ['MEG0111', 'MEG0112', 'MEG0113', 'MEG0131', 'MEG0132', 'MEG0133', 'MEG0141', 'MEG0142',
-                          'MEG0143', 'MEG0211', 'MEG0212', 'MEG0213', 'MEG0221', 'MEG0222', 'MEG0223', 'MEG0231',
-                          'MEG0232', 'MEG0233', 'MEG0241', 'MEG0242', 'MEG0243', 'MEG1511', 'MEG1512', 'MEG1513',
-                          'MEG1521', 'MEG1522', 'MEG1523', 'MEG1531', 'MEG1532', 'MEG1533', 'MEG1541', 'MEG1542',
-                          'MEG1543', 'MEG1611', 'MEG1612', 'MEG1613', 'MEG1621', 'MEG1622', 'MEG1623'],
-        'Right Temporal': ['MEG1311', 'MEG1312', 'MEG1313', 'MEG1321', 'MEG1322', 'MEG1323', 'MEG1421', 'MEG1422',
-                           'MEG1423', 'MEG1431', 'MEG1432', 'MEG1433', 'MEG1441', 'MEG1442', 'MEG1443', 'MEG1341',
-                           'MEG1342', 'MEG1343', 'MEG1331', 'MEG1332', 'MEG1333', 'MEG2611', 'MEG2612', 'MEG2613',
-                           'MEG2621', 'MEG2622', 'MEG2623', 'MEG2631', 'MEG2632', 'MEG2633', 'MEG2641', 'MEG2642',
-                           'MEG2643', 'MEG2411', 'MEG2412', 'MEG2413', 'MEG2421', 'MEG2422', 'MEG2423'],
-        'Left Parietal': ['MEG0411', 'MEG0412', 'MEG0413', 'MEG0421', 'MEG0422', 'MEG0423', 'MEG0431', 'MEG0432',
-                          'MEG0433', 'MEG0441', 'MEG0442', 'MEG0443', 'MEG0711', 'MEG0712', 'MEG0713', 'MEG0741',
-                          'MEG0742', 'MEG0743', 'MEG1811', 'MEG1812', 'MEG1813', 'MEG1821', 'MEG1822', 'MEG1823',
-                          'MEG1831', 'MEG1832', 'MEG1833', 'MEG1841', 'MEG1842', 'MEG1843', 'MEG0631', 'MEG0632',
-                          'MEG0633', 'MEG1631', 'MEG1632', 'MEG1633', 'MEG2011', 'MEG2012', 'MEG2013'],
-        'Right Parietal': ['MEG1041', 'MEG1042', 'MEG1043', 'MEG1111', 'MEG1112', 'MEG1113', 'MEG1121', 'MEG1122',
-                           'MEG1123', 'MEG1131', 'MEG1132', 'MEG1133', 'MEG2233', 'MEG1141', 'MEG1142', 'MEG1143',
-                           'MEG2243', 'MEG0721', 'MEG0722', 'MEG0723', 'MEG0731', 'MEG0732', 'MEG0733', 'MEG2211',
-                           'MEG2212', 'MEG2213', 'MEG2221', 'MEG2222', 'MEG2223', 'MEG2231', 'MEG2232', 'MEG2233',
-                           'MEG2241', 'MEG2242', 'MEG2243', 'MEG2021', 'MEG2022', 'MEG2023', 'MEG2441', 'MEG2442',
-                           'MEG2443'],
-        'Left Occipital': ['MEG1641', 'MEG1642', 'MEG1643', 'MEG1711', 'MEG1712', 'MEG1713', 'MEG1721', 'MEG1722',
-                           'MEG1723', 'MEG1731', 'MEG1732', 'MEG1733', 'MEG1741', 'MEG1742', 'MEG1743', 'MEG1911',
-                           'MEG1912', 'MEG1913', 'MEG1921', 'MEG1922', 'MEG1923', 'MEG1931', 'MEG1932', 'MEG1933',
-                           'MEG1941', 'MEG1942', 'MEG1943', 'MEG2041', 'MEG2042', 'MEG2043', 'MEG2111', 'MEG2112',
-                           'MEG2113', 'MEG2141', 'MEG2142', 'MEG2143'],
-        'Right Occipital': ['MEG2031', 'MEG2032', 'MEG2033', 'MEG2121', 'MEG2122', 'MEG2123', 'MEG2311', 'MEG2312',
-                            'MEG2313', 'MEG2321', 'MEG2322', 'MEG2323', 'MEG2331', 'MEG2332', 'MEG2333', 'MEG2341',
-                            'MEG2342', 'MEG2343', 'MEG2511', 'MEG2512', 'MEG2513', 'MEG2521', 'MEG2522', 'MEG2523',
-                            'MEG2531', 'MEG2532', 'MEG2533', 'MEG2541', 'MEG2542', 'MEG2543', 'MEG2431', 'MEG2432',
-                            'MEG2433', 'MEG2131', 'MEG2132', 'MEG2133'],
-        'Extra': []}  # Add 'Extra' lobe
-
-    # These were just for Aarons presentation:
-    # lobes_treux = {
-    #         'Left Frontal': ['MEG0621', 'MEG0622', 'MEG0623', 'MEG0821', 'MEG0822', 'MEG0823', 'MEG0121', 'MEG0122', 'MEG0123', 'MEG0341', 'MEG0342', 'MEG0343', 'MEG0321', 'MEG0322', 'MEG0323', 'MEG0331',  'MEG0332', 'MEG0333', 'MEG0643', 'MEG0642', 'MEG0641', 'MEG0541', 'MEG0542', 'MEG0543', 'MEG0311', 'MEG0312', 'MEG0313', 'MEG0511', 'MEG0512', 'MEG0513', 'MEG0521', 'MEG0522', 'MEG0523', 'MEG0531', 'MEG0532', 'MEG0533'],
-    #         'Right Frontal': ['MEG0811', 'MEG0812', 'MEG0813', 'MEG0911', 'MEG0912', 'MEG0913', 'MEG0921', 'MEG0922', 'MEG0923', 'MEG0931', 'MEG0932', 'MEG0933', 'MEG0941', 'MEG0942', 'MEG0943', 'MEG1011', 'MEG1012', 'MEG1013', 'MEG1021', 'MEG1022', 'MEG1023', 'MEG1031', 'MEG1032', 'MEG1033', 'MEG1211', 'MEG1212', 'MEG1213', 'MEG1221', 'MEG1222', 'MEG1223', 'MEG1231', 'MEG1232', 'MEG1233', 'MEG1241', 'MEG1242', 'MEG1243', 'MEG1411', 'MEG1412', 'MEG1413'],
-    #         'Left Temporal': ['MEG0111', 'MEG0112', 'MEG0113', 'MEG0131', 'MEG0132', 'MEG0133', 'MEG0141', 'MEG0142', 'MEG0143', 'MEG0211', 'MEG0212', 'MEG0213', 'MEG0221', 'MEG0222', 'MEG0223', 'MEG0231', 'MEG0232', 'MEG0233', 'MEG0241', 'MEG0242', 'MEG0243', 'MEG1511', 'MEG1512', 'MEG1513', 'MEG1521', 'MEG1522', 'MEG1523', 'MEG1531', 'MEG1532', 'MEG1533', 'MEG1541', 'MEG1542', 'MEG1543', 'MEG1611', 'MEG1612', 'MEG1613', 'MEG1621', 'MEG1622', 'MEG1623'],
-    #         'Right Temporal': ['MEG1311', 'MEG1312', 'MEG1313', 'MEG1321', 'MEG1322', 'MEG1323', 'MEG1421', 'MEG1422', 'MEG1423', 'MEG1431', 'MEG1432', 'MEG1433', 'MEG1441', 'MEG1442', 'MEG1443', 'MEG1341', 'MEG1342', 'MEG1343', 'MEG1331', 'MEG1332', 'MEG1333', 'MEG2611', 'MEG2612', 'MEG2613', 'MEG2621', 'MEG2622', 'MEG2623', 'MEG2631', 'MEG2632', 'MEG2633', 'MEG2641', 'MEG2642', 'MEG2643', 'MEG2411', 'MEG2412', 'MEG2413', 'MEG2421', 'MEG2422', 'MEG2423'],
-    #         'Left Parietal': ['MEG0411', 'MEG0412', 'MEG0413', 'MEG0421', 'MEG0422', 'MEG0423', 'MEG0431', 'MEG0432', 'MEG0433', 'MEG0441', 'MEG0442', 'MEG0443', 'MEG0711', 'MEG0712', 'MEG0713', 'MEG0741', 'MEG0742', 'MEG0743', 'MEG1811', 'MEG1812', 'MEG1813', 'MEG1821', 'MEG1822', 'MEG1823', 'MEG1831', 'MEG1832', 'MEG1833', 'MEG1841', 'MEG1842', 'MEG1843', 'MEG0631', 'MEG0632', 'MEG0633', 'MEG1631', 'MEG1632', 'MEG1633', 'MEG2011', 'MEG2012', 'MEG2013'],
-    #         'Right Parietal': ['MEG1041', 'MEG1042', 'MEG1043', 'MEG1111', 'MEG1112', 'MEG1113', 'MEG1121', 'MEG1122', 'MEG1123', 'MEG1131', 'MEG1132', 'MEG1133', 'MEG2233', 'MEG1141', 'MEG1142', 'MEG1143', 'MEG2243', 'MEG0721', 'MEG0722', 'MEG0723', 'MEG0731', 'MEG0732', 'MEG0733', 'MEG2211', 'MEG2212', 'MEG2213', 'MEG2221', 'MEG2222', 'MEG2223', 'MEG2231', 'MEG2232', 'MEG2233', 'MEG2241', 'MEG2242', 'MEG2243', 'MEG2021', 'MEG2022', 'MEG2023', 'MEG2441', 'MEG2442', 'MEG2443'],
-    #         'Left Occipital': ['MEG1641', 'MEG1642', 'MEG1643', 'MEG1711', 'MEG1712', 'MEG1713', 'MEG1721', 'MEG1722', 'MEG1723', 'MEG1731', 'MEG1732', 'MEG1733', 'MEG1741', 'MEG1742', 'MEG1743', 'MEG1911', 'MEG1912', 'MEG1913', 'MEG1921', 'MEG1922', 'MEG1923', 'MEG1931', 'MEG1932', 'MEG1933', 'MEG1941', 'MEG1942', 'MEG1943', 'MEG2041', 'MEG2042', 'MEG2043', 'MEG2111', 'MEG2112', 'MEG2113', 'MEG2141', 'MEG2142', 'MEG2143', 'MEG2031', 'MEG2032', 'MEG2033', 'MEG2121', 'MEG2122', 'MEG2123', 'MEG2311', 'MEG2312', 'MEG2313', 'MEG2321', 'MEG2322', 'MEG2323', 'MEG2331', 'MEG2332', 'MEG2333', 'MEG2341', 'MEG2342', 'MEG2343', 'MEG2511', 'MEG2512', 'MEG2513', 'MEG2521', 'MEG2522', 'MEG2523', 'MEG2531', 'MEG2532', 'MEG2533', 'MEG2541', 'MEG2542', 'MEG2543', 'MEG2431', 'MEG2432', 'MEG2433', 'MEG2131', 'MEG2132', 'MEG2133'],
-    #         'Right Occipital': ['MEG0611', 'MEG0612', 'MEG0613']}
-
-    # #Now add to lobes_treux also the name of each channel with space in the middle:
-    for lobe in lobes_treux.keys():
-        lobes_treux[lobe] += [channel[:-4] + ' ' + channel[-4:] for channel in lobes_treux[lobe]]
-
-    lobe_colors = {
-        'Left Frontal': '#1f77b4',
-        'Right Frontal': '#ff7f0e',
-        'Left Temporal': '#2ca02c',
-        'Right Temporal': '#9467bd',
-        'Left Parietal': '#e377c2',
-        'Right Parietal': '#d62728',
-        'Left Occipital': '#bcbd22',
-        'Right Occipital': '#17becf',
-        'Extra': '#d3d3d3'}
-
-    # These were just for Aarons presentation:
-    # lobe_colors = {
-    #     'Left Frontal': '#2ca02c',
-    #     'Right Frontal': '#2ca02c',
-    #     'Left Temporal': '#2ca02c',
-    #     'Right Temporal': '#2ca02c',
-    #     'Left Parietal': '#2ca02c',
-    #     'Right Parietal': '#2ca02c',
-    #     'Left Occipital': '#2ca02c',
-    #     'Right Occipital': '#d62728'}
-
-    # loop over all values in the dictionary:
-    lobes_color_coding_str = 'Color coding by lobe is applied as per Treux system. Separation by lobes based on Y. Hu et al. "Partial Least Square Aided Beamforming Algorithm in Magnetoencephalography Source Imaging", 2018. '
-    for key, value in channels_objs.items():
-        for ch in value:
-            categorized = False
-            for lobe in lobes_treux.keys():
-                if ch.name in lobes_treux[lobe]:
-                    ch.lobe = lobe
-                    ch.lobe_color = lobe_colors[lobe]
-                    categorized = True
-                    break
-            # If the channel was not categorized, assign it to 'extra' lobe
-            if not categorized:
-                ch.lobe = 'Extra'
-                ch.lobe_color = lobe_colors[lobe]
-
-    return channels_objs, lobes_color_coding_str
-
-
 # ──── EEG-specific helpers ─────────────────────────────────────────────────
-
-def _apply_bids_channel_types(raw, file_path):
-    """Read the companion BIDS ``*_channels.tsv`` and correct channel types.
-
-    Many EEG recordings contain non-EEG channels (EOG, EMG, ECG, MISC) that
-    MNE may auto-detect as EEG.  The BIDS ``channels.tsv`` sidecar explicitly
-    labels each channel, so we use it to set the correct types in the raw
-    object *before* any downstream channel separation.
-
-    Parameters
-    ----------
-    raw : mne.io.Raw
-        Loaded raw data (modified in-place).
-    file_path : str
-        Path to the data file.  The function derives the ``*_channels.tsv``
-        path by replacing the file extension and suffix.
-
-    Returns
-    -------
-    raw : mne.io.Raw
-        Data with corrected channel types.
-    correction_str : str
-        Description of corrections applied (empty if none).
-    """
-    import re as _re
-
-    correction_str = ''
-
-    # Derive channels.tsv path from data file path
-    # BIDS pattern: sub-XX_task-YY_..._eeg.edf  →  sub-XX_task-YY_..._channels.tsv
-    base_dir = os.path.dirname(file_path)
-    base_name = os.path.basename(file_path)
-
-    # Remove extension
-    name_no_ext = os.path.splitext(base_name)[0]
-    # Remove suffix (_eeg, _meg, etc.) — last _word segment
-    name_no_suffix = _re.sub(r'_[a-zA-Z]+$', '', name_no_ext)
-    channels_tsv_path = os.path.join(base_dir, name_no_suffix + '_channels.tsv')
-
-    if not os.path.isfile(channels_tsv_path):
-        print(f'___MEGqc___: No channels.tsv found at {channels_tsv_path}; skipping channel type correction.')
-        return raw, correction_str
-
-    try:
-        channels_df = pd.read_csv(channels_tsv_path, sep='\t')
-    except Exception as exc:
-        print(f'___MEGqc___: Could not read channels.tsv: {exc}')
-        return raw, correction_str
-
-    if 'name' not in channels_df.columns or 'type' not in channels_df.columns:
-        print('___MEGqc___: channels.tsv missing required columns (name, type); skipping.')
-        return raw, correction_str
-
-    # The types channels.tsv gives (a channel it types n/a by its name, when
-    # the file types it EEG: meg_qc.calculation.channel_types).
-    return raw, apply_channel_types(raw, channels_df)
-
-
-def _strip_eeg_reference_suffix(name):
-    """Strip common EEG reference suffixes from a channel name.
-
-    Referential montage recordings often name channels as ``Fp1-M2``,
-    ``F3-A1``, ``C3-Ref`` etc.  Standard montages only contain the
-    electrode name (``Fp1``, ``F3``, ``C3``).  This helper removes the
-    reference part so that montage matching succeeds.
-
-    Returns the stripped name, or the original if no known suffix is found.
-    """
-    import re
-    return re.sub(r'[-_](?:M[12]|A[12]|Ref|LE|RE|AVG|REF|ref|le|re|avg)$', '', name, flags=re.IGNORECASE)
-
-
-#: The montages ``montage = auto`` tries, in order.
-_AUTO_MONTAGES = ('colin27_1005', 'colin27_1020')
-
-
-def _standard_montage(name: str):
-    """MNE's standard montage ``name`` and what MNE said of the name, as a
-    sentence to add (empty when it said nothing): a name MNE renamed
-    (standard_1020 is colin27_1020 since MNE 1.13) is read as MNE reads it,
-    and its warning is said, not lost."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        montage = mne.channels.make_standard_montage(name)
-    said = ' '.join(str(w.message) for w in caught if issubclass(w.category, (FutureWarning, DeprecationWarning)))
-    return montage, (f' (MNE: "{said}")' if said else '')
-
-
-def _matched(names, montage) -> set:
-    """The channel names ``montage`` places, matched ignoring case as MNE's
-    ``set_montage(match_case=False)`` matches them (no montage MNE ships has
-    two names equal but for case)."""
-    known = {name.lower() for name in montage.ch_names}
-    return {name for name in names if name.lower() in known}
-
-
-def _unmatched(names, matched) -> str:
-    """The channels a montage left without a position, as the montage
-    sentence names them ("" when none)."""
-    left = [name for name in names if name not in matched]
-    if not left:
-        return ''
-    shown = ', '.join(left[:10]) + (f' and {len(left) - 10} more' if len(left) > 10 else '')
-    return f'; without a position: {shown}'
-
-
-def apply_eeg_montage(raw, eeg_settings):
-    """
-    Detect and apply a standard EEG montage for topomap plotting.
-
-    Parameters
-    ----------
-    raw : mne.io.Raw
-        Raw EEG data.
-    eeg_settings : dict
-        Settings from config: {'montage': 'auto'|'standard_1020'|..., ...}
-
-    Returns
-    -------
-    raw : mne.io.Raw
-        Data with montage applied (in-place).
-    montage_str : str
-        Description of montage applied.
-    """
-    montage_name = eeg_settings.get('montage', 'auto')
-    montage_str = ''
-
-    # Collect EEG channel names
-    eeg_ch_names = [ch for idx, ch in enumerate(raw.ch_names)
-                    if mne.channel_type(raw.info, idx) == 'eeg']
-
-    if not eeg_ch_names:
-        return raw, 'No EEG channels found: montage not applied.'
-
-    if montage_name == 'auto':
-        # --- Pass 1: try matching raw channel names directly ---
-        # MNE 1.13 names the 10-05 and 10-20 montages colin27_1005 and
-        # colin27_1020: the positions of standard_1005 and standard_1020,
-        # names it deprecates. standard_1010, tried before as well, was never
-        # one of MNE's montages.
-        for candidate in _AUTO_MONTAGES:
-            try:
-                montage = mne.channels.make_standard_montage(candidate)
-                overlap = _matched(eeg_ch_names, montage)
-                if len(overlap) >= len(eeg_ch_names) * 0.5:  # 50% match threshold
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore")
-                        raw.set_montage(montage, on_missing='warn', match_case=False)
-                    montage_str = (f'Auto-detected montage: {candidate} '
-                                   f'({len(overlap)}/{len(eeg_ch_names)} channels matched'
-                                   f'{_unmatched(eeg_ch_names, overlap)})')
-                    print(f'___MEGqc___: {montage_str}')
-                    return raw, montage_str
-            except Exception:
-                continue
-
-        # --- Pass 2: strip reference suffixes (e.g. Fp1-M2 → Fp1) and retry ---
-        stripped_map = {}  # old_name → new_name  (only if actually changed)
-        for ch in eeg_ch_names:
-            stripped = _strip_eeg_reference_suffix(ch)
-            if stripped != ch:
-                stripped_map[ch] = stripped
-
-        if stripped_map:
-            print(f'___MEGqc___: Attempting montage match after stripping '
-                  f'reference suffixes from {len(stripped_map)} channel(s): '
-                  f'{list(stripped_map.items())[:5]}...')
-            stripped_names = [stripped_map.get(ch, ch) for ch in eeg_ch_names]
-
-            for candidate in _AUTO_MONTAGES:
-                try:
-                    montage = mne.channels.make_standard_montage(candidate)
-                    overlap = _matched(stripped_names, montage)
-                    if len(overlap) >= len(eeg_ch_names) * 0.5:
-                        # Rename channels in the raw object
-                        raw.rename_channels(stripped_map)
-                        with warnings.catch_warnings():
-                            warnings.simplefilter("ignore")
-                            raw.set_montage(montage, on_missing='warn', match_case=False)
-                        montage_str = (
-                            f'Auto-detected montage: {candidate} '
-                            f'({len(overlap)}/{len(eeg_ch_names)} channels matched '
-                            f'after stripping reference suffixes from '
-                            f'{len(stripped_map)} channel(s){_unmatched(stripped_names, overlap)})')
-                        print(f'___MEGqc___: {montage_str}')
-                        return raw, montage_str
-                except Exception:
-                    continue
-
-        montage_str = ('Could not auto-detect EEG montage from channel names. '
-                       'Topomaps may not be available.')
-        print(f'___MEGqc___: WARNING: {montage_str}')
-    else:
-        try:
-            montage, mne_said = _standard_montage(montage_name)
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                raw.set_montage(montage, on_missing='warn', match_case=False)
-            montage_str = f'Applied montage: {montage_name}' + mne_said
-            print(f'___MEGqc___: {montage_str}')
-        except Exception as e:
-            # If explicit montage fails, try stripping reference suffixes
-            eeg_ch_stripped = {}
-            for ch in eeg_ch_names:
-                stripped = _strip_eeg_reference_suffix(ch)
-                if stripped != ch:
-                    eeg_ch_stripped[ch] = stripped
-            if eeg_ch_stripped:
-                try:
-                    raw.rename_channels(eeg_ch_stripped)
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore")
-                        raw.set_montage(montage, on_missing='warn', match_case=False)
-                    montage_str = (f'Applied montage: {montage_name} '
-                                   f'(after stripping reference suffixes from '
-                                   f'{len(eeg_ch_stripped)} channel(s))')
-                    print(f'___MEGqc___: {montage_str}')
-                    return raw, montage_str
-                except Exception as e2:
-                    montage_str = f'Failed to apply montage {montage_name}: {e2}'
-                    print(f'___MEGqc___: WARNING: {montage_str}')
-            else:
-                montage_str = f'Failed to apply montage {montage_name}: {e}'
-                print(f'___MEGqc___: WARNING: {montage_str}')
-
-    return raw, montage_str
-
-
-#: The colors of the EEG electrodes' brain areas.
-EEG_LOBE_COLORS = {
-    'Left Frontal': '#1f77b4',
-    'Right Frontal': '#ff7f0e',
-    'Left Temporal': '#2ca02c',
-    'Right Temporal': '#9467bd',
-    'Left Parietal': '#e377c2',
-    'Right Parietal': '#d62728',
-    'Left Occipital': '#bcbd22',
-    'Right Occipital': '#17becf',
-    'Central': '#8c564b',
-    'Frontal': '#1f77b4',
-    'Temporal': '#2ca02c',
-    'Parietal': '#e377c2',
-    'Occipital': '#bcbd22',
-    'Reference': '#7f7f7f',
-    'Extra': '#d3d3d3',
-}
-
-
-def _eeg_lobes_by_position(channels_objs):
-    """The brain areas of a cap numbered by banks, from where each electrode
-    is (:func:`meg_qc.calculation.brain_areas.areas_by_position`); an
-    electrode without a position is Extra. Its channels' ``loc`` must be set
-    (:func:`add_3d_ch_locations`)."""
-    channels = [ch for value in channels_objs.values() for ch in value]
-    placed = {ch.name: np.asarray(ch.loc[:3], dtype=float) for ch in channels
-              if ch.loc is not None and has_position(ch.loc)}
-    areas = areas_by_position(placed)
-    for ch in channels:
-        ch.lobe = areas.get(ch.name, 'Extra')
-        ch.lobe_color = EEG_LOBE_COLORS[ch.lobe]
-    unplaced = len(channels) - len(placed)
-    lobes_color_coding_str = ('Color coding by brain region from where each electrode is: the cap numbers its '
-                              'electrodes by banks, so its names do not say where they are.')
-    if unplaced:
-        lobes_color_coding_str += (f' {unplaced} of its {len(channels)} electrodes have no position and are '
-                                   'colored as Extra.')
-    return channels_objs, lobes_color_coding_str
-
-
-def add_EEG_lobes(channels_objs):
-    """
-    Assign brain region (lobe) labels to EEG channels based on standard
-    10-20 / 10-10 / 10-05 naming conventions; a cap numbered by banks
-    (BioSemi's A1..D32, EGI's E1..E129:
-    :func:`meg_qc.calculation.positions.bank_named`) by where each electrode
-    is instead (:func:`_eeg_lobes_by_position`), never by its accidental
-    10-20 names (its A1 is not the left mastoid).
-
-    Electrode naming rules:
-    - First 1-3 letters = region prefix (Fp, AF, F, FC, FT, C, CP, T, TP, P, PO, O, I)
-    - Trailing digit: odd = left hemisphere, even = right hemisphere
-    - Trailing 'z' or 'Z' = midline
-
-    Parameters
-    ----------
-    channels_objs : dict
-        Dictionary with channel objects for each channel type (with their
-        locations, for a cap numbered by banks).
-
-    Returns
-    -------
-    channels_objs : dict
-        Updated with lobe and lobe_color set on each channel.
-    lobes_color_coding_str : str
-        Description string.
-    """
-    if bank_named([ch.name for value in channels_objs.values() for ch in value]):
-        return _eeg_lobes_by_position(channels_objs)
-
-    # Prefix → sub-region mapping (longest prefixes first for matching)
-    _prefix_to_region = [
-        ('Fp', 'Frontal'),
-        ('AF', 'Frontal'),
-        ('FC', 'Frontal'),
-        ('FT', 'Temporal'),
-        ('F',  'Frontal'),
-        ('CP', 'Parietal'),
-        ('C',  'Central'),
-        ('TP', 'Temporal'),
-        ('T',  'Temporal'),
-        ('PO', 'Occipital'),
-        ('P',  'Parietal'),
-        ('O',  'Occipital'),
-        ('I',  'Occipital'),
-    ]
-
-    # Explicit named channels
-    _explicit = {
-        'Cz': ('Central', ''), 'Fz': ('Frontal', ''), 'Pz': ('Parietal', ''),
-        'Oz': ('Occipital', ''), 'Fpz': ('Frontal', ''), 'FCz': ('Frontal', ''),
-        'CPz': ('Parietal', ''), 'POz': ('Occipital', ''), 'Iz': ('Occipital', ''),
-        'A1': ('Reference', 'Left'), 'A2': ('Reference', 'Right'),
-        'M1': ('Reference', 'Left'), 'M2': ('Reference', 'Right'),
-        'Nz': ('Reference', ''),
-        # Old 10-20 naming: T3/T4 = temporal, T5/T6 = temporal
-        'T3': ('Temporal', 'Left'), 'T4': ('Temporal', 'Right'),
-        'T5': ('Temporal', 'Left'), 'T6': ('Temporal', 'Right'),
-        'T7': ('Temporal', 'Left'), 'T8': ('Temporal', 'Right'),
-    }
-
-    def _classify(name):
-        """Return (region, laterality) for a channel name."""
-        if name in _explicit:
-            return _explicit[name]
-
-        # Try prefix match (longest first, handled by ordering)
-        region = None
-        for prefix, reg in _prefix_to_region:
-            if name.startswith(prefix):
-                region = reg
-                break
-        if region is None:
-            return ('Extra', '')
-
-        # Determine laterality from trailing characters
-        suffix = name.lstrip('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz')
-        if suffix:
-            try:
-                num = int(suffix)
-                return (region, 'Left' if num % 2 == 1 else 'Right')
-            except ValueError:
-                pass
-        if name.endswith('z') or name.endswith('Z'):
-            return (region, '')
-        return (region, '')
-
-    for key, value in channels_objs.items():
-        for ch in value:
-            region, laterality = _classify(ch.name)
-            if laterality and region not in ('Central', 'Reference', 'Extra'):
-                full_lobe = f'{laterality} {region}'
-            else:
-                full_lobe = region
-            ch.lobe = full_lobe
-            ch.lobe_color = EEG_LOBE_COLORS.get(full_lobe, EEG_LOBE_COLORS.get(region, '#d3d3d3'))
-
-    lobes_color_coding_str = ('Color coding by brain region based on standard '
-                              '10-20/10-10 EEG electrode nomenclature.')
-    return channels_objs, lobes_color_coding_str
-
-
-def assign_channels_properties(channels_short: dict, meg_system: str, system: str):
-    """
-    Assign lobe area to each channel according to the lobe area dictionary + the color for plotting + channel location.
-
-    Can later try to make this function a method of the MEG_channels class.
-    At the moment not possible because it needs to know the total number of channels to figure which meg system to use for locations. And MEG_channels class is created for each channel separately.
-
-    Parameters
-    ----------
-    channels : dict
-        dict with channels names like: {'mag': [...], 'grad': [...]}
-    meg_system: str
-        The system's family (:func:`meg_qc.systems.family`: Triux, CTF,
-        EEG, OTHER), whose brain areas the channels are grouped by.
-    system: str
-        The system's name as the recording states it
-        (:func:`meg_qc.systems.recording_system`), stored with every channel
-        in its ``System`` column.
-
-    Returns
-    -------
-    channels_objs : dict
-        Dictionary with channel names for each channel type: mag, grad. Each channel has assigned lobe area and color for plotting + channel location.
-    lobes_color_coding_str : str
-        A string with information about the color coding of the lobes.
-
-    """
-
-    channels_full = copy.deepcopy(channels_short)
-    label = system
-
-    # for understanding how the locations are obtained. They can be extracted as:
-    # mag_locs = raw.copy().pick('mag').info['chs']
-    # mag_pos = [ch['loc'][:3] for ch in mag_locs]
-    # (XYZ locations are first 3 digit in the ch['loc']  where ch is 1 sensor in raw.info['chs'])
-
-    # Assign lobe labels to the channels:
-
-    if meg_system.upper() == 'TRIUX' and len(channels_full['mag']) == 102 and len(channels_full['grad']) == 204:
-        # for 306 channel data in Elekta/Neuromag Treux system
-        channels_full, lobes_color_coding_str = add_Triux_lobes(channels_full)
-
-        # assign 'TRIUX' to all channels:
-        for key, value in channels_full.items():
-            for ch in value:
-                ch.system = label
-
-    elif meg_system.upper() == 'CTF':
-        channels_full, lobes_color_coding_str = add_CTF_lobes(channels_full)
-
-        # assign 'CTF' to all channels:
-        for key, value in channels_full.items():
-            for ch in value:
-                ch.system = label
-
-    elif meg_system.upper() == 'EEG':
-        channels_full, lobes_color_coding_str = add_EEG_lobes(channels_full)
-
-        # assign 'EEG' to all channels:
-        for key, value in channels_full.items():
-            for ch in value:
-                ch.system = label
-
-    else:
-        lobes_color_coding_str = 'For MEG systems other than MEGIN Triux or CTF color coding by lobe is not applied.'
-        lobe_colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#9467bd', '#e377c2', '#d62728', '#bcbd22', '#17becf']
-        print('___MEGqc___: ' + lobes_color_coding_str)
-
-        for key, value in channels_full.items():
-            for ch in value:
-                ch.lobe = 'All channels'
-                # A color from lobe_colors that varies between channels, picked
-                # by the channel's name, so a channel has the same color in
-                # every run (an unseeded random choice wrote another color
-                # into the tables each time).
-                ch.lobe_color = lobe_colors[zlib.crc32(ch.name.encode('utf-8')) % len(lobe_colors)]
-                ch.system = label
-
-    # sort channels by name:
-    for key, value in channels_full.items():
-        channels_full[key] = sorted(value, key=lambda x: x.name)
-
-    return channels_full, lobes_color_coding_str
-
-
-def sort_channels_by_lobe(channels_objs: dict):
-    """ Sorts channels by lobes.
-
-    Parameters
-    ----------
-    channels_objs : dict
-        A dictionary of channel objects.
-
-    Returns
-    -------
-    chs_by_lobe : dict
-        A dictionary of channels sorted by ch type and lobe.
-
-    """
-    chs_by_lobe = {}
-    for m_or_g in channels_objs:
-
-        # put all channels into separate lists based on their lobes, in the
-        # order each lobe first appears in the channel list (sorted by name
-        # in assign_channels_properties). This order sets the rows of every
-        # per-channel table; it came from a set before, so it followed string
-        # hashing and changed from run to run.
-        lobes_names = list(dict.fromkeys(ch.lobe for ch in channels_objs[m_or_g]))
-
-        lobes_dict = {key: [] for key in lobes_names}
-        # fill the dict with channels:
-        for ch in channels_objs[m_or_g]:
-            lobes_dict[ch.lobe].append(ch)
-
-        # Sort the dictionary by lobes names (by the second word in the key, if
-        # it exists). The sort is stable: lobes with the same second word
-        # ("Left Frontal", "Right Frontal") keep their first-appearance order.
-        chs_by_lobe[m_or_g] = dict(
-            sorted(lobes_dict.items(), key=lambda x: x[0].split()[1] if len(x[0].split()) > 1 else ''))
-
-    return chs_by_lobe
-
-
 
 
 def save_meg_with_suffix(
@@ -2446,41 +705,9 @@ def save_meg_with_suffix(
     print("Directory created (or already exists):", output_dir)
     print("New file path:", new_file_path)
 
-    def _resolve_saved_split_path(path: str) -> str:
-        """Return the first split chunk saved by MNE when splitting occurs."""
-
-        if os.path.isfile(path):
-            return path
-
-        base_dir = os.path.dirname(path) or '.'
-        filename = os.path.basename(path)
-        name, ext = os.path.splitext(filename)
-
-        if ext.lower() != '.fif':
-            return path
-
-        candidates = glob.glob(os.path.join(base_dir, f"{name}*{ext}"))
-
-        split_candidates = []
-        for candidate in candidates:
-            cand_base = os.path.basename(candidate)
-            split_match = re.search(r'split-(\d+)', cand_base)
-            numbered_match = re.search(r'-(\d+)\.fif$', cand_base)
-
-            if split_match:
-                split_candidates.append((int(split_match.group(1)), candidate))
-            elif numbered_match:
-                split_candidates.append((int(numbered_match.group(1)), candidate))
-
-        if split_candidates:
-            split_candidates.sort(key=lambda x: x[0])
-            return split_candidates[0][1]
-
-        return path
-
     raw.save(new_file_path, overwrite=True, verbose='ERROR')
 
-    resolved_save_path = _resolve_saved_split_path(new_file_path)
+    resolved_save_path = first_split_part(new_file_path)
     if resolved_save_path != new_file_path:
         print(f"___MEGqc___: Split FIF saved, first part: {resolved_save_path}")
 
@@ -2574,223 +801,6 @@ def bids_events_info(file_path: str, raw, dataset_path: str = None) -> dict:
         return {}
 
 
-def _hz(rate) -> str:
-    """A rate in hertz as a sentence shows it: 500, 1004, 512.5."""
-    return f"{float(rate):g}"
-
-
-def _low_pass_edge(h_freq: Optional[float], sfreq: float) -> Optional[float]:
-    """The low-pass edge of a recording sampled at ``sfreq`` Hz for
-    ``[Filtering] h_freq`` (None, blank: no low-pass filter): one above the
-    Nyquist frequency less 1 Hz is lowered to that, and said.
-
-    The edge is this recording's only: the settings keep the h_freq they
-    hold. It used to be written into them, and the recordings a process
-    computed after this one were filtered at it."""
-    if h_freq is not None and h_freq > sfreq / 2 - 1:
-        h_freq = sfreq / 2 - 1
-        print('___MEGqc___: ',
-              'High frequency for filtering is higher than Nyquist frequency. High frequency was set to Nyquist frequency:',
-              h_freq)
-    return h_freq
-
-
-#: The MNE channel types the filters run on: every channel type MEEGqc
-#: analyzes. An EEG recording filters its EEG channels (csd after a
-#: Laplacian reference); a MEG recording its MEG channels and its EEG
-#: channels too, like an EEG recording's (they were left as recorded, so
-#: their STD kept the drift the drift table also reports).
-FILTERED_TYPES = {'EEG': ['eeg', 'csd'], 'MEG': ['meg', 'eeg']}
-
-
-def _filtered_picks(raw, meg_system: str):
-    """The channel types :data:`FILTERED_TYPES` names for the family
-    ``meg_system`` ('EEG', any other a MEG family) that ``raw`` has."""
-    wanted = FILTERED_TYPES['EEG' if meg_system == 'EEG' else 'MEG']
-    present = [kind for kind in wanted if kind in raw]
-    return present or wanted[0]
-
-
-def spectral_filtering(filtering_settings: dict) -> dict:
-    """``[Filtering]`` as the copy the spectral measures read is filtered:
-    its high-pass only. PSD, the aperiodic slope and muscle choose their
-    frequency range with their own settings; a low-pass would bend the top
-    of it (the 140 Hz IIR low-pass kept 90 % of the power at 100 Hz, 64 % at
-    120, 25 % at 140)."""
-    return {**filtering_settings, 'h_freq': None}
-
-
-#: How far each channel is mirrored at both of its ends before a filter, in
-#: periods of the filter's edge (30 s for a 0.1 Hz high-pass), but at least
-#: :data:`FILTER_MIRROR_SECONDS`. MNE pads a channel by odd reflection, which
-#: puts the padding around twice the edge sample: a recording that ends on a
-#: large signal (continuous head localization, nanotesla at 293 Hz) meets a
-#: step there. A 0.1 Hz high-pass rang with it for tens of seconds into the
-#: data, and the 140 Hz low-pass passed it into the last milliseconds. A
-#: mirror (even reflection) has no step; three periods let the high-pass's
-#: slow tail die out before the data begin.
-FILTER_MIRROR_PERIODS = 3
-#: The shortest mirror, in seconds: a low-pass's three periods are
-#: milliseconds, and MNE's IIR filter pads by its own estimate of the
-#: ringing, which a mirror must cover.
-FILTER_MIRROR_SECONDS = 1.0
-#: The most a chunk of channels takes once mirrored, in bytes (a longer
-#: channel goes alone); MNE then filters it one channel at a time.
-FILTER_CHUNK_BYTES = 32 * 2 ** 20
-
-
-def _mirror_samples(edge: float, sfreq: float) -> int:
-    """The samples each channel is mirrored by at both ends for a filter
-    whose edge is ``edge`` Hz (:data:`FILTER_MIRROR_PERIODS`, at least
-    :data:`FILTER_MIRROR_SECONDS`)."""
-    return int(np.ceil(max(FILTER_MIRROR_PERIODS / edge, FILTER_MIRROR_SECONDS) * sfreq))
-
-
-def _row_chunks(rows, samples: int):
-    """``rows`` in chunks of at most :data:`FILTER_CHUNK_BYTES` for
-    ``samples`` float64 samples a row (at least one row a chunk)."""
-    size = max(1, FILTER_CHUNK_BYTES // (8 * samples))
-    for first in range(0, len(rows), size):
-        yield rows[first:first + size]
-
-
-def mirrored_filter(block: np.ndarray, sfreq: float, l_freq: Optional[float], h_freq: Optional[float],
-                    method: str, mirror: int, verbose=False) -> np.ndarray:
-    """``block`` (channels x samples) filtered by MNE's design for
-    ``method`` (``l_freq`` a high-pass edge, ``h_freq`` a low-pass edge, Hz),
-    each channel mirrored by ``mirror`` samples at both ends first (a
-    recording shorter than that, mirrored again and again) and the mirror
-    cut off after; MNE's own short padding then falls on the mirror."""
-    padded = mne.filter.filter_data(np.pad(block, ((0, 0), (mirror, mirror)), mode='reflect'), sfreq, l_freq,
-                                    h_freq, method=method, iir_params=None, copy=False, verbose=verbose)
-    return padded[:, mirror:mirror + block.shape[1]]
-
-
-def _filter_mirrored(raw, l_freq: Optional[float], h_freq: Optional[float], method: str, meg_system: str) -> None:
-    """Filter the loaded ``raw`` in place as ``raw.filter`` does it (the
-    same channels, MNE's design for ``method``, each stretch between
-    ``edge`` and ``bad_acq_skip`` annotations on its own,
-    ``info['highpass']``/``info['lowpass']`` set when every data channel is
-    filtered), but each channel mirrored at its ends first
-    (:func:`mirrored_filter`, :data:`FILTER_MIRROR_PERIODS`), in chunks of
-    channels (:data:`FILTER_CHUNK_BYTES`). One edge a call: ``l_freq`` or
-    ``h_freq``.
-
-    MNE's own steps for it are private (``_filt_check_picks``,
-    ``_filt_update_info``, ``_annotations_starts_stops``): MNE is pinned to
-    one version, and a test calls each as this does."""
-    from mne.annotations import _annotations_starts_stops
-    from mne.filter import _filt_check_picks, _filt_update_info
-
-    update_info, rows = _filt_check_picks(raw.info, _filtered_picks(raw, meg_system), l_freq, h_freq)
-    sfreq = raw.info['sfreq']
-    mirror = _mirror_samples(l_freq if l_freq is not None else h_freq, sfreq)
-    starts, stops = _annotations_starts_stops(raw, ('edge', 'bad_acq_skip'), invert=True)
-    verbose = None
-    for start, stop in zip(starts, stops):
-        for chunk in _row_chunks(rows, stop - start + 2 * mirror):
-            raw._data[chunk, start:stop] = mirrored_filter(raw._data[chunk, start:stop], sfreq, l_freq, h_freq,
-                                                           method, mirror, verbose)
-            verbose = False
-    _filt_update_info(raw.info, update_info, l_freq, h_freq)
-
-
-def _highpass(raw, filtering_settings: dict, meg_system: str) -> Optional[float]:
-    """High-pass the loaded ``raw`` in place at ``[Filtering] l_freq``
-    (:func:`_filter_mirrored`) and say so; return the edge (None: 0 or
-    blank, no high-pass: the drift kept)."""
-    l_freq = filtering_settings['l_freq'] or None
-    if l_freq is None:
-        print('___MEGqc___: ', 'No high-pass filter: [Filtering] l_freq is 0, so the slow drift stays in the data.')
-        return None
-    _filter_mirrored(raw, l_freq, None, filtering_settings['method'], meg_system)
-    print('___MEGqc___: ', 'Data high-passed at', l_freq, 'Hz.')
-    return l_freq
-
-
-def _lowpass(raw, filtering_settings: dict, meg_system: str) -> Optional[float]:
-    """Low-pass the loaded ``raw`` in place at ``[Filtering] h_freq`` (below
-    the Nyquist frequency; :func:`_filter_mirrored`) and say so; return the
-    edge (None: none)."""
-    h_freq = _low_pass_edge(filtering_settings['h_freq'], raw.info['sfreq'])
-    if h_freq is None:
-        print('___MEGqc___: ', 'No low-pass filter: [Filtering] h_freq is empty.')
-        return None
-    _filter_mirrored(raw, None, h_freq, filtering_settings['method'], meg_system)
-    print('___MEGqc___: ', 'Data low-passed at', h_freq, 'Hz.')
-    return h_freq
-
-
-def resampling_target(sfreq: float, downsample_to_hz, h_freq: Optional[float], filtered: bool):
-    """The rate a recording sampled at ``sfreq`` Hz is resampled to, and the
-    sentence the log and the report say it with: ``(rate, sentence)``, the
-    rate None when it is not resampled.
-
-    The rate asked for is ``downsample_to_hz`` (False: none); filtered data
-    are resampled to at least five times their low-pass edge ``h_freq``
-    (None, no low-pass filter: no such floor). A recording is never
-    resampled to a rate at or above its own: that would add samples
-    interpolated between those recorded, not information."""
-    if downsample_to_hz is False:
-        return None, 'Data not resampled. '
-    target, asked = downsample_to_hz, f'the {_hz(downsample_to_hz)} Hz asked for'
-    if filtered and h_freq is not None and downsample_to_hz < h_freq * 5:
-        target, asked = h_freq * 5, f'{_hz(h_freq * 5)} Hz, five times h_freq'
-        # frequency to resample is 5 times higher than the maximum chosen frequency of the function
-        sentence = ('Chosen "downsample_to_hz" value set was too low, it must be at least 5 time higher than '
-                    'the highest filer frequency. Data resampled to ' + str(target) + ' Hz. ')
-    elif not filtered and downsample_to_hz < 500:
-        sentence = ('Data resampled to ' + str(downsample_to_hz) + ' Hz. Keep in mind: resampling to less than '
-                    '500Hz is not recommended, since it might result in high frequency data loss (for example of '
-                    'the CHPI coils signal. ')
-    else:
-        sentence = 'Data resampled to ' + str(downsample_to_hz) + ' Hz. '
-    if target > sfreq:
-        return None, f'Data not resampled: its sampling rate, {_hz(sfreq)} Hz, is below {asked}. '
-    if target == sfreq:
-        return None, f'Data not resampled: its sampling rate is already {asked}. '
-    return target, sentence
-
-
-def filter_and_resample(raw, filtering_settings: dict, meg_system: str, save) -> tuple:
-    """Filter the cropped, referenced recording ``raw`` (loaded; changed in
-    place) by kind of measure, and resample it, as ``[Filtering]`` asks.
-    ``save(raw, step)`` writes a temporary copy and returns its path.
-    Returns ``(spectral path, amplitude path, the resampling sentence)``:
-
-    - the SPECTRAL copy (PSD, the aperiodic slope, muscle): high-passed at
-      ``l_freq`` only (:func:`spectral_filtering`);
-    - the AMPLITUDE copy (the whole-recording and per-epoch STD and PtP, the
-      epochs cut from it): high-passed, then low-passed at ``h_freq``, then
-      resampled (:func:`resampling_target`); the spectral copy itself when
-      neither changes it.
-
-    Without filtering (``apply_filtering`` False) nothing is filtered, as
-    before: the copy of the cropped recording serves the spectral measures,
-    and, resampled, the amplitude ones."""
-    filtered = filtering_settings['apply_filtering'] is True
-    if filtered:
-        _highpass(raw, filtering_settings, meg_system)
-        spectral_path = save(raw, "SPECTRAL")
-        h_freq = _lowpass(raw, filtering_settings, meg_system)
-    else:
-        print('___MEGqc___: ', 'Data not filtered.')
-        h_freq = None
-        # No filtering: the copy of the cropped recording serves every measure.
-        spectral_path = save(raw, "CROPPED")
-    target, resample_str = resampling_target(raw.info['sfreq'], filtering_settings['downsample_to_hz'],
-                                             h_freq, filtered)
-    if target is not None:
-        raw.resample(sfreq=target)
-        amplitude_path = save(raw, "AMPLITUDE_RESAMPLED")
-    elif h_freq is not None:
-        amplitude_path = save(raw, "AMPLITUDE")
-    else:
-        amplitude_path = spectral_path
-    print('___MEGqc___: ', resample_str)
-    return spectral_path, amplitude_path, resample_str
-
-
 def _digitization_derivs(info_file, info, file_path, placement, channels: dict) -> list:
     """The recording's Digitization table as a derivative
     (:func:`meg_qc.calculation.positions.digitization`); none, said, when it
@@ -2862,6 +872,109 @@ def _at_own_rate(spectral_path, amplitude_path):
     read lazily (only its stimulus channels are read); None when the two are
     one file."""
     return None if amplitude_path == spectral_path else load_data(spectral_path)[0]
+
+
+def _crop_of(raw, default_settings: dict):
+    """The part of the recording analyzed (``[GENERAL] data_crop_tmin`` and
+    ``data_crop_tmax``, the end at most the recording's): ``(tmin, tmax,
+    whole)``, ``whole`` when that is the whole recording."""
+    tmax_possible = raw.times[-1]
+    tmin = default_settings['crop_tmin'] or 0
+    tmax = default_settings['crop_tmax']
+    if tmax is None or tmax > tmax_possible:
+        tmax = tmax_possible
+    return tmin, tmax, tmin <= 0 and tmax >= tmax_possible
+
+
+def _referenced(raw_cropped, file_path: str, eeg_settings: Optional[dict], eeg_notes: list, eeg_record: dict):
+    """The EEG reference applied to the loaded recording, its sentence put
+    among the notes and its record into ``eeg_record``: ``(raw, reference,
+    the notes as the report shows them)``."""
+    raw_cropped, reference = apply_reference(raw_cropped, eeg_settings, file_path)
+    eeg_notes.insert(1, reference.sentence)
+    eeg_record['reference'] = reference.as_json()
+    # EEG has no active shielding: the report shows the montage and reference.
+    return raw_cropped, reference, ''.join(f'<p>{note}</p>' for note in eeg_notes)
+
+
+def _channels_analyzed(raw_cropped, meg_system: str, system: str, reference):
+    """The channels as analyzed (a bipolar reference makes its pairs the
+    channels, a Laplacian leaves out the electrodes it has no value for),
+    with their locations and brain areas (a cap numbered by banks, and
+    bipolar pairs, have their areas by where they are): ``(channels by type,
+    channel objects by type, the sentence on the areas' colors)``."""
+    channels = choose_channels(raw_cropped)
+    channels_objs = {key: [QC_channel(name=ch_name, type=key) for ch_name in value] for key, value in channels.items()}
+    channels_objs = add_3d_ch_locations(raw_cropped, channels_objs)
+    channels_objs, lobes_color_coding_str = assign_channels_properties(channels_objs, meg_system, system)
+    if reference is not None and reference.applied == 'bipolar':
+        channels_objs, lobes_color_coding_str = _eeg_lobes_by_position(channels_objs)
+    return channels, channels_objs, lobes_color_coding_str
+
+
+def _epoching_sentence(dict_epochs_mg: dict, epoching_params: dict, event_summary: dict) -> str:
+    """What the report says of the epochs: fixed-length (their duration and
+    overlap), none, or the events by id."""
+    if dict_epochs_mg.get('epoching_mode') == 'fixed_length':
+        epoching_str = (
+            '<p>No stimulus channels were detected or too few events found. '
+            f'The data was epoched into fixed-length segments with duration '
+            f'{epoching_params["fixed_epoch_duration"]} s and overlap '
+            f'{epoching_params["fixed_epoch_overlap"]} s.</p>'
+        )
+        epoching_str += _build_epoch_summary_html(event_summary)
+        return epoching_str + '<br></br>'
+    if dict_epochs_mg['mag'] is None and dict_epochs_mg['grad'] is None and dict_epochs_mg.get('eeg') is None:
+        return (
+            '<p>No epoching could be done in this data set: no events found. '
+            'Quality measurements were only performed on the entire time series. '
+            'If this was not expected, try: 1) checking the presence of a stimulus '
+            'channel in the data set, 2) setting the stimulus channel explicitly in '
+            'the config file, 3) setting a different event duration in the config '
+            'file.</p><br></br>'
+        )
+    # Successful event-based epoching — show full per-ID summary
+    return _build_epoch_summary_html(event_summary) + '<br></br>'
+
+
+def _event_summary_derivs(dict_epochs_mg: dict, raw_filtered, stim_channel_event_counts: dict,
+                          events_info: dict) -> list:
+    """The EventSummary derivative: the epochs' events, their onsets, the
+    data's rate, the events on each stimulus channel and the BIDS events
+    table's (the plots compare them)."""
+    event_summary_payload = {
+        'event_summary': dict_epochs_mg.get('event_summary', {}),
+        'epoch_onset_times_s': dict_epochs_mg.get('epoch_onset_times_s'),
+        'sfreq': float(raw_filtered.info['sfreq']),
+        'stim_channel_event_counts': stim_channel_event_counts,
+        'bids_events_info': events_info,
+    }
+    return [QC_derivative(event_summary_payload, 'EventSummary', 'json')]
+
+
+def _epochs_of_copies(epoching_params: dict, file_path: str, analysis: Analysis, spectral_path, amplitude_path):
+    """The epochs, cut from the amplitude copy (low-passed and resampled),
+    the copy the whole-recording STD and PtP read, their events found at the
+    recording's own rate (:func:`_at_own_rate`); and what the EventSummary
+    keeps of the recording's BIDS events table: ``(the copy read, the
+    epochs, the events table's information)``.
+
+    The copy is a FIF file whatever the recording was, so what load_data
+    says of it describes the copy, not the recording: the recording's own
+    family and notes (read from its file: active shielding, the EEG
+    positions and reference) are kept by the caller."""
+    raw_cropped_filtered, _copy_notes, _copy_system, _modality = load_data(amplitude_path)
+    events_data = _at_own_rate(spectral_path, amplitude_path)
+
+    dict_epochs_mg = Epoch_meg(epoching_params, data=raw_cropped_filtered, file_path=file_path,
+                               events_data=events_data)
+    del events_data
+
+    # ── Build BIDS events.tsv comparison data ──────────────────────────────
+    # Always attempt to read the BIDS events.tsv (even if Epoch_meg already
+    # used it) so we can store per-trial-type info for the plotting module.
+    events_info = bids_events_info(file_path, raw_cropped_filtered, analysis.dataset)
+    return raw_cropped_filtered, dict_epochs_mg, events_info
 
 
 def initial_processing(default_settings: dict, filtering_settings: dict, epoching_params: dict, file_path: str,
@@ -2939,12 +1052,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
 
     # Crop the data to calculate faster. The recording is read lazily, so
     # the copy is of the header only; with no crop there is no copy at all.
-    tmax_possible = raw.times[-1]
-    tmin = default_settings['crop_tmin'] or 0
-    tmax = default_settings['crop_tmax']
-    if tmax is None or tmax > tmax_possible:
-        tmax = tmax_possible
-    whole_recording = tmin <= 0 and tmax >= tmax_possible
+    tmin, tmax, whole_recording = _crop_of(raw, default_settings)
     raw_cropped = raw if whole_recording else raw.copy().crop(tmin=tmin, tmax=tmax)
 
     stim_deriv, stim_channel_event_counts = stim_data_to_df(raw_cropped, epoching_params)
@@ -2958,23 +1066,10 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     steps = {'PROJECTORS': projectors(raw_cropped, default_settings.get('apply_projectors', False))}
     reference = None
     if references_eeg(meg_system, eeg_settings):
-        raw_cropped, reference = apply_reference(raw_cropped, eeg_settings, file_path)
-        eeg_notes.insert(1, reference.sentence)
-        eeg_record['reference'] = reference.as_json()
-        # EEG has no active shielding: the report shows the montage and reference.
-        shielding_str = ''.join(f'<p>{note}</p>' for note in eeg_notes)
+        raw_cropped, reference, shielding_str = _referenced(raw_cropped, file_path, eeg_settings, eeg_notes,
+                                                            eeg_record)
 
-    # The channels as analyzed (a bipolar reference makes its pairs the
-    # channels, a Laplacian leaves out the electrodes it has no value for):
-    channels = choose_channels(raw_cropped)
-    channels_objs = {key: [QC_channel(name=ch_name, type=key) for ch_name in value] for key, value in channels.items()}
-
-    # Channel locations, then the brain areas (a cap numbered by banks, and
-    # bipolar pairs, have their areas by where they are):
-    channels_objs = add_3d_ch_locations(raw_cropped, channels_objs)
-    channels_objs, lobes_color_coding_str = assign_channels_properties(channels_objs, meg_system, system)
-    if reference is not None and reference.applied == 'bipolar':
-        channels_objs, lobes_color_coding_str = _eeg_lobes_by_position(channels_objs)
+    channels, channels_objs, lobes_color_coding_str = _channels_analyzed(raw_cropped, meg_system, system, reference)
 
     # Check if there are channels to analyze according to info in config file:
     m_or_g_chosen, m_or_g_skipped_str = check_chosen_ch_types(m_or_g_chosen=default_settings['m_or_g_chosen'],
@@ -2995,15 +1090,16 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     drift = _drift(default_settings, drift_settings, filtering_settings, channels, chs_by_lobe, raw_cropped,
                    m_or_g_chosen)
 
+    def save(data, step):
+        return save_meg_with_suffix(file_path, analysis, recording, data, final_suffix=step)
+
     # The unfiltered recording for ECG, EOG and head motion: a copy when
     # cropped, the recording itself (read again with the same header steps
     # and reference) when it is analyzed whole.
     if filtering_settings['apply_filtering'] is True:
-        if whole_recording:
-            raw_cropped_path = PreparedRecording(path=file_path, eeg_settings=eeg_settings, reference=reference,
-                                                 projectors=steps['PROJECTORS']['setting'])
-        else:
-            raw_cropped_path = save_meg_with_suffix(file_path, analysis, recording, raw_cropped, final_suffix="CROPPED")
+        raw_cropped_path = (PreparedRecording(path=file_path, eeg_settings=eeg_settings, reference=reference,
+                                              projectors=steps['PROJECTORS']['setting'])
+                            if whole_recording else save(raw_cropped, "CROPPED"))
 
     # The cHPI coils' sines removed before the filters ([Filtering]
     # remove_chpi; head motion read the copy above, which keeps them). Then
@@ -3011,8 +1107,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # the copy of the cropped recording is the unfiltered recording too.
     steps.update(remove_chpi(raw_cropped, filtering_settings))
     raw_cropped_filtered_path, raw_cropped_filtered_resampled_path, resample_str = filter_and_resample(
-        raw_cropped, filtering_settings, meg_system,
-        save=lambda data, step: save_meg_with_suffix(file_path, analysis, recording, data, final_suffix=step))
+        raw_cropped, filtering_settings, meg_system, save=save)
     # Each type's typical amplitude, as the STD measure reads it, against what its sensors can record.
     steps['AMPLITUDE_CHECK'] = amplitude_check(raw_cropped, channels)
     if filtering_settings['apply_filtering'] is not True:
@@ -3021,61 +1116,13 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     del raw_cropped, raw
     gc.collect()
 
-    # The epochs are cut from the amplitude copy (low-passed and resampled),
-    # the copy the whole-recording STD and PtP read. The copy is a FIF file
-    # whatever the recording was, so what load_data says of it describes the
-    # copy, not the recording: the recording's own family and notes (read
-    # above, from its file: active shielding, the EEG positions and
-    # reference) are kept.
-    raw_cropped_filtered, _copy_notes, _copy_system, _modality = load_data(raw_cropped_filtered_resampled_path)
-    events_data = _at_own_rate(raw_cropped_filtered_path, raw_cropped_filtered_resampled_path)
-
-    dict_epochs_mg = Epoch_meg(epoching_params, data=raw_cropped_filtered, file_path=file_path,
-                               events_data=events_data)
-    del events_data
-    event_summary = dict_epochs_mg.get('event_summary', {})
-    epoch_onset_times_s = dict_epochs_mg.get('epoch_onset_times_s')
-
-    # ── Build BIDS events.tsv comparison data ──────────────────────────────
-    # Always attempt to read the BIDS events.tsv (even if Epoch_meg already
-    # used it) so we can store per-trial-type info for the plotting module.
-    events_info = bids_events_info(file_path, raw_cropped_filtered, analysis.dataset)
+    raw_cropped_filtered, dict_epochs_mg, events_info = _epochs_of_copies(
+        epoching_params, file_path, analysis, raw_cropped_filtered_path, raw_cropped_filtered_resampled_path)
 
     # ── Assemble EventSummary JSON derivative ──────────────────────────────
-    event_summary_payload = {
-        'event_summary': event_summary,
-        'epoch_onset_times_s': epoch_onset_times_s,
-        'sfreq': float(raw_cropped_filtered.info['sfreq']),
-        'stim_channel_event_counts': stim_channel_event_counts,
-        'bids_events_info': events_info,
-    }
-    event_summary_deriv = [
-        QC_derivative(event_summary_payload, 'EventSummary', 'json')
-    ]
-
-    epoching_str = ''
-    if dict_epochs_mg.get('epoching_mode') == 'fixed_length':
-        epoching_str = (
-            '<p>No stimulus channels were detected or too few events found. '
-            f'The data was epoched into fixed-length segments with duration '
-            f'{epoching_params["fixed_epoch_duration"]} s and overlap '
-            f'{epoching_params["fixed_epoch_overlap"]} s.</p>'
-        )
-        epoching_str += _build_epoch_summary_html(event_summary)
-        epoching_str += '<br></br>'
-    elif dict_epochs_mg['mag'] is None and dict_epochs_mg['grad'] is None and dict_epochs_mg.get('eeg') is None:
-        epoching_str = (
-            '<p>No epoching could be done in this data set: no events found. '
-            'Quality measurements were only performed on the entire time series. '
-            'If this was not expected, try: 1) checking the presence of a stimulus '
-            'channel in the data set, 2) setting the stimulus channel explicitly in '
-            'the config file, 3) setting a different event duration in the config '
-            'file.</p><br></br>'
-        )
-    else:
-        # Successful event-based epoching — show full per-ID summary
-        epoching_str = _build_epoch_summary_html(event_summary)
-        epoching_str += '<br></br>'
+    event_summary_deriv = _event_summary_derivs(dict_epochs_mg, raw_cropped_filtered, stim_channel_event_counts,
+                                                events_info)
+    epoching_str = _epoching_sentence(dict_epochs_mg, epoching_params, dict_epochs_mg.get('event_summary', {}))
 
     resample_str = '<p>' + resample_str + '</p>'
 
@@ -3092,53 +1139,3 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
             m_or_g_skipped_str, lobes_color_coding_str, resample_str, drift, eeg_record, steps)
 
 
-def chs_dict_to_csv(chs_by_lobe: dict, file_name_prefix: str):
-    """
-    Convert dictionary with channels objects to a data frame and save it as a csv file.
-
-    Parameters
-    ----------
-    chs_by_lobe : dict
-        Dictionary with channel objects for each channel type: mag, grad. And by lobe. Each obj hold info about the channel name,
-        lobe area and color code, locations and (in the future) pther info, like: if it has noise of any sort.
-    file_name_prefix : str
-        Prefix for the file name. Example: 'Sensors' will result in file name 'Sensors.csv'.
-
-    Returns
-    -------
-    df_deriv : list
-        List with data frames with sensors info.
-
-    """
-
-    # Extract chs_by_lobe into a data frame
-    chs_by_lobe_df = {k1: {k2: pd.concat([channel.to_df() for channel in v2]) for k2, v2 in v1.items()} for k1, v1 in
-                      chs_by_lobe.items()}
-
-    its = []
-    for ch_type, content in chs_by_lobe_df.items():
-        for lobe, items in content.items():
-            its.append(items)
-
-    df_fin = pd.concat(its)
-
-    # if df already contains columns like 'STD epoch_' with numbers, 'STD epoch' needs to be removed from the data frame:
-    if 'STD epoch' in df_fin and any(col.startswith('STD epoch_') and col[10:].isdigit() for col in df_fin.columns):
-        # If there are, drop the 'STD epoch' column
-        df_fin = df_fin.drop(columns='STD epoch')
-    if 'PtP epoch' in df_fin and any(col.startswith('PtP epoch_') and col[10:].isdigit() for col in df_fin.columns):
-        # If there are, drop the 'PtP epoch' column
-        df_fin = df_fin.drop(columns='PtP epoch')
-    if 'PSD' in df_fin and any(col.startswith('PSD_') and col[4:].isdigit() for col in df_fin.columns):
-        # If there are, drop the 'STD epoch' column
-        df_fin = df_fin.drop(columns='PSD')
-    if 'ECG' in df_fin and any(col.startswith('ECG_') and col[4:].isdigit() for col in df_fin.columns):
-        # If there are, drop the 'STD epoch' column
-        df_fin = df_fin.drop(columns='ECG')
-    if 'EOG' in df_fin and any(col.startswith('EOG_') and col[4:].isdigit() for col in df_fin.columns):
-        # If there are, drop the 'STD epoch' column
-        df_fin = df_fin.drop(columns='EOG')
-
-    df_deriv = [QC_derivative(content=df_fin, name=file_name_prefix, content_type='df')]
-
-    return df_deriv

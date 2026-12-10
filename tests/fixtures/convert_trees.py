@@ -83,7 +83,7 @@ def _report(analysis) -> str:
 
 def _bids_files(analysis) -> None:
     from meg_qc import bids_files
-    from meg_qc.calculation.initial_meg_qc import get_all_config_params
+    from meg_qc.calculation.settings_reading import get_all_config_params
     from meg_qc.outputs import find, scan
     from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
 
@@ -100,7 +100,7 @@ def _bids_files(analysis) -> None:
 def _run_files(analysis, layout: str) -> None:
     """The settings snapshot and its list of recordings, and the manifest,
     as the calculation writes them."""
-    from meg_qc.calculation.initial_meg_qc import settings_snapshot
+    from meg_qc.calculation.settings_reading import settings_snapshot
     from meg_qc.outputs import write
 
     write(analysis, "used_settings", settings_snapshot(SETTINGS, layout), stamp=STAMP)

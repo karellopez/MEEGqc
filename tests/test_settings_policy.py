@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from meg_qc.calculation import meg_qc_pipeline as pipe
+from meg_qc.calculation import settings_reading
 from meg_qc.outputs import Analysis
 
 OLDER, NEWER = "Date20261101Time090000", "Date20261124Time180000"
@@ -97,7 +98,7 @@ def _snapshot_in(ds: Path, stamp: str) -> Path:
 
 class _Snapshot(ValueError):
     """What reading settings raises for a file it cannot use (a ValueError, as
-    ``initial_meg_qc.SettingError``)."""
+    ``settings_reading.SettingError``)."""
 
 
 def test_a_calculation_with_latest_saved_reads_the_snapshot(tmp_path, monkeypatch, given):
@@ -114,7 +115,7 @@ def test_a_calculation_with_latest_saved_reads_the_snapshot(tmp_path, monkeypatc
             raise _Snapshot("stopped at the snapshot")
         return {"default": {}}
 
-    monkeypatch.setattr(pipe, "get_all_config_params", settings)
+    monkeypatch.setattr(settings_reading, "get_all_config_params", settings)
     monkeypatch.setattr(pipe, "get_internal_config_params", lambda path: {})
     with pytest.raises(ValueError, match="stopped at the snapshot"):
         pipe.make_derivative_meg_qc(given, "internal.ini", str(ds), existing_config_policy="latest_saved")
@@ -125,7 +126,7 @@ def test_a_calculation_with_stop_stops(tmp_path, monkeypatch, given):
     ds = _dataset(tmp_path)
     _snapshot_in(ds, NEWER)
     monkeypatch.setattr(pipe, "get_internal_config_params", lambda path: {})
-    monkeypatch.setattr(pipe, "get_all_config_params",
+    monkeypatch.setattr(settings_reading, "get_all_config_params",
                         lambda path: {"default": {}} if Path(path) == Path(given)
                         else pytest.fail("the run went on to read its settings"))
     with pytest.raises(RuntimeError, match="Existing config snapshots were found"):

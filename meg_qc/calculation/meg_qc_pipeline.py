@@ -1,30 +1,23 @@
 import os
-import configparser
 import gc
-import re
 import time
 import contextlib
 import dataclasses
 import sys
-import fnmatch
-import glob
+import types
 import hashlib
-from collections import defaultdict
-from typing import Dict, List, Tuple, Union
+from typing import Dict, List, Union
 from joblib import Parallel, delayed
 
 import datetime as dt
 
-from meg_qc.calculation.initial_meg_qc import (
-    SettingError,
-    delete_temp_folder,
-    get_all_config_params,
+from meg_qc.calculation.filtering import spectral_filtering
+from meg_qc.calculation.initial_meg_qc import delete_temp_folder, initial_processing, remove_fif_and_splits
+from meg_qc.calculation.settings_reading import (
+    _read_settings,
     get_internal_config_params,
-    initial_processing,
     output_format_of_run,
-    remove_fif_and_splits,
     settings_snapshot,
-    spectral_filtering,
 )
 from meg_qc.calculation.eeg_reference import add_eeg_record
 from meg_qc.plotting.universal_plots import QC_derivative
@@ -34,7 +27,7 @@ from meg_qc.calculation.metrics.PSD_meg_qc import PSD_meg_qc
 from meg_qc.calculation.metrics.Peaks_manual_meg_qc import PP_manual_meg_qc
 # PTP auto (MNE's annotate_amplitude) has been removed from the pipeline —
 # the manual PTP implementation is more reliable and better integrated.
-from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (ECG_meg_qc, EOG_meg_qc,)
+from meg_qc.calculation.metrics.ECG_EOG_references import ECG_meg_qc, EOG_meg_qc
 from meg_qc.calculation.references import component_tables, prepare_references, recording_as_recorded
 from meg_qc import logs as meegqc_logs
 from meg_qc.derivative_description import write_column_descriptions, write_description
@@ -53,9 +46,7 @@ from meg_qc.calculation.metrics.muscle_meg_qc import MUSCLE_meg_qc
 
 from typing import Optional
 
-from meg_qc.calculation.metrics.summary_report_GQI import (
-    correlation_threshold_of, generate_gqi_summary, high_correlations_cell,
-)
+from meg_qc.calculation.metrics.summary_report_GQI import correlation_threshold_of, generate_gqi_summary
 from meg_qc.outputs import (
     Analysis,
     Recording,
@@ -86,6 +77,7 @@ import meg_qc
 from meg_qc.calculation.resource_budget import (
     effective_jobs, DEFAULT_EXPANSION, DEFAULT_MEM_FRACTION,
 )
+from meg_qc.calculation.raw_recordings import RawRecordings, check_sub_list, get_files_list, list_raw_recordings
 from meg_qc.calculation.recording_progress import RecordingProgress, recording_id
 
 
@@ -139,260 +131,11 @@ def _resolve_config_by_policy(
     return default_config_file_path
 
 
-@dataclasses.dataclass(frozen=True)
-class RawRecordings:
-    """The recording files of a raw dataset, listed ONCE for all its subjects
-    (:func:`list_raw_recordings`); :func:`get_files_list` picks one subject's.
-    Paths are absolute, as ancpbids gives them, each list sorted."""
-
-    #: The dataset's folder (the EEG fallback below searches it).
-    dataset_path: str
-    #: Whether the dataset holds FIF files, CTF ``.ds`` folders (anywhere,
-    #: outside ``derivatives`` and hidden folders).
-    has_fif: bool
-    has_ctf: bool
-    #: Per subject label: every file whose BIDS suffix is ``meg`` / ``eeg``.
-    meg: Dict[str, Tuple[str, ...]]
-    eeg: Dict[str, Tuple[str, ...]]
-    #: Per subject label: its ``.fif`` files with suffix ``meg``, and the
-    #: ``.ds`` folders holding its files with suffix ``meg``.
-    fif: Dict[str, Tuple[str, ...]]
-    ctf: Dict[str, Tuple[str, ...]]
-
-
-def _formats_in(dataset_path: str) -> Tuple[bool, bool]:
-    """Whether the dataset holds FIF files and CTF ``.ds`` folders: one walk."""
-    has_fif = False
-    has_ctf = False
-    for root, dirs, files in os.walk(dataset_path):
-        # Exclude the 'derivatives' folder — our own FIF derivatives could
-        # otherwise confuse CTF datasets.  Hidden folders are excluded too:
-        # a datalad/git-annex clone keeps the raw objects under
-        # .git/annex/objects/ with their original extension, so a pure CTF
-        # dataset would otherwise look like it also contained FIF files.
-        dirs[:] = [d for d in dirs
-                   if d != 'derivatives' and not d.startswith('.')]
-        if any(file.endswith('.fif') for file in files):
-            has_fif = True
-        if any(d.endswith('.ds') for d in dirs):
-            has_ctf = True
-    return has_fif, has_ctf
-
-
-def _subject_of(artifact) -> Optional[str]:
-    """The label of an ancpbids artifact's ``sub`` entity, or None. ancpbids
-    0.4 holds an artifact's entities as a dict, 0.3 as a list of entity
-    objects (the first ``sub`` one counts)."""
-    entities = artifact.entities or {}
-    if isinstance(entities, dict):
-        value = entities.get('sub')
-    else:
-        value = next((e.value for e in entities if e.key == 'sub'), None)
-    return None if value is None else str(value)
-
-
-def list_raw_recordings(dataset_path: str, dataset) -> RawRecordings:
-    """Every subject's recording files in the raw ``dataset`` (ancpbids),
-    found by their BIDS suffix: one query and one walk of the dataset for
-    all subjects. (Up to 2.2 step 5 each subject took four queries and a
-    walk of the whole dataset: on 720 recordings 43.5 s before the first
-    one was computed.)"""
-    has_fif, has_ctf = _formats_in(dataset_path)
-    meg, eeg, fif, ctf = (defaultdict(list) for _ in range(4))
-    for artifact in dataset.query(suffix=['meg', 'eeg'], return_type='object', scope='raw') or []:
-        # A file belongs to the subject its sub entity names (what a query
-        # with subj= matched); a file with none belongs to no subject.
-        subject = _subject_of(artifact)
-        if subject is None:
-            continue
-        path = artifact.get_absolute_path()
-        if fnmatch.fnmatch(str(artifact.suffix), 'meg'):
-            meg[subject].append(path)
-            if fnmatch.fnmatch(str(artifact.extension), '.fif'):
-                fif[subject].append(path)
-            folder = artifact.get_parent().get_absolute_path()
-            if folder.endswith('.ds'):
-                ctf[subject].append(folder)
-        if fnmatch.fnmatch(str(artifact.suffix), 'eeg'):
-            eeg[subject].append(path)
-
-    def frozen(lists, unique=False):
-        return {s: tuple(sorted(set(v) if unique else v)) for s, v in lists.items()}
-
-    return RawRecordings(dataset_path=dataset_path, has_fif=has_fif, has_ctf=has_ctf, meg=frozen(meg),
-                         eeg=frozen(eeg), fif=frozen(fif), ctf=frozen(ctf, unique=True))
-
-
-#: The EEG formats the glob fallback of :func:`get_files_list` looks for, in
-#: this order: BIDS's own order of its EEG formats (European data format,
-#: BrainVision, EEGLAB, Biosemi), then Neuroscan. A stated order, never a
-#: set's: with two formats, which file a subject gets followed the hash seed.
-EEG_FALLBACK_ORDER = ('.edf', '.vhdr', '.set', '.bdf', '.cnt')
-
-
-def eeg_files_by_glob(dataset_path: str, sid: str) -> List[str]:
-    """The EEG data files of subject ``sid`` found by name when ancpbids
-    found none: those of the first format of :data:`EEG_FALLBACK_ORDER` the
-    subject has (its ``eeg`` folder, then its sessions'), sorted."""
-    for ext in EEG_FALLBACK_ORDER:
-        for folder in ('eeg', os.path.join('ses-*', 'eeg')):
-            found = sorted(glob.glob(os.path.join(dataset_path, f'sub-{sid}', folder, f'*_eeg{ext}')))
-            if found:
-                return found
-    return []
-
-
-def get_files_list(sid: str, recordings: RawRecordings, m_or_g_chosen: list = None) -> List[str]:
-    """
-    Use BIDS-compliant modality classification (via ancpbids) to discover
-    MEG and EEG files for a given subject.
-
-    The **primary modality signal** is the BIDS suffix that the dataset
-    itself provides (``suffix='meg'`` for MEG recordings, ``suffix='eeg'``
-    for independent EEG recordings).  This is the canonical way BIDS
-    separates modalities and works regardless of the underlying file format
-    (.fif, .ds, .edf, .set, …).
-
-    Whether the dataset holds FIF or CTF (.ds) MEG, which need different
-    loading, comes from one walk of the dataset (:func:`list_raw_recordings`).
-
-    Parameters
-    ----------
-    sid : str
-        Subject ID to get the files for.
-    recordings : RawRecordings
-        The dataset's recordings, listed once (:func:`list_raw_recordings`).
-    m_or_g_chosen : list, optional
-        Channel types chosen by the user (e.g. ['mag', 'grad'] or ['eeg']).
-        Used to resolve ambiguity in multimodal datasets that contain both
-        MEG and EEG files.
-
-    Returns
-    -------
-    list_of_files : list
-        List of paths to the data files of the subject.
-    """
-
-    # ── 1. Determine user preference from config ─────────────────────────
-    _user_wants_eeg = False
-    _user_wants_meg = False
-    if m_or_g_chosen:
-        _user_wants_eeg = 'eeg' in m_or_g_chosen
-        _user_wants_meg = any(t in m_or_g_chosen for t in ('mag', 'grad'))
-
-    # ── 2. The subject's MEG and EEG files, by BIDS suffix ───────────────
-    # This is the primary modality classifier: BIDS suffix in the dataset
-    # structure (e.g., sub-XX/ses-meg/meg/*_meg.fif  or
-    #                     sub-XX/ses-eeg/eeg/*_eeg.set),
-    # regardless of format.
-    has_meg = len(recordings.meg.get(sid, ())) > 0
-    has_eeg = len(recordings.eeg.get(sid, ())) > 0
-
-    # ── 3. FIF vs CTF in the dataset ─────────────────────────────────────
-    has_fif = recordings.has_fif
-    has_ctf = recordings.has_ctf
-    # A dataset may legitimately contain both formats (e.g. one subject
-    # recorded on a Neuromag system and another on a CTF one). load_data()
-    # dispatches per file by extension, so both sets are collected below
-    # instead of refusing the dataset outright.
-    if has_fif and has_ctf:
-        print('___MEGqc___: Dataset contains both FIF and CTF recordings; '
-              'collecting both (each file is read by its own reader).')
-
-    # ── 4. Resolve multimodal ambiguity using user preference ────────────
-    if has_meg and has_eeg:
-        if _user_wants_eeg and _user_wants_meg:
-            print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-                  'Config requests both MEG and EEG channels: processing all files.')
-        elif _user_wants_eeg and not _user_wants_meg:
-            print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-                  'Config requests EEG channels: processing EEG files only.')
-            has_meg = False
-        elif _user_wants_meg and not _user_wants_eeg:
-            print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-                  'Config requests MEG channels: processing MEG files only.')
-            has_eeg = False
-        else:
-            # Unspecified — default to MEG (legacy behavior)
-            print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-                  'Defaulting to MEG files. Set ch_types = eeg in config '
-                  'to process EEG instead.')
-            has_eeg = False
-
-    # ── 5. Collect files from each modality ──────────────────────────────
-    list_of_files = []
-
-    if has_meg:
-        if has_ctf:
-            # CTF: the data files are directories ending in .ds.
-            list_of_files += recordings.ctf.get(sid, ())
-        if has_fif or not has_ctf:
-            # FIF (or any other non-CTF MEG format). Also runs alongside the
-            # CTF branch above when a dataset mixes both, so neither set of
-            # recordings is dropped.
-            list_of_files += recordings.fif.get(sid, ())
-
-    if has_eeg:
-        # Every file with BIDS suffix='eeg', regardless of extension.
-        eeg_files = recordings.eeg.get(sid, ())
-
-        # Keep only actual data files (skip sidecars like .json, .tsv, .fdt)
-        _EEG_DATA_EXTENSIONS = {'.edf', '.bdf', '.vhdr', '.set', '.cnt', '.mff', '.fif'}
-        eeg_data_files = [f for f in eeg_files
-                          if os.path.splitext(f)[1].lower() in _EEG_DATA_EXTENSIONS]
-
-        if eeg_data_files:
-            detected_ext = os.path.splitext(eeg_data_files[0])[1].lower()
-            print(f'___MEGqc___: EEG modality detected via BIDS suffix '
-                  f'(extension: {detected_ext}, {len(eeg_data_files)} file(s))')
-            list_of_files += eeg_data_files
-        else:
-            print('___MEGqc___: ancpbids returned no EEG data files; using glob fallback...')
-            list_of_files += eeg_files_by_glob(recordings.dataset_path, sid)
-
-    if not list_of_files:
-        raise ValueError(
-            'No MEG (fif/ctf) or EEG (edf/bdf/vhdr/set/cnt) files found in the dataset.')
-
-    # Deduplicate split FIF files so we only process the first chunk
-    # -----------------------------------------------------------------
-    # Some recordings are stored as BIDS splits (e.g., ``_split-01`` and
-    # ``_split-02``). MNE stitches them automatically when reading the first
-    # part, so we must ignore the later chunks to avoid treating them as
-    # separate recordings. We keep only the first path encountered for each
-    # base recording; its outputs are named without ``split``, as one
-    # recording (MEEGQC_NEXT_ROUND_PLAN 14e; up to 1.2.0 they kept the
-    # ``split-01`` of its name).
-    filtered_files = []
-    seen_recordings = set()
-
-    for file_path in list_of_files:
-        base_name = os.path.basename(file_path)
-        base_root, _ = os.path.splitext(base_name)
-        normalized_root = re.sub(r"_split-\d+", "", base_root)
-
-        if normalized_root in seen_recordings:
-            continue
-
-        seen_recordings.add(normalized_root)
-        filtered_files.append(file_path)
-
-    list_of_files = filtered_files
-
-    # Find if we have crosstalk in list of files, give notification that they will be skipped:
-    # read about crosstalk files here: https://bids-specification.readthedocs.io/en/stable/appendices/meg-file-formats.html
-    crosstalk_files = [f for f in list_of_files if 'crosstalk' in f]
-    if crosstalk_files:
-        print('___MEGqc___: ', 'Crosstalk files found in the list of files. They will be skipped.')
-
-    return [f for f in list_of_files if 'crosstalk' not in f]
-
-
 def _write_settings_snapshot(analysis: Analysis, snapshot: bytes, raw_files: List[str]) -> str:
     """Save the settings this run used into the analysis, with one stamp: the
     settings file, completed with the installed plugins' sections and saying
     the run's file layout (``snapshot``,
-    :func:`meg_qc.calculation.initial_meg_qc.settings_snapshot`), as
+    :func:`meg_qc.calculation.settings_reading.settings_snapshot`), as
     ``used_settings``, and the base names of
     the recordings it computed as ``used_settings_recordings``, a JSON object
     with the snapshot's desc label (``UsedSettings<stamp>``) as its one key.
@@ -568,87 +311,6 @@ def check_ds_paths(ds_paths: Union[List[str], str]):
     return ds_paths
 
 
-def _are_indexes(sub_list: Union[List, str]) -> bool:
-    """True when ``sub_list`` is whole numbers only (indexes into the data
-    set's subjects, sorted by label); 'all', a label, labels: False."""
-    return not isinstance(sub_list, str) and all(isinstance(sub, int) for sub in sub_list)
-
-
-def _labels_of(sub_list: Union[List, str], available: List[str]) -> List:
-    """``sub_list`` as subject labels: every one of ``available`` for
-    ``'all'``, a lone label in a list, indexes into ``available`` as the
-    labels they pick (counted from the end when negative, as Python's
-    indexes always were). An index beyond ``available`` stays as it is: a
-    subject the data set lacks (it stopped the run with an IndexError)."""
-    if sub_list == 'all':
-        return list(available)
-    if isinstance(sub_list, str):
-        return [sub_list]
-    if _are_indexes(sub_list):
-        return [available[i] if -len(available) <= i < len(available) else i for i in sub_list]
-    return list(sub_list)
-
-
-def requested_subjects(sub_list: Union[List, str], available: List[str]) -> Tuple[List, List]:
-    """The subjects of ``sub_list`` (``'all'``, a label, labels or indexes)
-    that ``available`` (a dataset's subject labels) holds, in the order
-    asked, and those it lacks (labels, or the indexes beyond its subjects)."""
-    labels = _labels_of(sub_list, available)
-    return [sub for sub in labels if sub in available], [sub for sub in labels if sub not in available]
-
-
-#: What a run says of the requested subjects a data set lacks, asked for by
-#: label (False) or by index (True; the number of its subjects in the braces).
-_NOT_FOUND = {False: 'Could NOT find these subs in your data set. Check the subject IDs:',
-              True: 'Could NOT find these subject indexes in your data set, which has {} subject(s):'}
-
-
-def check_sub_list(sub_list: Union[List[str], str], dataset):
-    """
-    Check if the given subjects are in the data set.
-
-    Parameters
-    ----------
-    sub_list : list or str
-        List of subjects to run the QC on.
-    dataset : ancpbids.Dataset
-        Dataset object to work with.
-
-    Returns
-    -------
-    sub_list : list or None
-        Updated list of subjects to run the QC on; None, said, when the data
-        set has none of them (or no subject at all).
-
-    """
-
-    try:
-        entities = dataset.query_entities(scope='raw') or {}
-    except TypeError:  # ancpbids gives None for an empty query on some platforms
-        entities = {}
-    available_subs = sorted(entities.get('subject', []))
-    if not available_subs:
-        # A dataset with no sub-* recordings used to stop the whole run with
-        # KeyError: 'subject'; the caller skips the dataset and moves on.
-        print('___MEGqc___: ', 'No subjects with recordings found in this data set.')
-        return None
-    not_found = _NOT_FOUND[_are_indexes(sub_list)].format(len(available_subs))
-    sub_list, sub_list_missing = requested_subjects(sub_list, available_subs)
-    if sub_list_missing:
-        print('___MEGqc___: ', not_found, sub_list_missing)
-    if not sub_list:
-        # Not "already processed": there was nothing of them to process.
-        print('___MEGqc___: ', 'None of the requested subjects is in this data set: nothing was computed for it.')
-        return None
-    if sub_list_missing:
-        print('___MEGqc___: ', 'Requested subjects found in your data set:', sub_list,
-              'Only these subjects will be processed.')
-
-    print('___MEGqc___: ', 'Requested sub_list to process: ', sub_list)
-
-    return sub_list
-
-
 def _time_references(timer, stage, references, timed: set) -> None:
     """Plugin references computed inside a metric's stage (the metric needed
     them) are reported as their own stage, ``Plugin references``."""
@@ -742,6 +404,243 @@ def _run_metric_safe(metric_name: str, func, *args, n_outputs: int, empty_output
 # are written through meg_qc.outputs now (roadmap M2.2, decision D1).
 # ---------------------------------------------------------------------------
 
+#: What initial processing returns, by name (:func:`meg_qc.calculation.initial_meg_qc.initial_processing`).
+_INITIAL = ('meg_system', 'dict_epochs_mg', 'chs_by_lobe', 'channels', 'raw_cropped_filtered',
+            'raw_cropped_filtered_resampled', 'raw_cropped', 'raw', 'info_derivs', 'stim_deriv',
+            'event_summary_deriv', 'shielding_str', 'epoching_str', 'sensors_derivs', 'm_or_g_chosen',
+            'm_or_g_skipped_str', 'lobes_color_coding_str', 'resample_str', 'drift', 'eeg_record', 'steps')
+
+
+@dataclasses.dataclass
+class _RecordingRun:
+    """One recording's computation: its settings, what initial processing
+    made of it (``initial``, named as :data:`_INITIAL`), its timer and the
+    errors of the metrics that failed so far."""
+
+    data_file: str
+    recording: Recording
+    analysis: Analysis
+    all_qc_params: dict
+    internal_qc_params: dict
+    timer: object
+    initial: object = None
+    metric_errors: list = dataclasses.field(default_factory=list)
+    references: list = dataclasses.field(default_factory=list)
+
+    def runs(self, switch: str) -> bool:
+        """Whether ``[GENERAL]`` asks for the measure ``switch`` (``run_STD``...)."""
+        return self.all_qc_params['default'][switch] is True
+
+    def measured(self, stage_name: str, start: str, metric: str, failed: str, func, *args, **kwargs):
+        """One metric, timed as the stage ``stage_name``, said as it starts;
+        a failure recorded (:func:`_run_metric_safe`) and its text put in
+        place of the metric's (``failed``: how the text names the metric).
+        ``(its outputs, its error or None, the stage)``."""
+        print('___MEGqc___: ', f'Starting {start}...')
+        with self.timer.stage(stage_name) as stage:
+            *outputs, err = _run_metric_safe(metric, func, *args, **kwargs)
+        if err:
+            self.metric_errors.append(err)
+            outputs[2] = f"⚠ {failed} metric failed: {err['error_type']}: {err['error_message']}"
+        return outputs, err, stage
+
+
+def _initial_processing_of(run: _RecordingRun):
+    """Initial processing of the recording, timed; a recording that cannot
+    be loaded is said and its skip returned (``(None, skip)``)."""
+    # INITIAL PROCESSING
+    # One unreadable recording must not discard the whole subject: a
+    # subject can mix modalities (e.g. readable MEG .fif plus a broken
+    # EEG .set) and everything already computed for the earlier files
+    # would otherwise be thrown away. Record the file and move on.
+    with run.timer.stage('initial_processing') as stage:
+        try:
+            initial = initial_processing(
+                default_settings=run.all_qc_params['default'],
+                filtering_settings=run.all_qc_params['Filtering'],
+                epoching_params=run.all_qc_params['Epoching'],
+                file_path=run.data_file,
+                analysis=run.analysis,
+                recording=run.recording,
+                eeg_settings=run.all_qc_params.get('EEG_settings'),
+                drift_settings=run.all_qc_params.get('Drift'),
+            )
+        except Exception as load_exc:
+            import traceback as _tb
+            print(f'___MEGqc___: SKIPPING file (could not be loaded): '
+                  f'{os.path.basename(run.data_file)} -- '
+                  f'{type(load_exc).__name__}: {load_exc}')
+            return None, {
+                'ok': False,
+                'skip': {
+                    'metric': 'initial_processing',
+                    'file': os.path.basename(run.data_file),
+                    'error_type': type(load_exc).__name__,
+                    'error_message': str(load_exc),
+                    'traceback': _tb.format_exc(),
+                    'timestamp': dt.datetime.now().isoformat(timespec="seconds"),
+                },
+            }
+    _print_finished('initial processing', stage)
+    return types.SimpleNamespace(**dict(zip(_INITIAL, initial))), None
+
+
+def _std_of(run: _RecordingRun):
+    """1) STD: ``(derivatives, simple metric, text)``."""
+    if not run.runs('run_STD'):
+        return [], [], ''
+    ini = run.initial
+    (derivs, simple, text), _err, stage = run.measured(
+        'STD', 'STD', 'STD', 'STD', STD_meg_qc, run.all_qc_params['STD'], ini.channels, ini.chs_by_lobe,
+        ini.dict_epochs_mg, ini.raw_cropped_filtered_resampled, ini.m_or_g_chosen, n_outputs=3,
+        empty_outputs=[[], [], '⚠ STD metric failed (see excluded_subjects_errors.json for details).'])
+    _print_finished('STD', stage)
+    return derivs, simple, text
+
+
+def _psd_of(run: _RecordingRun):
+    """2) PSD: ``(derivatives, simple metric, text, the noisy frequencies)``."""
+    if not run.runs('run_PSD'):
+        return [], [], '', None
+    ini = run.initial
+    (derivs, simple, text, noisy_freqs_global), _err, stage = run.measured(
+        'PSD', 'PSD', 'PSD', 'PSD', PSD_meg_qc, run.all_qc_params['PSD'], run.internal_qc_params['PSD'],
+        ini.channels, ini.chs_by_lobe, ini.raw_cropped_filtered, ini.m_or_g_chosen, n_outputs=4,
+        empty_outputs=[[], [], '⚠ PSD metric failed (see excluded_subjects_errors.json for details).', None],
+        helper_plots=False, filtering=spectral_filtering(run.all_qc_params['Filtering']))
+    _print_finished('PSD', stage)
+    return derivs, simple, text, noisy_freqs_global
+
+
+def _ptp_of(run: _RecordingRun):
+    """3) Peak-to-Peak manual: ``(derivatives, simple metric, text)``."""
+    if not run.runs('run_PTP_manual'):
+        return [], [], ''
+    ini = run.initial
+    (derivs, simple, text), _err, stage = run.measured(
+        'PTP_manual', 'Peak-to-Peak manual', 'PTP_manual', 'PTP manual', PP_manual_meg_qc,
+        run.all_qc_params['PTP_manual'], ini.channels, ini.chs_by_lobe, ini.dict_epochs_mg,
+        ini.raw_cropped_filtered_resampled, ini.m_or_g_chosen, n_outputs=3,
+        empty_outputs=[[], [], '⚠ PTP manual metric failed (see excluded_subjects_errors.json for details).'])
+    _print_finished('Peak-to-Peak manual', stage)
+    return derivs, simple, text
+
+
+def _references_of(run: _RecordingRun) -> list:
+    """Reference signals from plugins (e.g. MEGnet), as their settings ask:
+    computed once for both metrics, when a metric first needs them (with
+    "fallback" only when the recording's own reference is missing or
+    fails). Each plugin decides whether it applies to this recording
+    (MEGnet: MEG systems it was trained on, long enough recordings) and
+    says why not."""
+    if not (run.runs('run_ECG') or run.runs('run_EOG')):
+        return []
+    return prepare_references(
+        run.all_qc_params.get('PLUGINS', {}),
+        run_ecg=run.runs('run_ECG'),
+        run_eog=run.runs('run_EOG'),
+        analysis=run.analysis,
+        load_recording=lambda: recording_as_recorded(
+            run.data_file, run.all_qc_params['default'], run.analysis),
+    )
+
+
+def _artifact_of(run: _RecordingRun, kind: str, func, timed_references: set):
+    """4) ECG or 5) EOG (``kind``): ``(derivatives, simple metric, text)``;
+    the plugin references it computed timed as their own stage."""
+    if not run.runs(f'run_{kind}'):
+        return [], [], ''
+    ini = run.initial
+    (derivs, simple, text, _avg_objects), _err, stage = run.measured(
+        kind, kind, kind, kind, func, run.all_qc_params[kind], run.internal_qc_params[kind], ini.raw_cropped,
+        ini.channels, ini.chs_by_lobe, ini.m_or_g_chosen, references=run.references, n_outputs=4,
+        empty_outputs=[[], [], f'⚠ {kind} metric failed (see excluded_subjects_errors.json for details).', []])
+    _time_references(run.timer, stage, run.references, timed_references)
+    _print_finished(kind, stage)
+    return derivs, simple, text
+
+
+def _head_of(run: _RecordingRun):
+    """6) Head movement artifacts (MEG only: an EEG recording has no head
+    coils, said): ``(derivatives, simple metric, text)``."""
+    if not run.runs('run_Head'):
+        return [], [], ''
+    if run.initial.meg_system == 'EEG':
+        head_str = 'Head motion metric is not available for EEG data (requires MEG cHPI coils).'
+        print(f'___MEGqc___: {head_str}')
+        return [], [], head_str
+    (derivs, simple, text, _df_head_pos, _head_pos), _err, stage = run.measured(
+        'Head', 'Head movement calculation', 'Head', 'Head', HEAD_movement_meg_qc, run.initial.raw_cropped,
+        run.all_qc_params.get('Head'), n_outputs=5,
+        empty_outputs=[[], [], '⚠ Head metric failed (see excluded_subjects_errors.json for details).', None, None])
+    _print_finished('Head movement calculation', stage)
+    return derivs, simple, text
+
+
+def _muscle_of(run: _RecordingRun, noisy_freqs_global):
+    """7) Muscle artifacts: ``(derivatives, simple metric, text)``; the
+    simple metric holds how many events were analyzed, so the detected
+    artifacts can be said as a share of them."""
+    if not run.runs('run_Muscle'):
+        return [], [], ''
+    ini = run.initial
+    (derivs, simple, text, _scores), err, stage = run.measured(
+        'Muscle', 'Muscle artifacts calculation', 'Muscle', 'Muscle', MUSCLE_meg_qc, run.all_qc_params['Muscle'],
+        run.all_qc_params['PSD'], run.internal_qc_params['PSD'], ini.channels, ini.raw_cropped_filtered,
+        noisy_freqs_global, ini.m_or_g_chosen, run.analysis, run.recording, n_outputs=4,
+        empty_outputs=[[], [], '⚠ Muscle metric failed (see excluded_subjects_errors.json for details).', None],
+        attach_dummy=True, cut_dummy=True)
+    if not err and derivs:
+        # Store the total number of events analyzed so we can later express
+        # the number of detected artifacts as a percentage.  The first
+        # derivative contains a TSV table where each row corresponds to one
+        # event that was evaluated during muscle detection.
+        total_events_for_muscle = derivs[0].content.shape[0]
+        simple["total_number_of_events"] = int(total_events_for_muscle)
+    _print_finished('Muscle artifacts calculation', stage)
+    return derivs, simple, text
+
+
+def _report_strings(run: _RecordingRun, texts: dict) -> dict:
+    """The ReportStrings: each metric's text (``texts``), the notes of
+    initial processing, and which metrics failed."""
+    ini = run.initial
+    report_strings = {
+        'INITIAL_INFO': (ini.m_or_g_skipped_str + ini.resample_str + ini.epoching_str +
+                         ini.shielding_str + ini.lobes_color_coding_str),
+        **texts,
+        'DRIFT': ini.drift.note,
+        'STIMULUS': ini.epoching_str + ('<p>If the data was cropped for this calculation, '
+                    'the stimulus data is also cropped.</p>'
+                    if run.all_qc_params['default'].get('crop_tmax') else '')
+    }
+
+    # Embed per-metric error summaries into the report strings so that
+    # the HTML report clearly communicates which metrics failed and why,
+    # even when the subject overall succeeded (partial failure scenario).
+    if run.metric_errors:
+        failed_names = ', '.join(e['metric'] for e in run.metric_errors)
+        report_strings['METRIC_ERRORS'] = (
+            f"⚠ {len(run.metric_errors)} metric(s) failed for this recording "
+            f"({failed_names}). The subject report is partial. "
+            f"Full tracebacks are in excluded_subjects_errors.json."
+        )
+    return report_strings
+
+
+def _removed_copies(ini) -> None:
+    """The cropped, filtered and resampled copies initial processing wrote
+    removed: they are dead once this recording's metrics are computed."""
+    try:
+        remove_fif_and_splits(ini.raw_cropped)
+        remove_fif_and_splits(ini.raw_cropped_filtered)
+        remove_fif_and_splits(ini.raw_cropped_filtered_resampled)
+        gc.collect()
+        print('REMOVING TRASH: SUCCEEDED')
+    except Exception:
+        print('REMOVING TRASH: FAILED')
+
+
 def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysis,
                            all_qc_params, internal_qc_params, timer=None):
     """Compute every metric for one recording. No shared state, no I/O to the
@@ -765,330 +664,59 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
     relative to that dataset.
     """
     timer = timer if timer is not None else StageTimer()
-    avg_ecg, avg_eog = [], []
 
     print('___MEGqc___: ', 'Processing file: ', data_file)
 
-    # Preassign strings with notes for the user (just as in your code)
-    shielding_str, m_or_g_skipped_str, epoching_str = '', '', ''
-    ecg_str, eog_str, head_str, muscle_str = '', '', '', ''
-    pp_manual_str, std_str, psd_str = '', '', ''
-
     print('___MEGqc___: ', 'Starting initial processing...')
-
-    # INITIAL PROCESSING
-    # One unreadable recording must not discard the whole subject: a
-    # subject can mix modalities (e.g. readable MEG .fif plus a broken
-    # EEG .set) and everything already computed for the earlier files
-    # would otherwise be thrown away. Record the file and move on.
-    with timer.stage('initial_processing') as stage:
-        try:
-            (meg_system,
-             dict_epochs_mg,
-             chs_by_lobe,
-             channels,
-             raw_cropped_filtered,
-             raw_cropped_filtered_resampled,
-             raw_cropped,
-             raw,
-             info_derivs,
-             stim_deriv,
-             event_summary_deriv,
-             shielding_str,
-             epoching_str,
-             sensors_derivs,
-             m_or_g_chosen,
-             m_or_g_skipped_str,
-             lobes_color_coding_str,
-             resample_str,
-             drift,
-             eeg_record, steps) = initial_processing(
-                default_settings=all_qc_params['default'],
-                filtering_settings=all_qc_params['Filtering'],
-                epoching_params=all_qc_params['Epoching'],
-                file_path=data_file,
-                analysis=analysis,
-                recording=recording,
-                eeg_settings=all_qc_params.get('EEG_settings'),
-                drift_settings=all_qc_params.get('Drift'),
-            )
-        except Exception as load_exc:
-            import traceback as _tb
-            print(f'___MEGqc___: SKIPPING file (could not be loaded): '
-                  f'{os.path.basename(data_file)} -- '
-                  f'{type(load_exc).__name__}: {load_exc}')
-            return {
-                'ok': False,
-                'skip': {
-                    'metric': 'initial_processing',
-                    'file': os.path.basename(data_file),
-                    'error_type': type(load_exc).__name__,
-                    'error_message': str(load_exc),
-                    'traceback': _tb.format_exc(),
-                    'timestamp': dt.datetime.now().isoformat(timespec="seconds"),
-                },
-            }
-
-    _print_finished('initial processing', stage)
-
-    # PREDEFINE VARIABLES FOR QC
-    noisy_freqs_global = None
-    std_derivs, psd_derivs = [], []
-    pp_manual_derivs = []
-    ecg_derivs, eog_derivs = [], []
-    head_derivs, muscle_derivs = [], []
-    simple_metrics_psd, simple_metrics_std = [], []
-    simple_metrics_pp_manual = []
-    simple_metrics_ecg, simple_metrics_eog = [], []
-    simple_metrics_head, simple_metrics_muscle = [], []
+    run = _RecordingRun(data_file, recording, analysis, all_qc_params, internal_qc_params, timer)
+    run.initial, skipped = _initial_processing_of(run)
+    if skipped is not None:
+        return skipped
+    ini = run.initial
 
     # Collects per-metric error dicts for this file; injected into the
     # report so users can see exactly which metric failed and why (drift's
     # already, measured in initial processing before the high-pass).
-    metric_errors = drift.errors(os.path.basename(data_file))
+    run.metric_errors = ini.drift.errors(os.path.basename(data_file))
 
-    # 1) STD
-    if all_qc_params['default']['run_STD'] is True:
-        print('___MEGqc___: ', 'Starting STD...')
-        with timer.stage('STD') as stage:
-            std_derivs, simple_metrics_std, std_str, _err = _run_metric_safe(
-                'STD',
-                STD_meg_qc,
-                all_qc_params['STD'],
-                channels,
-                chs_by_lobe,
-                dict_epochs_mg,
-                raw_cropped_filtered_resampled,
-                m_or_g_chosen,
-                n_outputs=3,
-                empty_outputs=[[], [], '⚠ STD metric failed (see excluded_subjects_errors.json for details).'],
-            )
-        if _err:
-            metric_errors.append(_err)
-            std_str = f"⚠ STD metric failed: {_err['error_type']}: {_err['error_message']}"
-        _print_finished('STD', stage)
-
-    # 2) PSD
-    if all_qc_params['default']['run_PSD'] is True:
-        print('___MEGqc___: ', 'Starting PSD...')
-        with timer.stage('PSD') as stage:
-            psd_derivs, simple_metrics_psd, psd_str, noisy_freqs_global, _err = _run_metric_safe(
-                'PSD',
-                PSD_meg_qc,
-                all_qc_params['PSD'],
-                internal_qc_params['PSD'],
-                channels,
-                chs_by_lobe,
-                raw_cropped_filtered,
-                m_or_g_chosen,
-                n_outputs=4,
-                empty_outputs=[[], [], '⚠ PSD metric failed (see excluded_subjects_errors.json for details).', None],
-                helper_plots=False,
-                filtering=spectral_filtering(all_qc_params['Filtering']),
-            )
-        if _err:
-            metric_errors.append(_err)
-            psd_str = f"⚠ PSD metric failed: {_err['error_type']}: {_err['error_message']}"
-        _print_finished('PSD', stage)
-
-    # 3) Peak-to-Peak manual
-    if all_qc_params['default']['run_PTP_manual'] is True:
-        print('___MEGqc___: ', 'Starting Peak-to-Peak manual...')
-        with timer.stage('PTP_manual') as stage:
-            pp_manual_derivs, simple_metrics_pp_manual, pp_manual_str, _err = _run_metric_safe(
-                'PTP_manual',
-                PP_manual_meg_qc,
-                all_qc_params['PTP_manual'],
-                channels,
-                chs_by_lobe,
-                dict_epochs_mg,
-                raw_cropped_filtered_resampled,
-                m_or_g_chosen,
-                n_outputs=3,
-                empty_outputs=[[], [], '⚠ PTP manual metric failed (see excluded_subjects_errors.json for details).'],
-            )
-        if _err:
-            metric_errors.append(_err)
-            pp_manual_str = f"⚠ PTP manual metric failed: {_err['error_type']}: {_err['error_message']}"
-
-        _print_finished('Peak-to-Peak manual', stage)
-
-    # 4) ECG
-    # Reference signals from plugins (e.g. MEGnet), as their settings ask:
-    # computed once for both metrics, when a metric first needs them (with
-    # "fallback" only when the recording's own reference is missing or fails).
-    # Each plugin decides whether it applies to this recording (MEGnet: MEG
-    # systems it was trained on, long enough recordings) and says why not.
-    references = []
-    if all_qc_params['default']['run_ECG'] is True or all_qc_params['default']['run_EOG'] is True:
-        references = prepare_references(
-            all_qc_params.get('PLUGINS', {}),
-            run_ecg=all_qc_params['default']['run_ECG'] is True,
-            run_eog=all_qc_params['default']['run_EOG'] is True,
-            analysis=analysis,
-            load_recording=lambda: recording_as_recorded(
-                data_file, all_qc_params['default'], analysis),
-        )
+    std_derivs, simple_metrics_std, std_str = _std_of(run)
+    psd_derivs, simple_metrics_psd, psd_str, noisy_freqs_global = _psd_of(run)
+    pp_manual_derivs, simple_metrics_pp_manual, pp_manual_str = _ptp_of(run)
+    run.references = _references_of(run)
     timed_references = set()
-
-    if all_qc_params['default']['run_ECG'] is True:
-        print('___MEGqc___: ', 'Starting ECG...')
-        with timer.stage('ECG') as stage:
-            ecg_derivs, simple_metrics_ecg, ecg_str, avg_objects_ecg, _err = _run_metric_safe(
-                'ECG',
-                ECG_meg_qc,
-                all_qc_params['ECG'],
-                internal_qc_params['ECG'],
-                raw_cropped,
-                channels,
-                chs_by_lobe,
-                m_or_g_chosen,
-                references=references,
-                n_outputs=4,
-                empty_outputs=[[], [], '⚠ ECG metric failed (see excluded_subjects_errors.json for details).', []],
-            )
-        if _err:
-            metric_errors.append(_err)
-            ecg_str = f"⚠ ECG metric failed: {_err['error_type']}: {_err['error_message']}"
-        else:
-            avg_ecg += avg_objects_ecg
-        _time_references(timer, stage, references, timed_references)
-        _print_finished('ECG', stage)
-
-
-    # 5) EOG
-    if all_qc_params['default']['run_EOG'] is True:
-        print('___MEGqc___: ', 'Starting EOG...')
-        with timer.stage('EOG') as stage:
-            eog_derivs, simple_metrics_eog, eog_str, avg_objects_eog, _err = _run_metric_safe(
-                'EOG',
-                EOG_meg_qc,
-                all_qc_params['EOG'],
-                internal_qc_params['EOG'],
-                raw_cropped,
-                channels,
-                chs_by_lobe,
-                m_or_g_chosen,
-                references=references,
-                n_outputs=4,
-                empty_outputs=[[], [], '⚠ EOG metric failed (see excluded_subjects_errors.json for details).', []],
-            )
-        if _err:
-            metric_errors.append(_err)
-            eog_str = f"⚠ EOG metric failed: {_err['error_type']}: {_err['error_message']}"
-        else:
-            avg_eog += avg_objects_eog
-        _time_references(timer, stage, references, timed_references)
-        _print_finished('EOG', stage)
+    ecg_derivs, simple_metrics_ecg, ecg_str = _artifact_of(run, 'ECG', ECG_meg_qc, timed_references)
+    eog_derivs, simple_metrics_eog, eog_str = _artifact_of(run, 'EOG', EOG_meg_qc, timed_references)
 
     # What each plugin found, component by component (MEGnet's class
     # probabilities), for the report: written with the ECG results, or the
     # EOG results when only EOG runs.
-    _components_kind = 'ECG' if all_qc_params['default']['run_ECG'] is True else 'EOG'
+    _components_kind = 'ECG' if run.runs('run_ECG') else 'EOG'
     reference_tables = [QC_derivative(content=df, name=f'{_components_kind}components{src}',
                                       content_type='df')
-                        for src, df in component_tables(references)]
+                        for src, df in component_tables(run.references)]
 
-
-    # 6) Head movement artifacts
-    if all_qc_params['default']['run_Head'] is True and meg_system != 'EEG':
-        print('___MEGqc___: ', 'Starting Head movement calculation...')
-        with timer.stage('Head') as stage:
-            head_derivs, simple_metrics_head, head_str, df_head_pos, head_pos, _err = _run_metric_safe(
-                'Head',
-                HEAD_movement_meg_qc,
-                raw_cropped,
-                all_qc_params.get('Head'),
-                n_outputs=5,
-                empty_outputs=[[], [], '⚠ Head metric failed (see excluded_subjects_errors.json for details).', None, None],
-            )
-        if _err:
-            metric_errors.append(_err)
-            head_str = f"⚠ Head metric failed: {_err['error_type']}: {_err['error_message']}"
-        _print_finished('Head movement calculation', stage)
-    elif all_qc_params['default']['run_Head'] is True and meg_system == 'EEG':
-        head_str = 'Head motion metric is not available for EEG data (requires MEG cHPI coils).'
-        print(f'___MEGqc___: {head_str}')
-
-    # 7) Muscle artifacts
-    if all_qc_params['default']['run_Muscle'] is True:
-        print('___MEGqc___: ', 'Starting Muscle artifacts calculation...')
-        with timer.stage('Muscle') as stage:
-            muscle_derivs, simple_metrics_muscle, muscle_str, scores_muscle_all3, _err = _run_metric_safe(
-                'Muscle',
-                MUSCLE_meg_qc,
-                all_qc_params['Muscle'],
-                all_qc_params['PSD'],
-                internal_qc_params['PSD'],
-                channels,
-                raw_cropped_filtered,
-                noisy_freqs_global,
-                m_or_g_chosen,
-                analysis,
-                recording,
-                n_outputs=4,
-                empty_outputs=[[], [], '⚠ Muscle metric failed (see excluded_subjects_errors.json for details).', None],
-                attach_dummy=True,
-                cut_dummy=True,
-            )
-        if _err:
-            metric_errors.append(_err)
-            muscle_str = f"⚠ Muscle metric failed: {_err['error_type']}: {_err['error_message']}"
-        else:
-            # Store the total number of events analyzed so we can later express
-            # the number of detected artifacts as a percentage.  The first
-            # derivative contains a TSV table where each row corresponds to one
-            # event that was evaluated during muscle detection.
-            if muscle_derivs:
-                total_events_for_muscle = muscle_derivs[0].content.shape[0]
-                simple_metrics_muscle["total_number_of_events"] = int(
-                    total_events_for_muscle
-                )
-        _print_finished('Muscle artifacts calculation', stage)
+    head_derivs, simple_metrics_head, head_str = _head_of(run)
+    muscle_derivs, simple_metrics_muscle, muscle_str = _muscle_of(run, noisy_freqs_global)
 
     # REPORT STRINGS
-    report_strings = {
-        'INITIAL_INFO': (m_or_g_skipped_str + resample_str + epoching_str +
-                         shielding_str + lobes_color_coding_str),
-        'STD': std_str,
-        'PSD': psd_str,
-        'PTP_MANUAL': pp_manual_str,
-        'ECG': ecg_str,
-        'EOG': eog_str,
-        'HEAD': head_str,
-        'MUSCLE': muscle_str,
-        'DRIFT': drift.note,
-        'STIMULUS': epoching_str + ('<p>If the data was cropped for this calculation, '
-                    'the stimulus data is also cropped.</p>'
-                    if all_qc_params['default'].get('crop_tmax') else '')
-    }
-
-    # Embed per-metric error summaries into the report strings so that
-    # the HTML report clearly communicates which metrics failed and why,
-    # even when the subject overall succeeded (partial failure scenario).
-    if metric_errors:
-        failed_names = ', '.join(e['metric'] for e in metric_errors)
-        report_strings['METRIC_ERRORS'] = (
-            f"⚠ {len(metric_errors)} metric(s) failed for this recording "
-            f"({failed_names}). The subject report is partial. "
-            f"Full tracebacks are in excluded_subjects_errors.json."
-        )
-
+    report_strings = _report_strings(run, {'STD': std_str, 'PSD': psd_str, 'PTP_MANUAL': pp_manual_str,
+                                           'ECG': ecg_str, 'EOG': eog_str, 'HEAD': head_str,
+                                           'MUSCLE': muscle_str})
     report_str_derivs = [QC_derivative(report_strings, 'ReportStrings', 'json')]
 
     # ORGANIZE QC DERIVATIVES
     if reference_tables:
-        if all_qc_params['default']['run_ECG'] is True:
+        if run.runs('run_ECG'):
             ecg_derivs = list(ecg_derivs) + reference_tables
         else:
             eog_derivs = list(eog_derivs) + reference_tables
 
     QC_derivs = {
-        'Raw info': info_derivs,
-        'Stimulus channels': stim_deriv,
-        'Event summary': event_summary_deriv,
+        'Raw info': ini.info_derivs,
+        'Stimulus channels': ini.stim_deriv,
+        'Event summary': ini.event_summary_deriv,
         'Report_strings': report_str_derivs,
-        'Sensors locations': sensors_derivs,
+        'Sensors locations': ini.sensors_derivs,
         'Standard deviation of the data': std_derivs,
         'Frequency spectrum': psd_derivs,
         'Peak-to-Peak manual': pp_manual_derivs,
@@ -1096,7 +724,7 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
         'EOG': eog_derivs,
         'Head movement artifacts': head_derivs,
         'High frequency (Muscle) artifacts': muscle_derivs,
-        'Drift': drift.derivs,
+        'Drift': ini.drift.derivs,
     }
 
     QC_simple = {
@@ -1107,31 +735,22 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
         'EOG': simple_metrics_eog,
         'HEAD': simple_metrics_head,
         'MUSCLE': simple_metrics_muscle,
-        'DRIFT': drift.simple,
+        'DRIFT': ini.drift.simple,
     }
-    add_eeg_record(QC_simple, eeg_record)
+    add_eeg_record(QC_simple, ini.eeg_record)
     # What was done to the data before the measures, and checked of them (meg_qc.calculation.preparation).
-    QC_simple.update(steps)
+    QC_simple.update(ini.steps)
 
     QC_derivs['Simple_metrics'] = [QC_derivative(QC_simple, 'SimpleMetrics', 'json')]
-    # CLEAN UP TEMP FILES for this recording. These are the cropped/filtered/
-    # resampled copies written to disk by initial processing; they are dead
-    # once this recording's metrics are computed.
-    try:
-        remove_fif_and_splits(raw_cropped)
-        remove_fif_and_splits(raw_cropped_filtered)
-        remove_fif_and_splits(raw_cropped_filtered_resampled)
-        gc.collect()
-        print('REMOVING TRASH: SUCCEEDED')
-    except Exception:
-        print('REMOVING TRASH: FAILED')
+    # CLEAN UP TEMP FILES for this recording.
+    _removed_copies(ini)
 
     return {
         'ok': True,
-        'metric_errors': metric_errors,
+        'metric_errors': run.metric_errors,
         'QC_derivs': QC_derivs,
-        'raw': raw,
-        'meg_system': meg_system,
+        'raw': ini.raw,
+        'meg_system': ini.meg_system,
     }
 
 
@@ -1139,6 +758,30 @@ def _compute_one_recording(data_file, *, recording: Recording, analysis: Analysi
 #: its kind in meg_qc.outputs (figures and reports are not written).
 _FORM_OF_CONTENT = {'df': 'table', 'json': 'json', 'info': 'info'}
 _NOT_WRITTEN = ('matplotlib', 'plotly', 'report')
+
+
+def _kind_of(deriv) -> tuple:
+    """The output kind a derivative is written as, and its parameters
+    (:func:`meg_qc.outputs.kind_for_desc`); a ValueError for one the
+    registry does not know, or whose content its kind does not hold."""
+    found = kind_for_desc(deriv.name)
+    if found is None or found[0].form != _FORM_OF_CONTENT.get(deriv.content_type):
+        raise ValueError(
+            f"the calculation produced {deriv.name!r} ({deriv.content_type}), which is "
+            "no output kind of meg_qc.outputs: add it to the registry (outputs/kinds.py)")
+    return found
+
+
+def _planned_writes(result) -> list:
+    """Every derivative of a recording's results that is written, as
+    ``(kind, parameters, content)``, matched to its kind before anything is
+    written."""
+    planned = []
+    for section in (sec for sec in result['QC_derivs'].values() if sec):
+        for deriv in (d for d in section if d.content_type not in _NOT_WRITTEN):
+            found = _kind_of(deriv)
+            planned.append((found[0], found[1], deriv.content))
+    return planned
 
 
 def _write_recording(result, analysis: Analysis, recording: Recording) -> list:
@@ -1156,15 +799,7 @@ def _write_recording(result, analysis: Analysis, recording: Recording) -> list:
     task.
     """
     rec = dataclasses.replace(recording, modality='eeg' if result['meg_system'] == 'EEG' else 'meg')
-    planned = []
-    for section in (sec for sec in result['QC_derivs'].values() if sec):
-        for deriv in (d for d in section if d.content_type not in _NOT_WRITTEN):
-            found = kind_for_desc(deriv.name)
-            if found is None or found[0].form != _FORM_OF_CONTENT.get(deriv.content_type):
-                raise ValueError(
-                    f"the calculation produced {deriv.name!r} ({deriv.content_type}), which is "
-                    "no output kind of meg_qc.outputs: add it to the registry (outputs/kinds.py)")
-            planned.append((found[0], found[1], deriv.content))
+    planned = _planned_writes(result)
     for out_kind, params, content in planned:
         write(analysis, out_kind, content, recording=rec, **params)
     return [found_for(analysis, out_kind, rec, **params) for out_kind, params, _content in planned]
@@ -1203,6 +838,42 @@ def _write_bids_files(written: list, analysis: Analysis, all_qc_params: dict) ->
               f'({type(exc).__name__}: {exc}).')
 
 
+def _outcome(sub: str, data_file, status: str, errors: list) -> dict:
+    """What a worker returns of one recording: its subject, its id, its
+    file's name, its status and its errors."""
+    return {'sub': sub, 'recording': recording_id(data_file),
+            'file': os.path.basename(str(data_file)),
+            'status': status, 'errors': errors}
+
+
+def _skipped(res: dict, progress, sub: str, data_file) -> dict:
+    """A recording that could not be loaded: recorded as skipped."""
+    skip = res.get('skip') or {}
+    progress.record(data_file, 'skipped', [skip] if skip else [])
+    return _outcome(sub, data_file, 'skipped', [skip] if skip else [])
+
+
+def _written(res: dict, analysis: Analysis, recording: Recording, timer, errors: list, data_file):
+    """The recording's results written, timed (:func:`_write_recording`):
+    the files written; None when writing failed, its error appended to
+    ``errors`` and said."""
+    try:
+        with timer.stage('write'):
+            return _write_recording(res, analysis, recording)
+    except Exception as exc:
+        import traceback as _tb
+        errors.append({
+            'metric': 'write_derivative',
+            'error_type': type(exc).__qualname__,
+            'error_message': str(exc),
+            'traceback': _tb.format_exc(),
+            'timestamp': _utc_timestamp(),
+        })
+        print(f'___MEGqc___: Failed to write derivatives for '
+              f'{os.path.basename(str(data_file))}: {type(exc).__name__}: {exc}')
+        return None
+
+
 def process_one_recording(
         sub: str,
         data_file: str,
@@ -1237,32 +908,14 @@ def process_one_recording(
         timer=timer)
 
     if not res.get('ok'):
-        skip = res.get('skip') or {}
-        progress.record(data_file, 'skipped', [skip] if skip else [])
-        return {'sub': sub, 'recording': recording_id(data_file),
-                'file': os.path.basename(str(data_file)),
-                'status': 'skipped', 'errors': [skip] if skip else []}
+        return _skipped(res, progress, sub, data_file)
 
     errors = list(res.get('metric_errors') or [])
-    try:
-        with timer.stage('write'):
-            written = _write_recording(res, analysis, recording)
-    except Exception as exc:
-        import traceback as _tb
-        errors.append({
-            'metric': 'write_derivative',
-            'error_type': type(exc).__qualname__,
-            'error_message': str(exc),
-            'traceback': _tb.format_exc(),
-            'timestamp': _utc_timestamp(),
-        })
+    written = _written(res, analysis, recording, timer, errors, data_file)
+    if written is None:
         # Recorded as failed, never as written: a later run must retry it.
         progress.record(data_file, 'failed', errors)
-        print(f'___MEGqc___: Failed to write derivatives for '
-              f'{os.path.basename(str(data_file))}: {type(exc).__name__}: {exc}')
-        return {'sub': sub, 'recording': recording_id(data_file),
-                'file': os.path.basename(str(data_file)),
-                'status': 'failed', 'errors': errors}
+        return _outcome(sub, data_file, 'failed', errors)
 
     with timer.stage('summaries'):
         _write_summaries(written, settings_sha256, correlation_threshold_of(all_qc_params.get('GlobalQualityIndex')))
@@ -1272,12 +925,11 @@ def process_one_recording(
 
     # Recorded only once the artifacts are on disk, so resume never counts a
     # recording that was not actually written.
-    progress.record(data_file, 'partial' if errors else 'ok', errors)
+    status = 'partial' if errors else 'ok'
+    progress.record(data_file, status, errors)
     print('___MEGqc___: wrote %d artifact(s) for %s'
           % (len(written), os.path.basename(str(data_file))))
-    return {'sub': sub, 'recording': recording_id(data_file),
-            'file': os.path.basename(str(data_file)),
-            'status': 'partial' if errors else 'ok', 'errors': errors}
+    return _outcome(sub, data_file, status, errors)
 
 
 def _recording_log(analysis: Optional[Analysis], run_log: Optional[str], data_file):
@@ -1363,138 +1015,6 @@ def _process_one_recording_guarded(timer, **kwargs):
         return {'sub': sub, 'recording': recording_id(data_file or ''),
                 'file': os.path.basename(str(data_file or '')),
                 'status': 'failed', 'errors': [info]}
-
-
-def _parse_count_percent(val: str):
-    """Return ``(count, percent)`` from strings like ``"10 (5.0%)"``."""
-    if not isinstance(val, str):
-        return val, None
-    try:
-        if "(" in val and "%" in val:
-            count_str, rest = val.split("(", 1)
-            count = float(count_str.strip())
-            percent = float(rest.strip().strip(")% "))
-            return count, percent
-        if val.endswith("%"):
-            return None, float(val.strip("%"))
-        return float(val), None
-    except Exception:
-        return None, None
-
-
-def _parse_percent(val: str):
-    """Parse a percentage string like ``"10.5%"``."""
-    if isinstance(val, str):
-        try:
-            return float(val.strip().strip("%"))
-        except Exception:
-            return None
-    return float(val)
-
-
-def flatten_summary_metrics(js: dict) -> dict:
-    """Flatten one GlobalSummaryReport JSON into numeric columns."""
-    row = {}
-    if js.get("GQI") is not None:
-        row["GQI"] = js.get("GQI")
-
-    def _sensor_key(sensor_type_str):
-        """Map human-readable sensor names to short keys."""
-        if sensor_type_str == "MAGNETOMETERS":
-            return "mag"
-        elif sensor_type_str == "GRADIOMETERS":
-            return "grad"
-        elif sensor_type_str == "EEG CHANNELS":
-            return "eeg"
-        return sensor_type_str.lower().replace(" ", "_")
-
-    for item in js.get("STD_time_series", []):
-        metric = item.get("Metric", "").replace(" ", "_").lower()
-        for col_name, short in [("MAGNETOMETERS", "mag"), ("GRADIOMETERS", "grad"), ("EEG CHANNELS", "eeg")]:
-            num, pct = _parse_count_percent(item.get(col_name, ""))
-            row[f"STD_ts_{metric}_{short}_num"] = num
-            row[f"STD_ts_{metric}_{short}_percentage"] = pct
-
-    for item in js.get("PTP_time_series", []):
-        metric = item.get("Metric", "").replace(" ", "_").lower()
-        for col_name, short in [("MAGNETOMETERS", "mag"), ("GRADIOMETERS", "grad"), ("EEG CHANNELS", "eeg")]:
-            num, pct = _parse_count_percent(item.get(col_name, ""))
-            row[f"PTP_ts_{metric}_{short}_num"] = num
-            row[f"PTP_ts_{metric}_{short}_percentage"] = pct
-
-    for item in js.get("STD_epoch_summary", []):
-        sensor = _sensor_key(item.get("Sensor Type", ""))
-        num_noisy, pct_noisy = _parse_count_percent(item.get("Noisy Epochs", ""))
-        num_flat, pct_flat = _parse_count_percent(item.get("Flat Epochs", ""))
-        row[f"STD_ep_{sensor}_noisy_num"] = num_noisy
-        row[f"STD_ep_{sensor}_noisy_percentage"] = pct_noisy
-        row[f"STD_ep_{sensor}_flat_num"] = num_flat
-        row[f"STD_ep_{sensor}_flat_percentage"] = pct_flat
-
-    for item in js.get("PTP_epoch_summary", []):
-        sensor = _sensor_key(item.get("Sensor Type", ""))
-        num_noisy, pct_noisy = _parse_count_percent(item.get("Noisy Epochs", ""))
-        num_flat, pct_flat = _parse_count_percent(item.get("Flat Epochs", ""))
-        row[f"PTP_ep_{sensor}_noisy_num"] = num_noisy
-        row[f"PTP_ep_{sensor}_noisy_percentage"] = pct_noisy
-        row[f"PTP_ep_{sensor}_flat_num"] = num_flat
-        row[f"PTP_ep_{sensor}_flat_percentage"] = pct_flat
-
-    for item in js.get("ECG_correlation_summary", []):
-        sensor = _sensor_key(item.get("Sensor Type", ""))
-        num, pct = _parse_count_percent(high_correlations_cell(item))
-        total = item.get("Total Channels")
-        row[f"ECG_{sensor}_high_corr_num"] = num
-        row[f"ECG_{sensor}_high_corr_percentage"] = pct
-        row[f"ECG_{sensor}_total_channels"] = total
-
-    for item in js.get("EOG_correlation_summary", []):
-        sensor = _sensor_key(item.get("Sensor Type", ""))
-        num, pct = _parse_count_percent(high_correlations_cell(item))
-        total = item.get("Total Channels")
-        row[f"EOG_{sensor}_high_corr_num"] = num
-        row[f"EOG_{sensor}_high_corr_percentage"] = pct
-        row[f"EOG_{sensor}_total_channels"] = total
-
-    for item in js.get("PSD_noise_summary", []):
-        row["PSD_noise_mag_percentage"] = _parse_percent(item.get("MAGNETOMETERS", "0"))
-        row["PSD_noise_grad_percentage"] = _parse_percent(item.get("GRADIOMETERS", "0"))
-
-    muscle = js.get("Muscle_events", {})
-    row["Muscle_events_num"] = muscle.get("# Muscle Events")
-    row["Muscle_events_total"] = muscle.get("total_number_of_events")
-
-    for key, val in js.get("GQI_penalties", {}).items():
-        row[f"GQI_penalty_{key}"] = val
-
-    for key, val in js.get("GQI_metrics", {}).items():
-        row[f"GQI_{key}"] = val
-
-    for key, val in js.get("parameters", {}).items():
-        row[f"param_{key}"] = val
-
-    # Where the ECG and EOG references came from, and whether the GQI left them out.
-    row.update(js.get("references", {}))
-
-    return row
-
-
-def _read_settings(config_file_path: str) -> dict:
-    """The settings in ``config_file_path``, or a ValueError that names the
-    file and says why it cannot be read (a run cannot do what it was asked
-    without them): the setting, its section, its value and why
-    (:class:`meg_qc.calculation.initial_meg_qc.SettingError`), or what made
-    the file unreadable."""
-    if not os.path.isfile(config_file_path):
-        reason = "there is no such file"
-    else:
-        try:
-            return get_all_config_params(config_file_path)
-        except SettingError as exc:
-            reason = str(exc)
-        except (ValueError, configparser.Error) as exc:
-            reason = f"{type(exc).__name__}: {exc}"
-    raise ValueError(f"The settings file {config_file_path} could not be read: {reason}.")
 
 
 @dataclasses.dataclass(frozen=True)

@@ -39,8 +39,11 @@ The modality is determined at load time and controls which metrics run, how chan
 
 | File | Role |
 |------|------|
-| `meg_qc/calculation/initial_meg_qc.py` | Loading, channel separation, montage, reference, lobe assignment |
-| `meg_qc/calculation/meg_qc_pipeline.py` | Orchestration: file discovery, metric dispatch, derivative saving |
+| `meg_qc/calculation/raw_recordings.py` | File discovery: the recordings of a raw dataset |
+| `meg_qc/calculation/loading.py` | Loading, channel separation, BIDS channel types, montage |
+| `meg_qc/calculation/initial_meg_qc.py` | Initial processing: reference, filtering, epochs |
+| `meg_qc/calculation/lobes.py` | Lobe assignment |
+| `meg_qc/calculation/meg_qc_pipeline.py` | Orchestration: metric dispatch, derivative saving |
 | `meg_qc/calculation/metrics/*.py` | Individual QC metrics (STD, PSD, PTP, ECG, EOG, Muscle, Head) |
 | `meg_qc/plotting/meg_qc_plots.py` | Per-subject HTML report generation |
 | `meg_qc/plotting/meg_qc_dataset_plots.py` | Dataset-level QA report |
@@ -51,7 +54,7 @@ The modality is determined at load time and controls which metrics run, how chan
 
 ## 2. Supported EEG File Formats
 
-The `load_data()` function in `initial_meg_qc.py` handles these EEG formats via MNE readers:
+The `load_data()` function in `loading.py` handles these EEG formats via MNE readers:
 
 | Extension | Format | MNE Reader |
 |-----------|--------|------------|
@@ -121,7 +124,7 @@ EEG muscle artifacts appear at lower frequencies than MEG, so a separate band is
 
 ## 4. BIDS Dataset Discovery
 
-**Function:** `get_files_list()` in `meg_qc_pipeline.py`
+**Function:** `get_files_list()` in `raw_recordings.py`
 
 The pipeline uses **ancpbids** to discover files by BIDS suffix:
 
@@ -142,7 +145,7 @@ A **glob fallback** exists for EEG files when ancpbids returns nothing (searches
 
 ## 5. File Loading & System Detection
 
-**Function:** `load_data()` in `initial_meg_qc.py`
+**Function:** `load_data()` in `loading.py`
 
 ```
 load_data(file_path)
@@ -166,7 +169,7 @@ The Triux system is further refined (by checking active shielding info) when app
 
 ## 6. Channel Separation
 
-**Function:** `choose_channels()` in `initial_meg_qc.py`
+**Function:** `choose_channels()` in `loading.py`
 
 ```python
 channels = {'mag': [], 'grad': [], 'eeg': []}
@@ -184,7 +187,7 @@ The constant `SUPPORTED_CH_TYPES = {'mag', 'grad', 'eeg'}` at module level defin
 
 ## 7. BIDS Channel-Type Correction
 
-**Function:** `_apply_bids_channel_types()` in `initial_meg_qc.py`
+**Function:** `_apply_bids_channel_types()` in `loading.py`
 
 Many EEG recordings contain non-EEG channels (EOG, EMG, ECG, MISC) that MNE may auto-detect as EEG. The BIDS `*_channels.tsv` sidecar explicitly labels each channel.
 
@@ -199,7 +202,7 @@ This correction runs **before** `choose_channels()` to ensure non-EEG channels a
 
 ## 8. EEG Montage Application
 
-**Function:** `apply_eeg_montage()` in `initial_meg_qc.py`
+**Function:** `apply_eeg_montage()` in `loading.py`
 
 Only runs when `meg_system == 'EEG'` and EEG settings are provided. Assigns 3D electrode positions needed for topographic plots.
 
@@ -237,7 +240,7 @@ Only runs when `meg_system == 'EEG'`. Three options:
 
 ## 10. Lobe / Region Assignment
 
-**Function:** `add_EEG_lobes()` in `initial_meg_qc.py`
+**Function:** `add_EEG_lobes()` in `lobes.py`
 
 For `meg_system == 'EEG'`, channels are assigned brain-region labels based on standard 10-20 / 10-10 / 10-05 electrode naming conventions.
 
@@ -380,14 +383,14 @@ When an MEG recording (Triux or CTF) also contains EEG electrodes, these are **n
                    │
                    ▼
 ┌──────────────────────────────────────────────────────────────┐
-│             get_files_list()  (meg_qc_pipeline.py)           │
+│             get_files_list()  (raw_recordings.py)            │
 │  ancpbids query: suffix='meg' + suffix='eeg'                 │
 │  Glob fallback for EEG: *.edf, *.bdf, *.vhdr, *.set, *.cnt │
 └──────────────────┬───────────────────────────────────────────┘
                    │
                    ▼
 ┌──────────────────────────────────────────────────────────────┐
-│             load_data()  (initial_meg_qc.py)                 │
+│             load_data()  (loading.py)                        │
 │  Detects format → sets meg_system & modality                 │
 │  Safeguard: _meg.fif with 0 MEG channels → reclassify EEG   │
 └──────────────────┬───────────────────────────────────────────┘

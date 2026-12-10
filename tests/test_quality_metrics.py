@@ -419,7 +419,7 @@ def test_every_module_has_one_owner():
         ["Q1", "Q1", "M5", "Q2", "Q2", "Q2"]
     assert qm.owner_of("meg_qc/calculation/eeg_reference.py").name == "Q1"
     assert [o.name for o in qm.OWNERS if o.release] == ["Q1", "Q2"]
-    assert not any(o.done for o in qm.OWNERS)   # Q1 and Q2 have not met their targets yet
+    assert [o.name for o in qm.OWNERS if o.done] == ["Q1"]   # Q2 has not met its targets yet
 
 
 def test_functions_classes_and_modules_carry_their_owner(tmp_path):
@@ -477,7 +477,9 @@ def test_complexity_may_not_rise_above_its_baseline_or_the_threshold(tmp_path):
     assert bad == []
 
 
-def test_the_baseline_records_the_owner_of_each_function_above_the_threshold(tmp_path):
+def test_the_baseline_records_the_owner_of_each_function_above_the_threshold(tmp_path, monkeypatch):
+    # Every owner at work (an owner marked done records none: the next test).
+    monkeypatch.setattr(qm, "OWNERS", tuple(dataclasses.replace(o, done=False) for o in qm.OWNERS))
     root = _write(tmp_path, {"pkg/calculation/c.py": _branchy("calc", 15), "pkg/miscellaneous/GUI/g.py":
                              _branchy("gui", 12), "pkg/x.py": _branchy("rest", 11) + "\n\n" + _branchy("small", 3)})
     debt = qm.baseline_from(_measure(root))["functions_above_threshold"]

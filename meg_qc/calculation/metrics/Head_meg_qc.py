@@ -34,7 +34,7 @@ import mne
 import numpy as np
 import pandas as pd
 
-from meg_qc.calculation.initial_meg_qc import load_data
+from meg_qc.calculation.loading import load_data
 from meg_qc.plotting.universal_plots import QC_derivative
 from meg_qc.timing import format_duration
 
@@ -58,6 +58,23 @@ _SSS_JOBS = {2: 'SSS', 3: 'a transformation to another sensor array',
 
 # ── what processing the recording went through ───────────────────────────
 
+def _maxwell_steps(max_info: dict):
+    """The Maxwell filtering steps one entry of a recording's processing
+    history records (its SSS job, tSSS); None for an entry without any."""
+    sss = max_info.get('sss_info') or {}
+    if not sss and not max_info.get('max_st'):
+        return None
+    steps = []
+    job = sss.get('job')
+    if job in _SSS_JOBS:
+        steps.append(_SSS_JOBS[job])
+    elif sss:
+        steps.append('SSS')
+    if max_info.get('max_st'):
+        steps.append('tSSS')
+    return steps
+
+
 def maxfilter_history(info) -> str:
     """What MaxFilter (or MNE's Maxwell filter) did to this recording, in
     words, or ``''`` when its history records no Maxwell filtering."""
@@ -65,17 +82,11 @@ def maxfilter_history(info) -> str:
     creator = ''
     for entry in info.get('proc_history') or []:
         max_info = entry.get('max_info') or {}
-        sss = max_info.get('sss_info') or {}
-        if not sss and not max_info.get('max_st'):
+        steps = _maxwell_steps(max_info)
+        if steps is None:
             continue
         creator = creator or str(entry.get('creator') or '').strip()
-        job = sss.get('job')
-        if job in _SSS_JOBS:
-            done.append(_SSS_JOBS[job])
-        elif sss:
-            done.append('SSS')
-        if max_info.get('max_st'):
-            done.append('tSSS')
+        done += steps
     if not done:
         return ''
     unique = list(dict.fromkeys(done))
@@ -196,13 +207,10 @@ def probe_chpi(raw, *, n_windows: int, gof_limit: float) -> Tuple[float, float]:
     return float(np.mean(_fits_three(gofs, gof_limit))), float(np.median(gofs))
 
 
-def _megin_positions(raw, settings: dict, log) -> Tuple[np.ndarray, str]:
-    """Head positions from the cHPI coils of a MEGIN recording."""
-    freqs = _hpi_frequencies(raw.info)
-    if freqs.size == 0:
-        raise HeadPositionUnavailable(
-            'The recording has no continuous HPI (no cHPI coil frequencies in its header).')
-    history = maxfilter_history(raw.info)
+def _probed(raw, settings: dict, log, history: str) -> None:
+    """A test fit of the cHPI coils on a few windows spread over the
+    recording, said; HeadPositionUnavailable when too few fit (and the
+    Maxwell filtering that very likely removed them, ``history``)."""
     gof_limit = float(settings['gof_limit'])
     need = float(settings['min_fit_fraction'])
     t0 = time.time()
@@ -220,6 +228,13 @@ def _megin_positions(raw, settings: dict, log) -> Tuple[np.ndarray, str]:
                        'distorts the coil signals: head position needs the recording as acquired.')
         raise HeadPositionUnavailable(reason)
 
+
+def _fitted_minute_by_minute(raw, settings: dict, log, history: str) -> list:
+    """The cHPI coils fitted a minute at a time, each minute said; stopped
+    (HeadPositionUnavailable) once two minutes or the whole recording show
+    too few time points with three coils fitted."""
+    gof_limit = float(settings['gof_limit'])
+    need = float(settings['min_fit_fraction'])
     step = float(settings['chpi_step'])
     duration = float(raw.times[-1])
     parts, fitted, total = [], 0, 0
@@ -241,6 +256,18 @@ def _megin_positions(raw, settings: dict, log) -> Tuple[np.ndarray, str]:
                 f'{fitted / total:.0%} of the time points ({need:.0%} needed).'
                 + (f' The recording was processed with {history}.' if history else ''))
         start = stop
+    return parts
+
+
+def _megin_positions(raw, settings: dict, log) -> Tuple[np.ndarray, str]:
+    """Head positions from the cHPI coils of a MEGIN recording."""
+    freqs = _hpi_frequencies(raw.info)
+    if freqs.size == 0:
+        raise HeadPositionUnavailable(
+            'The recording has no continuous HPI (no cHPI coil frequencies in its header).')
+    history = maxfilter_history(raw.info)
+    _probed(raw, settings, log, history)
+    parts = _fitted_minute_by_minute(raw, settings, log, history)
     if not parts:
         raise HeadPositionUnavailable('No cHPI fits could be made.')
     return _positions(raw.info, _concat_locs(parts), settings), 'cHPI coils fitted by MNE'

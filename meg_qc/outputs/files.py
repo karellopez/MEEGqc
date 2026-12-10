@@ -711,7 +711,7 @@ def bids_table_bytes(kind, content) -> bytes:
 def _write_content(kind: K.Kind, content, path: Path) -> None:
     """Serialize ``content`` into ``path`` as today's writer of ``kind`` does.
     Bytes are written as they are (a copy of another file; a run's settings
-    snapshot, :func:`meg_qc.calculation.initial_meg_qc.settings_snapshot`)."""
+    snapshot, :func:`meg_qc.calculation.settings_reading.settings_snapshot`)."""
     form = kind.form
     if isinstance(content, (bytes, bytearray)):
         with open(path, "wb") as fh:
@@ -782,7 +782,7 @@ def write(analysis: Analysis, kind, content, *, recording: Optional[Recording] =
         raise ValueError(f"{k.name} is not written since MEEGqc {k.until}")
     if k.name == "used_settings" and not isinstance(content, (bytes, bytearray)):
         raise TypeError("a settings snapshot is written from its bytes: "
-                        "meg_qc.calculation.initial_meg_qc.settings_snapshot(<the settings file>)")
+                        "meg_qc.calculation.settings_reading.settings_snapshot(<the settings file>)")
     return _write_at(k, content, path_for(analysis, k, recording, **params))
 
 

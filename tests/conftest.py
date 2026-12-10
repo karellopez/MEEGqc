@@ -67,6 +67,29 @@ def _default_duration_format():
     reset()
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_browser():
+    """No test opens a browser: webbrowser's openers and Plotly's figure
+    ``show()`` raise. A debugging ``fig.show()`` reached by a test (or by a
+    mutant that flips its guard) fails the test instead of opening a tab."""
+    import webbrowser
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("a test tried to open a browser")
+
+    patch = pytest.MonkeyPatch()
+    for name in ("open", "open_new", "open_new_tab"):
+        patch.setattr(webbrowser, name, refuse)
+    try:
+        from plotly.basedatatypes import BaseFigure
+    except ImportError:
+        pass
+    else:
+        patch.setattr(BaseFigure, "show", refuse)
+    yield
+    patch.undo()
+
+
 def pytest_generate_tests(metafunc):
     """Parametrize any test asking for any_dataset / meg_dataset / eeg_dataset."""
     mapping = {
