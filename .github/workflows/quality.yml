@@ -2,9 +2,10 @@ name: quality
 
 # Code quality on every push and pull request: lint, spelling, the tests that
 # need no data with their coverage, and the code-quality metrics held against
-# quality/baseline.json (scripts/quality_metrics.py --check). Fast (a few
-# minutes on one runner); the full suite with real recordings on every system
-# is tests.yml.
+# quality/baseline.json (scripts/quality_metrics.py --check), the code changed
+# since the base of the change included (--base). Fast (a few minutes on one
+# runner); the full suite with real recordings on every system is tests.yml.
+# Mutation testing (scripts/mutation.py) is not run here: CONTRIBUTING.md.
 
 on:
   push:
@@ -99,11 +100,15 @@ jobs:
 
   metrics:
     name: code-quality metrics against the baseline
-    # Reads the coverage the tests job measured (its artifact).
+    # Reads the coverage the tests job measured (its artifact), and the code changed since the
+    # base of the change: the standard for new and changed code (CONTRIBUTING.md).
     needs: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The commit and its parents: a pull request's merge commit and the branch it merges into.
+          fetch-depth: 2
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -116,9 +121,28 @@ jobs:
         with:
           name: coverage
           path: coverage-data
+      - name: The base the changed code is measured against
+        # A pull request: the branch it merges into (the first parent of the merge commit checked
+        # out). A push: the commit before it, fetched alone (a diff needs no history between two
+        # commits), so every commit of the push counts; the previous commit when the push made the
+        # branch, or the commit before it is gone (a force push), or the run was started by hand.
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            BASE=$(git rev-parse HEAD^1)
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+              && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+            BASE=$BEFORE
+          else
+            BASE=$(git rev-parse HEAD^)
+          fi
+          echo "BASE=$BASE" >> "$GITHUB_ENV"
+          echo "The changed code is measured against $BASE."
       - name: Measure, and compare with quality/baseline.json
         run: |
-          python scripts/quality_metrics.py --check \
+          python scripts/quality_metrics.py --check --base "$BASE" \
             --coverage coverage-data/coverage.json --junit coverage-data/junit/*.xml
       - name: Report in the job summary
         if: always() && hashFiles('quality/REPORT.md') != ''

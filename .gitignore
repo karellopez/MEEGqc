@@ -42,3 +42,7 @@ quality/REPORT.md
 coverage.json
 coverage.xml
 junit/
+
+# mutmut's folder, should `mutmut run` be started here and not through scripts/mutation.py
+# (which runs it in a temporary folder).
+mutants/

@@ -81,6 +81,9 @@ dev = [
     "radon>=6.0.1,<=6.0.1",
     "pre-commit>=3,<=4.7.0",
     "mne-bids>=0.17,<=0.20.0",
+    # Mutation testing (CONTRIBUTING.md, "Mutation testing"; scripts/mutation.py). Not on Intel
+    # Macs: libcst, which mutmut needs, publishes no build for them (it would need Rust).
+    "mutmut>=3.10.0,<=3.10.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
 ]
 
 [project.urls]
@@ -161,10 +164,24 @@ check-hidden = false
 [tool.coverage.run]
 source = ["meg_qc"]
 branch = true
-omit = ["meg_qc/miscellaneous/examples/*", "meg_qc/miscellaneous/optimizations/*"]
+# Each entry alone on its line with its reason: scripts/quality_metrics.py counts them and
+# refuses one without a reason.
+omit = [
+    "meg_qc/miscellaneous/examples/*",  # example scripts a user reads and runs by hand; MEEGqc never imports them
+    "meg_qc/miscellaneous/optimizations/*",  # adapted from MNE-Python and kept close to its source
+]
 
 [tool.coverage.report]
 precision = 1
 show_missing = false
 skip_empty = true
+
+[tool.mutmut]
+# Mutation testing, a developer tool: run it with scripts/mutation.py on chosen modules and
+# tests (CONTRIBUTING.md, "Mutation testing"). The script copies the package and the tests
+# into a temporary folder and adds the modules to mutate and the tests to run to these
+# settings there: mutmut writes its mutants/ folder where it is started. A plain
+# `mutmut run` here would mutate the whole package into ./mutants (ignored by git).
+source_paths = ["meg_qc/"]
+pytest_add_cli_args = ["-p", "no:cacheprovider"]
 

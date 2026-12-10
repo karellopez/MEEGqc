@@ -1088,3 +1088,13 @@ Updates page.
   Quality Index and reports, in each place an output can go) on a source tree or a commit, and
   `scripts/compare_outputs.py` compares their outputs with a reference run, so a change that
   must not alter any output can be checked (`tests/README.md`).
+- For contributors: a stricter code-quality standard for new and changed code, checked in CI
+  against the base of each change (`scripts/quality_metrics.py --base`): a new or changed
+  function of cyclomatic complexity 10 or less, a new module of 1,000 source lines or less (a
+  longer one may not grow), a new class using 15 other classes and modules or fewer, no new
+  duplicated block or import cycle, each module's coverage held at its floor, 95 % of the
+  changed lines and 90 % of their branches run by the tests, and every exclusion from a
+  measurement with its stated reason. The maintainability index is reported, not enforced. The
+  report lists the release targets with what each part of the package still lacks, and
+  `scripts/mutation.py` runs mutation testing (mutmut, in the `dev` extra) on chosen modules
+  with chosen tests (`CONTRIBUTING.md`, "Code-quality metrics" and "Mutation testing").

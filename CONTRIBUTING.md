@@ -20,7 +20,7 @@ checks locally before you push:
 | Codespell | `codespell` | misspellings and British spellings: MEEGqc writes US English everywhere (code, messages, reports, documentation) |
 | Tests without data | `QT_QPA_PLATFORM=offscreen pytest tests --ignore=tests/gui --ignore=tests/realdata --cov` | the engine, settings, logs, timings, installers |
 | GUI tests | `QT_QPA_PLATFORM=offscreen pytest tests/gui/test_gui.py` (one file per process) | the windows, built offscreen |
-| Code-quality metrics | `python scripts/quality_metrics.py --check` | a function, module, class or the coverage worse than `quality/baseline.json` (see "Code-quality metrics" below) |
+| Code-quality metrics | `python scripts/quality_metrics.py --check --base origin/main` | new or changed code below the standard, and a function, module, class or the coverage worse than `quality/baseline.json` (see "Code-quality metrics" below) |
 
 Run the GUI tests one file per process and judge them by the exit code, not by
 the last line pytest prints: a process can crash after every test in it
@@ -38,10 +38,12 @@ shows the total and each file in its summary.
 
 `scripts/quality_metrics.py` reads the source of `meg_qc/` (it never imports
 MEEGqc) and writes `quality/metrics.json` (every number) and
-`quality/REPORT.md` (a summary, the top lists and a table of every module).
-CI runs it in the `metrics` job of `quality.yml` with the coverage the `tests`
-job measured, shows the report in the job's summary and attaches both files
-(artifact `quality-report`). The same tree gives the same files.
+`quality/REPORT.md` (a summary, the top lists, the changed code, the
+exclusions, the release targets and a table of every module). CI runs it in
+the `metrics` job of `quality.yml` with the coverage the `tests` job measured
+and the code changed since the base of the change, shows the report in the
+job's summary and attaches both files (artifact `quality-report`). The same
+tree with the same inputs gives the same files.
 
 | Metric | What it is |
 |---|---|
@@ -54,6 +56,9 @@ job measured, shows the report in the job's summary and attaches both files
 | Class coupling (CBO) | Per class: how many other classes and modules its code uses (bases, decorators, annotations, method bodies). |
 | Line and branch coverage | Per module, per package and in total: the statements the tests ran, and both ways out of every decision. |
 | Tests | Test functions per tier, test cases run (from the JUnit files of the coverage run) and the test-to-code ratio: source lines of `tests/` per source line of `meg_qc/`. |
+| Changed code | With `--base REF`: the lines that differ from the git reference `REF` (`git diff -U0 REF` of the working tree, renames followed, so a moved file is not new) and every line of a file of `meg_qc/` git does not track. A function or class is changed when a changed line falls between its first and its last line. With `--coverage` too: how many of the changed lines the tests ran, and how many of the branches that start on them they took. |
+| Exclusions | Everything that leaves code out of a measurement: a `# pragma: no cover`, `no branch` or `no mutate` comment, an entry of `pyproject.toml`'s coverage omit and exclude lists or of mutmut's `do_not_mutate` lists, and a module the script itself leaves out (`EXCLUDED`), each with its reason. |
+| Owners | Who brings each part of the package to the release targets: `Q1` the calculation (`meg_qc/calculation/` and its `metrics/`), `M5` the desktop GUI (`meg_qc/miscellaneous/GUI/`, deleted when M5's new GUI replaces it), `Q2` everything else. Every function, class and module carries its owner. |
 
 How they are measured, and why so:
 
@@ -87,63 +92,244 @@ How they are measured, and why so:
   `plugins/template/`. The tests with real recordings need the fixture bundle
   and are not part of the coverage.
 
-### The thresholds and the ratchet
+### The standard for new and changed code
 
-`--check` compares the measurement with the committed `quality/baseline.json`
-and exits 1 with one sentence per regression. Today's debt is recorded there;
-nothing may get worse:
+Every new or changed piece of code meets this standard, and `--check` holds
+the rest of the package where it is (the debt recorded in
+`quality/baseline.json` may shrink, never grow):
 
-- A function's complexity may not rise above the larger of its baseline and
-  10; a function not in the baseline (new, renamed, or within 10 before) may
-  have at most 10, the top of radon's grade B and McCabe's own limit.
-- A module's maintainability index may not fall more than 1.0 below its
-  baseline; a new module needs at least 10 (grade B).
-- The duplication ratio may not rise while the number of duplicated lines
-  rises (deleting code that was no copy raises the ratio and is no regression).
-- A module's fan-out may not grow (the sentence names the new imports), nor
-  its blast radius.
-- A class's coupling may not rise above the larger of its baseline and 20
-  (today six GUI classes are above 20; the median class uses 4).
-- Total line and branch coverage may not fall more than 0.1 percentage point
-  below the baseline (two runs of the same tree on one machine differed by
-  0.04 point of branch coverage).
+- **Complexity**: a new or changed function has a cyclomatic complexity of
+  at most 10 (McCabe's own limit, NIST SP 500-235; the top of radon's grade
+  B). A function above 10 in the baseline is owned by `Q1`, `Q2` or `M5`,
+  who bring it down; until then it may not rise. Once an owner has met its
+  targets it is marked `done` in `OWNERS` (in the script, beside the
+  thresholds): from then on every function it owns may have at most 10,
+  whatever the baseline says, and `--update-baseline` records none of its
+  functions above 10.
+- **Module length**: a new module has at most 1,000 source lines (pylint's
+  default `max-module-lines`, counted here without comments and blank
+  lines); a module above 1,000 in the baseline may not grow. Switch:
+  `MODULE_LENGTH_ENFORCED` (on).
+- **Maintainability** (information only, the user's decision of
+  2026-12-10: the index mostly measures size, and its parts are held on
+  their own): a new module below 20 (radon grades above 19 as A), and a
+  module more than 1.0 below its baseline, are reported as notes, never as
+  regressions. Switch: `MAINTAINABILITY_ENFORCED` (off).
+- **Coupling**: a new class uses at most 15 other classes and modules; a
+  class above 15 in the baseline may not rise. A module's fan-out may not
+  grow (the sentence names the new imports), nor its blast radius.
+- **Duplication**: the number of duplicated code lines (blocks of 8 or more
+  lines found twice or more) may not rise. A block that only moved adds
+  none; deleting code that was no copy is no regression either.
+- **Import cycles**: no new cycle, and no cycle gains a module.
+- **Coverage**: total line and branch coverage may not fall more than 0.1
+  percentage point below the baseline. Each module has a floor of its own
+  (its covered statements and branches when the baseline was written): it
+  may not cover fewer statements than the floor's share of them, and at
+  most 3 branches fewer. The tolerance is counted in statements and
+  branches, not points (one statement is a hundredth of a point in a large
+  module and several points in a small one), and it is the largest
+  difference of one module between five runs of the same tree: no
+  statement, three branches (see "Coverage floors and platforms"). A module
+  with code must be in the coverage data (a module no test imports is not,
+  in a folder without `__init__.py`).
+- **Changed lines** (with `--base` and `--coverage`): the tests run at least
+  95 % of the changed executable lines and take at least 90 % of the
+  branches that start on a changed line. The report lists every changed line
+  not run (file, line and function).
+- **Exclusions**: everything left out of a measurement states its reason
+  (below); their number may not grow beyond the baseline's.
+
+`--check` exits 1 with one sentence per regression, naming the file, the
+function or class and the number. Without `--base` the changed-code rules
+are skipped and the report says so.
+
+### Exclusions and their reasons
+
+A comment that leaves code out takes its reason after ` - `, the form the
+package already writes its reasons in:
+
+```python
+except OSError:  # pragma: no cover - Windows only: macOS and Linux never raise it here
+```
+
+An entry of `pyproject.toml` (`[tool.coverage.run] omit`, the coverage
+`exclude` lists, mutmut's `do_not_mutate` lists) stands alone on its line
+with its reason as a comment; a module left out by the script states its
+reason in `EXCLUDED`. One without a reason is a regression, and so is one
+more exclusion than the baseline holds: if the reason holds, update the
+baseline, so the review sees it. The report lists every exclusion.
+
+### Owners and the release targets
+
+The whole package reaches the release targets of decision 19, the desktop
+GUI excepted until M5 deletes it:
+
+- 95 % of lines and 90 % of branches covered, the calculation included;
+- no function above complexity 10 (15 as the step between);
+- no module below maintainability 20 (modules split by purpose, never only
+  for the number);
+- no module above 1,000 source lines (the module-length rule);
+- no duplicated block, no import cycle, no class above coupling 20 (new
+  classes at most 15);
+- mutation testing: 85 to 90 % of the mutants caught in the calculation
+  modules ("Mutation testing" below).
+
+The report's "Release targets" section gives each target, today's value and
+the distance, and per owner the functions above 10, the modules below 20,
+the modules above 1,000 source lines, the classes above 15, the modules
+short of 95 / 90 % with the statements and branches still to cover, the
+duplicated blocks and the import cycles: the list `Q1` (the calculation)
+and `Q2` (the rest outside the desktop GUI) work from. It is never a regression. Whether "no module below maintainability 20"
+is a target or a warning that needs a stated reason per module is one
+constant, `MAINTAINABILITY_AT_RELEASE` (a warning until it is decided; the
+reasons go in `MAINTAINABILITY_REASONS`).
 
 ### Running it
 
 ```bash
 pip install -e ".[dev]"
-python scripts/quality_metrics.py --check          # everything but coverage, a few seconds
+python scripts/quality_metrics.py --check --base origin/main   # everything but coverage, a few seconds
 
 # with coverage, measured as CI measures it:
 export QT_QPA_PLATFORM=offscreen
 pytest tests --ignore=tests/gui --ignore=tests/realdata --cov -q
 for f in tests/gui/test_*.py; do pytest "$f" --cov --cov-append -q; done
 coverage json -o coverage.json
-python scripts/quality_metrics.py --check --coverage coverage.json
+python scripts/quality_metrics.py --check --base origin/main --coverage coverage.json
 ```
 
-Coverage is checked only when `--coverage` is given. A run on another system
-than CI's (Linux, Python 3.12) can differ by a few tenths of a percent, since
-some code runs on one system only: the coverage verdict that counts is CI's.
+`--base` takes any git reference (a branch, a tag, a commit): name the one
+your change starts from. CI takes a pull request's base, or the commit
+before a push. Coverage is checked only when `--coverage` is given, and the
+coverage report must be of the tree being measured (the changed lines are
+read from it by their numbers).
+
+### Coverage floors and platforms
+
+The coverage floors of `quality/baseline.json` are measured as CI's `quality`
+job measures them: the tests without data and then each GUI test file, with
+MEEGqc installed with its `dev` extra only. MEGnet's packages (the `megnet`
+extra: megnet-neuro, PyTorch, Keras) are not installed there, so the code
+only MEGnet reaches is not covered in CI: measure a floor in an environment
+without them (`pip install -e ".[dev]"` in a fresh virtual environment), or
+take `coverage.json` from the `coverage` artifact of CI's run of the same
+commit. With MEGnet installed the same tests run other paths: the GUI and
+calculation code MEGnet reaches is covered more, and the code that says
+MEGnet is missing (`meg_qc/plugins/catalog.py`, `meg_qc/plugins/registry.py`)
+less. A floor measured so would fail in CI, and a check with such a
+coverage report fails those two modules (by 1 and 2 statements): check
+coverage CI's way.
+
+The floors of Q0 (2026-12-10) are a Mac's measurement. CI measures on Linux
+(Python 3.12), and some code runs on one system only, so a module can measure
+differently there: before a baseline with new floors is first pushed, its
+Linux values are checked on the Linux testbench (the tests without data and
+the GUI tests with coverage, as `quality.yml` runs them, and `--check`
+against the new baseline). A difference found there is reported and decided,
+never met by lowering a floor.
+
+Two runs of the same tree can differ: where code walks a set of strings, the
+order follows the process's hash seed (`meg_qc/calculation/meg_qc_pipeline.py`
+globs EEG files extension by extension from a set, and three branches there
+ran in one run of three and not in the others). The tolerance of a module's
+floor is the largest such difference measured, in statements and branches.
 
 ### When to update the baseline
 
 `python scripts/quality_metrics.py --update-baseline --coverage coverage.json`
 rewrites `quality/baseline.json` from the measurement (without `--coverage` it
-keeps the baseline's coverage). Do it on purpose, never to make a regression
-pass, and say why in the commit; the diff of the baseline is reviewed like
-code. Update it:
+keeps the baseline's coverage floors). Do it on purpose, never to make a
+regression pass, and say why in the commit; the diff of the baseline is
+reviewed like code. Update it:
 
 - after paying off debt (a function simplified, a module split, copies
   shared, coverage raised), so the gain cannot be lost again;
 - after a change the ratchet cannot tell from a regression: a module or a
   function over the threshold renamed or moved (it is new to the baseline), a
   new import between modules that the design calls for (fan-out and blast
-  radius grow), a module removed;
-- when a threshold or radon's version changes.
+  radius grow), a module removed, an exclusion added with its reason;
+- when a threshold, an owner or radon's version changes.
 
-The baseline's coverage is CI's: take `coverage.json` from the `coverage`
-artifact of the CI run of the same commit.
+A floor (a module's maintainability, the total coverage, a module's
+coverage) the measurement is below by no more than its tolerance is kept:
+within the tolerance a difference is noise, and a floor lowered a little by
+noise at every update would sink. A value lower than that is written: the
+check refused it, and updating says it was meant.
+
+### MEGnet's tests
+
+MEGnet (the plugin in `meg_qc/plugins/megnet`) needs megnet-neuro with
+PyTorch and Keras, which the `dev` extra does not install: CI's quality job
+runs without them, so its MEGnet tests skip there, and the coverage of the
+code only MEGnet reaches is not CI's. Run them yourself whenever a change
+touches the calculation or the reports:
+
+```bash
+pip install -e ".[dev,megnet]"               # or: meegqc-plugins install megnet
+export QT_QPA_PLATFORM=offscreen
+pytest tests/test_megnet_plugin_code.py tests/test_ecg_eog_reference.py tests/test_logs.py
+pytest tests/gui/test_gui.py
+MEEGQC_TEST_DATA=/path/to/meegqc_test_data pytest tests/realdata/test_megnet_plugin.py
+python scripts/golden_runs.py --tree . --tag mine --only G2   # the golden run that uses MEGnet
+```
+
+Each of those skips, with a sentence, where the plugin is not installed;
+with it installed they run. The coverage floors of `quality/baseline.json`
+are measured as CI measures them, MEGnet absent (see "Coverage floors and
+platforms").
+
+## Mutation testing
+
+mutmut (in the `dev` extra; not on Intel Macs, where its parser libcst has
+no build) changes the code in small ways, one change, a "mutant", at a time
+(a `<` made `<=`, a number plus one, a value made `None`, a text changed),
+and runs the tests that reach the changed function. A mutant the tests fail
+on is caught; one they pass either shows a missing test or cannot change any
+result (an equivalent mutant). It is a developer tool: CI does not run it.
+
+```bash
+python scripts/mutation.py meg_qc/calculation/eeg_reference.py --tests tests/test_eeg_reference.py
+python scripts/mutation.py MODULE [MODULE ...] --tests TEST [TEST ...] [--work /tmp/my_run] [--max-children 4]
+```
+
+The script copies `meg_qc/`, `tests/` and `pyproject.toml` into a new
+temporary folder (or `--work`, a folder outside the repository), adds the
+chosen modules and tests to the copy's `[tool.mutmut]` settings, runs
+`mutmut run` there with one thread per numeric library, and prints and
+writes `<work>/mutation.json`: per module the mutants made, caught, timed
+out, survived and not reached by the chosen tests, the share caught, and
+every survivor with its line and its change. Nothing is written into the
+repository (a plain `mutmut run` would write `mutants/` here, which git
+ignores). `python -m mutmut browse` in the work folder shows each mutant.
+
+Why one thread: mutmut forks a process per mutant from one that has run the
+tests, and the thread pools of Accelerate and OpenBLAS do not survive a
+fork: on a Mac a forked mutant crashed in SciPy's SVD, and 190 of 1,100
+mutants of `eeg_reference.py` were reported as crashes, most of them
+survivors.
+
+What it costs: the three modules of the first measurement (below), 2,214
+mutants with their own three test files, took about five minutes on a
+ten-core Mac; one module about 40 seconds. That is too slow for every push
+and the verdict needs a person (an equivalent mutant is no gap), so it is
+not in CI. The release target is 85 to 90 % of the mutants caught in the
+calculation modules.
+
+The first measurement (Q0, 2026-12-10, macOS, Python 3.12, mutmut 3.10.0,
+PyPREP not installed):
+
+| Module | Mutants | Caught | Timed out | Survived (and suspicious) | Not reached | Caught of those reached |
+|---|---:|---:|---:|---:|---:|---:|
+| `calculation/eeg_reference.py` | 1,100 | 699 | 2 | 315 | 84 | 69.0 % |
+| `calculation/robust_reference.py` | 769 | 596 | 4 | 169 | 0 | 78.0 % |
+| `calculation/metrics/drift_meg_qc.py` | 345 | 262 | 0 | 83 | 0 | 75.9 % |
+
+Of the 567 survivors, 111 cannot change any result and 456 are missing
+tests: 152 of those change only the words or the keys of what is stored
+(a note, a sentence, a key of a stored record), and 137 of
+`robust_reference.py` are details of PREP's criteria that the PyPREP oracle
+tests (skipped without PyPREP) are there to catch.
 
 ## Writing code
 

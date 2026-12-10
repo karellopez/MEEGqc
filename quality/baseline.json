@@ -5,156 +5,600 @@
   "radon": "6.0.1"
  },
  "functions_above_threshold": {
-  "meg_qc/bids_files.py::_flags": 11,
-  "meg_qc/bids_files.py::_reference_events": 12,
-  "meg_qc/bids_files.py::channels": 17,
-  "meg_qc/bids_files.py::motion": 18,
-  "meg_qc/bids_files.py::physio": 11,
-  "meg_qc/bids_files.py::write_files": 15,
-  "meg_qc/calculation/initial_meg_qc.py::Epoch_meg": 42,
-  "meg_qc/calculation/initial_meg_qc.py::_apply_bids_channel_types": 19,
-  "meg_qc/calculation/initial_meg_qc.py::_read_bids_events_tsv": 14,
-  "meg_qc/calculation/initial_meg_qc.py::_report_ignored_settings": 17,
-  "meg_qc/calculation/initial_meg_qc.py::add_CTF_lobes": 30,
-  "meg_qc/calculation/initial_meg_qc.py::apply_eeg_montage": 20,
-  "meg_qc/calculation/initial_meg_qc.py::assign_channels_properties": 15,
-  "meg_qc/calculation/initial_meg_qc.py::check_chosen_ch_types": 14,
-  "meg_qc/calculation/initial_meg_qc.py::chs_dict_to_csv": 26,
-  "meg_qc/calculation/initial_meg_qc.py::get_all_config_params": 20,
-  "meg_qc/calculation/initial_meg_qc.py::initial_processing": 20,
-  "meg_qc/calculation/initial_meg_qc.py::load_data": 29,
-  "meg_qc/calculation/meg_qc_pipeline.py::_compute_one_recording": 31,
-  "meg_qc/calculation/meg_qc_pipeline.py::_write_recording": 12,
-  "meg_qc/calculation/meg_qc_pipeline.py::flatten_summary_metrics": 14,
-  "meg_qc/calculation/meg_qc_pipeline.py::get_files_list": 33,
-  "meg_qc/calculation/meg_qc_pipeline.py::process_one_recording": 11,
-  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::ECG_meg_qc": 11,
-  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::_analyze_plugin_reference": 22,
-  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::_ecg_main": 28,
-  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::_eog_main": 23,
-  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::get_ECG_data_choose_method": 27,
-  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::get_EOG_data": 15,
-  "meg_qc/calculation/metrics/Head_meg_qc.py::_megin_positions": 11,
-  "meg_qc/calculation/metrics/Head_meg_qc.py::maxfilter_history": 14,
-  "meg_qc/calculation/metrics/PSD_meg_qc.py::PSD_meg_qc": 11,
-  "meg_qc/calculation/metrics/blinks.py::channel_blinks": 16,
-  "meg_qc/calculation/metrics/muscle_meg_qc.py::filter_noise_before_muscle_detection": 12,
-  "meg_qc/calculation/metrics/summary_report_GQI.py::create_summary_report": 42,
-  "meg_qc/calculation/metrics/summary_report_GQI.py::create_summary_report.build_epoch_summary._resolve_epoch_totals": 11,
-  "meg_qc/calculation/objects.py::QC_channel.to_df": 15,
-  "meg_qc/calculation/references.py::_computer.compute": 12,
-  "meg_qc/calculation/resource_budget.py::memory_budget": 14,
-  "meg_qc/derivative_description.py::write_column_descriptions": 12,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow._refresh_calc_jobs_table": 12,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow._update_plot_form_state": 15,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow._validate_multi_dataset_profile_compatibility": 11,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow.start_all": 12,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow.start_plot": 17,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog.__init__": 13,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog._build_widget": 19,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog._reset_to_defaults": 16,
-  "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog._widget_to_value": 14,
-  "meg_qc/miscellaneous/GUI/output_monitoring/cli_terminal.py::open_cli_terminal": 12,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._extract_channel_flags": 14,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._extract_ecg_eog_from_json": 27,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._extract_psd_flags": 24,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._load_ecg_eog_events": 12,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._load_epoch_matrices": 22,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._load_event_summary": 17,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._load_stimulus": 17,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._merge_ecg_eog_from_sensors": 23,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager.get_available_metrics": 18,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager.get_flagged_channels": 15,
-  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::results_in": 16,
-  "meg_qc/miscellaneous/GUI/qc_viewer/content_panel.py::ContentPanel._display_meg_metadata": 21,
-  "meg_qc/miscellaneous/GUI/qc_viewer/content_panel.py::ContentPanel.load_file": 11,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._apply_annotations": 18,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._draw_annotation_overlays": 20,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._draw_epoch_overlay": 12,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._draw_event_markers": 20,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._get_data_segment": 18,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._open_channel_selector": 15,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._redraw": 18,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget.load_raw": 28,
-  "meg_qc/miscellaneous/GUI/updater.py::latest_from": 27,
-  "meg_qc/outputs/dataset_files.py::_rule_lines": 16,
-  "meg_qc/outputs/dataset_files.py::bidsignore_lines": 16,
-  "meg_qc/outputs/files.py::_write_content": 14,
-  "meg_qc/outputs/files.py::next_attempt": 12,
-  "meg_qc/outputs/files.py::read": 15,
-  "meg_qc/outputs/files.py::scan": 15,
-  "meg_qc/outputs/files.py::select": 14,
-  "meg_qc/outputs/layout_bids.py::_match_bids_file": 13,
-  "meg_qc/outputs/layout_bids.py::relpath": 13,
-  "meg_qc/outputs/layout_meegqc.py::_calculation_variant": 11,
-  "meg_qc/outputs/layout_meegqc.py::_match_calculation": 15,
-  "meg_qc/outputs/layout_meegqc.py::match": 12,
-  "meg_qc/outputs/location.py::_analyses_at": 12,
-  "meg_qc/outputs/location.py::resolve_analysis_root": 11,
-  "meg_qc/outputs/names.py::parse_name": 14,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::_auto_figure_details": 59,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::_payloads": 15,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::_plot_summary_distribution_recordings": 21,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::_pooled_topomap_payload": 32,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::accumulators_from_summaries": 35,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_condition_effect_single": 11,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_heatmap_sorted_channels_windows": 37,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_recording_metric_heatmap": 15,
-  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_topomap_3d_if_available": 14,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_attach_signal_provenance": 36,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_build_report_html": 11,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_has_channel_type_data": 11,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_load_one_dataset_bundle": 14,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_qc_provenance_section_html": 11,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_resolve_inputs": 12,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_series_for_component": 15,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_summary_distribution_grid_html": 12,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::make_dataset_qc_plots_multi_meg_qc": 23,
-  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::make_dataset_qc_plots_multi_meg_qc._modality_subset": 12,
-  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_build_metric_panel": 20,
-  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_build_multi_reference_provenance_section": 12,
-  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_build_multi_summary_distributions_section": 23,
-  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_subject_points_labeled": 19,
-  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::make_multi_dataset_plots_meg_qc": 30,
-  "meg_qc/plotting/reference_sources.py::contribution_html": 24,
-  "meg_qc/plotting/topomap_2d.py::_extrapolated_field": 15,
-  "meg_qc/plotting/topomap_2d.py::_orient_2d_by_lobes": 12,
-  "meg_qc/plotting/topomap_2d.py::make_flat_topomap_figure": 28,
-  "meg_qc/plotting/universal_plots.py::get_tit_and_unit": 12,
-  "meg_qc/plotting/universal_plots.py::parse_ini_settings_to_sections": 20,
-  "meg_qc/plugins/cli.py::_info": 13,
-  "meg_qc/plugins/cli.py::_list": 11,
-  "meg_qc/plugins/megnet/applies.py::why_not": 16,
-  "meg_qc/plugins/megnet/run.py::compute": 15,
-  "meg_qc/plugins/registry.py::discover": 12,
-  "meg_qc/summaries.py::_flag_tables": 12,
-  "meg_qc/summaries.py::channel_summary": 14,
-  "meg_qc/summaries.py::dataset_channels": 25,
-  "meg_qc/summaries.py::dataset_matrices": 20,
-  "meg_qc/summaries.py::dataset_recordings": 22,
-  "meg_qc/summaries.py::dataset_stale": 21,
-  "meg_qc/summaries.py::dataset_summaries": 15,
-  "meg_qc/summaries.py::epoch_summary": 17,
-  "meg_qc/summaries.py::gqi_measures": 14,
-  "meg_qc/summaries.py::mains_ratio": 11,
-  "meg_qc/summaries.py::psd_matrix": 11,
-  "meg_qc/summaries.py::read_dataset": 16,
-  "meg_qc/summaries.py::recording_summary": 15,
-  "meg_qc/summaries.py::summarize": 15,
-  "meg_qc/summaries.py::type_values": 14,
-  "meg_qc/test.py::run_megqc": 16,
-  "meg_qc/test.py::run_plotting_dispatch": 34,
-  "meg_qc/test.py::validate_plot_request": 16,
-  "meg_qc/timing.py::timings_of": 17,
-  "meg_qc/timing.py::units_from_results": 12
+  "meg_qc/bids_files.py::_flags": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/bids_files.py::_reference_events": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/bids_files.py::channels": {
+   "complexity": 17,
+   "owner": "Q2"
+  },
+  "meg_qc/bids_files.py::motion": {
+   "complexity": 18,
+   "owner": "Q2"
+  },
+  "meg_qc/bids_files.py::physio": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/bids_files.py::write_files": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::Epoch_meg": {
+   "complexity": 42,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::_apply_bids_channel_types": {
+   "complexity": 19,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::_read_bids_events_tsv": {
+   "complexity": 14,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::_report_ignored_settings": {
+   "complexity": 17,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::add_CTF_lobes": {
+   "complexity": 30,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::apply_eeg_montage": {
+   "complexity": 20,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::assign_channels_properties": {
+   "complexity": 15,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::check_chosen_ch_types": {
+   "complexity": 14,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::chs_dict_to_csv": {
+   "complexity": 26,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::get_all_config_params": {
+   "complexity": 20,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::initial_processing": {
+   "complexity": 20,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/initial_meg_qc.py::load_data": {
+   "complexity": 29,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/meg_qc_pipeline.py::_compute_one_recording": {
+   "complexity": 31,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/meg_qc_pipeline.py::_write_recording": {
+   "complexity": 12,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/meg_qc_pipeline.py::flatten_summary_metrics": {
+   "complexity": 14,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/meg_qc_pipeline.py::get_files_list": {
+   "complexity": 33,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/meg_qc_pipeline.py::process_one_recording": {
+   "complexity": 11,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::ECG_meg_qc": {
+   "complexity": 11,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::_analyze_plugin_reference": {
+   "complexity": 22,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::_ecg_main": {
+   "complexity": 28,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::_eog_main": {
+   "complexity": 23,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::get_ECG_data_choose_method": {
+   "complexity": 27,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py::get_EOG_data": {
+   "complexity": 15,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/Head_meg_qc.py::_megin_positions": {
+   "complexity": 11,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/Head_meg_qc.py::maxfilter_history": {
+   "complexity": 14,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/PSD_meg_qc.py::PSD_meg_qc": {
+   "complexity": 11,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/blinks.py::channel_blinks": {
+   "complexity": 16,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/muscle_meg_qc.py::filter_noise_before_muscle_detection": {
+   "complexity": 12,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/summary_report_GQI.py::create_summary_report": {
+   "complexity": 42,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/metrics/summary_report_GQI.py::create_summary_report.build_epoch_summary._resolve_epoch_totals": {
+   "complexity": 11,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/objects.py::QC_channel.to_df": {
+   "complexity": 15,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/references.py::_computer.compute": {
+   "complexity": 12,
+   "owner": "Q1"
+  },
+  "meg_qc/calculation/resource_budget.py::memory_budget": {
+   "complexity": 14,
+   "owner": "Q1"
+  },
+  "meg_qc/derivative_description.py::write_column_descriptions": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow._refresh_calc_jobs_table": {
+   "complexity": 12,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow._update_plot_form_state": {
+   "complexity": 15,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow._validate_multi_dataset_profile_compatibility": {
+   "complexity": 11,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow.start_all": {
+   "complexity": 12,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow.start_plot": {
+   "complexity": 17,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog.__init__": {
+   "complexity": 13,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog._build_widget": {
+   "complexity": 19,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog._reset_to_defaults": {
+   "complexity": 16,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog._widget_to_value": {
+   "complexity": 14,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/output_monitoring/cli_terminal.py::open_cli_terminal": {
+   "complexity": 12,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._extract_channel_flags": {
+   "complexity": 14,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._extract_ecg_eog_from_json": {
+   "complexity": 27,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._extract_psd_flags": {
+   "complexity": 24,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._load_ecg_eog_events": {
+   "complexity": 12,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._load_epoch_matrices": {
+   "complexity": 22,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._load_event_summary": {
+   "complexity": 17,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._load_stimulus": {
+   "complexity": 17,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager._merge_ecg_eog_from_sensors": {
+   "complexity": 23,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager.get_available_metrics": {
+   "complexity": 18,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager.get_flagged_channels": {
+   "complexity": 15,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::results_in": {
+   "complexity": 16,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/content_panel.py::ContentPanel._display_meg_metadata": {
+   "complexity": 21,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/content_panel.py::ContentPanel.load_file": {
+   "complexity": 11,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._apply_annotations": {
+   "complexity": 18,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._draw_annotation_overlays": {
+   "complexity": 20,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._draw_epoch_overlay": {
+   "complexity": 12,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._draw_event_markers": {
+   "complexity": 20,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._get_data_segment": {
+   "complexity": 18,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._open_channel_selector": {
+   "complexity": 15,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget._redraw": {
+   "complexity": 18,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget.load_raw": {
+   "complexity": 28,
+   "owner": "M5"
+  },
+  "meg_qc/miscellaneous/GUI/updater.py::latest_from": {
+   "complexity": 27,
+   "owner": "M5"
+  },
+  "meg_qc/outputs/dataset_files.py::_rule_lines": {
+   "complexity": 16,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/dataset_files.py::bidsignore_lines": {
+   "complexity": 16,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/files.py::_write_content": {
+   "complexity": 14,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/files.py::next_attempt": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/files.py::read": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/files.py::scan": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/files.py::select": {
+   "complexity": 14,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/layout_bids.py::_match_bids_file": {
+   "complexity": 13,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/layout_bids.py::relpath": {
+   "complexity": 13,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/layout_meegqc.py::_calculation_variant": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/layout_meegqc.py::_match_calculation": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/layout_meegqc.py::match": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/location.py::_analyses_at": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/location.py::resolve_analysis_root": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/outputs/names.py::parse_name": {
+   "complexity": 14,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::_auto_figure_details": {
+   "complexity": 59,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::_payloads": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::_plot_summary_distribution_recordings": {
+   "complexity": 21,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::_pooled_topomap_payload": {
+   "complexity": 32,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::accumulators_from_summaries": {
+   "complexity": 35,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_condition_effect_single": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_heatmap_sorted_channels_windows": {
+   "complexity": 37,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_recording_metric_heatmap": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py::plot_topomap_3d_if_available": {
+   "complexity": 14,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_attach_signal_provenance": {
+   "complexity": 36,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_build_report_html": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_has_channel_type_data": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_load_one_dataset_bundle": {
+   "complexity": 14,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_qc_provenance_section_html": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_resolve_inputs": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_series_for_component": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::_summary_distribution_grid_html": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::make_dataset_qc_plots_multi_meg_qc": {
+   "complexity": 23,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py::make_dataset_qc_plots_multi_meg_qc._modality_subset": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_build_metric_panel": {
+   "complexity": 20,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_build_multi_reference_provenance_section": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_build_multi_summary_distributions_section": {
+   "complexity": 23,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::_subject_points_labeled": {
+   "complexity": 19,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/meg_qc_multi_dataset_plots.py::make_multi_dataset_plots_meg_qc": {
+   "complexity": 30,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/reference_sources.py::contribution_html": {
+   "complexity": 24,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/topomap_2d.py::_extrapolated_field": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/topomap_2d.py::_orient_2d_by_lobes": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/topomap_2d.py::make_flat_topomap_figure": {
+   "complexity": 28,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/universal_plots.py::get_tit_and_unit": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/plotting/universal_plots.py::parse_ini_settings_to_sections": {
+   "complexity": 20,
+   "owner": "Q2"
+  },
+  "meg_qc/plugins/cli.py::_info": {
+   "complexity": 13,
+   "owner": "Q2"
+  },
+  "meg_qc/plugins/cli.py::_list": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/plugins/megnet/applies.py::why_not": {
+   "complexity": 16,
+   "owner": "Q2"
+  },
+  "meg_qc/plugins/megnet/run.py::compute": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/plugins/registry.py::discover": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::_flag_tables": {
+   "complexity": 12,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::channel_summary": {
+   "complexity": 14,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::dataset_channels": {
+   "complexity": 25,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::dataset_matrices": {
+   "complexity": 20,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::dataset_recordings": {
+   "complexity": 22,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::dataset_stale": {
+   "complexity": 21,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::dataset_summaries": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::epoch_summary": {
+   "complexity": 17,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::gqi_measures": {
+   "complexity": 14,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::mains_ratio": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::psd_matrix": {
+   "complexity": 11,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::read_dataset": {
+   "complexity": 16,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::recording_summary": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::summarize": {
+   "complexity": 15,
+   "owner": "Q2"
+  },
+  "meg_qc/summaries.py::type_values": {
+   "complexity": 14,
+   "owner": "Q2"
+  },
+  "meg_qc/test.py::run_megqc": {
+   "complexity": 16,
+   "owner": "Q2"
+  },
+  "meg_qc/test.py::run_plotting_dispatch": {
+   "complexity": 34,
+   "owner": "Q2"
+  },
+  "meg_qc/test.py::validate_plot_request": {
+   "complexity": 16,
+   "owner": "Q2"
+  },
+  "meg_qc/timing.py::timings_of": {
+   "complexity": 17,
+   "owner": "Q2"
+  },
+  "meg_qc/timing.py::units_from_results": {
+   "complexity": 12,
+   "owner": "Q2"
+  }
  },
  "classes_above_threshold": {
   "meg_qc/miscellaneous/GUI/log_panel.py::LogPanel": 21,
   "meg_qc/miscellaneous/GUI/megqcGUI.py::MainWindow": 69,
   "meg_qc/miscellaneous/GUI/megqcGUI.py::SettingsEditorDialog": 29,
   "meg_qc/miscellaneous/GUI/plugins_dialog.py::PluginsDialog": 24,
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py::AnnotationManager": 17,
   "meg_qc/miscellaneous/GUI/qc_viewer/content_panel.py::ContentPanel": 28,
-  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget": 60
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py::TimeSeriesWidget": 60,
+  "meg_qc/report/dataset.py::Builder": 20,
+  "meg_qc/report/pages_measures.py::MeasurePages": 16,
+  "meg_qc/report/places.py::MapPlaces": 16,
+  "meg_qc/report/subject.py::Builder": 16
+ },
+ "modules_above_length": {
+  "meg_qc/calculation/initial_meg_qc.py": 1862,
+  "meg_qc/calculation/meg_qc_pipeline.py": 1326,
+  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py": 1308,
+  "meg_qc/miscellaneous/GUI/megqcGUI.py": 3210,
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py": 1782,
+  "meg_qc/plotting/meg_qc_dataset_plots.py": 2399,
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 2253,
+  "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 1617,
+  "meg_qc/plotting/report_page.py": 1084,
+  "meg_qc/summaries.py": 1906,
+  "meg_qc/test.py": 1465
  },
  "maintainability": {
   "meg_qc/__init__.py": 95.22,
@@ -172,7 +616,7 @@
   "meg_qc/calculation/metrics/STD_meg_qc.py": 42.71,
   "meg_qc/calculation/metrics/aperiodic.py": 51.64,
   "meg_qc/calculation/metrics/blinks.py": 48.4,
-  "meg_qc/calculation/metrics/drift_meg_qc.py": 62.24,
+  "meg_qc/calculation/metrics/drift_meg_qc.py": 62.39,
   "meg_qc/calculation/metrics/muscle_meg_qc.py": 51.28,
   "meg_qc/calculation/metrics/physio_leads.py": 56.48,
   "meg_qc/calculation/metrics/summary_report_GQI.py": 40.27,
@@ -181,12 +625,12 @@
   "meg_qc/calculation/recording_progress.py": 64.91,
   "meg_qc/calculation/recording_size.py": 55.72,
   "meg_qc/calculation/references.py": 52.91,
-  "meg_qc/calculation/resource_budget.py": 57.98,
+  "meg_qc/calculation/resource_budget.py": 59.9,
   "meg_qc/calculation/robust_reference.py": 46.78,
-  "meg_qc/create_dataset_plots.py": 77.0,
-  "meg_qc/create_dataset_qc_plots.py": 67.3,
-  "meg_qc/create_multi_dataset_plots.py": 61.9,
-  "meg_qc/create_plots.py": 87.9,
+  "meg_qc/create_dataset_plots.py": 79.93,
+  "meg_qc/create_dataset_qc_plots.py": 69.57,
+  "meg_qc/create_multi_dataset_plots.py": 71.93,
+  "meg_qc/create_plots.py": 88.51,
   "meg_qc/derivative_description.py": 47.8,
   "meg_qc/get_config.py": 66.2,
   "meg_qc/logs.py": 41.68,
@@ -209,7 +653,7 @@
   "meg_qc/miscellaneous/GUI/typefaces.py": 76.5,
   "meg_qc/miscellaneous/GUI/update_widgets.py": 63.37,
   "meg_qc/miscellaneous/GUI/updater.py": 45.12,
-  "meg_qc/miscellaneous/GUI/worker_entry.py": 77.51,
+  "meg_qc/miscellaneous/GUI/worker_entry.py": 78.17,
   "meg_qc/miscellaneous/examples/run_calculation_module.py": 83.42,
   "meg_qc/miscellaneous/examples/run_plotting_module.py": 94.11,
   "meg_qc/outputs/__init__.py": 100.0,
@@ -220,45 +664,46 @@
   "meg_qc/outputs/dataset_files.py": 60.09,
   "meg_qc/outputs/files.py": 22.38,
   "meg_qc/outputs/foreign.py": 73.06,
+  "meg_qc/outputs/formats.py": 47.76,
   "meg_qc/outputs/kinds.py": 54.18,
   "meg_qc/outputs/layout_bids.py": 48.98,
   "meg_qc/outputs/layout_meegqc.py": 50.42,
   "meg_qc/outputs/location.py": 37.15,
   "meg_qc/outputs/names.py": 61.21,
   "meg_qc/outputs/released.py": 59.62,
-  "meg_qc/outputs/report_row.py": 77.14,
+  "meg_qc/outputs/report_row.py": 77.26,
   "meg_qc/outputs/split_reports.py": 69.4,
   "meg_qc/plotting/control_arrays.py": 60.5,
-  "meg_qc/plotting/distribution_figures.py": 52.41,
+  "meg_qc/plotting/distribution_figures.py": 52.47,
   "meg_qc/plotting/explanations.py": 50.21,
   "meg_qc/plotting/explanations_dataset.py": 65.01,
   "meg_qc/plotting/figure_help.py": 75.95,
-  "meg_qc/plotting/lazy_figures.py": 40.64,
+  "meg_qc/plotting/lazy_figures.py": 51.83,
   "meg_qc/plotting/lossy_arrays.py": 43.63,
   "meg_qc/plotting/meg_qc_dataset_plots.py": 0.0,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 0.0,
-  "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 0.0,
-  "meg_qc/plotting/meg_qc_plots.py": 0.0,
+  "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 2.52,
+  "meg_qc/plotting/meg_qc_plots.py": 100.0,
   "meg_qc/plotting/page_sections.py": 76.63,
   "meg_qc/plotting/payload_json.py": 67.8,
-  "meg_qc/plotting/plotly_bundle.py": 88.6,
+  "meg_qc/plotting/plotly_bundle.py": 89.69,
   "meg_qc/plotting/reference_sources.py": 45.07,
-  "meg_qc/plotting/report_flags.py": 78.53,
-  "meg_qc/plotting/report_options.py": 89.39,
-  "meg_qc/plotting/report_options_json.py": 82.66,
-  "meg_qc/plotting/report_page.py": 69.26,
+  "meg_qc/plotting/report_flags.py": 78.6,
+  "meg_qc/plotting/report_options.py": 100.0,
+  "meg_qc/plotting/report_options_json.py": 83.2,
+  "meg_qc/plotting/report_page.py": 71.26,
   "meg_qc/plotting/report_presets.py": 100.0,
-  "meg_qc/plotting/report_split.py": 51.79,
+  "meg_qc/plotting/report_split.py": 52.22,
   "meg_qc/plotting/row_labels.py": 67.05,
   "meg_qc/plotting/settings_panel.py": 55.74,
   "meg_qc/plotting/shared_values.py": 70.04,
   "meg_qc/plotting/split_style.py": 85.4,
-  "meg_qc/plotting/style_controls.py": 54.69,
-  "meg_qc/plotting/tab_processes.py": 51.3,
-  "meg_qc/plotting/topomap_2d.py": 26.21,
+  "meg_qc/plotting/style_controls.py": 55.73,
+  "meg_qc/plotting/tab_processes.py": 51.32,
+  "meg_qc/plotting/topomap_2d.py": 32.87,
   "meg_qc/plotting/trace_arrays.py": 66.52,
   "meg_qc/plotting/universal_html_report.py": 80.4,
-  "meg_qc/plotting/universal_plots.py": 0.0,
+  "meg_qc/plotting/universal_plots.py": 47.55,
   "meg_qc/plugins/__init__.py": 100.0,
   "meg_qc/plugins/api.py": 67.74,
   "meg_qc/plugins/catalog.py": 86.85,
@@ -271,56 +716,56 @@
   "meg_qc/preferences.py": 71.5,
   "meg_qc/raw_dataset.py": 83.36,
   "meg_qc/report/__init__.py": 100.0,
-  "meg_qc/report/build.py": 41.07,
+  "meg_qc/report/build.py": 41.62,
   "meg_qc/report/color_difference.py": 60.21,
   "meg_qc/report/dataset.py": 49.68,
   "meg_qc/report/dataset_about.py": 36.24,
   "meg_qc/report/dataset_build.py": 61.69,
   "meg_qc/report/dataset_findings.py": 35.06,
-  "meg_qc/report/dataset_measures.py": 21.84,
-  "meg_qc/report/dataset_overview.py": 45.02,
+  "meg_qc/report/dataset_measures.py": 21.96,
+  "meg_qc/report/dataset_overview.py": 47.05,
   "meg_qc/report/dataset_quality.py": 52.63,
   "meg_qc/report/dataset_reading.py": 19.92,
   "meg_qc/report/figures/__init__.py": 100.0,
-  "meg_qc/report/figures/amplitude.py": 46.76,
+  "meg_qc/report/figures/amplitude.py": 48.7,
   "meg_qc/report/figures/aperiodic.py": 46.6,
-  "meg_qc/report/figures/artifacts.py": 38.24,
+  "meg_qc/report/figures/artifacts.py": 38.64,
   "meg_qc/report/figures/common.py": 52.66,
   "meg_qc/report/figures/digitization.py": 49.06,
-  "meg_qc/report/figures/events.py": 36.33,
-  "meg_qc/report/figures/groups.py": 38.4,
+  "meg_qc/report/figures/events.py": 46.82,
+  "meg_qc/report/figures/groups.py": 38.9,
   "meg_qc/report/figures/helmet.py": 53.39,
-  "meg_qc/report/figures/maps.py": 26.67,
+  "meg_qc/report/figures/maps.py": 34.35,
   "meg_qc/report/figures/names.py": 63.01,
-  "meg_qc/report/figures/scalp.py": 67.17,
-  "meg_qc/report/figures/scene3d.py": 58.64,
-  "meg_qc/report/figures/spectra.py": 38.85,
+  "meg_qc/report/figures/scalp.py": 69.18,
+  "meg_qc/report/figures/scene3d.py": 61.39,
+  "meg_qc/report/figures/spectra.py": 55.74,
   "meg_qc/report/figures/stimulus.py": 46.61,
   "meg_qc/report/figures/surface.py": 76.02,
   "meg_qc/report/geometry.py": 13.59,
-  "meg_qc/report/head3d.py": 43.56,
+  "meg_qc/report/head3d.py": 48.6,
   "meg_qc/report/head_place.py": 32.79,
   "meg_qc/report/info.py": 50.14,
   "meg_qc/report/markup.py": 73.95,
   "meg_qc/report/measures.py": 24.56,
   "meg_qc/report/notes.py": 100.0,
   "meg_qc/report/page.py": 25.79,
-  "meg_qc/report/pages_about.py": 34.93,
+  "meg_qc/report/pages_about.py": 36.43,
   "meg_qc/report/pages_artifacts.py": 35.6,
-  "meg_qc/report/pages_measures.py": 41.74,
-  "meg_qc/report/pages_overview.py": 16.18,
-  "meg_qc/report/pages_quality.py": 39.71,
-  "meg_qc/report/palette.py": 41.95,
-  "meg_qc/report/parts.py": 33.03,
+  "meg_qc/report/pages_measures.py": 43.46,
+  "meg_qc/report/pages_overview.py": 17.56,
+  "meg_qc/report/pages_quality.py": 39.74,
+  "meg_qc/report/palette.py": 42.14,
+  "meg_qc/report/parts.py": 36.71,
   "meg_qc/report/parts_dataset.py": 59.04,
   "meg_qc/report/parts_note.py": 73.32,
-  "meg_qc/report/places.py": 59.39,
+  "meg_qc/report/places.py": 60.58,
   "meg_qc/report/reading.py": 32.36,
   "meg_qc/report/subject.py": 45.25,
   "meg_qc/report/surfaces.py": 67.4,
   "meg_qc/summaries.py": 0.0,
   "meg_qc/systems.py": 68.73,
-  "meg_qc/test.py": 10.65,
+  "meg_qc/test.py": 11.73,
   "meg_qc/timing.py": 27.55
  },
  "imports": {
@@ -628,18 +1073,19 @@
    "meg_qc.outputs.names"
   ],
   "meg_qc/outputs/files.py": [
+   "meg_qc.outputs.formats",
    "meg_qc.outputs.kinds",
    "meg_qc.outputs.layout_bids",
    "meg_qc.outputs.layout_meegqc",
    "meg_qc.outputs.location",
    "meg_qc.outputs.names",
-   "meg_qc.plugins.registry",
    "meg_qc.timing"
   ],
   "meg_qc/outputs/foreign.py": [
    "meg_qc.outputs.dataset_files",
    "meg_qc.outputs.kinds"
   ],
+  "meg_qc/outputs/formats.py": [],
   "meg_qc/outputs/kinds.py": [],
   "meg_qc/outputs/layout_bids.py": [
    "meg_qc.outputs.formats",
@@ -654,8 +1100,8 @@
   ],
   "meg_qc/outputs/location.py": [
    "meg_qc.outputs.files",
-   "meg_qc.outputs.kinds",
-   "meg_qc.outputs.names"
+   "meg_qc.outputs.formats",
+   "meg_qc.outputs.kinds"
   ],
   "meg_qc/outputs/names.py": [
    "meg_qc.outputs.kinds"
@@ -1226,7 +1672,7 @@
   "meg_qc/calculation/metrics/muscle_meg_qc.py": 6,
   "meg_qc/calculation/metrics/physio_leads.py": 18,
   "meg_qc/calculation/metrics/summary_report_GQI.py": 5,
-  "meg_qc/calculation/objects.py": 29,
+  "meg_qc/calculation/objects.py": 26,
   "meg_qc/calculation/positions.py": 46,
   "meg_qc/calculation/recording_progress.py": 6,
   "meg_qc/calculation/recording_size.py": 7,
@@ -1271,6 +1717,7 @@
   "meg_qc/outputs/dataset_files.py": 12,
   "meg_qc/outputs/files.py": 78,
   "meg_qc/outputs/foreign.py": 11,
+  "meg_qc/outputs/formats.py": 82,
   "meg_qc/outputs/kinds.py": 82,
   "meg_qc/outputs/layout_bids.py": 79,
   "meg_qc/outputs/layout_meegqc.py": 80,
@@ -1280,16 +1727,16 @@
   "meg_qc/outputs/report_row.py": 6,
   "meg_qc/outputs/split_reports.py": 15,
   "meg_qc/plotting/control_arrays.py": 23,
-  "meg_qc/plotting/distribution_figures.py": 9,
+  "meg_qc/plotting/distribution_figures.py": 8,
   "meg_qc/plotting/explanations.py": 19,
   "meg_qc/plotting/explanations_dataset.py": 20,
-  "meg_qc/plotting/figure_help.py": 15,
-  "meg_qc/plotting/lazy_figures.py": 13,
+  "meg_qc/plotting/figure_help.py": 11,
+  "meg_qc/plotting/lazy_figures.py": 9,
   "meg_qc/plotting/lossy_arrays.py": 21,
-  "meg_qc/plotting/meg_qc_dataset_plots.py": 6,
+  "meg_qc/plotting/meg_qc_dataset_plots.py": 5,
   "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 4,
   "meg_qc/plotting/meg_qc_multi_dataset_plots.py": 4,
-  "meg_qc/plotting/meg_qc_plots.py": 11,
+  "meg_qc/plotting/meg_qc_plots.py": 8,
   "meg_qc/plotting/page_sections.py": 16,
   "meg_qc/plotting/payload_json.py": 39,
   "meg_qc/plotting/plotly_bundle.py": 27,
@@ -1297,19 +1744,19 @@
   "meg_qc/plotting/report_flags.py": 17,
   "meg_qc/plotting/report_options.py": 27,
   "meg_qc/plotting/report_options_json.py": 3,
-  "meg_qc/plotting/report_page.py": 13,
+  "meg_qc/plotting/report_page.py": 9,
   "meg_qc/plotting/report_presets.py": 18,
-  "meg_qc/plotting/report_split.py": 12,
-  "meg_qc/plotting/row_labels.py": 14,
-  "meg_qc/plotting/settings_panel.py": 14,
-  "meg_qc/plotting/shared_values.py": 14,
-  "meg_qc/plotting/split_style.py": 13,
-  "meg_qc/plotting/style_controls.py": 15,
-  "meg_qc/plotting/tab_processes.py": 9,
-  "meg_qc/plotting/topomap_2d.py": 29,
+  "meg_qc/plotting/report_split.py": 7,
+  "meg_qc/plotting/row_labels.py": 10,
+  "meg_qc/plotting/settings_panel.py": 10,
+  "meg_qc/plotting/shared_values.py": 10,
+  "meg_qc/plotting/split_style.py": 8,
+  "meg_qc/plotting/style_controls.py": 11,
+  "meg_qc/plotting/tab_processes.py": 7,
+  "meg_qc/plotting/topomap_2d.py": 26,
   "meg_qc/plotting/trace_arrays.py": 40,
   "meg_qc/plotting/universal_html_report.py": 19,
-  "meg_qc/plotting/universal_plots.py": 28,
+  "meg_qc/plotting/universal_plots.py": 25,
   "meg_qc/plugins/__init__.py": 0,
   "meg_qc/plugins/api.py": 60,
   "meg_qc/plugins/catalog.py": 57,
@@ -1320,7 +1767,7 @@
   "meg_qc/plugins/megnet/run.py": 1,
   "meg_qc/plugins/registry.py": 56,
   "meg_qc/preferences.py": 80,
-  "meg_qc/raw_dataset.py": 15,
+  "meg_qc/raw_dataset.py": 12,
   "meg_qc/report/__init__.py": 0,
   "meg_qc/report/build.py": 8,
   "meg_qc/report/color_difference.py": 0,
@@ -1374,13 +1821,1032 @@
   "meg_qc/test.py": 2,
   "meg_qc/timing.py": 78
  },
+ "import_cycles": [
+  [
+   "meg_qc.calculation.initial_meg_qc",
+   "meg_qc.calculation.metrics.Head_meg_qc"
+  ],
+  [
+   "meg_qc.calculation.meg_qc_pipeline",
+   "meg_qc.calculation.metrics.summary_report_GQI"
+  ],
+  [
+   "meg_qc.logs",
+   "meg_qc.outputs",
+   "meg_qc.outputs.files",
+   "meg_qc.outputs.location",
+   "meg_qc.timing"
+  ]
+ ],
  "duplication": {
-  "lines": 37707,
+  "lines": 39070,
   "duplicated_lines": 246,
-  "ratio": 0.65
+  "ratio": 0.63,
+  "modules": {
+   "meg_qc/calculation/initial_meg_qc.py": 70,
+   "meg_qc/create_dataset_plots.py": 11,
+   "meg_qc/create_plots.py": 11,
+   "meg_qc/miscellaneous/GUI/megqcGUI.py": 16,
+   "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py": 32,
+   "meg_qc/plotting/meg_qc_dataset_plots.py": 8,
+   "meg_qc/plotting/meg_qc_dataset_qc_plots.py": 8,
+   "meg_qc/test.py": 90
+  }
  },
  "coverage": {
   "line": 83.63,
   "branch": 71.53
- }
+ },
+ "coverage_modules": {
+  "meg_qc/__init__.py": {
+   "statements": 14,
+   "covered_lines": 12,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/__main__.py": {
+   "statements": 7,
+   "covered_lines": 0,
+   "branches": 2,
+   "covered_branches": 0
+  },
+  "meg_qc/bids_digitization.py": {
+   "statements": 59,
+   "covered_lines": 57,
+   "branches": 16,
+   "covered_branches": 13
+  },
+  "meg_qc/bids_files.py": {
+   "statements": 355,
+   "covered_lines": 324,
+   "branches": 138,
+   "covered_branches": 107
+  },
+  "meg_qc/calculation/brain_areas.py": {
+   "statements": 42,
+   "covered_lines": 42,
+   "branches": 14,
+   "covered_branches": 14
+  },
+  "meg_qc/calculation/eeg_reference.py": {
+   "statements": 417,
+   "covered_lines": 374,
+   "branches": 110,
+   "covered_branches": 85
+  },
+  "meg_qc/calculation/initial_meg_qc.py": {
+   "statements": 1371,
+   "covered_lines": 1110,
+   "branches": 506,
+   "covered_branches": 369
+  },
+  "meg_qc/calculation/meg_qc_pipeline.py": {
+   "statements": 850,
+   "covered_lines": 745,
+   "branches": 276,
+   "covered_branches": 228
+  },
+  "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py": {
+   "statements": 1079,
+   "covered_lines": 306,
+   "branches": 420,
+   "covered_branches": 82
+  },
+  "meg_qc/calculation/metrics/Head_meg_qc.py": {
+   "statements": 216,
+   "covered_lines": 195,
+   "branches": 54,
+   "covered_branches": 39
+  },
+  "meg_qc/calculation/metrics/PSD_meg_qc.py": {
+   "statements": 357,
+   "covered_lines": 253,
+   "branches": 102,
+   "covered_branches": 59
+  },
+  "meg_qc/calculation/metrics/Peaks_manual_meg_qc.py": {
+   "statements": 217,
+   "covered_lines": 211,
+   "branches": 54,
+   "covered_branches": 50
+  },
+  "meg_qc/calculation/metrics/STD_meg_qc.py": {
+   "statements": 138,
+   "covered_lines": 130,
+   "branches": 30,
+   "covered_branches": 25
+  },
+  "meg_qc/calculation/metrics/aperiodic.py": {
+   "statements": 158,
+   "covered_lines": 146,
+   "branches": 34,
+   "covered_branches": 28
+  },
+  "meg_qc/calculation/metrics/blinks.py": {
+   "statements": 135,
+   "covered_lines": 133,
+   "branches": 42,
+   "covered_branches": 39
+  },
+  "meg_qc/calculation/metrics/drift_meg_qc.py": {
+   "statements": 79,
+   "covered_lines": 77,
+   "branches": 14,
+   "covered_branches": 12
+  },
+  "meg_qc/calculation/metrics/muscle_meg_qc.py": {
+   "statements": 135,
+   "covered_lines": 17,
+   "branches": 30,
+   "covered_branches": 0
+  },
+  "meg_qc/calculation/metrics/physio_leads.py": {
+   "statements": 107,
+   "covered_lines": 97,
+   "branches": 32,
+   "covered_branches": 23
+  },
+  "meg_qc/calculation/metrics/summary_report_GQI.py": {
+   "statements": 271,
+   "covered_lines": 259,
+   "branches": 86,
+   "covered_branches": 77
+  },
+  "meg_qc/calculation/objects.py": {
+   "statements": 116,
+   "covered_lines": 69,
+   "branches": 34,
+   "covered_branches": 9
+  },
+  "meg_qc/calculation/positions.py": {
+   "statements": 479,
+   "covered_lines": 434,
+   "branches": 138,
+   "covered_branches": 109
+  },
+  "meg_qc/calculation/recording_progress.py": {
+   "statements": 60,
+   "covered_lines": 58,
+   "branches": 6,
+   "covered_branches": 6
+  },
+  "meg_qc/calculation/recording_size.py": {
+   "statements": 117,
+   "covered_lines": 104,
+   "branches": 40,
+   "covered_branches": 35
+  },
+  "meg_qc/calculation/references.py": {
+   "statements": 147,
+   "covered_lines": 115,
+   "branches": 30,
+   "covered_branches": 18
+  },
+  "meg_qc/calculation/resource_budget.py": {
+   "statements": 92,
+   "covered_lines": 84,
+   "branches": 28,
+   "covered_branches": 23
+  },
+  "meg_qc/calculation/robust_reference.py": {
+   "statements": 182,
+   "covered_lines": 178,
+   "branches": 38,
+   "covered_branches": 29
+  },
+  "meg_qc/create_dataset_plots.py": {
+   "statements": 19,
+   "covered_lines": 18,
+   "branches": 4,
+   "covered_branches": 3
+  },
+  "meg_qc/create_dataset_qc_plots.py": {
+   "statements": 30,
+   "covered_lines": 28,
+   "branches": 10,
+   "covered_branches": 8
+  },
+  "meg_qc/create_multi_dataset_plots.py": {
+   "statements": 20,
+   "covered_lines": 18,
+   "branches": 4,
+   "covered_branches": 2
+  },
+  "meg_qc/create_plots.py": {
+   "statements": 12,
+   "covered_lines": 11,
+   "branches": 2,
+   "covered_branches": 1
+  },
+  "meg_qc/derivative_description.py": {
+   "statements": 172,
+   "covered_lines": 168,
+   "branches": 60,
+   "covered_branches": 59
+  },
+  "meg_qc/get_config.py": {
+   "statements": 15,
+   "covered_lines": 0,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/logs.py": {
+   "statements": 274,
+   "covered_lines": 247,
+   "branches": 56,
+   "covered_branches": 47
+  },
+  "meg_qc/miscellaneous/GUI/_update_helper.py": {
+   "statements": 243,
+   "covered_lines": 122,
+   "branches": 64,
+   "covered_branches": 27
+  },
+  "meg_qc/miscellaneous/GUI/jobs_spin_box.py": {
+   "statements": 25,
+   "covered_lines": 25,
+   "branches": 4,
+   "covered_branches": 4
+  },
+  "meg_qc/miscellaneous/GUI/log_panel.py": {
+   "statements": 179,
+   "covered_lines": 172,
+   "branches": 48,
+   "covered_branches": 37
+  },
+  "meg_qc/miscellaneous/GUI/megqcGUI.py": {
+   "statements": 2770,
+   "covered_lines": 2027,
+   "branches": 604,
+   "covered_branches": 311
+  },
+  "meg_qc/miscellaneous/GUI/output_monitoring/__init__.py": {
+   "statements": 3,
+   "covered_lines": 3,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/miscellaneous/GUI/output_monitoring/cli_terminal.py": {
+   "statements": 62,
+   "covered_lines": 11,
+   "branches": 16,
+   "covered_branches": 0
+  },
+  "meg_qc/miscellaneous/GUI/output_monitoring/live_terminal.py": {
+   "statements": 61,
+   "covered_lines": 45,
+   "branches": 6,
+   "covered_branches": 0
+  },
+  "meg_qc/miscellaneous/GUI/plugins_dialog.py": {
+   "statements": 232,
+   "covered_lines": 208,
+   "branches": 54,
+   "covered_branches": 37
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/__init__.py": {
+   "statements": 2,
+   "covered_lines": 2,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/annotation_manager.py": {
+   "statements": 537,
+   "covered_lines": 208,
+   "branches": 264,
+   "covered_branches": 53
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/content_panel.py": {
+   "statements": 357,
+   "covered_lines": 240,
+   "branches": 80,
+   "covered_branches": 36
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/file_panel.py": {
+   "statements": 105,
+   "covered_lines": 77,
+   "branches": 24,
+   "covered_branches": 7
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/timeseries_widget.py": {
+   "statements": 1594,
+   "covered_lines": 966,
+   "branches": 376,
+   "covered_branches": 117
+  },
+  "meg_qc/miscellaneous/GUI/qc_viewer/viewer_window.py": {
+   "statements": 136,
+   "covered_lines": 109,
+   "branches": 10,
+   "covered_branches": 1
+  },
+  "meg_qc/miscellaneous/GUI/report_options_group.py": {
+   "statements": 112,
+   "covered_lines": 112,
+   "branches": 24,
+   "covered_branches": 22
+  },
+  "meg_qc/miscellaneous/GUI/settings_store.py": {
+   "statements": 11,
+   "covered_lines": 10,
+   "branches": 2,
+   "covered_branches": 1
+  },
+  "meg_qc/miscellaneous/GUI/typefaces.py": {
+   "statements": 39,
+   "covered_lines": 35,
+   "branches": 14,
+   "covered_branches": 8
+  },
+  "meg_qc/miscellaneous/GUI/update_widgets.py": {
+   "statements": 127,
+   "covered_lines": 84,
+   "branches": 32,
+   "covered_branches": 20
+  },
+  "meg_qc/miscellaneous/GUI/updater.py": {
+   "statements": 233,
+   "covered_lines": 197,
+   "branches": 50,
+   "covered_branches": 45
+  },
+  "meg_qc/miscellaneous/GUI/worker_entry.py": {
+   "statements": 58,
+   "covered_lines": 26,
+   "branches": 8,
+   "covered_branches": 4
+  },
+  "meg_qc/outputs/__init__.py": {
+   "statements": 6,
+   "covered_lines": 6,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/outputs/columns.py": {
+   "statements": 72,
+   "covered_lines": 72,
+   "branches": 16,
+   "covered_branches": 16
+  },
+  "meg_qc/outputs/convert.py": {
+   "statements": 315,
+   "covered_lines": 293,
+   "branches": 108,
+   "covered_branches": 93
+  },
+  "meg_qc/outputs/convert_changes.py": {
+   "statements": 187,
+   "covered_lines": 183,
+   "branches": 64,
+   "covered_branches": 60
+  },
+  "meg_qc/outputs/convert_plan.py": {
+   "statements": 320,
+   "covered_lines": 313,
+   "branches": 104,
+   "covered_branches": 97
+  },
+  "meg_qc/outputs/dataset_files.py": {
+   "statements": 86,
+   "covered_lines": 84,
+   "branches": 36,
+   "covered_branches": 33
+  },
+  "meg_qc/outputs/files.py": {
+   "statements": 447,
+   "covered_lines": 433,
+   "branches": 164,
+   "covered_branches": 153
+  },
+  "meg_qc/outputs/foreign.py": {
+   "statements": 21,
+   "covered_lines": 21,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/outputs/formats.py": {
+   "statements": 154,
+   "covered_lines": 154,
+   "branches": 56,
+   "covered_branches": 56
+  },
+  "meg_qc/outputs/kinds.py": {
+   "statements": 164,
+   "covered_lines": 164,
+   "branches": 56,
+   "covered_branches": 55
+  },
+  "meg_qc/outputs/layout_bids.py": {
+   "statements": 170,
+   "covered_lines": 158,
+   "branches": 76,
+   "covered_branches": 71
+  },
+  "meg_qc/outputs/layout_meegqc.py": {
+   "statements": 144,
+   "covered_lines": 140,
+   "branches": 64,
+   "covered_branches": 62
+  },
+  "meg_qc/outputs/location.py": {
+   "statements": 305,
+   "covered_lines": 289,
+   "branches": 112,
+   "covered_branches": 105
+  },
+  "meg_qc/outputs/names.py": {
+   "statements": 96,
+   "covered_lines": 96,
+   "branches": 30,
+   "covered_branches": 30
+  },
+  "meg_qc/outputs/released.py": {
+   "statements": 92,
+   "covered_lines": 86,
+   "branches": 28,
+   "covered_branches": 23
+  },
+  "meg_qc/outputs/report_row.py": {
+   "statements": 35,
+   "covered_lines": 35,
+   "branches": 8,
+   "covered_branches": 8
+  },
+  "meg_qc/outputs/split_reports.py": {
+   "statements": 78,
+   "covered_lines": 74,
+   "branches": 10,
+   "covered_branches": 8
+  },
+  "meg_qc/plotting/control_arrays.py": {
+   "statements": 81,
+   "covered_lines": 80,
+   "branches": 34,
+   "covered_branches": 33
+  },
+  "meg_qc/plotting/distribution_figures.py": {
+   "statements": 81,
+   "covered_lines": 80,
+   "branches": 26,
+   "covered_branches": 24
+  },
+  "meg_qc/plotting/explanations.py": {
+   "statements": 46,
+   "covered_lines": 46,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/plotting/explanations_dataset.py": {
+   "statements": 14,
+   "covered_lines": 14,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/plotting/figure_help.py": {
+   "statements": 48,
+   "covered_lines": 48,
+   "branches": 6,
+   "covered_branches": 6
+  },
+  "meg_qc/plotting/lazy_figures.py": {
+   "statements": 160,
+   "covered_lines": 158,
+   "branches": 46,
+   "covered_branches": 45
+  },
+  "meg_qc/plotting/lossy_arrays.py": {
+   "statements": 159,
+   "covered_lines": 156,
+   "branches": 72,
+   "covered_branches": 69
+  },
+  "meg_qc/plotting/meg_qc_dataset_plots.py": {
+   "statements": 1361,
+   "covered_lines": 1193,
+   "branches": 552,
+   "covered_branches": 409
+  },
+  "meg_qc/plotting/meg_qc_dataset_qc_plots.py": {
+   "statements": 976,
+   "covered_lines": 891,
+   "branches": 368,
+   "covered_branches": 288
+  },
+  "meg_qc/plotting/meg_qc_multi_dataset_plots.py": {
+   "statements": 588,
+   "covered_lines": 527,
+   "branches": 220,
+   "covered_branches": 158
+  },
+  "meg_qc/plotting/meg_qc_plots.py": {
+   "statements": 8,
+   "covered_lines": 8,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/plotting/page_sections.py": {
+   "statements": 33,
+   "covered_lines": 33,
+   "branches": 4,
+   "covered_branches": 4
+  },
+  "meg_qc/plotting/payload_json.py": {
+   "statements": 63,
+   "covered_lines": 61,
+   "branches": 18,
+   "covered_branches": 18
+  },
+  "meg_qc/plotting/plotly_bundle.py": {
+   "statements": 15,
+   "covered_lines": 15,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/plotting/reference_sources.py": {
+   "statements": 149,
+   "covered_lines": 137,
+   "branches": 60,
+   "covered_branches": 49
+  },
+  "meg_qc/plotting/report_flags.py": {
+   "statements": 44,
+   "covered_lines": 44,
+   "branches": 6,
+   "covered_branches": 6
+  },
+  "meg_qc/plotting/report_options.py": {
+   "statements": 37,
+   "covered_lines": 37,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/plotting/report_options_json.py": {
+   "statements": 26,
+   "covered_lines": 26,
+   "branches": 8,
+   "covered_branches": 8
+  },
+  "meg_qc/plotting/report_page.py": {
+   "statements": 62,
+   "covered_lines": 62,
+   "branches": 4,
+   "covered_branches": 4
+  },
+  "meg_qc/plotting/report_presets.py": {
+   "statements": 14,
+   "covered_lines": 14,
+   "branches": 4,
+   "covered_branches": 4
+  },
+  "meg_qc/plotting/report_split.py": {
+   "statements": 138,
+   "covered_lines": 136,
+   "branches": 22,
+   "covered_branches": 20
+  },
+  "meg_qc/plotting/row_labels.py": {
+   "statements": 59,
+   "covered_lines": 59,
+   "branches": 30,
+   "covered_branches": 30
+  },
+  "meg_qc/plotting/settings_panel.py": {
+   "statements": 91,
+   "covered_lines": 91,
+   "branches": 44,
+   "covered_branches": 44
+  },
+  "meg_qc/plotting/shared_values.py": {
+   "statements": 48,
+   "covered_lines": 48,
+   "branches": 28,
+   "covered_branches": 28
+  },
+  "meg_qc/plotting/split_style.py": {
+   "statements": 18,
+   "covered_lines": 18,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/plotting/style_controls.py": {
+   "statements": 89,
+   "covered_lines": 88,
+   "branches": 38,
+   "covered_branches": 37
+  },
+  "meg_qc/plotting/tab_processes.py": {
+   "statements": 193,
+   "covered_lines": 134,
+   "branches": 40,
+   "covered_branches": 34
+  },
+  "meg_qc/plotting/topomap_2d.py": {
+   "statements": 315,
+   "covered_lines": 218,
+   "branches": 74,
+   "covered_branches": 32
+  },
+  "meg_qc/plotting/trace_arrays.py": {
+   "statements": 61,
+   "covered_lines": 61,
+   "branches": 30,
+   "covered_branches": 30
+  },
+  "meg_qc/plotting/universal_html_report.py": {
+   "statements": 13,
+   "covered_lines": 13,
+   "branches": 4,
+   "covered_branches": 4
+  },
+  "meg_qc/plotting/universal_plots.py": {
+   "statements": 152,
+   "covered_lines": 131,
+   "branches": 80,
+   "covered_branches": 58
+  },
+  "meg_qc/plugins/__init__.py": {
+   "statements": 2,
+   "covered_lines": 2,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/plugins/api.py": {
+   "statements": 50,
+   "covered_lines": 50,
+   "branches": 2,
+   "covered_branches": 2
+  },
+  "meg_qc/plugins/catalog.py": {
+   "statements": 32,
+   "covered_lines": 31,
+   "branches": 2,
+   "covered_branches": 1
+  },
+  "meg_qc/plugins/cli.py": {
+   "statements": 99,
+   "covered_lines": 65,
+   "branches": 40,
+   "covered_branches": 20
+  },
+  "meg_qc/plugins/manage.py": {
+   "statements": 86,
+   "covered_lines": 62,
+   "branches": 34,
+   "covered_branches": 23
+  },
+  "meg_qc/plugins/megnet/__init__.py": {
+   "statements": 24,
+   "covered_lines": 21,
+   "branches": 4,
+   "covered_branches": 4
+  },
+  "meg_qc/plugins/megnet/applies.py": {
+   "statements": 43,
+   "covered_lines": 42,
+   "branches": 18,
+   "covered_branches": 17
+  },
+  "meg_qc/plugins/megnet/run.py": {
+   "statements": 238,
+   "covered_lines": 116,
+   "branches": 72,
+   "covered_branches": 26
+  },
+  "meg_qc/plugins/registry.py": {
+   "statements": 138,
+   "covered_lines": 136,
+   "branches": 44,
+   "covered_branches": 41
+  },
+  "meg_qc/preferences.py": {
+   "statements": 48,
+   "covered_lines": 48,
+   "branches": 10,
+   "covered_branches": 9
+  },
+  "meg_qc/raw_dataset.py": {
+   "statements": 34,
+   "covered_lines": 29,
+   "branches": 8,
+   "covered_branches": 5
+  },
+  "meg_qc/report/__init__.py": {
+   "statements": 0,
+   "covered_lines": 0,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/report/build.py": {
+   "statements": 155,
+   "covered_lines": 143,
+   "branches": 46,
+   "covered_branches": 37
+  },
+  "meg_qc/report/color_difference.py": {
+   "statements": 49,
+   "covered_lines": 49,
+   "branches": 8,
+   "covered_branches": 8
+  },
+  "meg_qc/report/dataset.py": {
+   "statements": 104,
+   "covered_lines": 103,
+   "branches": 24,
+   "covered_branches": 23
+  },
+  "meg_qc/report/dataset_about.py": {
+   "statements": 100,
+   "covered_lines": 98,
+   "branches": 16,
+   "covered_branches": 15
+  },
+  "meg_qc/report/dataset_build.py": {
+   "statements": 78,
+   "covered_lines": 72,
+   "branches": 24,
+   "covered_branches": 20
+  },
+  "meg_qc/report/dataset_findings.py": {
+   "statements": 152,
+   "covered_lines": 148,
+   "branches": 56,
+   "covered_branches": 49
+  },
+  "meg_qc/report/dataset_measures.py": {
+   "statements": 324,
+   "covered_lines": 307,
+   "branches": 90,
+   "covered_branches": 72
+  },
+  "meg_qc/report/dataset_overview.py": {
+   "statements": 102,
+   "covered_lines": 100,
+   "branches": 26,
+   "covered_branches": 21
+  },
+  "meg_qc/report/dataset_quality.py": {
+   "statements": 75,
+   "covered_lines": 71,
+   "branches": 22,
+   "covered_branches": 19
+  },
+  "meg_qc/report/dataset_reading.py": {
+   "statements": 317,
+   "covered_lines": 298,
+   "branches": 92,
+   "covered_branches": 86
+  },
+  "meg_qc/report/figures/__init__.py": {
+   "statements": 0,
+   "covered_lines": 0,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/report/figures/amplitude.py": {
+   "statements": 116,
+   "covered_lines": 110,
+   "branches": 38,
+   "covered_branches": 27
+  },
+  "meg_qc/report/figures/aperiodic.py": {
+   "statements": 126,
+   "covered_lines": 118,
+   "branches": 28,
+   "covered_branches": 20
+  },
+  "meg_qc/report/figures/artifacts.py": {
+   "statements": 155,
+   "covered_lines": 146,
+   "branches": 50,
+   "covered_branches": 39
+  },
+  "meg_qc/report/figures/common.py": {
+   "statements": 123,
+   "covered_lines": 112,
+   "branches": 46,
+   "covered_branches": 38
+  },
+  "meg_qc/report/figures/digitization.py": {
+   "statements": 97,
+   "covered_lines": 92,
+   "branches": 36,
+   "covered_branches": 30
+  },
+  "meg_qc/report/figures/events.py": {
+   "statements": 90,
+   "covered_lines": 85,
+   "branches": 16,
+   "covered_branches": 11
+  },
+  "meg_qc/report/figures/groups.py": {
+   "statements": 173,
+   "covered_lines": 167,
+   "branches": 54,
+   "covered_branches": 46
+  },
+  "meg_qc/report/figures/helmet.py": {
+   "statements": 110,
+   "covered_lines": 107,
+   "branches": 24,
+   "covered_branches": 16
+  },
+  "meg_qc/report/figures/maps.py": {
+   "statements": 238,
+   "covered_lines": 234,
+   "branches": 52,
+   "covered_branches": 50
+  },
+  "meg_qc/report/figures/names.py": {
+   "statements": 56,
+   "covered_lines": 56,
+   "branches": 12,
+   "covered_branches": 11
+  },
+  "meg_qc/report/figures/scalp.py": {
+   "statements": 52,
+   "covered_lines": 52,
+   "branches": 2,
+   "covered_branches": 2
+  },
+  "meg_qc/report/figures/scene3d.py": {
+   "statements": 85,
+   "covered_lines": 84,
+   "branches": 18,
+   "covered_branches": 17
+  },
+  "meg_qc/report/figures/spectra.py": {
+   "statements": 82,
+   "covered_lines": 78,
+   "branches": 24,
+   "covered_branches": 18
+  },
+  "meg_qc/report/figures/stimulus.py": {
+   "statements": 122,
+   "covered_lines": 101,
+   "branches": 40,
+   "covered_branches": 28
+  },
+  "meg_qc/report/figures/surface.py": {
+   "statements": 30,
+   "covered_lines": 30,
+   "branches": 4,
+   "covered_branches": 4
+  },
+  "meg_qc/report/geometry.py": {
+   "statements": 508,
+   "covered_lines": 467,
+   "branches": 150,
+   "covered_branches": 114
+  },
+  "meg_qc/report/head3d.py": {
+   "statements": 160,
+   "covered_lines": 160,
+   "branches": 28,
+   "covered_branches": 28
+  },
+  "meg_qc/report/head_place.py": {
+   "statements": 303,
+   "covered_lines": 299,
+   "branches": 68,
+   "covered_branches": 61
+  },
+  "meg_qc/report/info.py": {
+   "statements": 125,
+   "covered_lines": 102,
+   "branches": 44,
+   "covered_branches": 27
+  },
+  "meg_qc/report/markup.py": {
+   "statements": 37,
+   "covered_lines": 34,
+   "branches": 6,
+   "covered_branches": 3
+  },
+  "meg_qc/report/measures.py": {
+   "statements": 277,
+   "covered_lines": 252,
+   "branches": 58,
+   "covered_branches": 39
+  },
+  "meg_qc/report/notes.py": {
+   "statements": 8,
+   "covered_lines": 8,
+   "branches": 0,
+   "covered_branches": 0
+  },
+  "meg_qc/report/page.py": {
+   "statements": 313,
+   "covered_lines": 312,
+   "branches": 80,
+   "covered_branches": 79
+  },
+  "meg_qc/report/pages_about.py": {
+   "statements": 120,
+   "covered_lines": 106,
+   "branches": 38,
+   "covered_branches": 25
+  },
+  "meg_qc/report/pages_artifacts.py": {
+   "statements": 148,
+   "covered_lines": 138,
+   "branches": 40,
+   "covered_branches": 30
+  },
+  "meg_qc/report/pages_measures.py": {
+   "statements": 123,
+   "covered_lines": 117,
+   "branches": 28,
+   "covered_branches": 20
+  },
+  "meg_qc/report/pages_overview.py": {
+   "statements": 222,
+   "covered_lines": 216,
+   "branches": 80,
+   "covered_branches": 61
+  },
+  "meg_qc/report/pages_quality.py": {
+   "statements": 124,
+   "covered_lines": 116,
+   "branches": 30,
+   "covered_branches": 22
+  },
+  "meg_qc/report/palette.py": {
+   "statements": 175,
+   "covered_lines": 166,
+   "branches": 66,
+   "covered_branches": 58
+  },
+  "meg_qc/report/parts.py": {
+   "statements": 195,
+   "covered_lines": 193,
+   "branches": 46,
+   "covered_branches": 45
+  },
+  "meg_qc/report/parts_dataset.py": {
+   "statements": 37,
+   "covered_lines": 37,
+   "branches": 18,
+   "covered_branches": 18
+  },
+  "meg_qc/report/parts_note.py": {
+   "statements": 27,
+   "covered_lines": 27,
+   "branches": 8,
+   "covered_branches": 8
+  },
+  "meg_qc/report/places.py": {
+   "statements": 73,
+   "covered_lines": 67,
+   "branches": 24,
+   "covered_branches": 19
+  },
+  "meg_qc/report/reading.py": {
+   "statements": 221,
+   "covered_lines": 205,
+   "branches": 42,
+   "covered_branches": 36
+  },
+  "meg_qc/report/subject.py": {
+   "statements": 126,
+   "covered_lines": 121,
+   "branches": 40,
+   "covered_branches": 35
+  },
+  "meg_qc/report/surfaces.py": {
+   "statements": 53,
+   "covered_lines": 53,
+   "branches": 12,
+   "covered_branches": 11
+  },
+  "meg_qc/summaries.py": {
+   "statements": 1593,
+   "covered_lines": 1479,
+   "branches": 588,
+   "covered_branches": 496
+  },
+  "meg_qc/systems.py": {
+   "statements": 60,
+   "covered_lines": 60,
+   "branches": 20,
+   "covered_branches": 20
+  },
+  "meg_qc/test.py": {
+   "statements": 555,
+   "covered_lines": 436,
+   "branches": 182,
+   "covered_branches": 103
+  },
+  "meg_qc/timing.py": {
+   "statements": 349,
+   "covered_lines": 346,
+   "branches": 78,
+   "covered_branches": 73
+  }
+ },
+ "exclusions": [
+  "[tool.coverage.run] omit meg_qc/miscellaneous/examples/*",
+  "[tool.coverage.run] omit meg_qc/miscellaneous/optimizations/*",
+  "pragma: no cover meg_qc/plotting/topomap_2d.py",
+  "quality_metrics.py meg_qc/miscellaneous/optimizations/artifact_detection_ancp.py"
+ ]
 }

@@ -1,14 +1,19 @@
 """scripts/quality_metrics.py on small synthetic packages: complexity,
-duplication, the import graph and blast radius, class coupling, coverage, and
-the ratchet's decisions (the real measurement is the CI job in quality.yml)."""
+duplication, the import graph and blast radius, class coupling, coverage, the
+owners, the changed code (in small git repositories), the exclusions, the
+release targets, and the ratchet's decisions (the real measurement is the CI
+job in quality.yml)."""
 
+import dataclasses
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -349,12 +354,24 @@ def test_class_coupling_counts_other_classes_and_modules(tmp_path):
 # ---- Coverage and tests --------------------------------------------------------------------------------
 
 def _coverage_json(path: Path, files: dict, branches: bool = True) -> Path:
+    """A coverage.py JSON report: per file (statements, covered, branches, covered branches), or a dict of the
+    lines and branches (executed, missing, executed_branches, missing_branches) its summary is counted from."""
     def summary(st, cov, br, cbr):
         return {"num_statements": st, "covered_lines": cov, "num_branches": br, "covered_branches": cbr}
-    totals = [sum(v[i] for v in files.values()) for i in range(4)]
-    data = {"meta": {"branch_coverage": branches},
-            "files": {name: {"summary": summary(*v)} for name, v in files.items()},
-            "totals": summary(*totals)}
+
+    entries = {}
+    for name, v in files.items():
+        if isinstance(v, dict):
+            ex, mi = v.get("executed", []), v.get("missing", [])
+            exb, mib = v.get("executed_branches", []), v.get("missing_branches", [])
+            entries[name] = {"executed_lines": ex, "missing_lines": mi, "executed_branches": exb,
+                             "missing_branches": mib,
+                             "summary": summary(len(ex) + len(mi), len(ex), len(exb) + len(mib), len(exb))}
+        else:
+            entries[name] = {"summary": summary(*v)}
+    totals = [sum(e["summary"][k] for e in entries.values())
+              for k in ("num_statements", "covered_lines", "num_branches", "covered_branches")]
+    data = {"meta": {"branch_coverage": branches}, "files": entries, "totals": summary(*totals)}
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
 
@@ -393,6 +410,26 @@ def test_test_counts_junit_and_the_test_to_code_ratio(tmp_path):
     assert tests["lines"] == 12 and tests["code_lines"] == 2 and tests["test_to_code"] == 6.0
 
 
+# ---- Owners ----------------------------------------------------------------------------------------------
+
+def test_every_module_has_one_owner():
+    assert [qm.owner_of(p, "pkg").name for p in ("pkg/calculation/a.py", "pkg/calculation/metrics/b.py",
+                                                 "pkg/miscellaneous/GUI/w.py", "pkg/miscellaneous/x.py",
+                                                 "pkg/plotting/p.py", "pkg/__init__.py")] == \
+        ["Q1", "Q1", "M5", "Q2", "Q2", "Q2"]
+    assert qm.owner_of("meg_qc/calculation/eeg_reference.py").name == "Q1"
+    assert [o.name for o in qm.OWNERS if o.release] == ["Q1", "Q2"]
+    assert not any(o.done for o in qm.OWNERS)   # Q1 and Q2 have not met their targets yet
+
+
+def test_functions_classes_and_modules_carry_their_owner(tmp_path):
+    root = _write(tmp_path, {"pkg/calculation/c.py": "class K:\n    pass\n", "pkg/miscellaneous/GUI/g.py": "G = 1\n"})
+    m = _measure(root)
+    assert m["classes"]["pkg/calculation/c.py::K"]["owner"] == "Q1"
+    assert (m["modules"]["pkg/miscellaneous/GUI/g.py"]["owner"], m["modules"]["pkg/calculation/c.py"]["owner"]) == \
+        ("M5", "Q1")
+
+
 # ---- The ratchet ---------------------------------------------------------------------------------------
 
 def _ratchet(tmp_path, before: dict, after: dict, coverage=(None, None)):
@@ -407,10 +444,14 @@ def _ratchet(tmp_path, before: dict, after: dict, coverage=(None, None)):
     return qm.check(qm.measure(root, "pkg", {}, coverage=coverage[1]), base)
 
 
+NO_BASE = "Changed code not checked: no git reference given (--base REF); the coverage of the changed lines " \
+          "needs --base and --coverage."
+
+
 def test_the_ratchet_passes_an_unchanged_tree(tmp_path):
     bad, notes = _ratchet(tmp_path, GRAPH | {"pkg/big.py": _branchy("big", 15)}, {})
     assert bad == []
-    assert notes == ["Coverage not checked: no coverage report given (--coverage coverage.json)."]
+    assert notes == ["Coverage not checked: no coverage report given (--coverage coverage.json).", NO_BASE]
 
 
 def test_complexity_may_not_rise_above_its_baseline_or_the_threshold(tmp_path):
@@ -423,18 +464,42 @@ def test_complexity_may_not_rise_above_its_baseline_or_the_threshold(tmp_path):
     [only] = _about(bad, "complexity")
     assert only.startswith("fine (pkg/a.py, line 35) has a cyclomatic complexity of 11 (grade C)") \
         and "at most 10" in only
-    bad, _ = _ratchet(tmp_path / "3", before, tree(16, 5))
+    bad, _ = _ratchet(tmp_path / "3", before, tree(16, 5))     # a function of the baseline, changed, rising
     [only] = _about(bad, "complexity")
-    assert only == ("legacy (pkg/a.py, line 1) has a cyclomatic complexity of 17, above its baseline of 16: "
-                    "bring it back to 16 or less.")
+    assert only == ("legacy (pkg/a.py, line 1) has a cyclomatic complexity of 17, above its baseline of 16 (owned "
+                    "by Q2, which brings it to 10): bring it back to 16 or less.")
     bad, notes = _ratchet(tmp_path / "4", before, tree(12, 5))
     assert bad == [] and any("simpler than the baseline" in n for n in notes)
-    bad, _ = _ratchet(tmp_path / "5", before, {"pkg/b.py": _branchy("new", 11)})
-    assert bad == ["new (pkg/b.py, line 1) has a cyclomatic complexity of 12 (grade C); a function not in the "
-                   "baseline may have at most 10 (grade B): split it."]
+    bad, _ = _ratchet(tmp_path / "5", before, {"pkg/b.py": _branchy("new", 10)})   # a new function of 11
+    assert bad == ["new (pkg/b.py, line 1) has a cyclomatic complexity of 11 (grade C); a new or changed function "
+                   "may have at most 10 (grade B): split it."]
+    bad, _ = _ratchet(tmp_path / "6", before, {"pkg/b.py": _branchy("new", 9)})    # 10: allowed
+    assert bad == []
 
 
-def test_maintainability_may_not_fall_more_than_the_tolerance(tmp_path):
+def test_the_baseline_records_the_owner_of_each_function_above_the_threshold(tmp_path):
+    root = _write(tmp_path, {"pkg/calculation/c.py": _branchy("calc", 15), "pkg/miscellaneous/GUI/g.py":
+                             _branchy("gui", 12), "pkg/x.py": _branchy("rest", 11) + "\n\n" + _branchy("small", 3)})
+    debt = qm.baseline_from(_measure(root))["functions_above_threshold"]
+    assert debt == {"pkg/calculation/c.py::calc": {"complexity": 16, "owner": "Q1"},
+                    "pkg/miscellaneous/GUI/g.py::gui": {"complexity": 13, "owner": "M5"},
+                    "pkg/x.py::rest": {"complexity": 12, "owner": "Q2"}}
+
+
+def test_an_owner_marked_done_may_have_no_function_above_the_threshold(tmp_path, monkeypatch):
+    tree = {"pkg/calculation/c.py": _branchy("calc", 15), "pkg/x.py": _branchy("rest", 15)}
+    root = _write(tmp_path, tree)
+    base = qm.baseline_from(_measure(root))                    # Q1's function recorded while Q1 is at work
+    done = tuple(dataclasses.replace(o, done=o.name == "Q1") for o in qm.OWNERS)
+    monkeypatch.setattr(qm, "OWNERS", done)
+    bad, _ = qm.check(_measure(root), base)
+    assert bad == ["calc (pkg/calculation/c.py, line 1) has a cyclomatic complexity of 16; its owner Q1 has met its "
+                   "targets, so every function of it may have at most 10: split it."]
+    assert list(qm.baseline_from(_measure(root))["functions_above_threshold"]) == ["pkg/x.py::rest"]
+
+
+def test_maintainability_may_not_fall_more_than_the_tolerance(tmp_path, monkeypatch):
+    monkeypatch.setattr(qm, "MAINTAINABILITY_ENFORCED", True)        # the rule, as it reads when enforced
     module = "\n\n".join(_branchy(f"g{i}", 4) for i in range(10))
     bigger = module + "\n\n" + "\n\n".join(_branchy(f"h{i}", 9) for i in range(12))
     bad, _ = _ratchet(tmp_path / "1", {"pkg/a.py": module}, {"pkg/a.py": bigger})
@@ -444,20 +509,78 @@ def test_maintainability_may_not_fall_more_than_the_tolerance(tmp_path):
                         r"another\.", only)
     bad, _ = _ratchet(tmp_path / "2", {"pkg/a.py": module}, {"pkg/a.py": module + "\n\nX = 1\n"})
     assert bad == []                                          # a little lower: within the tolerance
-    huge = "\n\n".join(_branchy(f"k{i}", 9) for i in range(60))
-    bad, _ = _ratchet(tmp_path / "3", {"pkg/a.py": module}, {"pkg/b.py": huge})
-    [only] = bad
-    assert only.startswith("pkg/b.py is new with a maintainability index of") and "at least 10" in only
 
 
-def test_duplication_may_not_rise(tmp_path):
+def test_a_new_module_needs_a_maintainability_index_of_20(tmp_path, monkeypatch):
+    monkeypatch.setattr(qm, "MAINTAINABILITY_ENFORCED", True)        # the rule, as it reads when enforced
+
+    def module(n):
+        return "\n\n".join(_branchy(f"k{i}", 3) for i in range(n))
+    low, fine = (_measure(_write(tmp_path / str(n), {"pkg/b.py": module(n)}))["modules"]["pkg/b.py"]["maintainability"]
+                 for n in (23, 22))
+    assert 19 <= low < 20 <= fine                              # 19.25 (radon's grade A all the same) and 20.24
+    bad, _ = _ratchet(tmp_path / "1", {"pkg/a.py": "A = 1\n"}, {"pkg/b.py": module(23)})
+    assert bad == [f"pkg/b.py is new with a maintainability index of {low:.2f}; a new module needs at least 20: "
+                   "split it by purpose or simplify its functions."]
+    bad, _ = _ratchet(tmp_path / "2", {"pkg/a.py": "A = 1\n"}, {"pkg/b.py": module(22)})
+    assert bad == []
+
+
+def test_the_maintainability_rules_are_information_only(tmp_path):
+    assert qm.MAINTAINABILITY_ENFORCED is False                                # the user's decision, 2026-12-10
+    module = "\n\n".join(_branchy(f"k{i}", 3) for i in range(23))           # a new module of 19.25
+    bad, notes = _ratchet(tmp_path / "1", {"pkg/a.py": "A = 1\n"}, {"pkg/b.py": module})
+    assert bad == []
+    assert [n for n in notes if "maintainability" in n] == [
+        "For information (maintainability is not enforced): pkg/b.py is new with a maintainability index of 19.25; "
+        "a new module needs at least 20: split it by purpose or simplify its functions."]
+    smaller = "\n\n".join(_branchy(f"g{i}", 4) for i in range(10))
+    bigger = smaller + "\n\n" + "\n\n".join(_branchy(f"h{i}", 9) for i in range(12))
+    bad, notes = _ratchet(tmp_path / "2", {"pkg/a.py": smaller}, {"pkg/a.py": bigger})
+    assert bad == [] and any(n.startswith("For information (maintainability is not enforced): pkg/a.py: "
+                                          "maintainability index") for n in notes)
+
+
+def _lines(n: int, name: str = "V") -> str:
+    """A module of ``n`` source lines."""
+    return "".join(f"{name}{i} = {i}\n" for i in range(n))
+
+
+def test_a_module_may_have_1000_source_lines_and_one_above_may_not_grow(tmp_path, monkeypatch):
+    assert _measure(_write(tmp_path / "count", {"pkg/a.py": _lines(1001)}))["modules"]["pkg/a.py"]["lines"] == 1001
+    before = {"pkg/long.py": _lines(1200), "pkg/short.py": _lines(900)}
+    bad, _ = _ratchet(tmp_path / "1", before, {"pkg/new.py": _lines(1000)})
+    assert _about(bad, "source lines") == []
+    bad, _ = _ratchet(tmp_path / "2", before, {"pkg/new.py": _lines(1001)})
+    assert _about(bad, "source lines") == ["pkg/new.py has 1,001 source lines; a module not above 1,000 in the "
+                                           "baseline (a new one too) may have at most 1,000: split it by purpose."]
+    bad, _ = _ratchet(tmp_path / "3", before, {"pkg/short.py": _lines(1001)})   # grown past 1,000
+    assert len(_about(bad, "pkg/short.py has 1,001 source lines")) == 1
+    bad, _ = _ratchet(tmp_path / "4", before, {"pkg/long.py": _lines(1201)})
+    assert _about(bad, "source lines") == ["pkg/long.py has 1,201 source lines, 1,200 in the baseline: a module "
+                                           "above 1,000 may not grow; move what was added, or more, into a module of "
+                                           "its own."]
+    bad, _ = _ratchet(tmp_path / "5", before, {"pkg/long.py": _lines(1100)})    # shorter: fine
+    assert _about(bad, "source lines") == []
+    assert qm.baseline_from(_measure(_write(tmp_path / "b", before)))["modules_above_length"] == {"pkg/long.py": 1200}
+    monkeypatch.setattr(qm, "MODULE_LENGTH_ENFORCED", False)
+    bad, notes = _ratchet(tmp_path / "6", before, {"pkg/long.py": _lines(1201)})
+    assert _about(bad, "source lines") == [] and any(n.startswith("For information (module length is not enforced): "
+                                                                  "pkg/long.py has 1,201") for n in notes)
+
+
+def test_duplicated_lines_may_not_rise_and_a_moved_block_is_no_new_copy(tmp_path):
     before = {"pkg/a.py": "def a(x, seen):\n" + BLOCK + "".join(f"\n\nU{i} = {i}\n" for i in range(20))}
     bad, _ = _ratchet(tmp_path / "1", before, {"pkg/b.py": "def b(x, seen):\n" + BLOCK})
-    assert len(bad) == 1 and bad[0].startswith("The duplication ratio rose from 0.00 %")
-    # Deleting code that was no copy raises the ratio, but adds no duplicated line.
+    assert bad == ["The duplicated code lines rose from 0 to 18 (0.00 % to 47.37 % of the code lines): 9 lines at "
+                   "pkg/a.py 2-10 (a), pkg/b.py 2-10 (b); share the code instead of copying it."]
     copies = {"pkg/a.py": before["pkg/a.py"], "pkg/b.py": "def b(x, seen):\n" + BLOCK}
+    # Deleting code that was no copy raises the ratio, but adds no duplicated line.
     bad, _ = _ratchet(tmp_path / "2", copies, {"pkg/a.py": "def a(x, seen):\n" + BLOCK})
     assert bad == []
+    # A copy moved to another module (and the function renamed): the same lines, no new copy.
+    bad, _ = _ratchet(tmp_path / "3", copies, {"pkg/b.py": None, "pkg/c.py": "def c(x, seen):\n" + BLOCK})
+    assert _about(bad, "duplicated") == []
 
 
 def test_fan_out_and_blast_radius_may_not_grow(tmp_path):
@@ -475,6 +598,23 @@ def test_fan_out_and_blast_radius_may_not_grow(tmp_path):
     assert len(bad) == 2 and {b.split(":")[0] for b in bad} == {"pkg/a.py", "pkg/c.py"}
 
 
+def test_no_new_import_cycle_and_no_cycle_gains_a_module(tmp_path):
+    before = {"pkg/a.py": "import pkg.b\n", "pkg/b.py": "def f():\n    import pkg.a\n", "pkg/c.py": "",
+              "pkg/d.py": "", "pkg/e.py": ""}
+    bad, _ = _ratchet(tmp_path / "1", before, {})
+    assert bad == []
+    bad, _ = _ratchet(tmp_path / "2", before, {"pkg/d.py": "import pkg.e\n", "pkg/e.py": "import pkg.d\n"})
+    assert _about(bad, "cycle") == ["A new import cycle of 2 modules (pkg.d -> pkg.e; pkg.e -> pkg.d): one of them "
+                                    "imports another that imports it back; move what both need into a module of "
+                                    "its own."]
+    bad, _ = _ratchet(tmp_path / "3", before, {"pkg/b.py": "def f():\n    import pkg.c\n",
+                                               "pkg/c.py": "import pkg.a\n"})
+    assert _about(bad, "cycle") == ["The import cycle of pkg.a, pkg.b gained pkg.c (pkg.a -> pkg.b; pkg.b -> pkg.c "
+                                    "(in a function); pkg.c -> pkg.a): do without the import that closes the loop."]
+    bad, notes = _ratchet(tmp_path / "4", before, {"pkg/b.py": ""})            # the cycle broken
+    assert bad == [] and any("cycle(s) of the baseline are gone" in n for n in notes)
+
+
 def test_class_coupling_may_not_rise_above_its_baseline_or_the_threshold(tmp_path):
     def cls(n):
         names = ", ".join(f"Part{i}" for i in range(n))
@@ -484,11 +624,11 @@ def test_class_coupling_may_not_rise_above_its_baseline_or_the_threshold(tmp_pat
     bad, _ = _ratchet(tmp_path / "2", {"pkg/a.py": cls(25)}, {"pkg/a.py": cls(26)})
     assert _about(bad, "Class") == ["Class Big (pkg/a.py, line 4) uses 26 other classes and modules, more than "
                                     "its baseline of 25: give part of its work to another class."]
-    bad, _ = _ratchet(tmp_path / "3", {"pkg/a.py": cls(5)}, {"pkg/a.py": cls(20)})
+    bad, _ = _ratchet(tmp_path / "3", {"pkg/a.py": cls(5)}, {"pkg/a.py": cls(15)})
     assert _about(bad, "Class") == []
-    bad, _ = _ratchet(tmp_path / "4", {"pkg/a.py": cls(5)}, {"pkg/a.py": cls(21)})
-    [only] = _about(bad, "Class")
-    assert "uses 21" in only and "may use at most 20" in only
+    bad, _ = _ratchet(tmp_path / "4", {"pkg/a.py": cls(5)}, {"pkg/a.py": cls(16)})
+    assert _about(bad, "Class") == ["Class Big (pkg/a.py, line 4) uses 16 other classes and modules; a class not in "
+                                    "the baseline may use at most 15: give part of its work to another class."]
 
 
 def test_coverage_may_not_fall_more_than_the_tolerance(tmp_path):
@@ -497,19 +637,326 @@ def test_coverage_may_not_fall_more_than_the_tolerance(tmp_path):
     for covered, branches, expected in [(799, 60, 0), (798, 60, 1), (800, 59, 1), (700, 40, 2), (900, 90, 0)]:
         now = _coverage_json(tmp_path / "now.json", {"pkg/a.py": (1000, covered, 100, branches)})
         bad, _ = _ratchet(tmp_path / f"{covered}_{branches}", files, {}, coverage=(then, now))
-        assert len(bad) == expected, (covered, branches, bad)
+        assert len(_about(bad, "Total")) == expected, (covered, branches, bad)
     now = _coverage_json(tmp_path / "now.json", {"pkg/a.py": (1000, 700, 100, 40)})
     bad, _ = _ratchet(tmp_path / "words", files, {}, coverage=(then, now))
-    assert bad == ["Total line coverage fell from 80.00 % to 70.00 %: test the new code.",
-                   "Total branch coverage fell from 60.00 % to 40.00 %: test the new code."]
+    assert _about(bad, "Total") == ["Total line coverage fell from 80.00 % to 70.00 %: test the new code.",
+                                    "Total branch coverage fell from 60.00 % to 40.00 %: test the new code."]
 
+
+def test_a_module_may_not_lose_coverage_beyond_its_tolerance(tmp_path):
+    # pkg/big.py keeps the total within its own tolerance: only the module's floor can catch pkg/a.py.
+    files = {"pkg/a.py": "A = 1\n", "pkg/big.py": "B = 1\n"}
+    tl, tb = qm.MODULE_COVERAGE_TOLERANCE["line"], qm.MODULE_COVERAGE_TOLERANCE["branch"]
+    then = _coverage_json(tmp_path / "then.json", {"pkg/a.py": (100, 80, 40, 30),
+                                                    "pkg/big.py": (90000, 90000, 9000, 9000)})
+
+    def run(name, a):
+        now = _coverage_json(tmp_path / f"{name}.json", {"pkg/a.py": a, "pkg/big.py": (90000, 90000, 9000, 9000)})
+        bad, _ = _ratchet(tmp_path / name, files, {}, coverage=(then, now))
+        assert _about(bad, "Total") == []
+        return _about(bad, "pkg/a.py")
+
+    assert run("within", (100, 80 - tl, 40, 30 - tb)) == []
+    allowed = f", more than the {tl} allowed" if tl else ""
+    assert run("lines", (100, 79 - tl, 40, 30)) == [
+        f"pkg/a.py: line coverage {79 - tl:.2f} % ({79 - tl} of 100 statements), down from 80.00 % in the baseline: "
+        f"{tl + 1:.1f} statements short of its floor{allowed}: test what lost its tests."]
+    [only] = run("branches", (100, 80, 40, 29 - tb))
+    assert only.startswith("pkg/a.py: branch coverage ") and f"{tb + 1:.1f} branches short of its floor" in only
+    # Measured against the floor's share, not its count: 100 new statements, covered as well as the old ones.
+    assert run("grown", (200, 160 - tl, 40, 30)) == []
+    assert len(run("grown_less", (200, 159 - tl, 40, 30))) == 1
+
+
+def test_a_module_with_code_must_be_in_the_coverage_data(tmp_path):
+    files = {"pkg/a.py": "A = 1\n", "pkg/b.py": "B = 1\n", "pkg/empty.py": '"""Only a docstring."""\n',
+             "pkg/gone.py": "C = 1\n"}
+    report = _coverage_json(tmp_path / "c.json", {"pkg/a.py": (1, 1, 0, 0)})
+    bad, _ = _ratchet(tmp_path / "1", files, {}, coverage=(report, report))
+    assert bad == [f"pkg/{m}.py is not in the coverage data, and no omit entry of pyproject.toml leaves it out: no "
+                   "test imports it; test it (or omit it, with the reason on the entry's line)." for m in ("b", "gone")]
+    toml = '[tool.coverage.run]\nomit = [\n    "pkg/b.py",  # a script for a user to run by hand\n    "pkg/go*",  # ' \
+           'generated\n]\n'
+    bad, _ = _ratchet(tmp_path / "2", files | {"pyproject.toml": toml}, {}, coverage=(report, report))
+    assert bad == []
+
+
+# ---- Changed code: git, the changed lines and their coverage ------------------------------------------------
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+
+
+def _git(root: Path, *args: str) -> str:
+    run = subprocess.run(["git", "-c", "user.name=Q0", "-c", "user.email=q0@example.invalid", "-c",
+                          "commit.gpgsign=false", "-c", "core.autocrlf=false", *args], cwd=root,
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    return run.stdout
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    """An empty git repository; git reads none of the user's configuration."""
+    config = tmp_path / "gitconfig"
+    config.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    root = tmp_path / "tree"
+    root.mkdir()
+    _git(root, "init", "-q")
+    return root
+
+
+def _commit(root: Path, files: dict) -> None:
+    _write(root, files)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+
+
+MODULE_A = '''\
+def one(x):
+    y = x + 1
+    z = y * 2
+    return z
+
+
+def two(x):
+    a = 1
+    b = 2
+    c = 3
+    return a + b + c + x
+
+
+class K:
+    def m(self):
+        return 1
+
+
+NOTE = """
+-- a line that looks like a diff header when it is removed
+"""
+'''
+LONG = "".join(f"V{i} = {i}\n" for i in range(12))
+
+
+@needs_git
+def test_the_changed_lines_are_git_diffs_and_files_git_does_not_track(repo):
+    _commit(repo, {"pkg/__init__.py": "", "pkg/a.py": MODULE_A, "pkg/moved.py": LONG, "pkg/kept.py": LONG,
+                   "pkg/data.txt": "x\n"})
+    _write(repo, {"pkg/a.py": MODULE_A.replace("z = y * 2", "z = y * 3").replace("    b = 2\n", "")
+                  .replace("-- a line", "++ a line"),
+                  "pkg/new.py": "def n():\n    return 2\n", "pkg/data.txt": "y\n"})
+    _git(repo, "mv", "pkg/moved.py", "pkg/renamed.py")          # moved, and one line changed
+    _write(repo, {"pkg/renamed.py": LONG.replace("V5 = 5", "V5 = 50")})
+    changes = qm.changed_lines(repo, "pkg", "HEAD")
+    assert changes.lines == {"pkg/a.py": {3, 19}, "pkg/new.py": {1, 2}, "pkg/renamed.py": {6}}
+    assert changes.deletions == {"pkg/a.py": {8}}               # "b = 2" (line 9) removed after line 8
+    assert changes.new == {"pkg/new.py"}
+    changed = qm.measure(repo, "pkg", {}, base="HEAD")["changed"]
+    assert changed["functions"] == ["pkg/a.py::one", "pkg/a.py::two", "pkg/new.py::n"]   # not K.m
+    assert changed["classes"] == []
+    assert changed["files"]["pkg/new.py"] == {"lines": 2, "new": True}
+
+
+@needs_git
+def test_a_clean_tree_has_no_changed_lines_and_passes(repo):
+    _commit(repo, {"pkg/a.py": MODULE_A + "\n\n" + _branchy("legacy", 15)})
+    base = qm.baseline_from(qm.measure(repo, "pkg", {}))
+    metrics = qm.measure(repo, "pkg", {}, base="HEAD")
+    assert metrics["changed"]["files"] == {} and metrics["changed"]["functions"] == []
+    bad, notes = qm.check(metrics, base)
+    assert bad == [] and NO_BASE not in notes
+
+
+def _lines_and_branches(ifs: int, missed_lines=(), missed_branches=()):
+    """The coverage entry of ``def f(x):`` with ``ifs`` decisions from line 2 (if, then its body), and
+    ``return x``: every line and branch run but the missed ones."""
+    lines = list(range(1, 2 + 2 * ifs + 1))
+    arcs = [[2 + 2 * i, 3 + 2 * i] for i in range(ifs)] + [[2 + 2 * i, 4 + 2 * i] for i in range(ifs)]
+    return {"executed": [n for n in lines if n not in missed_lines], "missing": list(missed_lines),
+            "executed_branches": [a for a in arcs if a not in missed_branches], "missing_branches":
+            [a for a in arcs if a in missed_branches]}
+
+
+@needs_git
+def test_changed_lines_must_be_run_and_their_branches_taken(repo, tmp_path):
+    _commit(repo, {"pkg/a.py": "def f(x):\n    return x\n"})
+    base = qm.baseline_from(qm.measure(repo, "pkg", {}))
+    _write(repo, {"pkg/a.py": "def f(x):\n" + "".join(f"    if x == {i}:\n        x += {i}\n" for i in range(5))
+                  + "    return x\n"})                       # lines 2 to 11 changed: 10 statements, 10 branches
+
+    def run(name, **missed):
+        report = _coverage_json(tmp_path / f"{name}.json", {"pkg/a.py": _lines_and_branches(5, **missed)})
+        metrics = qm.measure(repo, "pkg", {}, coverage=report, base="HEAD")
+        return _about(qm.check(metrics, base)[0], "changed since"), metrics["changed"]["coverage"]
+
+    bad, cov = run("all")
+    assert bad == []
+    assert (cov["lines"], cov["covered_lines"], cov["branches"], cov["covered_branches"]) == (10, 10, 10, 10)
+    bad, cov = run("one_line", missed_lines=[11])               # 9 of 10: 90 %
+    assert bad == ["9 of the 10 executable lines changed since HEAD (90.0 %) ran in the tests, below 95 %; not run: "
+                   "pkg/a.py:11 (f) (all in quality/REPORT.md): test them."]
+    assert cov["uncovered_lines"] == ["pkg/a.py:11 (f)"]
+    bad, _ = run("one_branch", missed_branches=[[10, 12]])       # 9 of 10 branches: 90 %, enough
+    assert bad == []
+    bad, cov = run("two_branches", missed_branches=[[10, 12], [8, 9]])
+    assert bad == ["8 of the 10 branches on lines changed since HEAD (80.0 %) were taken in the tests, below 90 %; "
+                   "not taken: pkg/a.py:8 (f) to line 9, pkg/a.py:10 (f) to line 12: test both ways out of each "
+                   "decision."]
+
+
+@needs_git
+def test_a_changed_module_no_test_imports_fails_and_an_omitted_one_is_noted(repo, tmp_path):
+    toml = '[tool.coverage.run]\nomit = [\n    "pkg/tool.py",  # a script for a user to run by hand\n]\n'
+    _commit(repo, {"pkg/a.py": "A = 1\n", "pyproject.toml": toml})
+    report = _coverage_json(tmp_path / "c.json", {"pkg/a.py": (1, 1, 0, 0)})
+    base = qm.baseline_from(qm.measure(repo, "pkg", {}, coverage=report))
+    _write(repo, {"pkg/new.py": "def g():\n    return 1\n", "pkg/tool.py": "T = 1\n"})
+    bad, notes = qm.check(qm.measure(repo, "pkg", {}, coverage=report, base="HEAD"), base)
+    assert bad == ["pkg/new.py is not in the coverage data, and no omit entry of pyproject.toml leaves it out: no "
+                   "test imports it; test it (or omit it, with the reason on the entry's line)."]
+    assert "pkg/tool.py changed, and coverage leaves it out (an omit entry of pyproject.toml)." in notes
+
+
+@needs_git
+@pytest.mark.parametrize("flag", ["--check", "--update-baseline"])
+def test_an_unknown_base_is_refused_with_a_sentence(repo, tmp_path, capsys, flag):
+    _commit(repo, {"pkg/a.py": "A = 1\n"})
+    out = tmp_path / "q"
+    assert _main(repo, out, "--update-baseline") == 0
+    with pytest.raises(SystemExit) as exc:
+        _main(repo, out, flag, "--base", "no-such-ref")
+    assert exc.value.code == 2
+    assert "--base no-such-ref: no such commit in" in capsys.readouterr().err
+
+
+def test_a_base_outside_a_git_repository_is_refused(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))   # git looks no higher for a repository
+    root = _write(tmp_path / "tree", {"pkg/a.py": "A = 1\n"})
+    with pytest.raises(SystemExit) as exc:
+        _main(root, tmp_path / "q", "--base", "HEAD")
+    assert exc.value.code == 2 and "--base HEAD: no such commit in" in capsys.readouterr().err
+
+
+def test_git_paths_are_unquoted():
+    assert qm._unquote('"b/pkg/a\\"b.py"') == 'b/pkg/a"b.py'
+    assert qm._unquote("b/pkg/plain.py") == "b/pkg/plain.py"
+
+
+# ---- Exclusions ------------------------------------------------------------------------------------------
+
+def test_every_exclusion_states_its_reason(tmp_path):
+    source = ("x = 1  # pragma: no cover\n"
+              "y = 2  # pragma: no cover - Windows only\n"
+              "if y:  # pragma: no branch - y is always set\n"
+              "    pass\n"
+              "def f():  # pragma: no mutate block\n"
+              "    # pragma: no mutate start - a log line\n"
+              "    print('# pragma: no cover')\n"
+              "    # pragma: no mutate end\n")
+    toml = ('[tool.coverage.run]\nsource = ["pkg"]\nomit = [\n    "pkg/gen/*",  # generated by the build\n'
+            '    "pkg/x.py",\n]\n\n[tool.mutmut]\ndo_not_mutate = [\n    "pkg/slow.py",  # minutes per mutant\n]\n')
+    root = _write(tmp_path, {"pkg/a.py": source, "pkg/v.py": "V = 1\n", "pyproject.toml": toml})
+    found = qm.measure(root, "pkg", {"pkg/v.py": "third-party"})["exclusions"]
+    assert [(e["kind"], e["where"], e["reason"]) for e in found] == [
+        ("pragma: no cover", "pkg/a.py:1", None),
+        ("pragma: no cover", "pkg/a.py:2", "Windows only"),
+        ("pragma: no branch", "pkg/a.py:3", "y is always set"),
+        ("pragma: no mutate block", "pkg/a.py:5", None),
+        ("pragma: no mutate start", "pkg/a.py:6", "a log line"),     # its "end" is no exclusion of its own
+        ("omit entry", "pyproject.toml [tool.coverage.run] omit: pkg/gen/*", "generated by the build"),
+        ("omit entry", "pyproject.toml [tool.coverage.run] omit: pkg/x.py", None),
+        ("do_not_mutate entry", "pyproject.toml [tool.mutmut] do_not_mutate: pkg/slow.py", "minutes per mutant"),
+        ("left out by scripts/quality_metrics.py", "pkg/v.py", "third-party"),
+    ]
+    base = qm.baseline_from(qm.measure(root, "pkg", {"pkg/v.py": "third-party"}))
+    bad, _ = qm.check(qm.measure(root, "pkg", {"pkg/v.py": "third-party"}), base)
+    assert bad == [
+        "pkg/a.py:1: pragma: no cover without a reason: write it as '# pragma: no cover - <the reason>'.",
+        "pkg/a.py:5: pragma: no mutate block without a reason: write it as '# pragma: no mutate block - <the reason>'.",
+        "pyproject.toml [tool.coverage.run] omit: pkg/x.py: omit entry without a reason: write the reason as a "
+        "comment on the entry's line, the entry alone on it.",
+    ]
+
+
+def test_the_number_of_exclusions_may_not_grow(tmp_path):
+    before = {"pkg/a.py": "x = 1  # pragma: no cover - Windows only\n"}
+    bad, _ = _ratchet(tmp_path / "1", before, {})
+    assert bad == []
+    bad, _ = _ratchet(tmp_path / "2", before, {"pkg/b.py": "y = 1  # pragma: no cover - macOS only\n"})
+    assert bad == ["2 exclusions leave code out of a measurement, 1 in the baseline (new: pragma: no cover "
+                   "pkg/b.py): leave the code in; if the reason holds, update the baseline so the review sees it."]
+    bad, _ = _ratchet(tmp_path / "3", before, {"pkg/a.py": "x = 1  # pragma: no cover - Linux only\n"})
+    assert bad == []                                             # the same exclusion, its reason reworded
+
+
+# ---- The baseline ----------------------------------------------------------------------------------------
 
 def test_update_baseline_keeps_the_coverage_when_none_is_given(tmp_path):
     root = _write(tmp_path / "tree", {"pkg/a.py": "A = 1\n"})
     report = _coverage_json(tmp_path / "cov.json", {"pkg/a.py": (10, 8, 4, 2)})
     first = qm.baseline_from(qm.measure(root, "pkg", {}, coverage=report))
     assert first["coverage"] == {"line": 80.0, "branch": 50.0}
-    assert qm.baseline_from(qm.measure(root, "pkg", {}), first)["coverage"] == {"line": 80.0, "branch": 50.0}
+    assert first["coverage_modules"] == {"pkg/a.py": {"statements": 10, "covered_lines": 8, "branches": 4,
+                                                      "covered_branches": 2}}
+    again = qm.baseline_from(qm.measure(root, "pkg", {}), first)
+    assert (again["coverage"], again["coverage_modules"]) == (first["coverage"], first["coverage_modules"])
+
+
+def test_update_baseline_keeps_a_floor_the_measurement_is_below_within_the_tolerance(tmp_path):
+    root = _write(tmp_path / "tree", {"pkg/a.py": "A = 1\n"})
+    tl, tb = qm.MODULE_COVERAGE_TOLERANCE["line"], qm.MODULE_COVERAGE_TOLERANCE["branch"]
+    report = _coverage_json(tmp_path / "cov.json", {"pkg/a.py": (1000, 800, 100, 60)})
+    measured = qm.measure(root, "pkg", {}, coverage=report)
+
+    def module(lines, branches):
+        return {"pkg/a.py": {"statements": 1000, "covered_lines": lines, "branches": 100, "covered_branches": branches}}
+
+    within = {"coverage": {"line": 80.05, "branch": 60.0}, "coverage_modules": module(800 + tl, 60 + tb),
+              "maintainability": {"pkg/a.py": 100.5}}
+    new = qm.baseline_from(measured, within)
+    assert new["coverage"] == {"line": 80.05, "branch": 60.0}     # 0.05 below: noise, the floor stays
+    assert new["coverage_modules"] == module(800 + tl, 60 + tb)
+    assert new["maintainability"]["pkg/a.py"] == 100.5
+    beyond = {"coverage": {"line": 81.0, "branch": 60.0}, "coverage_modules": module(801 + tl, 61 + tb),
+              "maintainability": {"pkg/a.py": 102.0}}
+    new = qm.baseline_from(measured, beyond)
+    assert new["coverage"]["line"] == 80.0 and new["maintainability"]["pkg/a.py"] == 100.0   # beyond: written
+    assert new["coverage_modules"] == module(800, 60)
+
+
+# ---- The release targets ----------------------------------------------------------------------------------
+
+def test_the_release_targets_leave_the_desktop_gui_out_and_list_each_owners_work(tmp_path, monkeypatch):
+    root = _write(tmp_path, {"pkg/calculation/c.py": _branchy("calc", 15) + "\n\n" + _branchy("ok", 2),
+                             "pkg/miscellaneous/GUI/g.py": _branchy("gui", 11),
+                             "pkg/x.py": _branchy("rest", 10)})
+    report = _coverage_json(tmp_path / "c.json", {"pkg/calculation/c.py": (100, 90, 10, 9),
+                                                  "pkg/miscellaneous/GUI/g.py": (100, 10, 10, 1),
+                                                  "pkg/x.py": (100, 100, 10, 10)})
+    release = _measure(root, coverage=report)["release"]
+    assert release["scope"] == ["Q1", "Q2"]
+    assert release["targets"][:3] == [
+        {"target": "Line coverage 95 %", "today": "95.0 %", "distance": "0 statements more to cover"},
+        {"target": "Branch coverage 90 %", "today": "95.0 %", "distance": "0 branches more to cover"},
+        {"target": "No function above complexity 10 (15 as the step between)", "today": "2 above 10, 1 above 15",
+         "distance": "2 functions to split"}]
+    q1 = release["owners"]["Q1"]
+    assert q1["functions_above"] == [{"function": "pkg/calculation/c.py::calc", "complexity": 16, "line": 1}]
+    assert q1["coverage_short"] == [{"module": "pkg/calculation/c.py", "line": 90.0, "branch": 90.0,
+                                     "statements_to_cover": 5, "branches_to_cover": 0}]
+    assert [f["function"] for f in release["owners"]["M5"]["functions_above"]] == ["pkg/miscellaneous/GUI/g.py::gui"]
+    assert release["owners"]["Q2"]["modules_above_length"] == []
+    long = _measure(_write(tmp_path / "long", {"pkg/calculation/big.py": _lines(1001)}))["release"]
+    assert long["owners"]["Q1"]["modules_above_length"] == [{"module": "pkg/calculation/big.py", "lines": 1001}]
+    assert {"target": "No module above 1,000 source lines (the module-length rule)", "today": "1 modules above it",
+            "distance": "1 modules to split by purpose"} in long["targets"]
+    mi = [t for t in release["targets"] if "maintainability" in t["target"]][0]
+    assert mi["distance"].startswith("a warning")
+    monkeypatch.setattr(qm, "MAINTAINABILITY_AT_RELEASE", "target")
+    mi = [t for t in _measure(root)["release"]["targets"] if "maintainability" in t["target"]][0]
+    assert mi["distance"] == "0 modules to split or simplify"
 
 
 # ---- The command line --------------------------------------------------------------------------------
@@ -532,7 +979,21 @@ def test_check_exits_1_with_a_sentence_per_regression_and_0_otherwise(tmp_path, 
     report = (out / "REPORT.md").read_text(encoding="utf-8")
     assert "regression(s)** against `quality/baseline.json`." in report
     assert "- f (pkg/a.py, line 1) has a cyclomatic complexity of 13" in report
+    assert "## Release targets" in report and "## Exclusions" in report and "## Changed code" in report
     assert json.loads((out / "metrics.json").read_text(encoding="utf-8"))["functions"]["pkg/a.py::f"]["complexity"] == 13
+
+
+def test_a_baseline_written_by_an_older_script_is_refused(tmp_path, capsys):
+    root = _write(tmp_path / "tree", {"pkg/a.py": "A = 1\n"})
+    out = tmp_path / "quality"
+    assert _main(root, out, "--update-baseline") == 0
+    old = json.loads((out / "baseline.json").read_text(encoding="utf-8"))
+    del old["coverage_modules"], old["exclusions"]
+    (out / "baseline.json").write_text(json.dumps(old), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        _main(root, out, "--check")
+    assert exc.value.code == 2
+    assert "has no coverage_modules, exclusions: it was written by an older script" in capsys.readouterr().err
 
 
 def test_the_files_are_the_same_for_the_same_tree(tmp_path):
@@ -574,13 +1035,40 @@ def test_ci_installs_the_radon_the_baseline_was_measured_with():
     assert pin == f"radon>={baseline['tools']['radon']},<={baseline['tools']['radon']}"
 
 
+def test_ci_checks_the_changed_code_against_the_base_of_the_change():
+    workflow = (REPO / ".github" / "workflows" / "quality.yml").read_text(encoding="utf-8")
+    metrics = workflow[workflow.index("  metrics:"):]
+    assert "fetch-depth: 2" in metrics
+    assert re.search(r"quality_metrics\.py --check[^\n]*\\\n[^\n]*--coverage coverage-data/coverage\.json", metrics)
+    assert '--base "$BASE"' in metrics
+
+
 def test_the_committed_baseline_matches_the_script(tmp_path):
     baseline = json.loads((REPO / "quality" / "baseline.json").read_text(encoding="utf-8"))
-    expected = {"about", "tools", "functions_above_threshold", "classes_above_threshold", "maintainability",
-                "imports", "blast_radius", "duplication", "coverage"}
-    assert set(baseline) == expected
-    assert all(cc > qm.CC_THRESHOLD for cc in baseline["functions_above_threshold"].values())
+    assert set(baseline) == set(qm.BASELINE_KEYS)
+    debt = baseline["functions_above_threshold"]
+    assert all(d["complexity"] > qm.CC_THRESHOLD for d in debt.values())
+    assert all(d["owner"] == qm.owner_of(key.split("::")[0]).name for key, d in debt.items())
     assert all(cbo > qm.CBO_THRESHOLD for cbo in baseline["classes_above_threshold"].values())
+    assert all(set(f) == {"statements", "covered_lines", "branches", "covered_branches"}
+               for f in baseline["coverage_modules"].values())
+
+
+def test_every_exclusion_of_the_package_states_its_reason():
+    found = qm.exclusions(REPO, qm.discover(REPO, qm.PACKAGE, qm.EXCLUDED))
+    assert found and [e["where"] for e in found if not e["reason"]] == []
+
+
+def test_mutmut_is_a_pinned_developer_tool_that_writes_nothing_into_the_repository():
+    pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    assert not any(d.startswith("mutmut") for d in pyproject["project"]["dependencies"])
+    [pin] = [d for d in pyproject["project"]["optional-dependencies"]["dev"] if d.startswith("mutmut")]
+    low, high = re.fullmatch(r"mutmut>=([\d.]+),<=([\d.]+); .*", pin).groups()
+    assert low and high
+    # libcst, which mutmut needs, publishes no build for Intel Macs: without it there the dev extra installs.
+    assert "platform_machine != 'x86_64'" in pin
+    assert pyproject["tool"]["mutmut"]["source_paths"] == ["meg_qc/"]
+    assert "mutants/" in (REPO / ".gitignore").read_text(encoding="utf-8").splitlines()
 
 
 @pytest.mark.parametrize("flag", ["--check", "--update-baseline"])
