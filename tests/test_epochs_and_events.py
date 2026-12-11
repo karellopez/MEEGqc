@@ -137,8 +137,10 @@ def _objs(**types):
 
 
 def test_channel_types_a_run_cannot_do_stop_it():
-    with pytest.raises(ValueError, match="No valid channel types to analyze"):
+    with pytest.raises(ValueError) as stopped:
         imq.check_chosen_ch_types(["ecg"], _objs(mag=2))
+    assert str(stopped.value) == ("No channel type to analyze: [GENERAL] ch_types names none of the types MEEGqc "
+                                  "analyzes (eeg, grad, mag).")
     with pytest.raises(ValueError, match="There are no magnetometers, gradiometers, nor EEG channels"):
         imq.check_chosen_ch_types(["mag"], _objs(mag=0, grad=0, eeg=0))
 
@@ -169,3 +171,8 @@ def test_a_drift_that_fails_is_recorded_and_the_digitization_that_cannot_be_made
     monkeypatch.setattr(imq, "digitization", lambda *a: (_ for _ in ()).throw(KeyError("dig")))
     assert imq._digitization_derivs(None, None, "f.fif", None, {"mag": ["A"]}) == []
     assert "The digitization table could not be made (KeyError: 'dig')." in capsys.readouterr().out
+
+
+def test_an_empty_event_summary_gives_no_html():
+    """No event summary (the epoching found nothing to summarize): nothing for the report."""
+    assert imq._build_epoch_summary_html({}) == ""

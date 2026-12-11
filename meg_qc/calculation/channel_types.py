@@ -36,7 +36,7 @@ The names, matched ignoring case, each a rule MNE or the recording systems use:
 from __future__ import annotations
 
 import re
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import mne
 from mne.io.constants import FIFF
@@ -128,13 +128,21 @@ def corrections(raw, channels_df) -> Tuple[Dict[str, str], Dict[str, str]]:
 
 
 def _listed(changed: Dict[str, str]) -> str:
-    items = list(changed.items())
-    return ", ".join(f"{k}→{v}" for k, v in items[:10]) + ("..." if len(items) > 10 else "")
+    """Every channel of ``changed`` (each name with its new MNE type), grouped
+    by the type each became, the types in the order they first come:
+    ``ecg (EKG1, EKG2); emg (Chin1, LLeg)``. Never cut (C4.1): ds007347
+    types 70 channels by their names, and up to C4 the note named ten and
+    ended in "...", so a report could never say the rest."""
+    groups: Dict[str, List[str]] = {}
+    for name, kind in changed.items():
+        groups.setdefault(kind, []).append(name)
+    return '; '.join(f'{kind} ({", ".join(names)})' for kind, names in groups.items())
 
 
 def said(from_tsv: Dict[str, str], by_name: Dict[str, str], after: str = '') -> str:
     """What was changed, in the sentence the report shows (``after``: how,
-    when the conflicting projectors had to go first)."""
+    when the conflicting projectors had to go first): every channel named,
+    grouped by its new type (:func:`_listed`)."""
     parts = [f'Corrected channel types from BIDS channels.tsv for {len(from_tsv)} channel(s){after}: '
              f'{_listed(from_tsv)}'] if from_tsv else []
     if by_name:

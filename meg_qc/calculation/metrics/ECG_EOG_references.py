@@ -5,7 +5,7 @@ reconstructed from the magnetometers; each reference checked, and every
 channel ranked against it (the analysis itself:
 :mod:`meg_qc.calculation.metrics.ECG_EOG_meg_qc`)."""
 import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Sequence, Union
 
 import mne
@@ -16,11 +16,12 @@ from scipy.signal import find_peaks
 from meg_qc.calculation.loading import load_data
 from meg_qc.calculation.metrics import blinks
 from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (
+    NO_EOG_CHANNEL, PLUGIN_FAILED, REFERENCE_PROBLEMS,
     _reconstructed_ecg, align_mean_rwave, alignment_score, calculate_artifacts_on_channels,
     check_mean_wave, find_affected_by_amplitude_ratio, find_affected_by_correlation,
     find_affected_by_similarity_score, get_ECG_data_choose_method,
-    find_heartbeats, flat_channels_note, get_EOG_data, make_simple_metric_ECG_EOG, shown_name, unranked_type_note,
-    with_type_notes,
+    find_heartbeats, flat_channels_note, get_EOG_data, make_simple_metric_ECG_EOG, mean_wave_problems, shown_name,
+    unranked_type_note, with_type_notes,
 )
 from meg_qc.calculation.objects import QC_derivative, chs_dict_to_csv
 
@@ -382,8 +383,9 @@ def _analyze_plugin_reference(raw, kind: str, ref, *, params, params_internal, c
         signal, kind, events, tmin, tmax, sfreq, params_internal, thresh)
     text += ' ' + checked
     suffix = '' if as_main else ref.source
+    problems = mean_wave_problems(mean_good, n_events)
     simple = {'description': text, 'n_events': n_events, 'events_rate_per_min': rate,
-              'mean_waveform_ok': bool(mean_good)}
+              'mean_waveform_ok': bool(mean_good), REFERENCE_PROBLEMS: problems}
     if not mean_good or n_events == 0:
         return [_plugin_table(ref, kind, signal, events, sfreq, mean_wave, mean_time, agreement, suffix)], \
             simple, text, False
@@ -403,6 +405,7 @@ def _analyze_plugin_reference(raw, kind: str, ref, *, params, params_internal, c
                                             {m: notes.get(m, '') for m in ('mag', 'grad', 'eeg')}, ref.method)
         simple['n_events'], simple['events_rate_per_min'] = n_events, rate
     simple['description'] = text
+    simple[REFERENCE_PROBLEMS] = problems
     return derivs, simple, text, True
 
 
@@ -499,16 +502,18 @@ class _Context:
     def thresh(self) -> float:
         return self.params['thresh_lvl_peakfinder']
 
-    def stood_in(self, ref, lead: str, own) -> tuple:
+    def stood_in(self, ref, lead: str, own, problems: list) -> tuple:
         """The analysis of a plugin's reference standing in for the
         recording's own (:func:`_analyze_plugin_reference`), its text and
-        description led by ``lead``: ``(the main analysis' result, whether
-        the plugin's reference passed its checks)``."""
+        description led by ``lead``, its problems by ``problems`` (those met
+        before it, which ``lead`` says): ``(the main analysis' result,
+        whether the plugin's reference passed its checks)``."""
         derivs, simple, text, ok = _analyze_plugin_reference(
             self.raw, self.kind, ref, params=self.params, params_internal=self.params_internal,
             channels=self.channels, chs_by_lobe=self.chs_by_lobe, m_or_g_chosen=self.m_or_g_chosen, as_main=True)
         simple = dict(simple)
         simple['description'] = lead + simple['description']
+        simple[REFERENCE_PROBLEMS] = problems + simple[REFERENCE_PROBLEMS] + ([] if ok else [PLUGIN_FAILED])
         return (derivs, simple, lead + text, [], ref, own), ok
 
     def time_vector(self) -> np.ndarray:
@@ -635,6 +640,8 @@ class _EcgReference:
     data: object
     events: object
     plugins_tried: bool = False
+    #: What went wrong in finding it (:data:`REFERENCE_PROBLEMS`), as its text says.
+    problems: list = field(default_factory=list)
 
 
 def _ecg_lead(ecg_str: str, reason: str, ref) -> str:
@@ -652,18 +659,21 @@ def _ecg_reference(ctx: _Context):
     plugin's reference (MEGnet, computed only now); then MNE's
     reconstruction from the magnetometers. ``(a plugin's analysis that
     stood in, or None; the reference otherwise)``."""
-    use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes = get_ECG_data_choose_method(
+    use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes, problems = get_ECG_data_choose_method(
         ctx.raw, ctx.params, reconstruct=False)
     if use_method != 'needs_reconstruction':
-        return None, _EcgReference(use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes)
+        return None, _EcgReference(use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes, problems=problems)
     ref = stand_in_reference(ctx.references, 'ECG')
     if ref is not None:
-        result, ok = ctx.stood_in(ref, _ecg_lead(ecg_str, 'No usable recorded ECG.', ref), _no_heartbeats())
+        result, ok = ctx.stood_in(ref, _ecg_lead(ecg_str, 'No usable recorded ECG.', ref), _no_heartbeats(),
+                                  problems)
         if ok:
             return result, None
         ecg_str += f'<br>{ref.label}\'s heartbeats failed their checks too.<br>'
-    use_method, text, ecg_ch_name, ecg_data, event_indexes = _reconstructed_ecg(ctx.raw, ctx.params)
-    return None, _EcgReference(use_method, ecg_str + text, ecg_ch_name, ecg_data, event_indexes, True)
+        problems = problems + [PLUGIN_FAILED]
+    use_method, text, ecg_ch_name, ecg_data, event_indexes, more = _reconstructed_ecg(ctx.raw, ctx.params)
+    return None, _EcgReference(use_method, ecg_str + text, ecg_ch_name, ecg_data, event_indexes, True,
+                               problems + more)
 
 
 def _own_ecg_events(found: _EcgReference) -> tuple:
@@ -690,9 +700,9 @@ def _ecg_skipped(ctx: _Context, found: _EcgReference, own_events) -> tuple:
     ref = None if found.plugins_tried else stand_in_reference(ctx.references, 'ECG')
     if ref is not None:
         return ctx.stood_in(ref, _ecg_lead(found.text, 'No recorded or reconstructed ECG.', ref),
-                            _no_heartbeats())[0]
+                            _no_heartbeats(), found.problems)[0]
     print('___MEGqc___: ECG metric skipped - no ECG channel available.')
-    return [], {'description': found.text}, found.text, [], None, own_events
+    return [], {'description': found.text, REFERENCE_PROBLEMS: found.problems}, found.text, [], None, own_events
 
 
 def _heartbeat_rate(ctx: _Context, found: _EcgReference) -> tuple:
@@ -708,9 +718,9 @@ def _heartbeat_rate(ctx: _Context, found: _EcgReference) -> tuple:
 
 
 def _failed_mean_heartbeat(ctx: _Context, found: _EcgReference, ecg_str: str, n_events: int, rate: float,
-                           mean_rwave, mean_rwave_time, own_events) -> tuple:
+                           mean_rwave, mean_rwave_time, own_events, problems: list) -> tuple:
     """The mean heartbeat failed its shape check: the reference shown for
-    inspection, no channel ranked, said."""
+    inspection, no channel ranked, said (``problems``: its record's)."""
     if n_events > 0:
         ecg_str += (
             '<br><br><b>Note:</b> ' + str(n_events) + ' ECG events were detected, but the averaged '
@@ -731,6 +741,7 @@ def _failed_mean_heartbeat(ctx: _Context, found: _EcgReference, ecg_str: str, n_
         'n_events': n_events,
         'events_rate_per_min': rate,
         'mean_waveform_ok': False,
+        REFERENCE_PROBLEMS: problems,
     }
     derivs = _ecg_table(ctx, found, np.asarray(mean_rwave), np.asarray(mean_rwave_time))
     return derivs, simple_metric_ECG, ecg_str, [], None, own_events
@@ -814,24 +825,28 @@ def _ecg_main(raw, ecg_params, ecg_params_internal, channels, chs_by_lobe, m_or_
     n_events, events_rate_per_min, n_events_str = _heartbeat_rate(ctx, found)
     if found.method == 'reconstructed-bad':
         # A plugin, if any, was tried before the reconstruction.
-        return (_ecg_table(ctx, found, np.array([]), np.array([])), {'description': found.text},
+        return (_ecg_table(ctx, found, np.array([]), np.array([])),
+                {'description': found.text, REFERENCE_PROBLEMS: found.problems},
                 found.text + n_events_str, [], None, own_events)
 
     mean_good, ecg_str_checked, mean_rwave, mean_rwave_time = check_mean_wave(
         found.data, 'ECG', found.events, ctx.tmin, ctx.tmax, ctx.sfreq, ecg_params_internal, ctx.thresh)
     ecg_str = found.text + ecg_str_checked + n_events_str
+    problems = found.problems + mean_wave_problems(mean_good, n_events)
     ref = stand_in_reference(references, 'ECG') if mean_good is False and not found.plugins_tried else None
     if ref is not None:
-        return ctx.stood_in(ref, _ecg_lead(ecg_str, 'The recorded ECG failed its checks.', ref), _no_heartbeats())[0]
+        return ctx.stood_in(ref, _ecg_lead(ecg_str, 'The recorded ECG failed its checks.', ref), _no_heartbeats(),
+                            problems)[0]
     if mean_good is False:
         return _failed_mean_heartbeat(ctx, found, ecg_str, n_events, events_rate_per_min, mean_rwave,
-                                      mean_rwave_time, own_events)
+                                      mean_rwave_time, own_events, problems)
 
     best_affected_channels, best_mean_rwave_shifted, avg_objects_ecg, notes = _ecg_ranked(ctx, found, mean_rwave)
     ecg_derivs = _ecg_table(ctx, found, np.asarray(mean_rwave), np.asarray(mean_rwave_time),
                             mean_wave_shifted=np.asarray(best_mean_rwave_shifted))
     # A type not ranked holds its sentence in place of its channels.
     simple_metric_ECG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'ECG', notes, found.method)
+    simple_metric_ECG[REFERENCE_PROBLEMS] = found.problems
     ecg_derivs += ctx.add_to_channels(best_affected_channels)
     return ecg_derivs, simple_metric_ECG, with_type_notes(ecg_str, notes), avg_objects_ecg, None, own_events
 
@@ -936,9 +951,10 @@ def _eog_table(ctx: _Context, ch, eog_data, mean_blink, mean_rwave_time, ranked:
     return [QC_derivative(content=eog_ch_df, name='EOGchannel', content_type='df')]
 
 
-def _failed_mean_blink(ch, eog_str: str, n_events: int) -> tuple:
+def _failed_mean_blink(ch, eog_str: str, n_events: int, problems: list) -> tuple:
     """The words and the simple metric when the mean blink failed its shape
-    check (or no channel carries blinks): ``(text, simple metric)``."""
+    check (or no channel carries blinks): ``(text, simple metric)``
+    (``problems``: its record's)."""
     if not ch.usable:
         eog_str += ('<br><br><b>Note:</b> no EOG channel carries blinks (' + ch.problem + ' on '
                     + ch.name + '). The raw EOG signal and the peaks found on it are displayed '
@@ -954,6 +970,7 @@ def _failed_mean_blink(ch, eog_str: str, n_events: int) -> tuple:
         'n_events': n_events,
         'events_rate_per_min': ch.rate_per_min,
         'mean_waveform_ok': False,
+        REFERENCE_PROBLEMS: problems,
     }
 
 
@@ -994,8 +1011,8 @@ def _eog_main(raw, eog_params, eog_params_internal, channels, chs_by_lobe, m_or_
     if not ranked:
         ref = stand_in_reference(references, 'EOG')
         if ref is not None:
-            return ctx.stood_in(ref, _eog_lead(eog_str, 'No recorded EOG.', ref), [])[0]
-        return [], {'description': eog_str}, eog_str, [], None, []
+            return ctx.stood_in(ref, _eog_lead(eog_str, 'No recorded EOG.', ref), [], [NO_EOG_CHANNEL])[0]
+        return [], {'description': eog_str, REFERENCE_PROBLEMS: [NO_EOG_CHANNEL]}, eog_str, [], None, []
 
     chosen, (ch, eog_data, mean_good, eog_str_checked, mean_blink, mean_rwave_time) = _blink_channel(ctx, ranked)
 
@@ -1004,21 +1021,23 @@ def _eog_main(raw, eog_params, eog_params_internal, channels, chs_by_lobe, m_or_
     eog_str += (eog_str_checked + '<br><br>EOG events detected: ' + str(n_events)
                 + '<br>Blink rate per minute: ' + str(ch.rate_per_min))
 
+    problems = mean_wave_problems(mean_good, n_events)
     ref = None if mean_good else stand_in_reference(references, 'EOG')
     if ref is not None:
         reason = ('The recorded EOG failed its checks.' if ch.usable
                   else 'No recorded EOG channel carries blinks.')
-        return ctx.stood_in(ref, _eog_lead(eog_str, reason, ref), own_events)[0]
+        return ctx.stood_in(ref, _eog_lead(eog_str, reason, ref), own_events, problems)[0]
 
     eog_derivs = _eog_table(ctx, ch, eog_data, mean_blink, mean_rwave_time, ranked)
     if not mean_good:
-        eog_str, simple_metric_EOG = _failed_mean_blink(ch, eog_str, n_events)
+        eog_str, simple_metric_EOG = _failed_mean_blink(ch, eog_str, n_events, problems)
         return eog_derivs, simple_metric_EOG, eog_str, [], None, own_events
 
     best_affected_channels, notes = _eog_ranked(ctx, chosen, mean_blink)
     # A type not ranked holds its sentence in place of its channels.
     simple_metric_EOG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'EOG', notes,
                                                    'correlation_recorded')
+    simple_metric_EOG[REFERENCE_PROBLEMS] = problems
     eog_derivs += ctx.add_to_channels(best_affected_channels)
     return (eog_derivs, simple_metric_EOG, with_type_notes(eog_str, notes), [None] * len(m_or_g_chosen), None,
             own_events)

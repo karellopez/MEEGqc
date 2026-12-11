@@ -134,8 +134,9 @@ def test_an_eeg_only_ecg_channel_under_a_projector_is_retyped(tmp_path, capsys):
     raw = mne.io.read_raw_fif(path, preload=True, verbose=False)
     raw.set_eeg_reference(projection=True, verbose=False)
     settings, _internal = synth.settings()
-    method, text, name, data, events = ee.get_ECG_data_choose_method(raw, settings["ECG"])
+    method, text, name, data, events, problems = ee.get_ECG_data_choose_method(raw, settings["ECG"])
     out = capsys.readouterr().out
+    assert problems == []
     assert 'Removing projector "Average EEG reference" that contains ECG channel ECG.' in out
     assert (method, name) == ("correlation_recorded", "ECG") and raw.get_channel_types(picks=["ECG"]) == ["ecg"]
     assert raw.info["projs"] == [] and len(events) > 60
@@ -146,8 +147,8 @@ def test_an_applied_projector_keeps_the_channel_and_the_metric_is_skipped(tmp_pa
     raw = mne.io.read_raw_fif(path, preload=True, verbose=False)
     raw.set_eeg_reference(projection=True, verbose=False).apply_proj(verbose=False)
     settings, _internal = synth.settings()
-    method, text, name, _data, _events = ee.get_ECG_data_choose_method(raw, settings["ECG"])
-    assert method == "no_ecg" and "cannot be retyped due to projector conflict" in text
+    method, text, name, _data, _events, problems = ee.get_ECG_data_choose_method(raw, settings["ECG"])
+    assert method == "no_ecg" and "cannot be retyped due to projector conflict" in text and problems == []
     assert "Still cannot retype ECG" in capsys.readouterr().out
 
 
@@ -273,7 +274,8 @@ def test_a_mean_heartbeat_that_fails_its_shape_check_is_shown_for_inspection(meg
 def test_a_heartbeat_without_events_says_so(meg, monkeypatch):
     raw = meg.raw.copy()
     monkeypatch.setattr(refs, "get_ECG_data_choose_method", lambda raw, params, reconstruct: (
-        "correlation_recorded", "ECG063 is used. ", "ECG063", raw.get_data(picks=["ECG063"])[0], np.array([], int)))
+        "correlation_recorded", "ECG063 is used. ", "ECG063", raw.get_data(picks=["ECG063"])[0], np.array([], int),
+        []))
     monkeypatch.setattr(refs, "check_mean_wave", lambda *a: (False, "", np.zeros(5), np.zeros(5)))
     with contextlib.redirect_stdout(io.StringIO()):
         _d, simple, text, *_ = refs._ecg_main(raw, *_main_inputs(meg, "ECG"))
@@ -547,7 +549,7 @@ def test_a_plugin_s_mean_wave_is_aligned_for_ecg_and_left_as_given_for_eog(meg, 
     shifted back onto it, the channels carrying it correlating above 0.9;
     an EOG mean wave is used as given."""
     with contextlib.redirect_stdout(io.StringIO()):
-        use, _s, _n, data, beats = ee.get_ECG_data_choose_method(meg.raw, meg.settings["ECG"], reconstruct=False)
+        use, _s, _n, data, beats, _p = ee.get_ECG_data_choose_method(meg.raw, meg.settings["ECG"], reconstruct=False)
         internal = meg.internal["ECG"]
         tmin, tmax = internal["ecg_epoch_tmin"], internal["ecg_epoch_tmax"]
         _good, _w, wave, _t = ee.check_mean_wave(data, "ECG", beats, tmin, tmax, meg.raw.info["sfreq"], internal,
@@ -679,8 +681,9 @@ def test_a_recorded_ecg_without_a_heartbeat_says_so_and_is_dropped_or_kept_as_a_
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         with contextlib.redirect_stdout(io.StringIO()):
-            method, text, name, _data, events, words = ee._recorded_ecg(raw, params, ["ECG1"])
+            method, text, name, _data, events, words, problems = ee._recorded_ecg(raw, params, ["ECG1"])
     assert name == "ECG1" and len(events) == 0 and "No heartbeat found" in words
+    assert problems == [ee.LEAD_WITHOUT_HEARTBEAT]
     if drop:      # dropped, the ECG then reconstructed from the magnetometers, as for a noisy channel
         assert method == "correlation_reconstructed" and "ECG1" not in raw.ch_names
         assert text.startswith(ee.NO_HEARTBEAT + ": it was dropped from the analysis.")
@@ -746,9 +749,10 @@ def test_a_ten_second_recording_s_heartbeats_are_found_without_mne_s_filter_warn
         warnings.simplefilter("error")
         with contextlib.redirect_stdout(io.StringIO()):
             epochs = refs.heartbeat_epochs(short, "ECG063", meg.channels["mag"], -0.04, 0.04)
-            name, _bad, data, peaks, _words = ee.reconstruct_ecg_and_check(short, 3, 0.14, 0.6)
+            name, _bad, data, peaks, _words, problems = ee.reconstruct_ecg_and_check(short, 3, 0.14, 0.6)
             events, _sign = refs._reference_events(short.get_data(picks=["ECG063"])[0], "ECG", 500.0)
     assert len(epochs) >= 8 and len(data) == short.n_times and len(peaks) >= 8 and len(events) >= 8
+    assert problems == []
     with pytest.warns(RuntimeWarning, match="longer than the signal"):           # MNE's own length
         mne.preprocessing.find_ecg_events(short, ch_name="ECG063", verbose=False)
 
@@ -829,21 +833,71 @@ def test_the_report_says_what_became_of_the_recorded_ecg_word_for_word(signal, d
         assert text == said and method == "correlation_recorded"
 
 
-@pytest.mark.parametrize("flat", [False, True], ids=["heartbeats", "flat MEG channels"])
+_FLAT_SOURCE = (" \n - No heartbeat: the {} it is reconstructed from are flat (their average does not vary), so it "
+                "holds only the rounding of the filter; its peaks, breaks and bursts are not judged.\n")
+
+
+@pytest.mark.parametrize("flat", [None, 0.0, 3e-12], ids=["heartbeats", "MEG channels at zero",
+                                                           "MEG channels held at one value"])
 def test_the_report_says_the_check_of_the_reconstructed_ecg_word_for_word(meg, flat):
     """MNE's ECG reconstructed from the magnetometers, with its check: the
-    synthetic heartbeats pass it; MEG channels that are flat give no peak,
-    said as for a recorded lead."""
+    synthetic heartbeats pass it. Magnetometers that are flat give an ECG
+    without a heartbeat, said so (C4.3): held at one value other than zero
+    they gave an ECG made of the filter's rounding, whose "peaks" the three
+    conditions judged (the verdict bad, but the words those of peaks)."""
     raw = meg.raw.copy().drop_channels(["ECG063", "EOG061"])
-    if flat:
-        raw._data[:] = 0.0
+    if flat is not None:
+        raw._data[:] = flat
     with contextlib.redirect_stdout(io.StringIO()):
-        method, text, name, _data, events = ee._reconstructed_ecg(raw, _LEAD_SETTINGS)
-    words = _NO_PEAK.format("heartbeat") if flat else _CONDITIONS.format(True, True, True)
-    assert name == "Reconstructed_ECG_ch" and (len(events) == 0) == flat
-    assert method == ("reconstructed-bad" if flat else "correlation_reconstructed")
+        method, text, name, _data, events, problems = ee._reconstructed_ecg(raw, _LEAD_SETTINGS)
+    words = _CONDITIONS.format(True, True, True) if flat is None else _FLAT_SOURCE.format("magnetometers")
+    assert name == "Reconstructed_ECG_ch" and (len(events) == 0) == (flat is not None)
+    assert method == ("correlation_reconstructed" if flat is None else "reconstructed-bad")
     assert text == ("The ECG is reconstructed from the magnetometers. <br>Overall "
-                    + ("bad" if flat else "good") + " Reconstructed_ECG_ch :" + words.replace("\n", "<br>"))
+                    + ("good" if flat is None else "bad") + " Reconstructed_ECG_ch :" + words.replace("\n", "<br>"))
+    assert problems == ([] if flat is None else [ee.RECONSTRUCTION_FLAT])
+
+
+def test_an_ecg_reconstructed_from_flat_gradiometers_says_so_and_names_them(meg):
+    """Without magnetometers MNE reconstructs from the gradiometers, and the
+    words name them."""
+    raw = meg.raw.copy().pick(meg.channels["grad"])
+    raw._data[:] = 2e-11
+    with contextlib.redirect_stdout(io.StringIO()):
+        method, text, _name, _data, events, problems = ee._reconstructed_ecg(raw, _LEAD_SETTINGS)
+    assert method == "reconstructed-bad" and len(events) == 0 and problems == [ee.RECONSTRUCTION_FLAT]
+    assert text == ("The ECG is reconstructed from the gradiometers. <br>Overall bad Reconstructed_ECG_ch :"
+                    + _FLAT_SOURCE.format("gradiometers").replace("\n", "<br>"))
+    assert ee.reconstruction_source(raw)[0] == "grad" and ee.reconstruction_source(meg.raw)[0] == "mag"
+
+
+def test_a_reconstruction_that_fails_its_conditions_is_recorded_as_such(meg, monkeypatch):
+    monkeypatch.setattr(ee, "check_3_conditions", lambda *a: (
+        {"similar_ampl": False, "no_breaks": True, "no_bursts": True}, np.array([100, 600])))
+    raw = meg.raw.copy().drop_channels(["ECG063", "EOG061"])
+    with contextlib.redirect_stdout(io.StringIO()):
+        method, text, _name, _data, events, problems = ee._reconstructed_ecg(raw, _LEAD_SETTINGS)
+    assert method == "reconstructed-bad" and list(events) == [100, 600]
+    assert problems == [ee.RECONSTRUCTION_FAILED] and "Peaks have similar amplitude: False" in text
+
+
+def test_the_flat_average_is_that_of_the_channels_mne_reconstructs_from_over_the_data_it_reads(meg):
+    """One magnetometer varying makes the average vary; the gradiometers and
+    the bad channels MNE leaves out do not; nor does a span marked bad."""
+    raw = meg.raw.copy()
+    mags = mne.pick_types(raw.info, meg="mag")
+    raw._data[mags] = 1e-12
+    kind, picks = ee.reconstruction_source(raw)
+    assert kind == "mag" and list(picks) == list(mags) and ee.flat_average(raw, picks)
+    raw._data[mne.pick_types(raw.info, meg="grad")[0], :100] = 5e-11          # a gradiometer: not read
+    assert ee.flat_average(raw, ee.reconstruction_source(raw)[1])
+    raw._data[mags[0], :100] = 3e-12                                         # a span of one magnetometer ...
+    assert not ee.flat_average(raw, ee.reconstruction_source(raw)[1])
+    raw.set_annotations(mne.Annotations([0.0], [1.0], ["BAD_span"]))          # ... marked bad
+    assert ee.flat_average(raw, ee.reconstruction_source(raw)[1])
+    raw.set_annotations(None)
+    raw.info["bads"] = [raw.ch_names[mags[0]]]                              # ... a bad channel
+    assert ee.flat_average(raw, ee.reconstruction_source(raw)[1])
 
 
 # ── the heartbeat epochs as MNE makes them, on what a recording can hold (C3b) ──

@@ -1630,22 +1630,23 @@ def _ecg_from_eeg_typed(raw, ecg_params: dict):
 
 
 def _reconstructed_ecg(raw: mne.io.Raw, ecg_params: dict):
-    """MNE's ECG reconstructed from the magnetometers, checked. Returns
-    ``(use_method, text, channel name, data, events)`` as
+    """MNE's ECG reconstructed from the magnetometers (else the
+    gradiometers: :func:`reconstruction_source`), checked. Returns
+    ``(use_method, text, channel name, data, events, problems)`` as
     :func:`get_ECG_data_choose_method`; ``no_ecg``, said, for a recording
     without MEG channels (MNE reconstructs from them only: an EEG recording
     whose ECG channel is too noisy)."""
     if not len(mne.pick_types(raw.info, meg=True, ref_meg=False, exclude=[])):
         text = 'The ECG cannot be reconstructed: MNE makes it from MEG channels, which this recording has none of. \n'
         print('___MEGqc___: ', text)
-        return 'no_ecg', text.replace('\n', '<br>'), '', np.array([]), np.array([])
-    name, bad, data, events, eval_str = reconstruct_ecg_and_check(
+        return 'no_ecg', text.replace('\n', '<br>'), '', np.array([]), np.array([]), []
+    name, bad, data, events, eval_str, problems = reconstruct_ecg_and_check(
         raw, ecg_params['n_breaks_bursts_allowed_per_10min'], ecg_params['allowed_range_of_peaks_stds'],
         ecg_params['height_multiplier'])
     use_method = 'reconstructed-bad' if bad[name] == 'bad' else 'correlation_reconstructed'
-    text = 'The ECG is reconstructed from the magnetometers. \n' + eval_str
-    print('___MEGqc___: ', 'The ECG is reconstructed from the magnetometers.')
-    return use_method, text.replace('\n', '<br>'), name, data, events
+    head = f'The ECG is reconstructed from the {_TYPE_WORDS[reconstruction_source(raw)[0]]}s.'
+    print('___MEGqc___: ', head)
+    return use_method, (head + ' \n' + eval_str).replace('\n', '<br>'), name, data, events, problems
 
 
 def _ecg_channel_names(raw: mne.io.Raw, ecg_params: dict):
@@ -1677,19 +1678,56 @@ def _noisy_ecg_checked(raw: mne.io.Raw, ecg_ch_name: str, ecg_params: dict):
 
 
 #: What the ECG text says of a recorded ECG channel without a heartbeat (no peak above the mean +
-#: height_multiplier std): GQI 1 judges such a reference as the noisy one it was called before (C3.3).
+#: height_multiplier std, C3.3).
 NO_HEARTBEAT = 'No heartbeat was found in the ECG channel'
+
+#: The key of an ECG or EOG SimpleMetrics block (C4.4) that lists what went wrong in finding its reference, each
+#: problem one of the codes below in the order it was met ([] when none was). GQI 1 reads it
+#: (``summary_report_GQI``); up to C4 it read the words of the block's description, which any rewording changed.
+REFERENCE_PROBLEMS = 'reference_problems'
+#: The recorded ECG lead failed the three conditions (peaks of unequal height, breaks, bursts) and is not used:
+#: dropped ([ECG] drop_bad_ch), or, found by its name in an EEG recording, left unused.
+LEAD_TOO_NOISY = 'lead_too_noisy'
+#: The recorded ECG lead failed the three conditions and is used all the same ([ECG] drop_bad_ch = False).
+LEAD_NOISY_USED = 'lead_noisy_used'
+#: No peak of the recorded ECG lead rises above its mean + [ECG] height_multiplier standard deviations: it holds no
+#: heartbeat (dropped, used, or, found by its name, left unused).
+LEAD_WITHOUT_HEARTBEAT = 'lead_without_heartbeat'
+#: The ECG MNE reconstructs from the magnetometers (else the gradiometers) failed the three conditions.
+RECONSTRUCTION_FAILED = 'reconstruction_failed_checks'
+#: The ECG was reconstructed from channels whose average does not vary: it holds no heartbeat (C4.3).
+RECONSTRUCTION_FLAT = 'reconstruction_from_flat_channels'
+#: A plugin's reference (MEGnet's) stood in and failed its own checks.
+PLUGIN_FAILED = 'plugin_failed_checks'
+#: The average of the reference at its events (heartbeats, blinks) does not have the expected shape.
+MEAN_WAVE_SHAPE = 'mean_wave_unexpected_shape'
+#: The recording has no EOG channel.
+NO_EOG_CHANNEL = 'no_eog_channel'
+
+
+def mean_wave_problems(mean_good, n_events: int) -> List[str]:
+    """The problem of a reference's mean wave checked by :func:`check_mean_wave` (its verdict ``mean_good``) at
+    ``n_events`` events: its shape, when it had events to average."""
+    return [MEAN_WAVE_SHAPE] if n_events and mean_good is not True else []
+
+
+def _lead_problems(event_indexes, problem: str) -> List[str]:
+    """The problem of a recorded ECG lead that failed its check: no heartbeat when no peak was found, else
+    ``problem`` (too noisy, or noisy and used)."""
+    return [LEAD_WITHOUT_HEARTBEAT if not len(event_indexes) else problem]
 
 
 def _recorded_ecg(raw: mne.io.Raw, ecg_params: dict, ecg_ch_names: List[str]) -> tuple:
     """The first of the recorded ECG channels, checked: used when good; when
     noisy, dropped (the ECG then reconstructed) unless ``drop_bad_ch`` is
-    False. ``(use_method, text, channel, data, events, the check's words)``."""
+    False. ``(use_method, text, channel, data, events, the check's words,
+    problems)``: the problems a :data:`REFERENCE_PROBLEMS` record lists."""
     ecg_str = ''
     if len(ecg_ch_names) > 1:  # more than 1 ecg channel present
         ecg_str = 'More than 1 ECG channel found. The first one is used to identify heartbeats. '
 
     ecg_ch_name = ecg_ch_names[0]
+    problems = []
 
     bad_ecg_eog, ecg_data, event_indexes, ecg_eval_str = _noisy_ecg_checked(raw, ecg_ch_name, ecg_params)
 
@@ -1703,18 +1741,20 @@ def _recorded_ecg(raw: mne.io.Raw, ecg_params: dict, ecg_ch_names: List[str]) ->
             print('___MEGqc___: ', ecg_str)
             raw.drop_channels(ecg_ch_name)
             use_method = 'correlation_reconstructed'
+            problems = _lead_problems(event_indexes, LEAD_TOO_NOISY)
         else:
             ecg_str = ((NO_HEARTBEAT + ',' if not len(event_indexes) else 'ECG channel data is noisy,')
                        + ' but drop_bad_ch=False so recorded ECG is still used for heartbeat detection. \n')
             print('___MEGqc___: ', ecg_str)
             use_method = 'correlation_recorded'
+            problems = _lead_problems(event_indexes, LEAD_NOISY_USED)
         # TODO: here in case the recorded ECG was bad - we try to reconstruct. Think of this logic.
         # It might be better to not even try, because reconstructed is rarely better than recorded.
         # However we might have a broken ecg ch - then there is a chance that reconstruction works somewhat better.
     elif bad_ecg_eog[ecg_ch_name] == 'good':  # ecg channel present and good - use it
         ecg_str = shown_name(raw, ecg_ch_name, 'ECG') + ' is used to identify heartbeats. \n'
         use_method = 'correlation_recorded'
-    return use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str
+    return use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str, problems
 
 
 #: The names an EEG-only recording's ECG channel is looked for by.
@@ -1757,7 +1797,7 @@ def _ecg_by_common_name(raw: mne.io.Raw, ecg_params: dict) -> tuple:
     """An EEG-only recording (no ECG channel, no MEG channel to reconstruct
     one from): an ECG channel found by a common name (:data:`_COMMON_ECG_NAMES`),
     retyped and checked; else the metric skipped. ``(use_method, text,
-    channel, data, events, the check's words)``."""
+    channel, data, events, the check's words, problems)``."""
     # EEG-only data: try common ECG channel names before giving up
     found_ecg_by_name = [ch for ch in _COMMON_ECG_NAMES if ch in raw.ch_names]
     if not found_ecg_by_name:
@@ -1766,21 +1806,22 @@ def _ecg_by_common_name(raw: mne.io.Raw, ecg_params: dict) -> tuple:
                    'ECG reconstruction. ECG metric is skipped for '
                    'EEG-only data without a dedicated ECG channel. \n')
         print('___MEGqc___: ', ecg_str)
-        return 'no_ecg', ecg_str, [], None, None, None
+        return 'no_ecg', ecg_str, [], None, None, None, []
     ecg_ch_name = found_ecg_by_name[0]
     # Re-type it so MNE recognizes it as ECG.
     failure = _retyped_as_ecg(raw, ecg_ch_name)
     print(f'___MEGqc___: Found ECG channel by name: {ecg_ch_name}')
     if mne.channel_type(raw.info, raw.ch_names.index(ecg_ch_name)) != 'ecg':  # not retyped
-        return 'no_ecg', failure, ecg_ch_name, None, None, None
+        return 'no_ecg', failure, ecg_ch_name, None, None, None, []
     bad_ecg_eog, ecg_data, event_indexes, ecg_eval_str = _noisy_ecg_checked(raw, ecg_ch_name, ecg_params)
     if bad_ecg_eog[ecg_ch_name] == 'good':
         ecg_str = ecg_ch_name + ' is used to identify heartbeats (detected by common name). \n'
-        return 'correlation_recorded', ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str
+        return 'correlation_recorded', ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str, []
     problem = 'no heartbeat was found in it' if not len(event_indexes) else 'is too noisy'
     ecg_str = (f'ECG channel {ecg_ch_name} was found by name but {problem}. '
                'ECG metric cannot be computed for EEG-only data without a good ECG channel. \n')
-    return 'no_ecg', ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str
+    return ('no_ecg', ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str,
+            _lead_problems(event_indexes, LEAD_TOO_NOISY))
 
 
 def _without_ecg_channel(raw: mne.io.Raw, ecg_params: dict) -> tuple:
@@ -1789,7 +1830,7 @@ def _without_ecg_channel(raw: mne.io.Raw, ecg_params: dict) -> tuple:
     # Check if magnetometer channels exist for ECG reconstruction
     has_meg = len(mne.pick_types(raw.info, meg=True, eeg=False, exclude=[])) > 0
     if has_meg:
-        return 'correlation_reconstructed', 'No ECG channel found. \n', [], None, None, None
+        return 'correlation_reconstructed', 'No ECG channel found. \n', [], None, None, None, []
     return _ecg_by_common_name(raw, ecg_params)
 
 
@@ -1830,26 +1871,30 @@ def get_ECG_data_choose_method(raw: mne.io.Raw, ecg_params: dict, *, reconstruct
         ECG channel data.
     event_indexes:
         Indexes of the ECG events.
+    problems:
+        What went wrong in finding the reference, as a :data:`REFERENCE_PROBLEMS`
+        record lists it (the recorded lead's check, the reconstruction's).
 
     """
     ecg_ch_names, lead_note = _ecg_channel_names(raw, ecg_params)
     print ('___MEGqc___: ECG channel names:', ecg_ch_names)
 
     found = _recorded_ecg(raw, ecg_params, ecg_ch_names) if len(ecg_ch_names) >= 1 else _without_ecg_channel(raw, ecg_params)
-    use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str = found
+    use_method, ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str, problems = found
 
     ecg_str = lead_note + ecg_str
     if use_method == 'no_ecg':
         ecg_str_total = ecg_str.replace('\n', '<br>')
-        return use_method, ecg_str_total, '', np.array([]), np.array([])
+        return use_method, ecg_str_total, '', np.array([]), np.array([]), problems
 
     if use_method == 'correlation_reconstructed':
         if not reconstruct:
             print('___MEGqc___: ', ecg_str)
-            return 'needs_reconstruction', ecg_str.replace('\n', '<br>'), '', np.array([]), np.array([])
-        use_method, text, ecg_ch_name, ecg_data, event_indexes = _reconstructed_ecg(raw, ecg_params)
+            return 'needs_reconstruction', ecg_str.replace('\n', '<br>'), '', np.array([]), np.array([]), problems
+        use_method, text, ecg_ch_name, ecg_data, event_indexes, more = _reconstructed_ecg(raw, ecg_params)
         ecg_str += text
         ecg_eval_str = ''
+        problems = problems + more
 
     print('___MEGqc___: ', ecg_str)
 
@@ -1857,7 +1902,7 @@ def get_ECG_data_choose_method(raw: mne.io.Raw, ecg_params: dict, *, reconstruct
     #Replace all \n with <br> for the html report:
     ecg_str_total = ecg_str_total.replace('\n', '<br>')
 
-    return use_method, ecg_str_total, ecg_ch_name, ecg_data, event_indexes
+    return use_method, ecg_str_total, ecg_ch_name, ecg_data, event_indexes, problems
 
 
 def _eog_channel_names(raw: mne.io.Raw, fixed_eog_names: List[str]) -> List[str]:
@@ -1939,10 +1984,37 @@ def _eog_from_eeg_typed(raw, eog_params: dict):
     return [], note + '<br>'
 
 
+def reconstruction_source(raw) -> tuple:
+    """The channels MNE reconstructs an ECG from (its ``_make_ecg``): the
+    magnetometers when the recording has any, else the gradiometers,
+    reference sensors and bad channels left out. ``(their MNE type, their
+    indexes)``."""
+    kind = 'mag' if 'mag' in raw else 'grad'
+    return kind, mne.pick_types(raw.info, meg=kind, eeg=False, ref_meg=False)
+
+
+def flat_average(raw, picks) -> bool:
+    """Whether the average of the channels ``picks`` over the data MNE reads
+    for its ECG (marked bad spans left out) does not vary (:func:`is_flat`):
+    MNE's ECG reconstructed from them then holds no heartbeat (C4.3)."""
+    return is_flat(raw.get_data(picks=picks, reject_by_annotation='omit').mean(axis=0))
+
+
+def flat_source_words(kind: str) -> str:
+    """The check's words for an ECG reconstructed from channels of MNE's type
+    ``kind`` whose average does not vary (C4.3): it holds no heartbeat, only
+    the rounding of MNE's filter, whose "peaks" the three conditions judged
+    up to C4 (the verdict bad, the words those of peaks)."""
+    return (f' \n - No heartbeat: the {_TYPE_WORDS[kind]}s it is reconstructed from are flat (their average does '
+            'not vary), so it holds only the rounding of the filter; its peaks, breaks and bursts are not judged.\n')
+
+
 def reconstruct_ecg_and_check(raw: mne.io.Raw, n_breaks_bursts_allowed_per_10min: int, allowed_range_of_peaks_stds: float, height_multiplier: float):
 
     """
     Reconstruct ECG channel based on magnetometers data and check if it is good.
+    Reconstructed from flat channels (:func:`flat_average`), it holds no
+    heartbeat: no peak is judged (C4.3).
     
     Parameters
     ----------
@@ -1968,6 +2040,8 @@ def reconstruct_ecg_and_check(raw: mne.io.Raw, n_breaks_bursts_allowed_per_10min
         String with info about the ECG channel quality.
     ecg_ch: str
         Name of the ECG channel: 'Reconstructed_ECG_ch'.
+    problems: list
+        What went wrong, as a :data:`REFERENCE_PROBLEMS` record lists it.
         
     """
 
@@ -1978,8 +2052,14 @@ def reconstruct_ecg_and_check(raw: mne.io.Raw, n_breaks_bursts_allowed_per_10min
     # here the RECONSTRUCTED ecg data will be outputted (based on magnetometers), 
     # and only if u set return_ecg=True and no real ecg channel present).
     ecg_data = ecg_data[0]
-    
-    ecg_eval, peaks = check_3_conditions(ecg_data, sfreq, 'ECG', n_breaks_bursts_allowed_per_10min, allowed_range_of_peaks_stds, height_multiplier)
+    kind, picks = reconstruction_source(raw)
+    flat = flat_average(raw, picks)
+    if flat:
+        ecg_eval, peaks = {'similar_ampl': None, 'no_breaks': None, 'no_bursts': None}, np.array([], dtype=int)
+        words = flat_source_words(kind)
+    else:
+        ecg_eval, peaks = check_3_conditions(ecg_data, sfreq, 'ECG', n_breaks_bursts_allowed_per_10min, allowed_range_of_peaks_stds, height_multiplier)
+        words = conditions_words(ecg_eval, 'ECG', len(peaks), height_multiplier)
     print(f'___MEGqc___: {ecg_ch} satisfied conditions for a good channel: ', ecg_eval)
 
     bad_ecg_eog = {}
@@ -1989,11 +2069,11 @@ def reconstruct_ecg_and_check(raw: mne.io.Raw, n_breaks_bursts_allowed_per_10min
     else:
         bad_ecg_eog[ecg_ch] = 'bad'
 
-    ecg_eval_str = ('Overall ' + bad_ecg_eog[ecg_ch] + ' '  + ecg_ch + ' :'
-                    + conditions_words(ecg_eval, 'ECG', len(peaks), height_multiplier))
+    ecg_eval_str = 'Overall ' + bad_ecg_eog[ecg_ch] + ' '  + ecg_ch + ' :' + words
     print('___MEGqc___: ', ecg_eval_str)
+    problems = [] if bad_ecg_eog[ecg_ch] == 'good' else [RECONSTRUCTION_FLAT if flat else RECONSTRUCTION_FAILED]
 
-    return ecg_ch, bad_ecg_eog, ecg_data, peaks, ecg_eval_str
+    return ecg_ch, bad_ecg_eog, ecg_data, peaks, ecg_eval_str, problems
 
 
 def check_mean_wave(ecg_data: np.ndarray, ecg_or_eog: str, event_indexes: np.ndarray, tmin: float, tmax: float, sfreq: int, params_internal: dict, thresh_lvl_peakfinder: float):

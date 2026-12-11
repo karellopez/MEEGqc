@@ -314,11 +314,42 @@ def _correlation_table(data: dict, section: str, contamination_key: str, thresho
 
 
 def _is_noisy(desc: str) -> bool:
-    """Return ``True`` if the description indicates a noisy channel."""
+    """Whether the description of an ECG or EOG record written before its
+    ``reference_problems`` existed (C4.4: MEEGqc 1.2.0's outputs among them)
+    says its reference is noisy: by the words it was written with."""
     # An ECG channel in which no heartbeat was found (ECG_EOG_meg_qc.NO_HEARTBEAT) was called too noisy up to
     # C3.3, and is judged as it was then.
     noisy_markers = ["too noisy", "does not have expected", "can not be detected", "no heartbeat was found"]
     return any(m in desc for m in noisy_markers)
+
+
+#: The problems of an ECG or EOG record's ``reference_problems`` (ECG_EOG_meg_qc.REFERENCE_PROBLEMS, C4.4) that
+#: make GQI 1 judge its reference noisy: those whose words :func:`_is_noisy` finds in a description (a recorded
+#: lead too noisy or without a heartbeat, a mean wave of an unexpected shape, no EOG channel). The others (a noisy
+#: lead used all the same, MNE's reconstruction failing its checks or made from flat channels, a plugin failing
+#: its checks) were never in those words, and GQI 1 keeps its values.
+NOISY_REFERENCE_PROBLEMS = frozenset({"lead_too_noisy", "lead_without_heartbeat", "mean_wave_unexpected_shape",
+                                      "no_eog_channel"})
+#: Where a reference comes from when it is the recording's own (its record's ``reference_source``).
+_OWN_SOURCES = ("recorded", "mne_reconstructed")
+
+
+def noisy_reference(block: dict, kind: str) -> bool:
+    """Whether GQI 1 judges the ``kind`` (``ECG`` or ``EOG``) reference of a
+    recording's record (``block``, its SimpleMetrics block) noisy: by the
+    record's ``reference_problems`` (C4.4), and a record written before them
+    by the words of its description (:func:`_is_noisy`). As GQI 1 always
+    judged: a problem met before the channels were ranked against the
+    recording's own recorded or reconstructed reference (a noisy ECG lead
+    dropped, MNE's reconstruction ranked) does not count, such a record
+    having no description to hold its words; one met before a plugin's
+    reference stood in (its description led by them) does."""
+    problems = block.get("reference_problems")
+    if problems is None:
+        return _is_noisy(str(block.get("description", "")).lower())
+    if f"all_channels_ranked_by_{kind}_contamination_level" in block and block.get("reference_source") in _OWN_SOURCES:
+        return False
+    return not NOISY_REFERENCE_PROBLEMS.isdisjoint(problems)
 
 
 def _correlation_quality(noisy: bool, pct, weight: float, part: dict) -> float:
@@ -482,9 +513,9 @@ def create_summary_report(
     muscle_pct = muscle_percent(muscle)
     qualities = {
         "ch": _quality_or_one(bad_pct, thresholds["ch"]),
-        "ecg": _correlation_quality(_is_noisy(str(_safe_dict(data.get("ECG")).get("description", "")).lower()),
+        "ecg": _correlation_quality(noisy_reference(_safe_dict(data.get("ECG")), "ECG"),
                                     ecg_pct, weights["ecg"], thresholds["corr"]),
-        "eog": _correlation_quality(_is_noisy(str(_safe_dict(data.get("EOG")).get("description", "")).lower()),
+        "eog": _correlation_quality(noisy_reference(_safe_dict(data.get("EOG")), "EOG"),
                                     eog_pct, weights["eog"], thresholds["corr"]),
         "mus": _quality_or_one(muscle_pct, thresholds["mus"]),
         "psd": _quality_or_one(M_psd, thresholds["psd"]),

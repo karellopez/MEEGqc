@@ -87,11 +87,42 @@ def test_an_eeg_recording_is_not_told_it_lacks_gradiometers(capsys):
     assert "There are no" not in capsys.readouterr().out
 
 
-def test_a_recording_lacking_a_type_it_could_have_still_says_so(capsys):
-    chosen, said = imq.check_chosen_ch_types(["mag", "grad", "eeg"], _objs(mag=0, grad=4, eeg=2))
-    assert chosen == ["grad", "eeg"]
-    assert said == ("There are no magnetometers in this data set: check parameter ch_types in config file. "
-                    "Analysis will be done for: gradiometers, EEG channels.")
-    # Only MEG types asked of an EEG recording: nothing is left to analyze, said plainly.
-    chosen, said = imq.check_chosen_ch_types(["mag", "grad"], _objs(mag=0, grad=0, eeg=4))
-    assert chosen == [] and said == "There are no gradiometers in this data set."
+@pytest.mark.parametrize("chosen_types, present, analyzed", [
+    (["mag", "grad", "eeg"], dict(mag=102, grad=204, eeg=0), ["mag", "grad"]),   # a MEGIN recording without EEG
+    (["mag", "grad", "eeg"], dict(mag=275, grad=0, eeg=0), ["mag"]),             # CTF: no planar gradiometers
+    (["mag", "grad", "eeg"], dict(mag=0, grad=4, eeg=2), ["grad", "eeg"]),
+    (["eeg", "mag"], dict(mag=0, grad=0, eeg=64), ["eeg"]),
+    (["grad", "eeg"], dict(mag=102, grad=204, eeg=0), ["grad"]),
+], ids=["meg-without-eeg", "ctf", "no-mag", "eeg-with-mag-named", "grad-only-named"])
+def test_a_type_named_that_the_recording_lacks_is_ordinary_and_not_said(capsys, chosen_types, present, analyzed):
+    """C4.2: a MEG recording without EEG, analyzed for its MEG types while
+    [GENERAL] ch_types also names EEG, said "There are no EEG channels in
+    this data set: check parameter ch_types in config file. Analysis will be
+    done for: magnetometers, gradiometers." A type missing is ordinary (the
+    default names all three), MEEGqc has no config file, and the reports show
+    the types analyzed: nothing is said, for every type and modality."""
+    chosen, said = imq.check_chosen_ch_types(chosen_types, _objs(**present))
+    assert chosen == analyzed and said == ""
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("chosen_types, present, named", [
+    (["mag", "grad"], dict(mag=0, grad=0, eeg=4), "magnetometers, gradiometers"),
+    (["eeg"], dict(mag=102, grad=204, eeg=0), "EEG channels"),
+    (["grad", "eeg"], dict(mag=275, grad=0, eeg=0), "gradiometers, EEG channels"),
+], ids=["eeg-recording-meg-named", "meg-recording-eeg-named", "ctf-grad-and-eeg-named"])
+def test_a_recording_with_none_of_the_types_named_says_so_naming_the_setting(capsys, chosen_types, present, named):
+    """Every type named is missing: one sentence names the setting as the
+    settings file names it and every type it names (up to C4 only the last
+    type looked at: "There are no gradiometers in this data set.")."""
+    chosen, said = imq.check_chosen_ch_types(chosen_types, _objs(**present))
+    assert chosen == []
+    assert said == (f"The recording has none of the channel types [GENERAL] ch_types names ({named}): none of its "
+                    "channels is analyzed.")
+    assert capsys.readouterr().out == f"___MEGqc___: {said}\n"
+
+
+def test_the_caller_s_list_of_types_is_never_changed():
+    named = ["mag", "grad", "eeg"]
+    imq.check_chosen_ch_types(named, _objs(mag=2, grad=0, eeg=0))
+    assert named == ["mag", "grad", "eeg"]

@@ -286,14 +286,14 @@ def test_channels_typed_n_a_keep_the_file_s_type_else_their_name_s(tmp_path, cap
     assert dict(zip(raw.ch_names, raw.get_channel_types())) == {
         "Cz": "eeg", "Fz": "eeg", "E1": "eog", "E2": "eog", "EKG1": "ecg", "Chin1": "emg", "MISC1": "misc",
         "HEOG": "eog"}
-    assert said == ("Corrected channel types from BIDS channels.tsv for 1 channel(s): HEOG→eog. Typed by their names, "
-                    "channels.tsv giving no type (n/a), 4 channel(s): E1→eog, E2→eog, EKG1→ecg, Chin1→emg")
+    assert said == ("Corrected channel types from BIDS channels.tsv for 1 channel(s): eog (HEOG). Typed by their "
+                    "names, channels.tsv giving no type (n/a), 4 channel(s): eog (E1, E2); ecg (EKG1); emg (Chin1)")
 
 
 def test_a_channels_tsv_without_n_a_says_what_it_said_before(tmp_path):
     path = _eeg_with_tsv(tmp_path, ["Cz", "VEOG"], ["eeg", "eeg"], ["EEG", "VEOG"])
     raw, said = loading._apply_bids_channel_types(loading.load_data(path)[0], path)
-    assert said == "Corrected channel types from BIDS channels.tsv for 1 channel(s): VEOG→eog"
+    assert said == "Corrected channel types from BIDS channels.tsv for 1 channel(s): eog (VEOG)"
     path = _eeg_with_tsv(tmp_path / "b", ["Cz", "Fz"], ["eeg", "eeg"], ["EEG", "EEG"])
     assert loading._apply_bids_channel_types(loading.load_data(path)[0], path)[1] == ""
 
@@ -317,7 +317,7 @@ def test_a_projector_holding_a_retyped_channel_is_removed_first_or_the_failure_s
         assert raw.get_channel_types()[-1] == "eeg" and len(raw.info["projs"]) == 1
         return
     assert said == "Corrected channel types from BIDS channels.tsv for 1 channel(s) (after removing conflicting " \
-                   "projectors): ECG→ecg"
+                   "projectors): ecg (ECG)"
     assert raw.get_channel_types()[-1] == "ecg" and not raw.info["projs"]
     assert 'Removing projector "empty room PCA-v1"' in capsys.readouterr().out
 
@@ -342,8 +342,8 @@ def test_a_retyped_channel_keeps_the_unit_of_its_values_and_mne_does_not_warn():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         said = ct.apply_channel_types(raw, frame)
-    assert said == ("Corrected channel types from BIDS channels.tsv for 2 channel(s): D1→ecg, RIP ECG→misc. Typed by "
-                    "their names, channels.tsv giving no type (n/a), 1 channel(s): POS→misc")
+    assert said == ("Corrected channel types from BIDS channels.tsv for 2 channel(s): ecg (D1); misc (RIP ECG). Typed "
+                    "by their names, channels.tsv giving no type (n/a), 1 channel(s): misc (POS)")
     assert raw.get_channel_types() == ["ecg", "misc", "misc", "eeg"]
     assert _units(raw) == {"D1": FIFF.FIFF_UNIT_NONE, "RIP ECG": FIFF.FIFF_UNIT_V, "POS": FIFF.FIFF_UNIT_NONE,
                            "Cz": FIFF.FIFF_UNIT_V}
@@ -391,11 +391,31 @@ def test_an_eeg_recording_s_ecg_found_by_name_keeps_the_unit_of_its_values():
     assert raw.get_channel_types() == ["eeg", "ecg"] and _units(raw)["ECG"] == FIFF.FIFF_UNIT_NONE
 
 
-def test_more_than_ten_corrections_are_said_with_an_ellipsis():
-    names = [f"EKG{i}" for i in range(12)]
-    raw = mne.io.RawArray(np.zeros((12, 10)), mne.create_info(names, SFREQ, "eeg"), verbose=False)
-    said = ct.apply_channel_types(raw, pd.DataFrame({"name": names, "type": [np.nan] * 12}))
-    assert said.endswith("EKG9→ecg...") and "12 channel(s)" in said
+def test_every_channel_typed_is_named_grouped_by_its_new_type():
+    """C4.1 (ds007347 sub-005: 70 channels typed by their names): the note
+    named ten and ended in "...", and the reports show the note, so a reader
+    never learned the rest. Every channel is named, grouped by the type it
+    became, the types in the order they first come, each channel once."""
+    eeg = [f"E{i}" for i in range(3, 33)]
+    leads = ([f"EKG{i}" for i in range(1, 4)] + ["HEOG", "VEOG", "Chin1", "Chin2", "LLeg", "RLeg"]
+             + [f"DC{i}" for i in range(1, 55)] + ["Thor", "Abdo", "SpO2", "Pulse", "Trig1", "Pos", "Snore"])
+    names = eeg + leads
+    raw = mne.io.RawArray(np.zeros((len(names), 10)), mne.create_info(names, SFREQ, "eeg"), verbose=False)
+    said = ct.apply_channel_types(raw, pd.DataFrame({"name": names, "type": [np.nan] * len(names)}))
+    assert "..." not in said and "70 channel(s)" in said
+    dcs = ", ".join(f"DC{i}" for i in range(1, 55))
+    assert said == ("Typed by their names, channels.tsv giving no type (n/a), 70 channel(s): "
+                    "ecg (EKG1, EKG2, EKG3); eog (HEOG, VEOG); emg (Chin1, Chin2, LLeg, RLeg); "
+                    f"misc ({dcs}, Pos, Snore); resp (Thor, Abdo); bio (SpO2, Pulse); stim (Trig1)")
+    assert all(said.count(f"{name},") + said.count(f"{name})") == 1 for name in leads)
+
+
+def test_channels_typed_from_channels_tsv_are_named_every_one_too():
+    names = [f"X{i}" for i in range(14)]
+    raw = mne.io.RawArray(np.zeros((14, 10)), mne.create_info(names, SFREQ, "eeg"), verbose=False)
+    said = ct.apply_channel_types(raw, pd.DataFrame({"name": names, "type": ["ECG", "EOG"] * 7}))
+    assert said == ("Corrected channel types from BIDS channels.tsv for 14 channel(s): "
+                    "ecg (X0, X2, X4, X6, X8, X10, X12); eog (X1, X3, X5, X7, X9, X11, X13)")
 
 
 # --------------------------------------------------------------------------- #
@@ -585,8 +605,9 @@ def test_a_noisy_ecg_of_an_eeg_recording_is_not_reconstructed_said(capsys):
     """C.10 a (ds_007262): MNE reconstructs an ECG from MEG channels only, and
     raised "can only be done for MEG data"; now the metric is skipped, said."""
     raw = _eeg_with_ecg("ecg", good=False)
-    use, text, name, data, events = ee.get_ECG_data_choose_method(raw, ECG_PARAMS)
+    use, text, name, data, events, problems = ee.get_ECG_data_choose_method(raw, ECG_PARAMS)
     assert use == "no_ecg" and name == "" and data.size == 0 and events.size == 0
+    assert problems == [ee.LEAD_TOO_NOISY]
     assert "MNE makes it from MEG channels, which this recording has none of" in text
     assert ee._reconstructed_ecg(raw, ECG_PARAMS)[0] == "no_ecg"
 
@@ -595,9 +616,9 @@ def test_a_meg_recording_s_ecg_is_still_reconstructed(monkeypatch):
     """C.10 a changes nothing where MNE can reconstruct: a recording with MEG
     channels goes on to MNE's reconstruction."""
     monkeypatch.setattr(ee, "reconstruct_ecg_and_check", lambda raw, *a: (
-        "ECG-SYN", {"ECG-SYN": "good"}, np.zeros(10), np.array([3]), "checked\n"))
-    use, text, name, _data, events = ee._reconstructed_ecg(_meg_eeg(), ECG_PARAMS)
-    assert (use, name, list(events)) == ("correlation_reconstructed", "ECG-SYN", [3])
+        "ECG-SYN", {"ECG-SYN": "good"}, np.zeros(10), np.array([3]), "checked\n", []))
+    use, text, name, _data, events, problems = ee._reconstructed_ecg(_meg_eeg(), ECG_PARAMS)
+    assert (use, name, list(events), problems) == ("correlation_reconstructed", "ECG-SYN", [3], [])
     assert text.startswith("The ECG is reconstructed from the magnetometers.")
 
 
@@ -605,7 +626,7 @@ def test_an_eeg_recording_s_ecg_found_by_its_name_is_used(capsys):
     """C.10 b (ds007347): a channel named ECG typed EEG, no MEG: retyped by
     its name and checked (``use_method`` was unbound: UnboundLocalError)."""
     raw = _eeg_with_ecg("eeg")
-    use, text, name, data, events = ee.get_ECG_data_choose_method(raw, ECG_PARAMS)
+    use, text, name, data, events, _problems = ee.get_ECG_data_choose_method(raw, ECG_PARAMS)
     assert name == "ECG" and use in ("correlation_recorded", "no_ecg") and "by name" in capsys.readouterr().out
     assert raw.get_channel_types()[-1] == "ecg"
 

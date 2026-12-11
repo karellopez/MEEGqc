@@ -8,6 +8,26 @@ Updates page.
 
 ### Fixed
 
+- The note naming the channels typed from `channels.tsv`, or by their names where `channels.tsv` gives no type
+  (n/a), names every channel, grouped by the type each became ("ecg (EKG1, EKG2); emg (Chin1, LLeg); misc (DC1,
+  ...)"). It named ten and ended in "...", so the reports, which show it, never said the rest (ds007347 sub-005
+  types 70 channels by their names).
+- A recording that lacks a channel type `[GENERAL] ch_types` names, while another type it names is analyzed, says
+  nothing of it. A MEG recording without EEG channels said "There are no EEG channels in this data set: check
+  parameter ch_types in config file. Analysis will be done for: magnetometers, gradiometers.", as if it were a
+  mistake: the default names all three types so that one settings file serves MEG and EEG datasets, a missing type
+  is ordinary (a CTF system has no planar gradiometers), and MEEGqc reads a settings file, not a config file. A
+  recording with none of the types named says so in one sentence that names the setting and every type ("The
+  recording has none of the channel types [GENERAL] ch_types names (magnetometers, gradiometers): none of its
+  channels is analyzed."); before, only the last type looked at was named.
+- An ECG reconstructed from magnetometers that are flat is said to hold no heartbeat ("No heartbeat: the
+  magnetometers it is reconstructed from are flat (their average does not vary), so it holds only the rounding of
+  the filter; its peaks, breaks and bursts are not judged."), and no heartbeat is counted on it. Held at one value
+  other than zero they gave an ECG made of the rounding of MNE's filter, whose "peaks" were counted as heartbeats
+  and judged by the three conditions: the verdict (bad) was right, the words were those of peaks. The ECG's text
+  names the channels MNE reconstructs it from: the gradiometers where MEEGqc types a CTF system's axial gradiometers
+  so (MOUS, ds000247 and ds_007353 without a usable ECG lead: "The ECG is reconstructed from the gradiometers.") or a
+  recording has no magnetometers; it said magnetometers whatever they were.
 - An EDF (or BDF, GDF) recording whose channels have different rates, analyzed cropped, has its slower channels in
   place. MNE upsamples them to the fastest rate in each read, and a read that does not start and end at a data
   record placed them wrongly: ds_007181's 120 s (its EEG at 256 Hz beside one channel at 1,024 Hz) held 121 s of
@@ -651,6 +671,11 @@ Updates page.
 
 ### Changed
 
+- For developers: `ECG_EOG_meg_qc.get_ECG_data_choose_method` and `_reconstructed_ecg` return the problems met
+  (`reference_problems`) as a last value, `reconstruct_ecg_and_check` too; new `ECG_EOG_meg_qc.REFERENCE_PROBLEMS`
+  and its codes, `mean_wave_problems`, `reconstruction_source`, `flat_average`, `flat_source_words`;
+  `summary_report_GQI.noisy_reference`, `NOISY_REFERENCE_PROBLEMS`; `initial_meg_qc._absent_types_sentence`
+  replaces `_absent_type_sentence` and `_meg_type_of_eeg_recording`.
 - For developers: `scripts/explain_outputs.py` and `scripts/compare_outputs.py` build each set they look a table's
   rows or columns up in once: a table that gained or lost rows took minutes at 120,000 rows and did not end at the
   golden G2's 1.2 million (a million rows now take under a second), 20,000 columns took 3.5 minutes (now 2 s). New:
@@ -1096,6 +1121,17 @@ Updates page.
 
 ### Added
 
+- The ECG and EOG blocks of a recording's simple metrics list what went wrong in finding their reference,
+  `reference_problems` (`[]` when nothing did): `lead_too_noisy` (the recorded ECG failed its checks and is not
+  used), `lead_noisy_used` (it failed them and is used, `[ECG] drop_bad_ch = False`), `lead_without_heartbeat`,
+  `reconstruction_failed_checks`, `reconstruction_from_flat_channels`, `plugin_failed_checks` (MEGnet's reference
+  stood in and failed its checks), `mean_wave_unexpected_shape` (the mean heartbeat or blink of the reference used)
+  and `no_eog_channel`. GQI 1 judges a reference noisy by that list instead of by words of the block's description,
+  which any rewording changed without a word said; its values are those it had: it counts the problems whose words
+  it looked for (a recorded ECG too noisy or without a heartbeat, a mean wave of an unexpected shape, no EOG
+  channel), and, as it always did, not a problem met before the channels were ranked against the recording's own
+  recorded or reconstructed reference. Outputs written before the list (MEEGqc 1.2.0's among them) are judged by
+  their words, as before.
 - The reports say how the calculation prepared each recording before its quality metrics read it: the projectors
   (SSP) the file holds and whether they were applied (`[GENERAL] apply_projectors`), the head-localization (cHPI)
   signal removed at its frequencies or why not, each channel type's typical amplitude against what its sensors can

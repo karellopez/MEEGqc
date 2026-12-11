@@ -289,18 +289,18 @@ def _no_recorded_ecg(monkeypatch, plugin_ok):
     order = []
     monkeypatch.setattr(refs, 'get_ECG_data_choose_method',
                         lambda raw, params, reconstruct=True: ('needs_reconstruction', 'No ECG channel found. ', '',
-                                                               np.array([]), np.array([])))
+                                                               np.array([]), np.array([]), []))
 
     def analyze(raw, kind, ref, *, as_main, compare_with=None, **kw):
         order.append('plugin')
         return [], {'description': 'plugin', 'n_events': 5, 'events_rate_per_min': 60.0,
-                    'mean_waveform_ok': plugin_ok}, 'plugin', plugin_ok
+                    'mean_waveform_ok': plugin_ok, 'reference_problems': []}, 'plugin', plugin_ok
     monkeypatch.setattr(refs, '_analyze_plugin_reference', analyze)
 
     def reconstructed(raw, params):
         order.append('reconstruction')
         return 'reconstructed-bad', 'The ECG is reconstructed from the magnetometers. ', 'ECG rec', \
-            np.zeros(2000), np.array([100, 900])
+            np.zeros(2000), np.array([100, 900]), ['reconstruction_failed_checks']
     monkeypatch.setattr(refs, '_reconstructed_ecg', reconstructed)
     raw = SimpleNamespace(info={'sfreq': 1000.0}, ch_names=[])
     internal = {'ecg_epoch_tmin': -0.04, 'ecg_epoch_tmax': 0.04}
@@ -314,6 +314,7 @@ def test_a_plugin_comes_before_the_reconstruction(monkeypatch):
     assert order == ['plugin']
     assert out[4].source == 'fake'          # it stood in
     assert 'No usable recorded ECG. Fake stands in for it (fallback).' in out[2]
+    assert out[1]['reference_problems'] == []
 
 
 def test_the_reconstruction_is_tried_when_the_plugin_fails(monkeypatch):
@@ -321,3 +322,4 @@ def test_the_reconstruction_is_tried_when_the_plugin_fails(monkeypatch):
     assert order == ['plugin', 'reconstruction']
     assert out[4] is None
     assert "Fake's heartbeats failed their checks too." in out[2]
+    assert out[1]['reference_problems'] == ['plugin_failed_checks', 'reconstruction_failed_checks']

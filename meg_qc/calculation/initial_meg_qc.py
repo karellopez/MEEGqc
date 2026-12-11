@@ -595,32 +595,41 @@ def Epoch_meg(epoching_params, data: mne.io.Raw, file_path: str = None, events_d
 _TYPE_LABELS = {'mag': 'magnetometers', 'grad': 'gradiometers', 'eeg': 'EEG channels'}
 
 
-def _meg_type_of_eeg_recording(ch: str, channels_objs: dict) -> bool:
-    """Whether ``ch`` is a MEG type and the recording has no MEG channel at
-    all (an EEG recording)."""
-    return ch in ('mag', 'grad') and not any(channels_objs.get(t) for t in ('mag', 'grad'))
+def _absent_types_sentence(absent: List, analyzed: List) -> str:
+    """What the notes say of the channel types ``[GENERAL] ch_types`` names
+    that the recording lacks (``absent``; ``analyzed``: those it has).
 
-
-def _absent_type_sentence(ch: str, m_or_g_chosen: List, channels_objs: dict) -> str:
-    """What the notes say of a channel type chosen that the recording lacks
-    (``ch``), with the types the analysis will be done for. Nothing (``""``)
-    when an EEG recording, which has no MEG channel by nature, lacks a MEG
-    type and is analyzed for other types: up to 1.2.0 its notes said "There
-    are no gradiometers in this data set: check parameter ch_types in config
-    file"."""
-    remaining = [t for t in m_or_g_chosen if t != ch and t in channels_objs and len(channels_objs[t]) > 0]
-    label = _TYPE_LABELS.get(ch, ch)
-    if remaining and _meg_type_of_eeg_recording(ch, channels_objs):
+    Nothing (``""``) while a type named is analyzed, whatever the type and
+    the modality (C4.2): the settings name every type by default (``mag,
+    grad, eeg``: one settings file serves MEG and EEG datasets), so a type
+    missing is ordinary, not a mistake to check (every EEG recording lacks
+    the MEG types, most MEG recordings EEG, CTF and KIT systems planar
+    gradiometers), and the reports show the types analyzed. Up to C4 a MEG
+    recording without EEG was told to check a parameter of a "config file"
+    (MEEGqc reads a settings file) as if the missing EEG were a mistake; Q1
+    had silenced only an EEG recording's MEG types. When the recording has
+    none of the types named, one sentence names the setting and every type
+    it names: none of its channels is analyzed."""
+    if analyzed or not absent:
         return ''
-    if remaining:
-        return (f"There are no {label} in this data set: check parameter ch_types in config file. "
-                f"Analysis will be done for: {', '.join(_TYPE_LABELS.get(r, r) for r in remaining)}.")
-    return f"There are no {label} in this data set."
+    named = ', '.join(_TYPE_LABELS.get(t, t) for t in absent)
+    return (f"The recording has none of the channel types [GENERAL] ch_types names ({named}): "
+            "none of its channels is analyzed.")
+
+
+def _types_found(m_or_g_chosen: List, channels_objs: dict) -> tuple:
+    """The types named in ``m_or_g_chosen`` against the recording's channels
+    (``channels_objs``): ``(those it has no channel of, the others, those of
+    them it has channels of)``, each a new list (the caller's is never
+    changed)."""
+    absent = [ch for ch in m_or_g_chosen if ch in channels_objs and len(channels_objs[ch]) == 0]
+    kept = [ch for ch in m_or_g_chosen if ch not in absent]
+    return absent, kept, [ch for ch in kept if channels_objs.get(ch)]
 
 
 def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
     """
-    Check if the channels which the user gave in config file to analyze actually present in the data set.
+    Check which of the channel types the settings' ``[GENERAL] ch_types`` names the recording has.
 
     IMPORTANT: This function works on a **copy** of ``m_or_g_chosen`` so
     that the caller's original list (e.g. the config dict) is never mutated.
@@ -641,26 +650,19 @@ def check_chosen_ch_types(m_or_g_chosen: List, channels_objs: dict):
         **New** list with only those channel types that are both requested
         and present in the data.
     m_or_g_skipped_str : str
-        String with information about which channel types were skipped.
+        What the notes say of the types named that the recording lacks
+        (:func:`_absent_types_sentence`; "" while a type named is analyzed).
 
     """
 
-    # Work on a copy so the caller's list is never mutated.
-    m_or_g_chosen = list(m_or_g_chosen)
-
-    skipped_str = ''
-
     if not any(ch in m_or_g_chosen for ch in SUPPORTED_CH_TYPES):
-        skipped_str = "No valid channel types to analyze. Check parameter ch_types in config file."
-        raise ValueError(skipped_str)
+        raise ValueError("No channel type to analyze: [GENERAL] ch_types names none of the types MEEGqc analyzes ("
+                         + ", ".join(sorted(SUPPORTED_CH_TYPES)) + ").")
 
-    for ch in list(m_or_g_chosen):  # iterate copy since we may modify the list
-        if ch in channels_objs and len(channels_objs[ch]) == 0:
-            said = _absent_type_sentence(ch, m_or_g_chosen, channels_objs)
-            if said:
-                skipped_str = said
-                print(f'___MEGqc___: {skipped_str}')
-            m_or_g_chosen.remove(ch)
+    absent, m_or_g_chosen, analyzed = _types_found(m_or_g_chosen, channels_objs)
+    skipped_str = _absent_types_sentence(absent, analyzed)
+    if skipped_str:
+        print(f'___MEGqc___: {skipped_str}')
 
     if not any(channels_objs.get(ch) for ch in SUPPORTED_CH_TYPES):
         skipped_str = "There are no magnetometers, gradiometers, nor EEG channels in this data set. Analysis will not be done."
@@ -1072,7 +1074,7 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
 
     channels, channels_objs, lobes_color_coding_str = _channels_analyzed(raw_cropped, meg_system, system, reference)
 
-    # Check if there are channels to analyze according to info in config file:
+    # The channel types [GENERAL] ch_types names that the recording has:
     m_or_g_chosen, m_or_g_skipped_str = check_chosen_ch_types(m_or_g_chosen=default_settings['m_or_g_chosen'],
                                                               channels_objs=channels_objs)
 
