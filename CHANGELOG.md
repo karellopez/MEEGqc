@@ -8,6 +8,50 @@ Updates page.
 
 ### Fixed
 
+- The mean ECG wave is aligned with the heartbeat on the channels where the type's channels correlate with it
+  best. Two things chose the alignment. The channels' side was one point: the mean of the peaks of the ten channels
+  with the largest peaks or, when those did not lie within 10 ms, the latest of the ten peaks (the largest of their
+  sample numbers, where the code meant the largest peak); in a channel type with fewer than ten channels carrying
+  the heartbeat the ten include channels without it, whose largest noise peak lies anywhere, and the wave was
+  shifted onto noise (a synthetic recording at 250 and 1000 Hz: the channels carrying the heartbeat correlated at
+  -0.4 to 0.8 instead of above 0.9). And the shift was the one the ten best channels correlated with most, which
+  can fit ten channels and not the rest of the type (ds_camcan CC320904's gradiometers). Now every peak of the ten
+  channels (and their mean when they lie together) is tried with every peak of the mean wave, and the shift whose
+  median correlation over the type's channels is highest is chosen; the point used before is one of them. On the
+  light corpus the median correlation moved in 48 rankings and rose in 47 (the 48th, ds000246 run-02's one EEG
+  channel, 0.908 to 0.907, moved with its mean heartbeat, below), the shift within 5 ms of the best circular shift
+  in 35 of 36 rankings checked (ds005356 M87100403's gradiometers 0.15 to 0.81, ds004837 2218A's EEG channels 0.52
+  to 0.97, MOUS's gradiometers, whose alignment had failed, 0.15 to 0.96). The ECG correlations move, with them the
+  ECG percentages of GQI 1 and its value (MOUS V1028 visual 84.55 to 79.52, ds004837 2218A 66.04 to 60.74); GQI 2
+  does not use them. MEGnet's ECG reference is aligned the same way.
+- The ECG and EOG metrics go on when every channel of a type is flat at the heartbeats or blinks: the type is not
+  ranked, and its place in the ranking (the simple metrics' `all_channels_ranked_by_ECG_contamination_level` or
+  `..._EOG_...`, its `mag`, `grad` or `eeg`), the recording's notes and the log say so ("No magnetometer is ranked
+  against the mean ECG wave: every one is flat at the heartbeats (its average over them does not vary)."); the
+  other types are ranked as before. The ECG metric failed (a `ValueError` in the alignment of the mean wave) and
+  EOG ranked the flat channels with correlations of NaN. No recording of the test data has such a type.
+- A wave of a heartbeat whose R peak lies outside the data, found within half a second of either end of the
+  recorded or reconstructed ECG, is no longer counted as a heartbeat: lower than half the heartbeats and more than
+  twice as wide at half height, it is left out, said in the log. The peak finder keeps a peak only when no taller
+  one lies within half a second, which it cannot see beyond the data's ends; a smaller but narrow R wave at an end
+  stays a heartbeat. ds_camcan CC320904 counted the T wave of a heartbeat before its first sample (276 uV at 0.044
+  s, its heartbeats about 1,100 uV): 130 heartbeats, 65.0 per minute, are now 129 and 64.5; ds000246 run-02,
+  ds007347 sub-005 and sub-009's deduction run of ds_1 and ds_meg_example_1 (whole: 1463 to 1462) lose one each. The mean
+  heartbeat moves only where the wave's whole window lay in the data (ds000246, ds007347); GQI 2's Cardiac reads
+  only whole windows of 0.6 s and does not move.
+- The muscle metric's notch filter (6.6 s long) and band-pass filter the recording with the 3 s mirrored at each
+  end as one signal, as they were meant to. MNE's concatenation marked both joins as edges, where its filters stop
+  and start again, so each attached end was filtered on its own, the notch longer than the end (MNE warned
+  "filter_length (3301) is longer than the signal (1500), distortion is likely" for every recording whose power
+  line was notched), and the ends were not mirror images: their reversed data were set on copies of a recording
+  read lazily, which MNE does not read, so the recording's first and last 3 s were attached as they are. The muscle
+  z-scores move, most in the first and last seconds and in short recordings, with them the muscle events, GQI 1's
+  muscle count and GQI 2's Muscle.
+- The muscle metric's table (`desc-Muscle`) has one row per score: its times kept one sample more than its scores,
+  the first sample of the attached end (its score empty), and pandas warned that a table made of columns of unequal
+  lengths will raise an error in pandas 4. With the row gone, the muscle summaries' `duration_s` and the simple
+  metrics' `total_number_of_events` count the recording's samples (one fewer), and a muscle profile no longer ends
+  with a second of that one sample when the recording lasts whole seconds.
 - A recording cut into fixed-length epochs no longer says that a negative number of events was dropped or merged
   ("-180 event(s) dropped or merged", ds000246): fixed-length epochs are cut, not found at events, so none is
   dropped or merged. Their event summary counts them alike before and after, and the log says "Events: 180, all used
@@ -542,6 +586,11 @@ Updates page.
 
 ### Changed
 
+- For developers: `ECG_EOG_meg_qc.find_t0_channels` returns the candidate points of the channels (a sorted list,
+  empty without a peak) instead of one point, `align_mean_rwave` tries each, and `alignment_score` (new) chooses; `ECG_EOG_references._rank_against`
+  returns the sentences of the types it did not rank as a third value; `ECG_EOG_meg_qc.without_edge_waves`,
+  `unranked_type_note` and `with_type_notes` are new; `muscle_meg_qc.attach_dummy_data` returns the recording with its
+  mirrored ends loaded, without marks at the joins.
 - The subject report's STD and PtP maps open on each channel's value over the whole recording, the value the noisy
   and flat flags are decided on (`[STD] std_lvl`, `[PTP_manual] std_lvl`); each channel's median over the epochs
   (and for PtP its 95th percentile) is one click away. The choices say what they are ("STD of the whole recording",

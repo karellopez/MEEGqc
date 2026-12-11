@@ -197,32 +197,49 @@ def attach_dummy_data(raw: mne.io.Raw, attach_seconds: int = 5):
     Returns
     -------
     raw : mne.io.Raw
-        The raw data with dummy start attached.
-        
+        The raw data with dummy start attached: ``int(attach_seconds * sfreq)``
+        samples at each end (the number :func:`calculate_muscle_NO_threshold`
+        cuts off again), loaded, one signal without marks at the joins
+        (:func:`_drop_join_marks`).
+
     """
-    
+
     print('Duration original: ', raw.n_times / raw.info['sfreq'])
-    # Attach a dummy start to the data to avoid filtering artifacts at the beginning of the recording:
-    raw_dummy_start=raw.copy()
-    raw_dummy_start_data = raw_dummy_start.crop(tmin=0, tmax=attach_seconds-1/raw.info['sfreq']).get_data()
-    inverted_data_start = np.flip(raw_dummy_start_data, axis=1) # Invert the data
-
-    # Attach a dummy end to the data to avoid filtering artifacts at the end of the recording:
-    raw_dummy_end=raw.copy()
-    raw_dummy_end_data = raw_dummy_end.crop(tmin=raw_dummy_end.times[int(-attach_seconds*raw.info['sfreq']-1/raw.info['sfreq'])], tmax=raw_dummy_end.times[-1]).get_data()
-    inverted_data_end = np.flip(raw_dummy_end_data, axis=1) # Invert the data
-
-    # Update the raw object with the inverted data
-    raw_dummy_start._data = inverted_data_start
-    raw_dummy_end._data = inverted_data_end
-    # print('Duration of start attached: ', raw_dummy_start.n_times / raw.info['sfreq'])
-    # print('Duration of end attached: ', raw_dummy_end.n_times / raw.info['sfreq'])
+    n_attach = int(attach_seconds * raw.info['sfreq'])
+    # Each end read alone into its own copy and turned around. (Its data used to be set on a copy of a recording
+    # read lazily, where MNE never reads it: the ends attached were the recording's first and last seconds as
+    # they are, not their mirror images.)
+    raw_dummy_start = _mirrored(raw.copy().crop(tmin=0, tmax=raw.times[n_attach - 1]))
+    raw_dummy_end = _mirrored(raw.copy().crop(tmin=raw.times[-n_attach], tmax=raw.times[-1]))
 
     # Concatenate the inverted data with the original data
-    raw = mne.concatenate_raws([raw_dummy_start, raw, raw_dummy_end])
-    # print('Duration after attaching dummy data: ', raw.n_times / raw.info['sfreq'])
+    joins = np.array([n_attach, n_attach + raw.n_times])
+    raw = mne.concatenate_raws([raw_dummy_start, raw, raw_dummy_end], preload=True)
+    _drop_join_marks(raw, joins)
 
     return raw
+
+
+def _mirrored(piece: mne.io.Raw) -> mne.io.Raw:
+    """``piece`` loaded, its samples in the reverse order."""
+    piece.load_data()
+    piece._data = np.ascontiguousarray(np.flip(piece._data, axis=1))
+    return piece
+
+
+def _drop_join_marks(raw: mne.io.Raw, joins: np.ndarray) -> None:
+    """The ``BAD boundary`` and ``EDGE boundary`` marks MNE's concatenation
+    puts at ``joins`` (samples from the start of the data) removed, the
+    recording's own marks kept. At an edge mark MNE's filters stop and start
+    again (``skip_by_annotation``): each attached piece was filtered apart
+    from the recording, the notch (6.6 s long) on 3 s, more taps than
+    samples, and the recording's ends with no mirror beside them. The pieces
+    are mirror images of the recording's ends, there to be filtered with it."""
+    sfreq = raw.info['sfreq']
+    onsets = (np.asarray(raw.annotations.onset) - raw.first_time) * sfreq
+    at_join = [i for i, (onset, kind) in enumerate(zip(onsets, raw.annotations.description))
+               if kind in ('BAD boundary', 'EDGE boundary') and np.min(np.abs(onset - joins)) < 0.5]
+    raw.annotations.delete(at_join)
 
 
 
@@ -308,8 +325,11 @@ def calculate_muscle_NO_threshold(
             # annot_muscle = annot_muscle[annot_muscle['onset']>attach_sec]
             # annot_muscle['onset'] = annot_muscle['onset']-attach_sec
             # annot_muscle['duration'] = annot_muscle['duration']-attach_sec
-            scores_muscle = scores_muscle[int(attach_sec*raw.info['sfreq']): int(-attach_sec*raw.info['sfreq'])]
-            raw = raw.crop(tmin=attach_sec, tmax=raw.times[int(-attach_sec*raw.info['sfreq'])])
+            # The samples attach_dummy_data attached at each end, cut off the scores and the times alike: the
+            # recording's own samples. (The times used to keep one more, the first sample of the attached end.)
+            n_attach = int(attach_sec*raw.info['sfreq'])
+            scores_muscle = scores_muscle[n_attach: -n_attach]
+            raw = raw.crop(tmin=raw.times[n_attach], tmax=raw.times[-n_attach - 1])
 
         # Plot muscle z-scores across recording
         peak_locs_pos, _ = find_peaks(scores_muscle, height=threshold_muscle, distance=raw.info['sfreq']*min_distance_between_different_muscle_events)
@@ -367,7 +387,12 @@ def save_muscle_to_csv(file_name_prefix: str, raw: mne.io.Raw, scores_muscle: np
 
     ind = ['data_times', 'scores_muscle', 'high_scores_muscle_times', 'high_scores_muscle', 'ch_type']
 
-    df = pd.DataFrame(data=data, index=ind, columns=[c for c in range(len(data_times))])
+    # One row per sample; the shorter columns (the events, the type) padded with NaN here, as pandas padded
+    # them (it warns that sequences of unequal lengths will raise in pandas 4).
+    table = np.full((len(data), len(data_times)), np.nan, dtype=object)
+    for row, values in enumerate(data):
+        table[row, :len(values)] = list(values)
+    df = pd.DataFrame(data=table, index=ind, columns=[c for c in range(len(data_times))])
     df=df.transpose()
 
     df_deriv = [QC_derivative(content = df, name = file_name_prefix, content_type = 'df')]

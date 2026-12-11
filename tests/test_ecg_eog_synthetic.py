@@ -11,6 +11,7 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
+import mne
 import numpy as np
 import pytest
 
@@ -267,3 +268,69 @@ def test_a_noisy_plugin_reference_is_kept_only_as_a_table(recordings, params):
     names = [d.name for d in derivs]
     assert "EOGchannelfake" in names and "EOGsfake" not in names
     assert simple["plugin_references"]["fake"]["mean_waveform_ok"] is False
+
+
+# ── the mean heartbeat aligned where the channels' heartbeat is (C2.2) ─────
+
+@pytest.mark.parametrize("sfreq", [250.0, 500.0, 1000.0])
+def test_the_mean_heartbeat_is_aligned_where_numpy_finds_the_channels_heartbeat(tmp_path_factory, params, sfreq):
+    """numpy alone, at the heartbeats' known times: the channels' mean
+    heartbeat lies where the ECG's does (the lag that correlates best is 0).
+    The alignment the package chooses moves the mean ECG wave by at most a
+    sample (MNE's ECG epochs lie within a sample of the R peaks the mean wave
+    is cut at), and every channel carrying the heartbeat correlates above 0.9
+    with it, those without below. Before (C2.2), at 250 and 1000 Hz the
+    magnetometers carrying it correlated -0.24 to 0.8 and -0.38, at 500 Hz
+    the gradiometers 0.42 to 0.71: the wave was shifted onto a noise peak
+    of a channel without the heartbeat."""
+    path = synth.recording(str(tmp_path_factory.mktemp("rates") / f"sf{int(sfreq)}_meg.fif"), sfreq=sfreq)
+    derivs, simple, _text, _avg = _run(refs.ECG_meg_qc, path, params, "ECG")
+    raw = mne.io.read_raw_fif(path, preload=True, verbose=False)
+    internal = params[1]["ECG"]
+    n = int((internal["ecg_epoch_tmax"] - internal["ecg_epoch_tmin"]) * sfreq) + 1
+    starts = np.round((synth.heartbeat(raw.times)[1] + internal["ecg_epoch_tmin"]) * sfreq).astype(int)
+    starts = starts[(starts >= 0) & (starts + n <= raw.n_times)]
+
+    def mean_at(name):
+        x = raw.get_data(picks=[name])[0]
+        return np.mean([x[s:s + n] for s in starts], axis=0)
+
+    ecg, lags = mean_at("ECG063"), np.arange(-(n // 2), n // 2 + 1)
+    for m_or_g, names, every in (("mag", synth.meg_names()[0], 3), ("grad", synth.meg_names()[1], 4)):
+        carriers = [name for k, name in enumerate(names) if k % every]
+        artifact = np.mean([mean_at(name) for name in carriers], axis=0)
+        assert lags[np.argmax([np.corrcoef(np.roll(ecg, lag), artifact)[0, 1] for lag in lags])] == 0
+        details = _details(simple, "ECG", m_or_g)
+        assert all(abs(details[name][0]) > 0.9 for name in carriers)
+        assert all(abs(details[name][0]) < 0.9 for name in set(names) - set(carriers))
+    table = _table(derivs, "ECGchannel")
+    mean, shifted = (np.asarray(table[c].dropna(), dtype=float) for c in ("mean_rwave", "mean_rwave_shifted"))
+    assert abs(int(np.argmax(shifted)) - int(np.argmax(mean))) <= 1
+
+
+# ── a type whose every channel is flat, a plugin's reference standing in (C2.1) ──
+
+def _flat_copy(path: str, folder: Path, m_or_g: str) -> str:
+    raw = mne.io.read_raw_fif(path, preload=True, verbose=False)
+    raw._data[mne.pick_types(raw.info, eeg=True) if m_or_g == "eeg" else mne.pick_types(raw.info, meg=m_or_g)] = 0.0
+    out = str(folder / f"flat_{m_or_g}_{Path(path).name}")
+    raw.save(out, overwrite=True, verbose=False)
+    return out
+
+
+@pytest.mark.parametrize("kind, made, flat", [("ECG", "meg_no_ecg", "mag"), ("ECG", "meg_no_ecg", "grad"),
+                                              ("EOG", "meg_no_eog", "mag"), ("ECG", "eeg_no_ecg", "eeg")])
+def test_a_plugin_reference_ranks_no_channel_of_a_flat_type_and_says_so(recordings, params, tmp_path, kind, made,
+                                                                         flat):
+    path = _flat_copy(recordings[made], tmp_path, flat)
+    func = refs.ECG_meg_qc if kind == "ECG" else refs.EOG_meg_qc
+    chosen = ("eeg",) if flat == "eeg" else ("mag", "grad")
+    _d, simple, text, _a = _run(func, path, params, kind, references=[_Plugin("fallback")],
+                                system="EEG" if flat == "eeg" else "OTHER", chosen=chosen)
+    assert simple["reference_source"] == "fake"
+    block = simple[f"all_channels_ranked_by_{kind}_contamination_level"]
+    word = {"mag": "magnetometer", "grad": "gradiometer", "eeg": "EEG channel"}[flat]
+    assert block[flat].startswith(f"No {word} is ranked against the mean {kind} wave") and block[flat] in text
+    assert block[flat] in simple["description"]
+    for other in set(chosen) - {flat}:
+        assert len(block[other]["details"]) == {"mag": 6, "grad": 12}[other]

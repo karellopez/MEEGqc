@@ -11,6 +11,53 @@ from meg_qc.plotting.universal_plots import get_tit_and_unit
 from meg_qc.calculation.metrics import blinks, physio_leads
 
 
+def _widths_at_half(ch_data: np.ndarray, peaks: np.ndarray, baseline: float, reach: int) -> np.ndarray:
+    """Each peak's width in samples at half its height above ``baseline``:
+    the run of samples above that level around it, looked for within
+    ``reach`` samples on each side (cut by the ends of the data)."""
+    widths = []
+    for peak in peaks:
+        lo = max(0, peak - reach)
+        above = ch_data[lo:peak + reach + 1] > baseline + (ch_data[peak] - baseline) / 2
+        at = peak - lo
+        left, right = np.flatnonzero(~above[:at]), np.flatnonzero(~above[at:])
+        start = left[-1] + 1 if left.size else 0
+        stop = at + right[0] if right.size else above.size
+        widths.append(stop - start)
+    return np.asarray(widths)
+
+
+def without_edge_waves(ch_data: np.ndarray, peaks: np.ndarray, distance: int) -> np.ndarray:
+    """The peaks ``find_peaks`` found (``distance``: its least distance in
+    samples), without those within ``distance`` of either end of the data
+    that are another wave than a heartbeat's R: less than half as high above
+    the signal's median as the peaks are (their median) and, at half their
+    height, more than twice as wide; said.
+
+    ``find_peaks`` keeps a peak only when no taller one lies within
+    ``distance``. Near an end part of that span lies outside the data, so a
+    wave of a heartbeat whose R peak lies outside it passes for a heartbeat:
+    the T wave right after the first sample when the recording starts just
+    after an R peak (ds_camcan CC320904: a peak of 276 uV at 0.044 s, 51 ms
+    wide at half height; its heartbeats about 1,100 uV, 18 ms). A heartbeat
+    near an end is kept: as high as the others, or as narrow (an R wave a
+    filter's edge made smaller)."""
+    peaks = np.asarray(peaks, dtype=int)
+    near_end = (peaks < distance) | (peaks >= len(ch_data) - distance)
+    if not near_end.any():
+        return peaks
+    ch_data = np.asarray(ch_data, dtype=float)
+    baseline = np.median(ch_data)
+    above = ch_data[peaks] - baseline
+    widths = _widths_at_half(ch_data, peaks, baseline, distance)
+    wave = near_end & (above < 0.5 * np.median(above)) & (widths > 2 * np.median(widths))
+    if wave.any():
+        print(f'___MEGqc___: {int(wave.sum())} peak(s) within {distance} samples of an end of the data left out (at '
+              f'samples {peaks[wave].tolist()}): less than half as high as the heartbeats and more than twice as '
+              f'wide, a wave of a heartbeat whose R peak lies outside the data.')
+    return peaks[~wave]
+
+
 def check_3_conditions(ch_data: Union[List, np.ndarray], fs: int, ecg_or_eog: str, n_breaks_bursts_allowed_per_10min: int, allowed_range_of_peaks_stds: float, height_multiplier: float):
 
     """
@@ -50,7 +97,7 @@ def check_3_conditions(ch_data: Union[List, np.ndarray], fs: int, ecg_or_eog: st
     # Find R peaks (or peaks of EOG wave) using find_peaks
     height = np.mean(ch_data) + height_multiplier * np.std(ch_data)
     peaks, _ = find_peaks(ch_data, height=height, distance=round(0.5 * fs)) #assume there are no peaks within 0.5 seconds from each other.
-
+    peaks = without_edge_waves(ch_data, peaks, round(0.5 * fs))
 
     # scale ecg data between 0 and 1: here we dont care about the absolute values. important is the pattern: 
     # are the peak magnitudes the same on average or not? Since absolute values and hence mean and std 
@@ -1361,6 +1408,31 @@ def find_affected_over_mean(artif_per_ch: List, ecg_or_eog: str, params_internal
     return affected_channels, affected_derivs, bad_avg_str, avg_overall_obj
 
 
+#: A channel type as a sentence names one of its channels.
+_TYPE_WORDS = {'mag': 'magnetometer', 'grad': 'gradiometer', 'eeg': 'EEG channel'}
+
+
+def unranked_type_note(m_or_g: str, kind: str, artif_per_ch: List) -> str:
+    """The sentence for a channel type none of whose channels can be ranked
+    against the mean ECG or EOG wave: every channel's average over the
+    events is flat (it does not vary, so it has no correlation with the wave
+    and no peak to align the wave with). ``''`` when a channel varies. Said
+    in the log too; the type's ranking holds it instead of channels."""
+    if any(np.ptp(np.asarray(ch.artif_data)) > 0 for ch in artif_per_ch):
+        return ''
+    events = 'heartbeats' if kind == 'ECG' else 'blinks'
+    note = (f'No {_TYPE_WORDS.get(m_or_g, m_or_g)} is ranked against the mean {kind} wave: every one is flat '
+            f'at the {events} (its average over them does not vary).')
+    print('___MEGqc___: ' + note)
+    return note
+
+
+def with_type_notes(text: str, notes: dict) -> str:
+    """The metric's text with the sentence of each channel type not ranked
+    (:func:`unranked_type_note`)."""
+    return text + ''.join(f'<br><br>{note}' for note in notes.values() if note)
+
+
 #%%
 def _is_correlation_method(use_method: str) -> bool:
     """True for every ``correlation_<source>`` method: correlation_recorded,
@@ -2004,12 +2076,17 @@ def find_t0_highest(ch_data: np.ndarray):
 
 def find_t0_channels(artif_per_ch: List, tmin: float, tmax: float):
 
-    """ 
-    Run peak detection on all channels and find the 10 channels with the highest peaks.
-    Then find the t0 for each of these channels and take the mean of these t0s as the final t0.
-    It is also possible that t0 of these 10 channels dont concentrate around the same point, but around 1 points.
-    For this reason there is a check on how far the time points are from each other. If over 0.01, then they probabably 
-    concentrate around 2 points and then just the 1 highest magnitude (not the mean) as taken as the final t0.
+    """
+    Run peak detection on all channels and find the 10 channels with the highest peaks: the points
+    of the channels the mean ECG wave may be aligned to (:func:`align_mean_rwave` tries each, and the
+    correlation chooses). They are the peak of each of these 10 channels and, when the 10 lie within
+    0.01 s of each other, their mean.
+
+    One point used to be chosen here: the mean when close; else "the highest peak", taken as the
+    largest of their sample numbers (the latest peak), which in a type with fewer than ten channels
+    carrying the heartbeat is the peak of a channel without it, anywhere in the window (C2.2). The
+    strongest channel's peak alone is no better: one channel unlike the others can hold it. Every
+    point is now a candidate, those two included, so the chosen alignment correlates at least as well.
 
     Parameters
     ----------
@@ -2018,16 +2095,16 @@ def find_t0_channels(artif_per_ch: List, tmin: float, tmax: float):
     tmin : float
         Start time of epoch.
     tmax : float
-        End time of epoch.  
+        End time of epoch.
 
     Returns
     -------
-    t0_channels : int
-        The final t0 (index, not the seconds!) that will be used for all channels as a reference point. 
-        To this point the Average ECG will be aligned.
+    t0_channels : List[int]
+        The candidate points (indexes, not seconds), sorted; empty when no channel's average shows
+        a peak (every channel flat, or each average rising or falling throughout).
 
     """
-    
+
     chosen_t0 = []
     chosen_t0_magnitudes = []
 
@@ -2044,30 +2121,30 @@ def find_t0_channels(artif_per_ch: List, tmin: float, tmax: float):
 
     #CHECK IF ABS IS ACTUALLY BETTER THAN NOT ABS
 
+    if not chosen_t0:
+        # No channel shows a peak to align with.
+        return []
+
     #find the 10 channels with the highest magnitudes:
     chosen_t0_magnitudes = np.array(chosen_t0_magnitudes)
     chosen_t0 = np.array(chosen_t0)
     chosen_t0_sorted = chosen_t0[np.argsort(chosen_t0_magnitudes)]
     chosen_t0_sorted = chosen_t0_sorted[-10:]
-
+    t0_channels = {int(t0) for t0 in chosen_t0_sorted}
 
     #find the distance between 10 chosen peaks:
     t = np.linspace(tmin, tmax, len(artif_per_ch[0].artif_data_smoothed))
     time_max = t[np.max(chosen_t0_sorted)]
     time_min = t[np.min(chosen_t0_sorted)]
 
-    #if the values of 10 highest peaks are close together, take the mean of them:
+    #if the values of 10 highest peaks are close together, their mean too:
     if abs(time_max - time_min) < 0.01:
         #find the average location of the highest peak over the 10 channels:
-        t0_channels = int(np.mean(chosen_t0_sorted))
-    else: 
-        #if not close - this is the rare case when half of channels have first of phase of r wave stronger 
-        #and second half has second part of r wave stronger. And these 2 are almost the same amplitude.
-        #so if we would take mean - they will cancel out and we will get the middle lowest point of rwave instead of a peak.
-        # so we take the highest peak instead:
-        t0_channels = int(np.max(chosen_t0_sorted))
+        t0_channels.add(int(np.mean(chosen_t0_sorted)))
+    # Not close: half of the channels may have the first phase of the R wave stronger and half the second, of almost
+    # the same amplitude, and their mean would lie between the two; the peaks alone are the candidates.
 
-    return t0_channels
+    return sorted(t0_channels)
 
 
 def shift_mean_wave(mean_rwave: np.ndarray, ind_t0_channels: int, ind_t0_mean: int):
@@ -2103,14 +2180,26 @@ def shift_mean_wave(mean_rwave: np.ndarray, ind_t0_channels: int, ind_t0_mean: i
     return mean_rwave_shifted
 
 
+def alignment_score(affected: List) -> float:
+    """How well a shift of the mean ECG wave fits a channel type: the median
+    |r| of its channels with the wave (a flat channel's NaN left out; NaN
+    without a correlation). The median, not the ten best channels' mean the
+    choice used before (C2.2): ten channels can fit a shift the rest of the
+    type does not (ds_camcan CC320904's gradiometers: ten at 0.935 and the
+    median at 0.34 for a shift of -2 ms, against 0.931 and 0.62 at -23 ms)."""
+    values = np.abs(np.asarray([ch.corr_coef for ch in affected], dtype=float))
+    return float(np.nanmedian(values)) if np.isfinite(values).any() else float('nan')
+
+
 def align_mean_rwave(mean_rwave: np.ndarray, artif_per_ch: List, tmin: float, tmax: float):
 
     """ Aligns the mean ECG wave with the ECG artifacts found on meg channels.
-    1) The average highest point of 10 most prominent meg channels is used as reference.
-    The ECG artifact is shifted multiple times, 
+    1) The peaks of the 10 most prominent meg channels (and their mean when they lie together) are the
+    points the wave may be aligned to (:func:`find_t0_channels`); each peak of the wave is put on each.
+    The ECG artifact is shifted multiple times,
     2) each time the correlation of ECG channel with
-    meg channel artifacts is calculated, then the alignment version which shows highest correlation 
-    is chosen as final.
+    meg channel artifacts is calculated, then the alignment version which shows highest correlation
+    (the median |r| of the type's channels, :func:`alignment_score`) is chosen as final.
     Part 1) is done inside this function, part 2) is done inside the main ECG_meg_qc function, 
     but they are both the part of one algorithm.
 
@@ -2128,21 +2217,24 @@ def align_mean_rwave(mean_rwave: np.ndarray, artif_per_ch: List, tmin: float, tm
     Returns
     -------
     mean_rwave_shifted_variations : List
-        List of arrays. Every array is a variation of he mean ECG wave shifted 
-        to align with the ECG artifacts found on meg channels.
-    
+        List of arrays. Every array is a variation of he mean ECG wave shifted
+        to align with the ECG artifacts found on meg channels; the wave as it is alone when no
+        channel's average shows a peak to align it with.
+
     """
 
     t0_channels = find_t0_channels(artif_per_ch, tmin, tmax)
+    if not t0_channels:
+        return [np.asarray(mean_rwave)]
 
-    
     t0_mean = find_t0_mean(mean_rwave)
-    
 
-    mean_rwave_shifted_variations = []
-    for t0_m in t0_mean:
-        mean_rwave_shifted_variations.append(shift_mean_wave(mean_rwave, t0_channels, t0_m))
-    
+    # Every peak of the mean wave put on every candidate point of the channels, each shift once.
+    pairs = {}
+    for t0_c in t0_channels:
+        for t0_m in t0_mean:
+            pairs.setdefault(int(t0_c) - int(t0_m), (t0_c, t0_m))
+    mean_rwave_shifted_variations = [shift_mean_wave(mean_rwave, t0_c, t0_m) for t0_c, t0_m in pairs.values()]
 
     #plot every variation, useful for debugging
 

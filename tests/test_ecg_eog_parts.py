@@ -285,21 +285,279 @@ def test_a_mean_blink_that_fails_its_shape_check_is_shown_for_inspection(meg, mo
     assert "The mean blink on EOG061 does not have the shape of a blink." in said.getvalue()
 
 
-@pytest.mark.xfail(strict=True, raises=ValueError,
-                   reason="reported in Q1: find_t0_channels takes the maximum of no peak when every channel of a "
-                          "type is flat, and the ECG metric fails")
-def test_a_type_whose_every_channel_is_flat(meg):
+@pytest.mark.parametrize("flat", ["mag", "grad", "meg"])
+@pytest.mark.parametrize("kind", ["ECG", "EOG"])
+def test_a_type_whose_every_channel_is_flat_is_said_and_the_others_ranked_as_before(meg, kind, flat):
+    """Every channel of a type flat (C2.1): the metric goes on, the type said
+    in the notes, the log and its place in the ranking; the other types
+    ranked exactly as when none is flat. Before, the ECG metric failed in
+    find_t0_channels (the maximum of no peak), and EOG ranked the flat
+    channels with correlations of NaN."""
+    main = refs._ecg_main if kind == "ECG" else refs._eog_main
     raw = meg.raw.copy()
-    raw._data[mne.pick_types(raw.info, meg=True)] = 0.0
+    raw._data[mne.pick_types(raw.info, meg=True if flat == "meg" else flat)] = 0.0
+    with contextlib.redirect_stdout(io.StringIO()) as said:
+        _d, simple, text, *_ = main(raw, *_main_inputs(meg, kind))
     with contextlib.redirect_stdout(io.StringIO()):
-        refs._ecg_main(raw, *_main_inputs(meg, "ECG"))
+        _d, whole, _text, *_ = main(meg.raw.copy(), *_main_inputs(meg, kind))
+    block, before = (s[f"all_channels_ranked_by_{kind}_contamination_level"] for s in (simple, whole))
+    events = "heartbeats" if kind == "ECG" else "blinks"
+    sentences = []
+    for m_or_g, word in (("mag", "magnetometer"), ("grad", "gradiometer")):
+        if flat in (m_or_g, "meg"):
+            sentence = (f"No {word} is ranked against the mean {kind} wave: every one is flat at the {events} "
+                        f"(its average over them does not vary).")
+            sentences.append(sentence)
+            assert block[m_or_g] == sentence and f"___MEGqc___: {sentence}" in said.getvalue()
+        else:
+            assert block[m_or_g] == before[m_or_g] and len(block[m_or_g]["details"]) == len(meg.channels[m_or_g])
+    # The text ends with each sentence after a blank line, in the order of the types.
+    assert text.endswith("".join(f"<br><br>{s}" for s in sentences))
+
+
+def test_no_peak_on_any_channel_leaves_the_mean_heartbeat_as_it_is():
+    """find_t0_channels has nothing to align with when no channel's average
+    shows a peak (each rising throughout): None, and the mean wave is tried
+    as it is."""
+    ramp = np.linspace(0.0, 1.0, 41)
+    chs = [ee.Avg_artif(name=n, artif_data=ramp, artif_data_smoothed=ramp) for n in "AB"]
+    wave = np.exp(-0.5 * (np.linspace(-1, 1, 41) / 0.1) ** 2)
+    assert ee.find_t0_channels(chs, -0.08, 0.08) == []
+    shifted = ee.align_mean_rwave(wave, chs, -0.08, 0.08)
+    assert len(shifted) == 1 and np.array_equal(shifted[0], wave)
+
+
+_T = np.linspace(-0.08, 0.08, 81)
+
+
+def _bump(at, size, width=0.005):
+    wave = size * np.exp(-0.5 * ((_T - at) / width) ** 2)
+    return ee.Avg_artif(name=f"{at}_{size}", artif_data=wave, artif_data_smoothed=wave)
+
+
+def test_every_peak_of_the_ten_strongest_channels_is_a_point_to_align_with():
+    """C2.2's cause: one point was chosen to align the mean ECG wave to; when
+    the ten channels with the largest peaks do not peak within 10 ms, the
+    latest of their peaks (the maximum of their indexes), which a channel
+    without the heartbeat gave (here at 0.05 s). Every peak of the ten is now
+    a candidate, with their mean when they lie together (the point used
+    before), and the correlation chooses: the wave is aligned on the channels
+    carrying the heartbeat."""
+    chs = [_bump(0.0, 4.0), _bump(0.0, 3.0), _bump(0.0, 2.0), _bump(0.05, 0.1)]
+    assert ee.find_t0_channels(chs, -0.08, 0.08) == [40, 65]
+    assert ee.find_t0_channels([_bump(0.0, 4.0), _bump(0.004, 3.0)], -0.08, 0.08) == [40, 41, 42]
+    wave = np.exp(-0.5 * (_T / 0.005) ** 2) - 0.3 * np.exp(-0.5 * ((_T - 0.03) / 0.01) ** 2)
+    with contextlib.redirect_stdout(io.StringIO()):
+        ranked, shifted = refs._ranked_type("ECG", copy.deepcopy(chs), wave, -0.08, 0.08)
+    assert int(np.argmax(shifted)) == 40
+    assert all(abs(ch.corr_coef) > 0.9 for ch in ranked if ch.name.startswith("0.0_"))
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_the_alignment_chosen_fits_the_channels_at_least_as_well_as_the_one_used_before(seed):
+    """Channels peaking at two or three places of the window (some far from
+    the others, some small): the median |r| of the channels with the wave as
+    aligned is never below that of the alignment chosen before (on one point,
+    the mean of the ten peaks when close, else the latest, by the ten best
+    channels' mean |r|)."""
+    rng = np.random.default_rng(seed)
+    chs = [_bump(rng.choice([-0.02, 0.0, 0.03]) + rng.normal(0, 0.003), rng.uniform(0.1, 4.0),
+                 rng.uniform(0.004, 0.012)) for _ in range(14)]
+    for ch in chs:
+        ch.artif_data_smoothed = ch.artif_data + 0.02 * rng.normal(size=_T.size)
+    wave = np.exp(-0.5 * ((_T + 0.01) / 0.006) ** 2) - 0.4 * np.exp(-0.5 * ((_T - 0.02) / 0.01) ** 2)
+
+    def corrs(shifted):
+        return np.abs([c.corr_coef for c in ee.find_affected_by_correlation(shifted, copy.deepcopy(chs))])
+
+    peaks = [ee.find_t0_highest(c.artif_data_smoothed) for c in chs]
+    ten = np.array(peaks)[np.argsort([abs(c.artif_data_smoothed[p]) for c, p in zip(chs, peaks)])][-10:]
+    point = int(np.mean(ten)) if _T[ten.max()] - _T[ten.min()] < 0.01 else int(ten.max())
+    before = max((ee.shift_mean_wave(wave, point, m) for m in ee.find_t0_mean(wave)),
+                 key=lambda shifted: np.mean(np.sort(corrs(shifted))[-10:]))
+    with contextlib.redirect_stdout(io.StringIO()):
+        _ranked, after = refs._ranked_type("ECG", copy.deepcopy(chs), wave, -0.08, 0.08)
+    assert np.median(corrs(after)) >= np.median(corrs(before)) - 1e-12
+    assert ee.alignment_score(ee.find_affected_by_correlation(after, copy.deepcopy(chs))) == \
+        pytest.approx(np.median(corrs(after)))
 
 
 def test_a_plugin_reference_without_epochs_ranks_no_channel(meg):
     raw = meg.raw.copy().crop(0, 0.5)
     with contextlib.redirect_stdout(io.StringIO()):
-        ranked, shifted = refs._rank_against(
+        ranked, shifted, notes = refs._rank_against(
             raw, "EOG", np.array([200], int), np.zeros(10), channels=meg.channels, chs_by_lobe=meg.lobes,
             m_or_g_chosen=["mag"], tmin=-0.2, tmax=0.4, params_internal=meg.internal["EOG"],
             thresh_lvl_peakfinder=meg.settings["EOG"]["thresh_lvl_peakfinder"], gaussian_sigma=6)
-    assert ranked == {"mag": []} and list(shifted) == [0.0] * 10
+    assert ranked == {"mag": []} and list(shifted) == [0.0] * 10 and notes == {}
+
+
+# ── a wave of a heartbeat outside the data, at an end (C2.6) ───────────────
+
+def _ecg_with_t_waves(first_beat: float, seconds: float = 60.0, sfreq: float = 500.0):
+    """An ECG with R waves (1 mV, 9 ms wide at half height) a second apart
+    from ``first_beat`` (negative: before the data) and T waves 0.3 s after
+    each (0.25 mV, 94 ms), and its R peaks that lie in the data."""
+    t = np.arange(int(seconds * sfreq)) / sfreq
+    beats = np.arange(first_beat, seconds, 1.0)
+    sig = np.zeros_like(t)
+    for b in beats:
+        sig += 1e-3 * np.exp(-0.5 * ((t - b) / 0.004) ** 2) + 0.25e-3 * np.exp(-0.5 * ((t - b - 0.3) / 0.04) ** 2)
+    sig += 5e-6 * np.random.default_rng(0).normal(size=t.size)
+    inside = beats[(beats >= 0) & (beats <= t[-1])]
+    return sig, np.round(inside * sfreq).astype(int), sfreq
+
+
+@pytest.mark.parametrize("offset", [0.0, 5e-3])
+@pytest.mark.parametrize("first_beat, t_wave_at_start", [(-0.28, True), (0.2, False), (-0.6, False)])
+def test_a_t_wave_at_the_start_is_no_heartbeat_and_a_heartbeat_at_an_end_is_kept(first_beat, t_wave_at_start,
+                                                                                   offset, capsys):
+    """The recording starts just after an R peak (-0.28 s): find_peaks finds
+    the T wave at 0.02 s, which no taller R within 0.5 s removes because that
+    R lies before the data (ds_camcan CC320904). It is left out, said; an R
+    near an end (0.2 s) is kept; a T wave whose R lies 0.6 s before the data
+    lies at -0.3 s, outside it, and nothing is left out."""
+    sig, r_peaks, sfreq = _ecg_with_t_waves(first_beat)
+    sig = sig + offset                      # an ECG lead with a direct current offset of 5 mV: heights from its median
+    _ecg_eval, peaks = ee.check_3_conditions(sig, sfreq, "ECG", 3, 0.14, 0.6)
+    np.testing.assert_allclose(np.asarray(peaks), r_peaks, atol=1)
+    said = capsys.readouterr().out
+    assert ("1 peak(s) within 250 samples of an end of the data left out (at samples [" in said) is t_wave_at_start
+    # The same at the end (the signal reversed): a wave whose R peak lies after the data.
+    reverse = sig[::-1].copy()
+    _ecg_eval, peaks = ee.check_3_conditions(reverse, sfreq, "ECG", 3, 0.14, 0.6)
+    np.testing.assert_allclose(np.sort(np.asarray(peaks)), np.sort(len(sig) - 1 - r_peaks), atol=1)
+
+
+def test_a_narrow_r_wave_at_an_end_made_smaller_is_kept():
+    """An R wave at an end at a third of the others' height (a filter's edge;
+    ds004837 2221A's reconstructed ECG, 0.088 s before its end) is as narrow
+    as the others: a heartbeat, kept."""
+    sig, r_peaks, sfreq = _ecg_with_t_waves(0.5, seconds=10.2)
+    last = r_peaks[-1]
+    sig[last - 20:] *= 0.33
+    assert ee.without_edge_waves(sig, r_peaks, 250).tolist() == r_peaks.tolist()
+    assert ee.without_edge_waves(sig, np.array([], int), 250).tolist() == []
+
+
+def test_the_alignment_score_is_the_median_correlation_of_the_type_s_channels():
+    """Ten channels fitting a shift do not decide it for the rest of the type
+    (C2.2): the score is the median |r|, a flat channel's NaN left out."""
+    chs = [ee.Avg_artif(name=str(k), artif_data=np.zeros(3), corr_coef=r)
+           for k, r in enumerate([0.9, -0.8, 0.1, float("nan"), -0.2])]
+    assert ee.alignment_score(chs) == pytest.approx(np.median([0.9, 0.8, 0.1, 0.2]))
+    assert np.isnan(ee.alignment_score([ee.Avg_artif(name="a", artif_data=np.zeros(3), corr_coef=float("nan"))]))
+
+
+def test_the_width_at_half_height_is_the_run_above_half_the_peak():
+    """Each peak's run of samples above half its height over the baseline:
+    stopped by the first sample at or below that level on each side, by the
+    reach and by the ends of the data."""
+    w = ee._widths_at_half
+    # Above half of 4 over a baseline of 1 (3): 4, 5, 4; a sample at exactly 3 is not above it.
+    assert w(np.array([1, 2.6, 4, 5, 4, 2.6, 1.0]), np.array([3]), 1.0, 5).tolist() == [3]
+    assert w(np.array([1, 2.6, 3, 5, 3, 2.6, 1.0]), np.array([3]), 1.0, 5).tolist() == [1]
+    # The run reaches the first sample: from 0.
+    assert w(np.array([4, 4, 5, 1, 1, 1.0]), np.array([2]), 0.0, 4).tolist() == [3]
+    # The reach cuts a run longer than it on both sides: 5 + 1 + 5.
+    wide = np.full(40, 2.0)
+    wide[20] = 3.0
+    assert w(wide, np.array([20]), 0.0, 5).tolist() == [11]
+    # A peak inside the data with its run inside the window: 1.
+    lone = np.zeros(30)
+    lone[14:17] = [3.0, 6.0, 3.0]
+    assert w(lone, np.array([15]), 0.0, 5).tolist() == [1]
+    lone[10:21] = [0, 0, 1, 4, 5, 6, 5, 4, 1, 0, 0]
+    assert w(lone, np.array([15]), 0.0, 5).tolist() == [5]
+
+
+def _edge_case(height, width):
+    """R peaks 4 high and 2 samples wide at half height over a median of 0;
+    a plateau of ``height`` and ``width`` samples from sample 1."""
+    data = np.zeros(200)
+    for r in (60, 100, 140):
+        data[r:r + 2] = 4.0
+    data[1:1 + width] = height
+    return data, np.array([1 + width // 2, 60, 100, 140])
+
+
+@pytest.mark.parametrize("height, width, kept", [
+    (2.0, 5, True),     # exactly half as high: not lower than half
+    (1.0, 4, True),     # exactly twice as wide: not wider than twice
+    (1.0, 5, False),    # lower than half and wider than twice: a wave of a heartbeat outside the data
+    (3.0, 5, True),     # wide but more than half as high: a heartbeat
+    (1.0, 2, True),     # low but as narrow as the heartbeats: an R wave made smaller
+    (1.0, 3, True),     # low, wider but not twice as wide
+])
+def test_an_edge_peak_is_left_out_only_when_both_lower_than_half_and_wider_than_twice(height, width, kept):
+    data, peaks = _edge_case(height, width)
+    out = ee.without_edge_waves(data, peaks, 20)
+    assert (int(peaks[0]) in out.tolist()) is kept and out.dtype.kind == "i"
+    assert {60, 100, 140} <= set(out.tolist())
+
+
+@pytest.mark.parametrize("at, kept", [(20, True), (19, False), (280, False), (279, True)])
+def test_the_ends_are_within_the_distance(at, kept):
+    """"Within the distance": a sample number below it from the start, at or
+    above the length less it from the end; a broad heartbeat in between, as
+    high as the others, is not looked at."""
+    data = np.zeros(300)
+    for r in (100, 200):
+        data[r] = 4.0
+    data[148:153] = [3.0, 3.0, 4.0, 3.0, 3.0]
+    data[at - 4:at + 5] = 1.0
+    out = ee.without_edge_waves(data, np.array(sorted({at, 100, 150, 200})), 20)
+    assert (at in out.tolist()) is kept and {100, 150, 200} <= set(out.tolist())
+    assert ee.without_edge_waves(data, [], 20).dtype.kind == "i"
+
+
+def test_a_type_s_name_is_said_as_given_when_the_words_do_not_know_it(capsys):
+    flat = [ee.Avg_artif(name="a", artif_data=np.zeros(5))]
+    assert ee.unranked_type_note("csd", "EOG", flat).startswith("No csd is ranked against the mean EOG wave")
+    assert ee.with_type_notes("T", {"mag": "A.", "grad": "", "eeg": "B."}) == "T<br><br>A.<br><br>B."
+
+
+def test_the_alignment_score_of_no_correlation_is_nan_without_a_warning():
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.isnan(ee.alignment_score([ee.Avg_artif(name="a", artif_data=np.zeros(3), corr_coef=float("nan"))]))
+
+
+def test_every_shift_between_a_channel_point_and_a_wave_peak_is_tried_once():
+    """The channels peaking at 40 and 50 (samples), the wave at 40 and 50 (and
+    the dip between them): every difference of a point and a peak, once."""
+    chs = [_bump(0.0, 4.0), _bump(0.02, 3.0)]
+    wave = np.exp(-0.5 * (_T / 0.004) ** 2) + 0.9 * np.exp(-0.5 * ((_T - 0.02) / 0.004) ** 2)
+    shifted = ee.align_mean_rwave(wave, chs, -0.08, 0.08)
+    found = [next(k for k in range(-40, 41) if np.array_equal(np.roll(wave, k), s)) for s in shifted]
+    points, peaks = ee.find_t0_channels(chs, -0.08, 0.08), ee.find_t0_mean(wave)
+    assert points == [40, 50] and 40 in peaks and 50 in peaks
+    # Two pairs give one sum and two shifts (40 on 50: -10, 50 on 40: +10): each shift is there, once.
+    assert sorted(found) == sorted({c - m for c in points for m in peaks}) and 10 in found and -10 in found
+
+
+@pytest.mark.parametrize("kind", ["ECG", "EOG"])
+def test_a_plugin_s_mean_wave_is_aligned_for_ecg_and_left_as_given_for_eog(meg, kind):
+    """A plugin's ECG mean wave given 10 samples off the heartbeat is
+    shifted back onto it, the channels carrying it correlating above 0.9;
+    an EOG mean wave is used as given."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        use, _s, _n, data, beats = ee.get_ECG_data_choose_method(meg.raw, meg.settings["ECG"], reconstruct=False)
+        internal = meg.internal["ECG"]
+        tmin, tmax = internal["ecg_epoch_tmin"], internal["ecg_epoch_tmax"]
+        _good, _w, wave, _t = ee.check_mean_wave(data, "ECG", beats, tmin, tmax, meg.raw.info["sfreq"], internal,
+                                                 meg.settings["ECG"]["thresh_lvl_peakfinder"])
+        given = np.roll(wave, 10)
+        ranked, shifted, notes = refs._rank_against(
+            meg.raw, kind, beats, given, channels=meg.channels, chs_by_lobe=copy.deepcopy(meg.lobes),
+            m_or_g_chosen=["mag"], tmin=tmin, tmax=tmax, params_internal=internal,
+            thresh_lvl_peakfinder=meg.settings["ECG"]["thresh_lvl_peakfinder"], gaussian_sigma=4)
+    with_heart = {name for k, name in enumerate(synth.meg_names()[0]) if k % 3}
+    carriers = [c for c in ranked["mag"] if c.name in with_heart]
+    assert len(carriers) == len(with_heart)
+    if kind == "ECG":
+        assert abs(int(np.argmax(shifted)) - int(np.argmax(wave))) <= 1
+        assert all(abs(c.corr_coef) > 0.9 for c in carriers)
+    else:
+        assert np.array_equal(shifted, given) and notes == {"mag": ""}

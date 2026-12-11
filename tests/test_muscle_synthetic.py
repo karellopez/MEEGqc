@@ -7,11 +7,16 @@ import contextlib
 import copy
 import importlib.util
 import io
+import warnings
 from pathlib import Path
 
 import mne
 import numpy as np
+import pandas as pd
 import pytest
+from scipy.fft import next_fast_len
+from scipy.signal import hilbert
+from scipy.stats import zscore
 
 from meg_qc.calculation.metrics import muscle_meg_qc as muscle
 from meg_qc.outputs import Analysis, recording_from_raw
@@ -47,8 +52,11 @@ def _run(path, analysis, recording, settings, internal, channels, chosen, noisy=
 
 def test_the_bursts_are_found_on_the_magnetometers_after_the_mains_are_notched(tmp_path):
     path, analysis, recording, settings, internal, channels = _setup(tmp_path)
-    (derivs, simple, text, scores), said = _run(path, analysis, recording, settings, internal, channels,
-                                               ["mag", "grad"], noisy={"mag": np.array([50.0]), "grad": []})
+    with warnings.catch_warnings():
+        # pandas warned that a table made of sequences of unequal lengths will raise in pandas 4 (C2.3).
+        warnings.filterwarnings("error", message=".*mismatched lengths.*")
+        (derivs, simple, text, scores), said = _run(path, analysis, recording, settings, internal, channels,
+                                                   ["mag", "grad"], noisy={"mag": np.array([50.0]), "grad": []})
     assert "performed on magnetometers" in text and "110-140 Hz band" in text
     assert "Notch filtering at:  [50]  Hz" in said
     events = simple["zscore_thresholds"]
@@ -57,11 +65,16 @@ def test_the_bursts_are_found_on_the_magnetometers_after_the_mains_are_notched(t
     assert all(abs(t - b) < 0.6 for t, b in zip(times, BURSTS))
     assert all(z > settings["Muscle"]["threshold_muscle"][0] for z in events["Details"]["muscle_event_zscore"])
     table = derivs[0].content
-    # The table's times are the cropped recording's, whose crop keeps the sample where the attached end
-    # begins: one row more than the scores, its score empty (reported in Q1).
-    assert derivs[0].name == "Muscle" and len(table) == len(scores) + 1 and np.isnan(table["scores_muscle"].iloc[-1])
-    # The scores are the recording's, the 3 s attached at each end cut off.
-    assert len(scores) == pytest.approx(40.0 * 500, abs=2)
+    # The table's times and scores are the recording's samples, the 3 s attached at each end cut off both
+    # alike: one row per score, the recording's times (C2.3: the times kept one more, the first sample of
+    # the attached end, its score empty).
+    assert derivs[0].name == "Muscle" and len(table) == len(scores) == 40 * 500
+    np.testing.assert_array_equal(table["data_times"].to_numpy(dtype=float), np.arange(40 * 500) / 500.0)
+    np.testing.assert_array_equal(table["scores_muscle"].to_numpy(dtype=float), scores)
+    # The table is written with its row numbers as its first column, as always (the writer leaves them out of a
+    # table whose index is a plain range), and its short columns padded with NaN.
+    assert type(table.index) is not pd.RangeIndex and table.index.tolist() == list(range(40 * 500))
+    assert table["ch_type"].iloc[0] == "mag" and np.isnan(table["ch_type"].iloc[1])
     assert not list((tmp_path / "out").rglob("*MUSCLE_FILTERED*.fif"))
 
 
@@ -112,7 +125,9 @@ def test_a_low_sampling_rate_clamps_the_muscle_band(tmp_path):
     ({"mag": [17.0]}, 1000.0, []),
 ])
 def test_the_power_line_and_its_harmonics_in_the_muscle_band_are_notched(noisy, sfreq, kept, capsys):
-    raw = mne.io.RawArray(np.random.default_rng(0).normal(size=(1, int(sfreq * 4))),
+    # 9 s: the shortest signal the metric gives the notch (3 s of recording with 3 s mirrored at each end);
+    # MNE's notch is 6.6 s long.
+    raw = mne.io.RawArray(np.random.default_rng(0).normal(size=(1, int(sfreq * 9))),
                           mne.create_info(["MEG0111"], sfreq, ["mag"]), verbose=False)
     muscle.filter_noise_before_muscle_detection(raw, {k: np.asarray(v) for k, v in noisy.items()}, [110, 140])
     out = capsys.readouterr().out
@@ -121,3 +136,55 @@ def test_the_power_line_and_its_harmonics_in_the_muscle_band_are_notched(noisy, 
     else:
         assert "No powerline noise found in data" in out
     assert muscle._powerline_in_muscle_range({"mag": np.array([50.0])}, [90, 140]) == [50, 100]
+
+
+# ── the attached ends filtered with the recording (C2.4) ────────────────────
+
+def test_the_attached_ends_and_the_recording_are_one_signal_its_own_marks_kept(capsys):
+    """MNE's concatenation marks each join as an edge, where its filters stop
+    and start again: each 3 s end was filtered on its own, the notch (6.6 s)
+    longer than its 1,500 samples. The joins' marks are removed, a mark of
+    the recording's own is kept, and each end is the recording's mirror
+    image, exactly the samples cut off again."""
+    sfreq, n = 500.0, 1500
+    data = np.random.default_rng(1).normal(size=(2, 10_000))
+    raw = mne.io.RawArray(data, mne.create_info(["MEG0111", "MEG0121"], sfreq, ["mag", "mag"]), first_samp=250,
+                          verbose=False)
+    # 4 s and 8 s into the data: a mark of its own and a boundary of its own (a join of the recording's own pieces)
+    raw.set_annotations(mne.Annotations([4.0, 8.0], [0.5, 0.0], ["BAD_own", "BAD boundary"]))
+    padded = muscle.attach_dummy_data(raw.copy(), 3)
+    assert padded.n_times == 10_000 + 2 * n
+    np.testing.assert_array_equal(padded.get_data()[:, :n], data[:, :n][:, ::-1])
+    np.testing.assert_array_equal(padded.get_data()[:, -n:], data[:, -n:][:, ::-1])
+    np.testing.assert_array_equal(padded.get_data()[:, n:-n], data)
+    assert [(a["description"], round(a["onset"] - padded.first_time, 6)) for a in padded.annotations] == \
+        [("BAD_own", 7.0), ("BAD boundary", 11.0)]
+    capsys.readouterr()
+    with mne.utils.use_log_level("INFO"), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        padded.notch_filter([50.0])
+    assert "Filtering raw data in 1 contiguous segment" in capsys.readouterr().out
+
+
+def test_the_scores_are_those_of_the_recording_filtered_as_one_signal_with_its_mirrored_ends(tmp_path):
+    """The muscle z-scores against MNE's filters on the mirror-padded
+    recording as one array (numpy padding, mne.filter, scipy's z-score): the
+    same values. Filtered piece by piece (C2.4) they differed most at the
+    recording's ends."""
+    path, analysis, recording, settings, internal, channels = _setup(tmp_path)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*longer than the signal.*")
+        (_d, _s, _t, scores), _said = _run(path, analysis, recording, settings, internal, channels, ["mag"],
+                                           noisy={"mag": np.array([50.0])})
+    raw = mne.io.read_raw_fif(path, preload=True, verbose=False)
+    data, sfreq, n = raw.get_data(picks=channels["mag"]), raw.info["sfreq"], 1500
+    padded = np.concatenate([data[:, :n][:, ::-1], data, data[:, -n:][:, ::-1]], axis=1)
+    notched = mne.filter.notch_filter(padded, sfreq, [50.0], verbose=False).astype(np.float32).astype(float)
+    band = mne.filter.filter_data(notched, sfreq, 110.0, 140.0, fir_design="firwin", pad="reflect_limited",
+                                  verbose=False)
+    # MNE's envelope: the analytic signal of the next fast FFT length, cut back (Raw.apply_hilbert).
+    envelope = np.abs(hilbert(band, N=next_fast_len(band.shape[1]), axis=1)[:, :band.shape[1]])
+    summed = zscore(envelope, axis=1).sum(axis=0) / np.sqrt(len(data))
+    expected = mne.filter.filter_data(summed, sfreq, None, 4.0, verbose=False)[n:-n]
+    assert len(scores) == len(expected) == raw.n_times
+    np.testing.assert_allclose(scores, expected, rtol=0, atol=1e-9 * np.abs(expected).max())

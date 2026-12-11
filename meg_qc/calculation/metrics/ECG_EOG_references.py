@@ -16,10 +16,10 @@ from scipy.signal import find_peaks
 from meg_qc.calculation.loading import load_data
 from meg_qc.calculation.metrics import blinks
 from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (
-    _reconstructed_ecg, align_mean_rwave, calculate_artifacts_on_channels,
+    _reconstructed_ecg, align_mean_rwave, alignment_score, calculate_artifacts_on_channels,
     check_mean_wave, find_affected_by_amplitude_ratio, find_affected_by_correlation,
     find_affected_by_similarity_score, get_ECG_data_choose_method,
-    get_EOG_data, make_simple_metric_ECG_EOG, shown_name,
+    get_EOG_data, make_simple_metric_ECG_EOG, shown_name, unranked_type_note, with_type_notes,
 )
 from meg_qc.calculation.objects import QC_derivative, chs_dict_to_csv
 
@@ -234,8 +234,12 @@ def _rank_against(raw, kind: str, events, mean_wave, *, channels, chs_by_lobe, m
     ratio, similarity). For ECG the mean waveform is also shifted to the
     alignment that correlates best, as for a recorded channel.
 
-    Returns ``({m_or_g: ranked channels}, mean waveform as aligned)``."""
-    ranked, shifted_best = {}, np.asarray(mean_wave)
+    A type whose every channel is flat at the events is not ranked: its
+    sentence (:func:`unranked_type_note`) is in the notes returned.
+
+    Returns ``({m_or_g: ranked channels}, mean waveform as aligned, {m_or_g:
+    the sentence of a type not ranked, else ''})``."""
+    ranked, shifted_best, notes = {}, np.asarray(mean_wave), {}
     for m_or_g in m_or_g_chosen:
         epochs = _epochs_at(raw, events, channels[m_or_g], tmin, tmax)
         if len(epochs) == 0:
@@ -245,21 +249,31 @@ def _rank_against(raw, kind: str, events, mean_wave, *, channels, chs_by_lobe, m
             epochs, channels[m_or_g], chs_by_lobe=chs_by_lobe[m_or_g],
             thresh_lvl_peakfinder=thresh_lvl_peakfinder, tmin=tmin, tmax=tmax,
             params_internal=params_internal, gaussian_sigma=gaussian_sigma)
-        best = None
-        if kind == 'ECG':
-            best_corr = -1.0
-            for shifted in align_mean_rwave(np.asarray(mean_wave), artif, tmin, tmax):
-                corr = find_affected_by_correlation(shifted, copy.deepcopy(artif))
-                score = np.nanmean(sorted((abs(c.corr_coef) for c in corr), reverse=True)[:10])
-                if score > best_corr:
-                    best_corr, best, shifted_best = score, corr, shifted
-        else:
-            best = find_affected_by_correlation(np.asarray(mean_wave), artif)
-        if best is None:
-            ranked[m_or_g] = artif
+        notes[m_or_g] = unranked_type_note(m_or_g, kind, artif)
+        if notes[m_or_g]:
+            ranked[m_or_g] = []
             continue
-        ranked[m_or_g] = find_affected_by_similarity_score(find_affected_by_amplitude_ratio(best))
-    return ranked, shifted_best
+        ranked[m_or_g], shifted = _ranked_type(kind, artif, mean_wave, tmin, tmax)
+        shifted_best = shifted_best if shifted is None else shifted
+    return ranked, shifted_best, notes
+
+
+def _ranked_type(kind: str, artif: list, mean_wave, tmin: float, tmax: float) -> tuple:
+    """One type's channels (``artif``, one of them at least not flat) ranked
+    against a reference's mean wave; for ECG the wave shifted to the
+    alignment the type's channels correlate most with (:func:`alignment_score`;
+    a channel that varies has a correlation, so one alignment always wins).
+    ``(the channels ranked, the mean wave as aligned; None for EOG)``."""
+    if kind != 'ECG':
+        best, shifted_best = find_affected_by_correlation(np.asarray(mean_wave), artif), None
+    else:
+        best_corr = -1.0
+        for shifted in align_mean_rwave(np.asarray(mean_wave), artif, tmin, tmax):
+            corr = find_affected_by_correlation(shifted, copy.deepcopy(artif))
+            score = alignment_score(corr)
+            if score > best_corr:
+                best_corr, best, shifted_best = score, corr, shifted
+    return find_affected_by_similarity_score(find_affected_by_amplitude_ratio(best)), shifted_best
 
 
 def _event_agreement(events, other_events, sfreq: float, tolerance_s: float) -> dict:
@@ -373,18 +387,20 @@ def _analyze_plugin_reference(raw, kind: str, ref, *, params, params_internal, c
             simple, text, False
 
     lobes = copy.deepcopy(chs_by_lobe)
-    ranked, shifted = _rank_against(
+    ranked, shifted, notes = _rank_against(
         raw, kind, events, mean_wave, channels=channels, chs_by_lobe=lobes,
         m_or_g_chosen=m_or_g_chosen, tmin=tmin, tmax=tmax, params_internal=params_internal,
         thresh_lvl_peakfinder=thresh, gaussian_sigma=params['gaussian_sigma'])
+    text = with_type_notes(text, notes)
     _add_ranked(lobes, ranked, kind, m_or_g_chosen, np.round(np.arange(tmin, tmax + 1 / sfreq, 1 / sfreq), 3))
     derivs = [_plugin_table(ref, kind, signal, events, sfreq, mean_wave, mean_time, agreement, suffix,
                             shifted=shifted if kind == 'ECG' else None)]
     derivs += chs_dict_to_csv(lobes, file_name_prefix=f'{kind}s{suffix}')
     if as_main:
-        simple = make_simple_metric_ECG_EOG(ranked, m_or_g_chosen, kind, {m: '' for m in ('mag', 'grad', 'eeg')}, ref.method)
-        simple['description'] = text
+        simple = make_simple_metric_ECG_EOG(ranked, m_or_g_chosen, kind,
+                                            {m: notes.get(m, '') for m in ('mag', 'grad', 'eeg')}, ref.method)
         simple['n_events'], simple['events_rate_per_min'] = n_events, rate
+    simple['description'] = text
     return derivs, simple, text, True
 
 
@@ -720,17 +736,15 @@ def _failed_mean_heartbeat(ctx: _Context, found: _EcgReference, ecg_str: str, n_
 
 def _best_alignment(ctx: _Context, mean_rwave, artif_per_ch: list, m_or_g: str, shifted_best):
     """The mean ECG wave aligned with the artifacts on the channels: of all
-    the shifts tried, the one whose ten best channels correlate most with
-    it. ``(those channels ranked, or None when no shift could be
-    correlated; the mean wave as shifted)``."""
-    best, best_mean_corr = None, 0
+    the shifts tried, the one the type's channels correlate most with
+    (:func:`alignment_score`). ``(those channels ranked, or None when no
+    shift could be correlated; the mean wave as shifted)``."""
+    best, best_score = None, 0
     for mean_shifted in align_mean_rwave(mean_rwave, artif_per_ch, ctx.tmin, ctx.tmax):
         affected = find_affected_by_correlation(mean_shifted, artif_per_ch)
-        all_corr_values = sorted((abs(ch.corr_coef) for ch in affected), reverse=True)
-        # nanmean: pearson gives nan for a flat channel
-        mean_corr = np.nanmean(all_corr_values[0:10])
-        if mean_corr > best_mean_corr:
-            best_mean_corr = mean_corr
+        score = alignment_score(affected)
+        if score > best_score:
+            best_score = score
             shifted_best = mean_shifted
             best = copy.deepcopy(affected)
     return best, shifted_best
@@ -740,8 +754,9 @@ def _ecg_ranked(ctx: _Context, found: _EcgReference, mean_rwave) -> tuple:
     """Every channel's average artifact at the heartbeats, ranked by its
     likeness to the mean heartbeat (correlation, amplitude ratio,
     similarity): ``(ranked channels by type, the mean wave as aligned,
-    average artifact objects)``."""
-    best_affected_channels = {}
+    average artifact objects, {type: the sentence of a type not ranked, its
+    every channel flat at the heartbeats, else ''})``."""
+    best_affected_channels, notes = {}, {}
     avg_objects_ecg = []
     best_mean_rwave_shifted = np.asarray(mean_rwave)
     # MEG epochs at the heartbeats of the channel that was checked: MNE
@@ -752,6 +767,11 @@ def _ecg_ranked(ctx: _Context, found: _EcgReference, mean_rwave) -> tuple:
         ecg_epochs = mne.preprocessing.create_ecg_epochs(
             ctx.raw, ch_name=recorded_channel, picks=ctx.channels[m_or_g], tmin=ctx.tmin, tmax=ctx.tmax)
         artif_per_ch = ctx.artifacts_at(ecg_epochs, m_or_g)
+        avg_objects_ecg.append(None)
+        notes[m_or_g] = unranked_type_note(m_or_g, 'ECG', artif_per_ch)
+        if notes[m_or_g]:
+            best_affected_channels[m_or_g] = []
+            continue
         best, best_mean_rwave_shifted = _best_alignment(ctx, mean_rwave, artif_per_ch, m_or_g,
                                                         best_mean_rwave_shifted)
         if best is not None:
@@ -760,8 +780,7 @@ def _ecg_ranked(ctx: _Context, found: _EcgReference, mean_rwave) -> tuple:
         else:
             print(f'___MEGqc___: ECG correlation analysis produced no results for {m_or_g} - using raw artifact data.')
             best_affected_channels[m_or_g] = artif_per_ch
-        avg_objects_ecg.append(None)
-    return best_affected_channels, best_mean_rwave_shifted, avg_objects_ecg
+    return best_affected_channels, best_mean_rwave_shifted, avg_objects_ecg, notes
 
 
 def _ecg_main(raw, ecg_params, ecg_params_internal, channels, chs_by_lobe, m_or_g_chosen, references):
@@ -793,13 +812,13 @@ def _ecg_main(raw, ecg_params, ecg_params_internal, channels, chs_by_lobe, m_or_
         return _failed_mean_heartbeat(ctx, found, ecg_str, n_events, events_rate_per_min, mean_rwave,
                                       mean_rwave_time, own_events)
 
-    best_affected_channels, best_mean_rwave_shifted, avg_objects_ecg = _ecg_ranked(ctx, found, mean_rwave)
+    best_affected_channels, best_mean_rwave_shifted, avg_objects_ecg, notes = _ecg_ranked(ctx, found, mean_rwave)
     ecg_derivs = _ecg_table(ctx, found, np.asarray(mean_rwave), np.asarray(mean_rwave_time),
                             mean_wave_shifted=np.asarray(best_mean_rwave_shifted))
-    simple_metric_ECG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'ECG',
-                                                   {m_or_g: '' for m_or_g in m_or_g_chosen}, found.method)
+    # A type not ranked holds its sentence in place of its channels.
+    simple_metric_ECG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'ECG', notes, found.method)
     ecg_derivs += ctx.add_to_channels(best_affected_channels)
-    return ecg_derivs, simple_metric_ECG, ecg_str, avg_objects_ecg, None, own_events
+    return ecg_derivs, simple_metric_ECG, with_type_notes(ecg_str, notes), avg_objects_ecg, None, own_events
 
 
 
@@ -923,18 +942,23 @@ def _failed_mean_blink(ch, eog_str: str, n_events: int) -> tuple:
     }
 
 
-def _eog_ranked(ctx: _Context, chosen, mean_blink) -> dict:
+def _eog_ranked(ctx: _Context, chosen, mean_blink) -> tuple:
     """Every channel's average artifact at the chosen channel's blinks,
     ranked by its likeness to the mean blink (correlation, amplitude ratio,
-    similarity)."""
-    best_affected_channels = {}
+    similarity): ``(ranked channels by type, {type: the sentence of a type
+    not ranked, its every channel flat at the blinks, else ''})``."""
+    best_affected_channels, notes = {}, {}
     for m_or_g in ctx.m_or_g_chosen:
         eog_epochs = _epochs_at(ctx.raw, chosen.events, ctx.channels[m_or_g], ctx.tmin, ctx.tmax)
         artif_per_ch = ctx.artifacts_at(eog_epochs, m_or_g)
+        notes[m_or_g] = unranked_type_note(m_or_g, 'EOG', artif_per_ch)
+        if notes[m_or_g]:
+            best_affected_channels[m_or_g] = []
+            continue
         affected = find_affected_by_correlation(mean_blink, artif_per_ch)
         best = find_affected_by_amplitude_ratio(copy.deepcopy(affected))
         best_affected_channels[m_or_g] = find_affected_by_similarity_score(best)
-    return best_affected_channels
+    return best_affected_channels, notes
 
 
 def _eog_main(raw, eog_params, eog_params_internal, channels, chs_by_lobe, m_or_g_chosen, references):
@@ -975,12 +999,13 @@ def _eog_main(raw, eog_params, eog_params_internal, channels, chs_by_lobe, m_or_
         eog_str, simple_metric_EOG = _failed_mean_blink(ch, eog_str, n_events)
         return eog_derivs, simple_metric_EOG, eog_str, [], None, own_events
 
-    best_affected_channels = _eog_ranked(ctx, chosen, mean_blink)
-    simple_metric_EOG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'EOG',
-                                                   {m_or_g: '' for m_or_g in m_or_g_chosen},
+    best_affected_channels, notes = _eog_ranked(ctx, chosen, mean_blink)
+    # A type not ranked holds its sentence in place of its channels.
+    simple_metric_EOG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'EOG', notes,
                                                    'correlation_recorded')
     eog_derivs += ctx.add_to_channels(best_affected_channels)
-    return eog_derivs, simple_metric_EOG, eog_str, [None] * len(m_or_g_chosen), None, own_events
+    return (eog_derivs, simple_metric_EOG, with_type_notes(eog_str, notes), [None] * len(m_or_g_chosen), None,
+            own_events)
 
 
 
