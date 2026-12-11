@@ -13,36 +13,12 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
-from meg_qc.calculation.gqi2.definitions import CHANNEL_TYPES, FAMILIES, GROUPS
+from meg_qc.calculation.gqi2.definitions import (
+    CHANNEL_TYPES, EXTRA_COLUMNS, FAMILIES, GROUPS, MEASURE_COLUMNS, TYPE_COLUMNS,
+)
 from meg_qc.calculation.gqi2.scoring import score_recording
 from meg_qc.outputs import Analysis, Recording, listed_as, listed_name, path_for, read, select, write
 from meg_qc.outputs.kinds import MODALITIES
-
-#: Each family's measure in the table, named by its unit (dB of power
-#: above the background is the same number as of the amplitude).
-_MEASURE_COLUMNS = {
-    "channels": "channels_percent", "segments": "segments_percent", "line_noise": "line_noise_level_db",
-    "line_noise_extent": "line_noise_extent_percent", "cardiac": "cardiac_percent", "ocular": "ocular_percent",
-    "muscle": "muscle_percent", "head_motion": "head_motion_percent",
-}
-#: Each channel type's own columns: (family, the type record's key, the column's ending).
-_TYPE_COLUMNS = (
-    ("channels", "percent", "percent"), ("channels", "percent_flat", "flat_percent"),
-    ("channels", "percent_unusually_variable", "unusually_variable_percent"),
-    ("segments", "percent", "percent"), ("line_noise", "level_db", "level_db"),
-    ("line_noise", "extent_percent", "extent_percent"), ("cardiac", "percent", "percent"),
-    ("ocular", "percent", "percent"),
-)
-#: Single values of a family's record in the table: (family, key, column).
-_EXTRA_COLUMNS = (
-    ("line_noise", "line_frequency", "line_frequency_hz"),
-    ("cardiac", "reference_source", "cardiac_reference_source"),
-    ("ocular", "reference_source", "ocular_reference_source"),
-    ("ocular", "blink_time_percent", "ocular_blink_time_percent"),
-    ("muscle", "seconds", "muscle_seconds"),
-    ("head_motion", "max_displacement_mm", "head_motion_max_displacement_mm"),
-    ("head_motion", "fd_mean_mm", "head_motion_fd_mean_mm"),
-)
 
 
 def _scores(row: dict, prefix: str, scored: Optional[dict]) -> None:
@@ -64,16 +40,16 @@ def _family_columns(row: dict, scored: dict, families: dict) -> None:
         row[f"{family}_score"] = found.get("score")
     for family in FAMILIES:
         for measure, value in ((families.get(family) or {}).get("measures") or {}).items():
-            row[_MEASURE_COLUMNS[measure]] = value
+            row[MEASURE_COLUMNS[measure]] = value
     _type_columns(row, families)
-    for family, key, column in _EXTRA_COLUMNS:
+    for family, key, column in EXTRA_COLUMNS:
         row[column] = (families.get(family) or {}).get(key)
 
 
 def _type_columns(row: dict, families: dict) -> None:
     """Each channel type's own columns (empty for a type the recording lacks)."""
     for kind in CHANNEL_TYPES:
-        for family, key, ending in _TYPE_COLUMNS:
+        for family, key, ending in TYPE_COLUMNS:
             types = (families.get(family) or {}).get("types") or {}
             row[f"{family}_{kind}_{ending}"] = (types.get(kind) or {}).get(key)
 

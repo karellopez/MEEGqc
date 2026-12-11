@@ -274,7 +274,8 @@ def test_outputs_written_before_say_the_parts_they_lack(tmp_path, capsys):
 
 
 def test_summaries_of_the_earlier_form_are_made_again():
-    assert summary_recording.SUMMARY_FORMAT == 3
+    # Form 3 (step 3.4: the system, the aperiodic fit, the digitization); 4 (M4b.0) adds GQI 2's family measures.
+    assert summary_recording.SUMMARY_FORMAT == 4
 
 
 # --------------------------------------------------------------------------- #

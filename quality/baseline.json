@@ -9,10 +9,6 @@
    "complexity": 11,
    "owner": "Q2"
   },
-  "meg_qc/bids_files.py::_reference_events": {
-   "complexity": 12,
-   "owner": "Q2"
-  },
   "meg_qc/bids_files.py::channels": {
    "complexity": 17,
    "owner": "Q2"
@@ -468,6 +464,7 @@
    "meg_qc.outputs",
    "meg_qc.outputs.columns",
    "meg_qc.outputs.kinds",
+   "meg_qc.reference_tables",
    "meg_qc.summaries",
    "meg_qc.systems"
   ],
@@ -1255,6 +1252,7 @@
    "meg_qc.outputs.kinds",
    "meg_qc.summary_dataset",
    "meg_qc.summary_freshness",
+   "meg_qc.summary_gqi2",
    "meg_qc.summary_recording",
    "meg_qc.summary_records",
    "meg_qc.summary_tables",
@@ -1314,7 +1312,8 @@
   ],
   "meg_qc/calculation/gqi2/physiology.py": [
    "meg_qc.calculation.gqi2.amplitude",
-   "meg_qc.calculation.gqi2.definitions"
+   "meg_qc.calculation.gqi2.definitions",
+   "meg_qc.reference_tables"
   ],
   "meg_qc/calculation/gqi2/scoring.py": [
    "meg_qc.calculation.gqi2.definitions"
@@ -1455,6 +1454,7 @@
   "meg_qc/summary_dataset.py": [
    "meg_qc.outputs",
    "meg_qc.outputs.columns",
+   "meg_qc.summary_gqi2",
    "meg_qc.summary_recording",
    "meg_qc.summary_records",
    "meg_qc.summary_tables",
@@ -1465,12 +1465,14 @@
    "meg_qc.outputs",
    "meg_qc.outputs.names",
    "meg_qc.summary_dataset",
+   "meg_qc.summary_gqi2",
    "meg_qc.summary_recording",
    "meg_qc.summary_records"
   ],
   "meg_qc/summary_reading.py": [
    "meg_qc.outputs",
-   "meg_qc.summaries"
+   "meg_qc.summaries",
+   "meg_qc.summary_gqi2"
   ],
   "meg_qc/summary_recording.py": [
    "meg_qc",
@@ -1493,10 +1495,25 @@
    "meg_qc.plotting.reference_sources",
    "meg_qc.summary_records",
    "meg_qc.summary_tables"
-  ]
+  ],
+  "meg_qc/gqi2_reading.py": [
+   "meg_qc.calculation.gqi2.definitions",
+   "meg_qc.outputs",
+   "meg_qc.summaries",
+   "meg_qc.summary_gqi2"
+  ],
+  "meg_qc/gqi2_words.py": [
+   "meg_qc.calculation.gqi2.definitions"
+  ],
+  "meg_qc/summary_gqi2.py": [
+   "meg_qc.calculation.gqi2.definitions",
+   "meg_qc.outputs",
+   "meg_qc.summary_recording"
+  ],
+  "meg_qc/reference_tables.py": []
  },
  "blast_radius": {
-  "meg_qc/__init__.py": 60,
+  "meg_qc/__init__.py": 62,
   "meg_qc/__main__.py": 0,
   "meg_qc/bids_digitization.py": 9,
   "meg_qc/bids_files.py": 8,
@@ -1560,20 +1577,20 @@
   "meg_qc/miscellaneous/examples/run_calculation_module.py": 0,
   "meg_qc/miscellaneous/examples/run_plotting_module.py": 0,
   "meg_qc/miscellaneous/optimizations/artifact_detection_ancp.py": 6,
-  "meg_qc/outputs/__init__.py": 81,
-  "meg_qc/outputs/columns.py": 45,
+  "meg_qc/outputs/__init__.py": 83,
+  "meg_qc/outputs/columns.py": 47,
   "meg_qc/outputs/convert.py": 3,
   "meg_qc/outputs/convert_changes.py": 5,
   "meg_qc/outputs/convert_plan.py": 4,
   "meg_qc/outputs/dataset_files.py": 14,
-  "meg_qc/outputs/files.py": 86,
+  "meg_qc/outputs/files.py": 88,
   "meg_qc/outputs/foreign.py": 13,
-  "meg_qc/outputs/formats.py": 92,
-  "meg_qc/outputs/kinds.py": 90,
-  "meg_qc/outputs/layout_bids.py": 87,
-  "meg_qc/outputs/layout_meegqc.py": 88,
-  "meg_qc/outputs/location.py": 82,
-  "meg_qc/outputs/names.py": 89,
+  "meg_qc/outputs/formats.py": 94,
+  "meg_qc/outputs/kinds.py": 92,
+  "meg_qc/outputs/layout_bids.py": 89,
+  "meg_qc/outputs/layout_meegqc.py": 90,
+  "meg_qc/outputs/location.py": 84,
+  "meg_qc/outputs/names.py": 91,
   "meg_qc/outputs/released.py": 6,
   "meg_qc/outputs/report_row.py": 6,
   "meg_qc/outputs/split_reports.py": 15,
@@ -1583,7 +1600,7 @@
   "meg_qc/plotting/page_sections.py": 14,
   "meg_qc/plotting/payload_json.py": 32,
   "meg_qc/plotting/plotly_bundle.py": 32,
-  "meg_qc/plotting/reference_sources.py": 55,
+  "meg_qc/plotting/reference_sources.py": 57,
   "meg_qc/plotting/report_flags.py": 14,
   "meg_qc/plotting/report_options.py": 28,
   "meg_qc/plotting/report_options_json.py": 3,
@@ -1591,14 +1608,14 @@
   "meg_qc/plotting/universal_html_report.py": 19,
   "meg_qc/plotting/universal_plots.py": 21,
   "meg_qc/plugins/__init__.py": 0,
-  "meg_qc/plugins/api.py": 68,
-  "meg_qc/plugins/catalog.py": 65,
+  "meg_qc/plugins/api.py": 70,
+  "meg_qc/plugins/catalog.py": 67,
   "meg_qc/plugins/cli.py": 0,
   "meg_qc/plugins/manage.py": 1,
   "meg_qc/plugins/megnet/__init__.py": 0,
   "meg_qc/plugins/megnet/applies.py": 1,
   "meg_qc/plugins/megnet/run.py": 1,
-  "meg_qc/plugins/registry.py": 64,
+  "meg_qc/plugins/registry.py": 66,
   "meg_qc/preferences.py": 30,
   "meg_qc/raw_dataset.py": 5,
   "meg_qc/report/__init__.py": 0,
@@ -1649,14 +1666,14 @@
   "meg_qc/report/reading.py": 33,
   "meg_qc/report/subject.py": 16,
   "meg_qc/report/surfaces.py": 38,
-  "meg_qc/summaries.py": 38,
-  "meg_qc/systems.py": 79,
+  "meg_qc/summaries.py": 39,
+  "meg_qc/systems.py": 81,
   "meg_qc/test.py": 2,
   "meg_qc/timing.py": 24,
   "meg_qc/calculation/gqi2/__init__.py": 0,
   "meg_qc/calculation/gqi2/amplitude.py": 8,
   "meg_qc/calculation/gqi2/attempt.py": 6,
-  "meg_qc/calculation/gqi2/definitions.py": 20,
+  "meg_qc/calculation/gqi2/definitions.py": 55,
   "meg_qc/calculation/gqi2/line_noise.py": 6,
   "meg_qc/calculation/gqi2/measures.py": 5,
   "meg_qc/calculation/gqi2/physiology.py": 6,
@@ -1680,14 +1697,18 @@
   "meg_qc/commands/datasets.py": 3,
   "meg_qc/commands/parsers.py": 5,
   "meg_qc/commands/reports.py": 3,
-  "meg_qc/outputs/folders.py": 88,
-  "meg_qc/summary_dataset.py": 40,
-  "meg_qc/summary_freshness.py": 39,
+  "meg_qc/outputs/folders.py": 90,
+  "meg_qc/summary_dataset.py": 41,
+  "meg_qc/summary_freshness.py": 40,
   "meg_qc/summary_reading.py": 23,
-  "meg_qc/summary_recording.py": 41,
-  "meg_qc/summary_records.py": 55,
-  "meg_qc/summary_tables.py": 56,
-  "meg_qc/summary_values.py": 54
+  "meg_qc/summary_recording.py": 43,
+  "meg_qc/summary_records.py": 57,
+  "meg_qc/summary_tables.py": 58,
+  "meg_qc/summary_values.py": 56,
+  "meg_qc/gqi2_reading.py": 0,
+  "meg_qc/gqi2_words.py": 0,
+  "meg_qc/reference_tables.py": 11,
+  "meg_qc/summary_gqi2.py": 42
  },
  "import_cycles": [],
  "duplication": {
@@ -2837,6 +2858,30 @@
    "covered_lines": 179,
    "branches": 34,
    "covered_branches": 34
+  },
+  "meg_qc/gqi2_reading.py": {
+   "statements": 317,
+   "covered_lines": 317,
+   "branches": 54,
+   "covered_branches": 52
+  },
+  "meg_qc/gqi2_words.py": {
+   "statements": 83,
+   "covered_lines": 83,
+   "branches": 16,
+   "covered_branches": 16
+  },
+  "meg_qc/summary_gqi2.py": {
+   "statements": 59,
+   "covered_lines": 59,
+   "branches": 16,
+   "covered_branches": 16
+  },
+  "meg_qc/reference_tables.py": {
+   "statements": 5,
+   "covered_lines": 5,
+   "branches": 2,
+   "covered_branches": 2
   }
  },
  "exclusions": [

@@ -21,6 +21,8 @@ import pandas as pd
 
 from meg_qc.outputs import Found, Inventory, Recording, select
 from meg_qc.outputs.columns import names as column_names
+from meg_qc.summary_gqi2 import KEY as GQI2_KEY
+from meg_qc.summary_gqi2 import gqi2_columns
 from meg_qc.summary_recording import sha256_of
 from meg_qc.summary_records import (
     CH_TYPES, RunRecord, SensorLayout, TopomapPayload, add_to_records, condition_of, record_key, run_meta,
@@ -80,7 +82,8 @@ def dataset_sources(inventory: Inventory, recording: Recording) -> Dict[str, Opt
 
 def dataset_recordings(summaries: List[dict]) -> pd.DataFrame:
     """The DatasetRecordings table: one row per recording and channel type,
-    from the recordings' Summary files (in the reports' order)."""
+    from the recordings' Summary files (in the reports' order); GQI 2's
+    family measures in its ``gqi2_*`` columns (:func:`meg_qc.summary_gqi2.gqi2_columns`)."""
     rows = []
     for summary in summaries:
         base = _recording_columns(summary)
@@ -89,7 +92,8 @@ def dataset_recordings(summaries: List[dict]) -> pd.DataFrame:
             if values is None:
                 continue
             rows.append({**base, "channel_type": ch_type, **values,
-                         "metrics": ",".join(values.get("metrics") or [])})
+                         "metrics": ",".join(values.get("metrics") or []),
+                         **gqi2_columns(summary.get(GQI2_KEY), ch_type)})
     return table(rows, column_names("dataset_recordings"))
 
 

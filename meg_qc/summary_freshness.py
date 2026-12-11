@@ -17,13 +17,15 @@ import meg_qc
 from meg_qc.outputs import Found, Inventory, Recording, newest_first, read, select
 from meg_qc.outputs.names import recording_from_raw, same_entities
 from meg_qc.summary_dataset import dataset_sources
+from meg_qc.summary_gqi2 import block_sha256
 from meg_qc.summary_recording import SUMMARY_FORMAT, sha256_of
 from meg_qc.summary_records import RunRecord, run_records
 
 def summaries_fresh(record: RunRecord) -> bool:
     """A recording's summaries are there, of this version's form
-    (:data:`SUMMARY_FORMAT`), and were made from its SimpleMetrics as it is
-    now."""
+    (:data:`SUMMARY_FORMAT`), and were made from its SimpleMetrics and its
+    GQI 2 family measures as they are now (the measures change without the
+    SimpleMetrics when only GQI 2's own settings changed)."""
     summary = record.files.get("Summary")
     if summary is None:
         return False
@@ -33,7 +35,8 @@ def summaries_fresh(record: RunRecord) -> bool:
         return False
     if content.get("summary_format", 1) != SUMMARY_FORMAT:
         return False
-    return content.get("simple_metrics_sha256") == sha256_of(record.files.get("SimpleMetrics"))
+    return (content.get("simple_metrics_sha256") == sha256_of(record.files.get("SimpleMetrics"))
+            and block_sha256(content) == sha256_of(record.files.get("FamilyMeasures")))
 
 
 def dataset_stale(inventory: Inventory, modality: str) -> Optional[str]:

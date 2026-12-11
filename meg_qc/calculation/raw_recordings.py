@@ -128,19 +128,19 @@ def _modalities_resolved(has_meg: bool, has_eeg: bool, m_or_g_chosen) -> Tuple[b
         return has_meg, has_eeg
     if _user_wants_eeg and _user_wants_meg:
         print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-              'Config requests both MEG and EEG channels: processing all files.')
+              '[GENERAL] ch_types names both MEG and EEG channels: processing all files.')
         return has_meg, has_eeg
     if _user_wants_eeg:
         print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-              'Config requests EEG channels: processing EEG files only.')
+              '[GENERAL] ch_types names EEG channels: processing EEG files only.')
         return False, has_eeg
     if _user_wants_meg:
         print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-              'Config requests MEG channels: processing MEG files only.')
+              '[GENERAL] ch_types names MEG channels: processing MEG files only.')
         return has_meg, False
     # Unspecified — default to MEG (legacy behavior)
     print('___MEGqc___: Multimodal dataset detected (MEG + EEG). '
-          'Defaulting to MEG files. Set ch_types = eeg in config '
+          'Defaulting to MEG files. Set [GENERAL] ch_types = eeg in the settings file '
           'to process EEG instead.')
     return has_meg, False
 

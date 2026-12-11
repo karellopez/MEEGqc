@@ -843,6 +843,41 @@ COLUMNS["gqi2_table"] = {
     "anchors_provisional": "True while GQI 2's standard anchors are provisional (calibrated on a light corpus).",
     "measures_version": "The version of the family measures' definitions the recording's measures were made by.",
 }
+#: GQI 2's columns of DatasetRecordings (meg_qc.summary_gqi2): a recording's family measures, named as its GQI 2
+#: tables name them (gqi2_ before), on each of its rows, then the values of the row's channel type. GQI 2's scores
+#: are not among them: they belong to a GQI attempt, and its GQI 2 table holds them.
+_GQI2_TABLE = COLUMNS["gqi2_table"]
+_GQI2_OF_TYPE = "of the row's channel type"
+_GQI2_RECORDINGS = {
+    "gqi2_measures_version": "GQI 2: the version of the family measures' definitions the recording's measures were "
+                             "made by; n/a when it has none (computed before GQI 2: MEEGqc 1.2.0 or earlier).",
+    **{f"gqi2_{family}_status": f"GQI 2, {name}: measured, missing (applies, not measured: the recording's Summary "
+                                "says why) or not_applicable (head motion on EEG)."
+       for family, name in _GQI2_FAMILIES.items()},
+    **{f"gqi2_{column}": _GQI2_TABLE[column] for column in (
+        "channels_percent", "segments_percent", "line_noise_level_db", "line_noise_extent_percent",
+        "cardiac_percent", "ocular_percent", "muscle_percent", "head_motion_percent", "line_frequency_hz",
+        "cardiac_reference_source", "ocular_reference_source", "ocular_blink_time_percent", "muscle_seconds",
+        "head_motion_max_displacement_mm", "head_motion_fd_mean_mm", "usable_time_percent",
+        "usable_channels_percent")},
+    "gqi2_channels_type_percent": f"Channels: percent of the channels {_GQI2_OF_TYPE} flat or unusually variable.",
+    "gqi2_channels_type_flat_percent": f"Channels: percent of the channels {_GQI2_OF_TYPE} flat.",
+    "gqi2_channels_type_unusually_variable_percent": f"Channels: percent of the channels {_GQI2_OF_TYPE} unusually "
+                                                     "variable.",
+    "gqi2_segments_type_percent": f"Segments: percent of the segments lost on the channels {_GQI2_OF_TYPE}.",
+    "gqi2_line_noise_type_level_db": f"Line noise: the typical level of the channels {_GQI2_OF_TYPE}, in dB above "
+                                     "their background.",
+    "gqi2_line_noise_type_extent_percent": f"Line noise: percent of the channel-pieces {_GQI2_OF_TYPE} above the "
+                                           "threshold.",
+    "gqi2_cardiac_type_percent": f"Cardiac: the median channel {_GQI2_OF_TYPE}'s percent of variance explained by "
+                                 "heartbeats.",
+    "gqi2_ocular_type_percent": f"Ocular: the median channel {_GQI2_OF_TYPE}'s percent of variance explained by "
+                                "blinks.",
+}
+_GQI2_AFTER = list(COLUMNS["dataset_recordings"]).index("gqi_correlation_threshold") + 1
+COLUMNS["dataset_recordings"] = dict(list(COLUMNS["dataset_recordings"].items())[:_GQI2_AFTER]
+                                     + list(_GQI2_RECORDINGS.items())
+                                     + list(COLUMNS["dataset_recordings"].items())[_GQI2_AFTER:])
 COLUMNS["bids_physio"] = {
     "cardiac": "The plugin's synthetic ECG: its cardiac component, in arbitrary units, as its ECG reference "
                "table holds it.",

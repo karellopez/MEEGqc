@@ -64,6 +64,8 @@ from meg_qc.summary_dataset import (
     of_recording, summarized_records,
 )
 from meg_qc.summary_freshness import absent_in, dataset_stale, settings_of, summaries_fresh
+from meg_qc.summary_gqi2 import KEY as GQI2_KEY
+from meg_qc.summary_gqi2 import gqi2_block
 from meg_qc.summary_recording import (
     SUMMARY_FORMAT, channel_summary, epoch_summary, flag_tables, muscle_profile, psd_profile, sha256_of,
     simple_metrics, summary_content,
@@ -527,11 +529,13 @@ def record_of(founds: Iterable[Found]) -> RunRecord:
 def recording_summary(record: RunRecord, tables: RecordingTables, values: Dict[str, TypeValues],
                       shared: Dict[str, object], provenance: Provenance) -> dict:
     """The Summary (JSON) of a recording: its scalars
-    (:data:`meg_qc.summary_recording.SUMMARY_KEYS`), the measures the GQI
-    scores last; ``shared``: :func:`meg_qc.summary_values.shared_values` of it."""
+    (:data:`meg_qc.summary_recording.SUMMARY_KEYS`), the measures GQI 1
+    scores, then GQI 2's family measures (:func:`meg_qc.summary_gqi2.gqi2_block`)
+    last; ``shared``: :func:`meg_qc.summary_values.shared_values` of it."""
     simple = simple_metrics(record)
     summary = summary_content(record, tables, values, shared, provenance, simple)
     summary["gqi_measures"] = gqi_block(simple, provenance.correlation_threshold)
+    summary[GQI2_KEY] = gqi2_block(record.files.get("FamilyMeasures"))
     return summary
 
 

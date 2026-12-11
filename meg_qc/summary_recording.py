@@ -11,7 +11,7 @@ what each of its summary files holds.
   frequency;
 * ``desc-Summary`` (JSON, :data:`SUMMARY_KEYS`): the recording's scalars
   (:func:`summary_content`; :func:`meg_qc.summaries.recording_summary` adds
-  the GQI's measures).
+  the measures GQI 1 scores and GQI 2's family measures).
 
 Part of the summaries (:mod:`meg_qc.summaries`, which writes them).
 """
@@ -64,6 +64,11 @@ SUMMARY_KEYS: Dict[str, str] = {
                     "recording has no table (computed by an earlier MEEGqc).",
     "gqi_measures": "What the Global Quality Index scores, before its grading (GQI_metrics), with the "
                     "correlation_threshold its ECG and EOG percents count channels above.",
+    "gqi2_measures": "GQI 2's family measures (the recording's desc-FamilyMeasures record without its lists: each "
+                     "family's status, value, why, unit, scored measures and per-type values, the usable time and "
+                     "channels, the versions and settings that computed them) and the record's SHA-256 "
+                     "(family_measures_sha256); null when the recording has none (computed before GQI 2). GQI 2's "
+                     "scores are not here: they belong to a GQI attempt (meg_qc.summary_gqi2).",
 }
 
 
@@ -72,8 +77,9 @@ SUMMARY_KEYS: Dict[str, str] = {
 #: again (:func:`dataset_stale`). 2: each channel type's metrics and the PSD
 #: profile; summaries without the key (MEEGqc's first) are of form 1. 3: the
 #: system, axial gradiometers in fT, the correlation threshold, the aperiodic
-#: fit and the digitization.
-SUMMARY_FORMAT = 3
+#: fit and the digitization. 4: GQI 2's family measures (``gqi2_measures``,
+#: and the ``gqi2_*`` columns of DatasetRecordings).
+SUMMARY_FORMAT = 4
 
 
 #: The metrics a channel type can have values of, as a Summary names them,

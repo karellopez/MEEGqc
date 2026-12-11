@@ -1145,7 +1145,7 @@ def _settings_of(call: _Call, analysis: Analysis) -> _Settings:
         existing_config_policy=call.existing_config_policy,
         interactive_prompts=call.interactive_prompts,
     )
-    print('___MEGqc___: ', 'Using config file: ', config_file_path)
+    print('___MEGqc___: ', 'Using the settings file: ', config_file_path)
     all_qc_params = (call.given_qc_params if config_file_path == call.config_file
                      else _read_settings(config_file_path))
     snapshot = settings_snapshot(config_file_path, analysis.layout)

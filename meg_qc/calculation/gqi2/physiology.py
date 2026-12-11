@@ -39,6 +39,7 @@ import pandas as pd
 
 from meg_qc.calculation.gqi2.amplitude import picks_of
 from meg_qc.calculation.gqi2.definitions import ARTIFACT_BANDS, ARTIFACT_WINDOWS, MIN_EVENTS, RANDOM_DRAWS
+from meg_qc.reference_tables import no_blink_events
 
 #: The references of the GQI's reading that were recorded (ECG_EOG_references
 #: writes these words in the tables' ``signal_source``).
@@ -51,7 +52,11 @@ def reference_of(derivs: Sequence, kind: str) -> Optional[dict]:
     """The events (samples from the analyzed data's start) and the source of
     the reference the ``kind`` metric used (``ECG`` / ``EOG``), from its
     reference table among ``derivs`` (the metric's derivatives); with the
-    reference's mean wave and its times. None when it has none."""
+    reference's mean wave and its times, and whether its events are no
+    blinks (``no_blinks``: an EOG table written although no EOG channel
+    carries blinks, whose peaks are shown for inspection; the rule the BIDS
+    layout's events file follows, :func:`meg_qc.reference_tables.no_blink_events`).
+    None when it has none."""
     table = next((d.content for d in derivs or () if getattr(d, "name", "") == f"{kind}channel"), None)
     if not isinstance(table, pd.DataFrame) or "event_indexes" not in table:
         return None
@@ -60,7 +65,8 @@ def reference_of(derivs: Sequence, kind: str) -> Optional[dict]:
     wave = pd.to_numeric(table.get("mean_rwave", pd.Series(dtype=float)), errors="coerce").dropna().to_numpy()
     times = pd.to_numeric(table.get("mean_rwave_time", pd.Series(dtype=float)), errors="coerce").dropna().to_numpy()
     return {"events": events, "sfreq": float(first.get("fs") or 0) or None,
-            "source": str(first.get("signal_source") or "unknown"), "mean_wave": wave, "mean_wave_times": times}
+            "source": str(first.get("signal_source") or "unknown"), "mean_wave": wave, "mean_wave_times": times,
+            "no_blinks": no_blink_events(kind, table)}
 
 
 def is_synthetic(source: str) -> bool:

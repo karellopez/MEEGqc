@@ -115,6 +115,32 @@ def test_missing_families_say_why(tmp_path):
     assert families["muscle"]["why"].startswith("the muscle measure has no z-score trace")
 
 
+def _no_blink_reference(carries) -> QC_derivative:
+    """An EOG reference table as the calculation writes it when the best EOG channel's peaks are shown for
+    inspection: ``carries`` is its first ``carries_blinks`` (False: no EOG channel carries blinks), the peaks
+    regular, ten of them."""
+    reference = _reference("EOG", synth.BLINK_EVERY, 1.5)
+    reference.content["carries_blinks"] = [carries] + [None] * (len(reference.content) - 1)
+    return reference
+
+
+def test_the_ocular_family_is_missing_when_no_eog_channel_carries_blinks(tmp_path):
+    # The peaks of an EOG channel carrying no blink are not blinks (meg_qc.reference_tables, as the BIDS
+    # layout's events file reads them): the family is missing and says so, and costs no usable time.
+    derivs, simple = _results(eog=_no_blink_reference(False))
+    record = M.family_measures(_run(tmp_path), derivs, simple)
+    ocular = record["families"]["ocular"]
+    assert ocular == {"status": D.MISSING, "value": None,
+                      "why": "no EOG channel carries blinks: the peaks found on the EOG are not blinks",
+                      "measures": {"ocular": None}, "unit": "percent of variance"}
+    assert record["families"]["cardiac"]["status"] == D.MEASURED
+    carried = M.family_measures(_run(tmp_path / "b"), *_results(eog=_no_blink_reference(True)))
+    assert carried["families"]["ocular"]["status"] == D.MEASURED and carried["families"]["ocular"]["n_events"] == 10
+    assert record["usable"]["percent_time"] > carried["usable"]["percent_time"]   # no blink intervals counted
+    assert P.reference_of(derivs["EOG"], "EOG")["no_blinks"] is True
+    assert P.reference_of(derivs["ECG"], "ECG")["no_blinks"] is False
+
+
 def test_head_motion_measured_and_a_synthetic_reference_said(tmp_path):
     run = _run(tmp_path)
     head = {"percent_time_above_displacement": 12.5, "max_displacement_mm": 6.0, "fd_mean_mm": 0.2,

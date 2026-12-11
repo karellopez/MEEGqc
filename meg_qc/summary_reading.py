@@ -20,6 +20,7 @@ import pandas as pd
 
 from meg_qc.outputs import Analysis, Found, Inventory, Recording, listed_as, read, scan, select
 from meg_qc.summaries import Summarized, numbers, read_muscle_profile, summarize
+from meg_qc.summary_gqi2 import TEXT_COLUMNS as GQI2_TEXTS
 
 def prepare(analysis: Analysis, *, n_jobs: int = 1, log: Callable[[str], None] = print,
             who: str = "") -> Summarized:
@@ -54,7 +55,7 @@ _RECORDING_TEXTS = ("run_key", "subject", "session", "task", "run", "condition",
                     "processing", "channel_type", "condition_label", "system", "units", "metrics",
                     "aperiodic_method", "ecg_signal_source",
                     "eog_signal_source", "ecg_signal_source_label", "eog_signal_source_label",
-                    "plugin_references", "plugin_agreement", "meegqc_version", "settings_sha256")
+                    "plugin_references", "plugin_agreement", "meegqc_version", "settings_sha256") + GQI2_TEXTS
 
 
 @dataclass

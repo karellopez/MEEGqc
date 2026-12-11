@@ -473,7 +473,7 @@ def run_case(case, tmp_path, monkeypatch, capsys):
 #: What each case did, as the code did it before its split (2026-11-30).
 EXPECTED = {
     'two_datasets': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds_a',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01', '02']",
                 '___MEGqc___: The memory guard runs 1 recording at a time.',
                 '___MEGqc___: 4 recording(s) over 1 worker(s)',
@@ -489,7 +489,7 @@ EXPECTED = {
                 '<started>_calculation_stages.tsv',
                 '___MEGqc___: Log written to <tmp>/ds_a/derivatives/MEEGqc/logs/<started>_calculation.log',
                 '___MEGqc___:  DS path: <tmp>/ds_b',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01']",
                 '___MEGqc___: The memory guard runs 1 recording at a time.',
                 '___MEGqc___: 2 recording(s) over 1 worker(s)',
@@ -514,7 +514,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: on',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01', '02']",
                '<now> INFO     The memory guard runs 1 recording at a time.',
                '<now> INFO     4 recording(s) over 1 worker(s)',
@@ -542,7 +542,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: on',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01']",
                '<now> INFO     The memory guard runs 1 recording at a time.',
                '<now> INFO     2 recording(s) over 1 worker(s)',
@@ -777,7 +777,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds_a/derivatives/MEEGqc', '<tmp>/ds_b/derivatives/MEEGqc'],
      'raised': None},
     'every_core': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01']",
                 '___MEGqc___: 2 recording(s) over 12 worker(s)',
                 '___MEGqc___: Dataset summaries (meg) written: a recording was computed again.',
@@ -799,7 +799,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01']",
                '<now> INFO     2 recording(s) over 12 worker(s)',
                '<now> INFO     Dataset summaries (meg) written: a recording was computed again.',
@@ -888,7 +888,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds/derivatives/MEEGqc'],
      'raised': None},
     'every_recording_failed': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01', '02', '03', '04']",
                 '___MEGqc___: could not list files for sub-02: LookupError: no such recordings',
                 '___MEGqc___: 4 recording(s) over 1 worker(s)',
@@ -914,7 +914,7 @@ EXPECTED = {
                '  Analysis mode: new-profile (p1)',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01', '02', '03', '04']",
                '<now> WARNING  could not list files for sub-02: LookupError: no such recordings',
                '<now> INFO     4 recording(s) over 1 worker(s)',
@@ -1065,7 +1065,7 @@ EXPECTED = {
      'returned': ['<tmp>/out/MEEGqc/profiles/p1'],
      'raised': None},
     'nothing_left': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01']",
                 '___MEGqc___: 2 of 2 recording(s) already written; processing the remaining 0',
                 '___MEGqc___:  Nothing left to process for this dataset.',
@@ -1086,7 +1086,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01']",
                '<now> INFO     2 of 2 recording(s) already written; processing the remaining 0',
                '<now> INFO     Nothing left to process for this dataset.',
@@ -1133,7 +1133,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds/derivatives/MEEGqc'],
      'raised': None},
     'rerun': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01', '02']",
                 "___MEGqc___:  These requested subjects were already processed before: ['01']",
                 '___MEGqc___:  Rerun policy selected; all requested subjects will be processed.',
@@ -1158,7 +1158,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: on',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01', '02']",
                "<now> INFO     These requested subjects were already processed before: ['01']",
                '<now> INFO     Rerun policy selected; all requested subjects will be processed.',
@@ -1298,7 +1298,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds/derivatives/MEEGqc'],
      'raised': None},
     'all_processed': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01']",
                 "___MEGqc___:  These requested subjects were already processed before: ['01']",
                 '___MEGqc___:  Subjects to process after skip policy: []',
@@ -1323,7 +1323,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: on',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01']",
                "<now> INFO     These requested subjects were already processed before: ['01']",
                '<now> INFO     Subjects to process after skip policy: []',
@@ -1360,7 +1360,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds/derivatives/MEEGqc'],
      'raised': None},
     'no_subjects': {'stdout': ['___MEGqc___:  DS path: <tmp>/empty',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 '___MEGqc___:  No subjects with recordings found in this data set.',
                 '___MEGqc___:  No valid subjects to process for this dataset.',
                 '___MEGqc___: Calculation of empty took <duration>.',
@@ -1379,7 +1379,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: on',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                '<now> INFO     No subjects with recordings found in this data set.',
                '<now> INFO     No valid subjects to process for this dataset.',
                '<now> INFO     Calculation of empty took <duration>.',
@@ -1407,7 +1407,7 @@ EXPECTED = {
      'returned': ['<tmp>/empty/derivatives/MEEGqc'],
      'raised': None},
     'stopped': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01']",
                 "___MEGqc___:  These requested subjects were already processed before: ['01']",
                 '___MEGqc___: keep_temp_on_error=True, preserving temporary files under '
@@ -1426,7 +1426,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: on',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01']",
                "<now> INFO     These requested subjects were already processed before: ['01']",
                '<now> INFO     keep_temp_on_error=True, preserving temporary files under '
@@ -1462,7 +1462,7 @@ EXPECTED = {
      'raised': "RuntimeError: Already-processed subjects detected and processed_subjects_policy='stop'. Use 'skip' "
                "or 'rerun' to continue."},
     'latest_saved': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  '
+                '___MEGqc___:  Using the settings file:  '
                 '<tmp>/ds/derivatives/MEEGqc/config/desc-UsedSettingsDate<D>Time<T>_settings.ini',
                 "___MEGqc___:  Requested sub_list to process:  ['01']",
                 '___MEGqc___: 2 recording(s) over 5 worker(s)',
@@ -1485,7 +1485,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  '
+               '<now> INFO     Using the settings file:  '
                '<tmp>/ds/derivatives/MEEGqc/config/desc-UsedSettingsDate<D>Time<T>_settings.ini',
                "<now> INFO     Requested sub_list to process:  ['01']",
                '<now> INFO     2 recording(s) over 5 worker(s)',
@@ -1636,7 +1636,7 @@ EXPECTED = {
     # M3.0d (2026-11-30): requested subjects the dataset lacks are named, and a run with none of them
     # there says nothing was computed (it said they were all processed already).
     'subjects_missing': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Could NOT find these subs in your data set. Check the subject IDs: ['98', '99']",
                 '___MEGqc___:  None of the requested subjects is in this data set: nothing was computed for it.',
                 '___MEGqc___:  No valid subjects to process for this dataset.',
@@ -1656,7 +1656,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> WARNING  Could NOT find these subs in your data set. Check the subject IDs: ['98', '99']",
                '<now> INFO     None of the requested subjects is in this data set: nothing was computed for it.',
                '<now> INFO     No valid subjects to process for this dataset.',
@@ -1689,7 +1689,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds/derivatives/MEEGqc'],
      'raised': None},
     'subject_missing': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Could NOT find these subs in your data set. Check the subject IDs: ['sub-01']",
                 '___MEGqc___:  None of the requested subjects is in this data set: nothing was computed for it.',
                 '___MEGqc___:  No valid subjects to process for this dataset.',
@@ -1709,7 +1709,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> WARNING  Could NOT find these subs in your data set. Check the subject IDs: ['sub-01']",
                '<now> INFO     None of the requested subjects is in this data set: nothing was computed for it.',
                '<now> INFO     No valid subjects to process for this dataset.',
@@ -1740,7 +1740,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds/derivatives/MEEGqc'],
      'raised': None},
     'some_subjects_missing': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Could NOT find these subs in your data set. Check the subject IDs: ['99']",
                 "___MEGqc___:  Requested subjects found in your data set: ['02'] Only these subjects will be "
                 'processed.',
@@ -1765,7 +1765,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> WARNING  Could NOT find these subs in your data set. Check the subject IDs: ['99']",
                "<now> INFO     Requested subjects found in your data set: ['02'] Only these subjects will be "
                'processed.',
@@ -1859,7 +1859,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds/derivatives/MEEGqc'],
      'raised': None},
     'missing_and_processed': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 "___MEGqc___:  Could NOT find these subs in your data set. Check the subject IDs: ['99']",
                 "___MEGqc___:  Requested subjects found in your data set: ['01'] Only these subjects will be "
                 'processed.',
@@ -1885,7 +1885,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                "<now> WARNING  Could NOT find these subs in your data set. Check the subject IDs: ['99']",
                "<now> INFO     Requested subjects found in your data set: ['01'] Only these subjects will be "
                'processed.',
@@ -1925,7 +1925,7 @@ EXPECTED = {
     # M3.0e (2026-11-30): requested indexes beyond the dataset's subjects are named as indexes, with how
     # many subjects it has (they stopped the run with IndexError); a negative one counts from the end.
     'indexes_missing': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 '___MEGqc___:  Could NOT find these subject indexes in your data set, which has 2 subject(s): [2, '
                 '-3]',
                 '___MEGqc___:  None of the requested subjects is in this data set: nothing was computed for it.',
@@ -1946,7 +1946,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                '<now> WARNING  Could NOT find these subject indexes in your data set, which has 2 subject(s): [2, '
                '-3]',
                '<now> INFO     None of the requested subjects is in this data set: nothing was computed for it.',
@@ -1980,7 +1980,7 @@ EXPECTED = {
      'returned': ['<tmp>/ds/derivatives/MEEGqc'],
      'raised': None},
     'some_indexes_missing': {'stdout': ['___MEGqc___:  DS path: <tmp>/ds',
-                '___MEGqc___:  Using config file:  <repo>/meg_qc/settings/settings.ini',
+                '___MEGqc___:  Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                 '___MEGqc___:  Could NOT find these subject indexes in your data set, which has 2 subject(s): [5]',
                 "___MEGqc___:  Requested subjects found in your data set: ['02'] Only these subjects will be "
                 'processed.',
@@ -2005,7 +2005,7 @@ EXPECTED = {
                '  Analysis mode: non-profile',
                '  Memory guard: off',
                '',
-               '<now> INFO     Using config file:  <repo>/meg_qc/settings/settings.ini',
+               '<now> INFO     Using the settings file:  <repo>/meg_qc/settings/settings.ini',
                '<now> WARNING  Could NOT find these subject indexes in your data set, which has 2 subject(s): [5]',
                "<now> INFO     Requested subjects found in your data set: ['02'] Only these subjects will be "
                'processed.',
@@ -2111,3 +2111,16 @@ def test_the_run_prints_logs_writes_and_calls_exactly_what_it_did(case, tmp_path
 
 def test_every_case_is_pinned():
     assert set(CASES) == set(EXPECTED)
+
+
+@pytest.mark.parametrize("chosen, computed, said", [
+    (["mag", "eeg"], (True, True), "[GENERAL] ch_types names both MEG and EEG channels: processing all files."),
+    (["eeg"], (False, True), "[GENERAL] ch_types names EEG channels: processing EEG files only."),
+    (["grad"], (True, False), "[GENERAL] ch_types names MEG channels: processing MEG files only."),
+    ([], (True, False), "Defaulting to MEG files. Set [GENERAL] ch_types = eeg in the settings file to process EEG "
+                        "instead."),
+])
+def test_a_subject_with_meg_and_eeg_files_names_the_setting_that_chooses(chosen, computed, said, capsys):
+    # The log names the setting as the settings file names it, never "config" (C5's defect 3).
+    assert raw_recordings._modalities_resolved(True, True, chosen) == computed
+    assert capsys.readouterr().out == f"___MEGqc___: Multimodal dataset detected (MEG + EEG). {said}\n"

@@ -67,6 +67,35 @@ UNITS: Dict[str, str] = {
     "head_motion": "percent of time",
 }
 
+#: The columns GQI 2's measures have in its tables (an attempt's GQI 2
+#: table, and with ``gqi2_`` before them the dataset's DatasetRecordings):
+#: each scored measure's, named by its unit (dB of power above the
+#: background is the same number as of the amplitude).
+MEASURE_COLUMNS: Dict[str, str] = {
+    "channels": "channels_percent", "segments": "segments_percent", "line_noise": "line_noise_level_db",
+    "line_noise_extent": "line_noise_extent_percent", "cardiac": "cardiac_percent", "ocular": "ocular_percent",
+    "muscle": "muscle_percent", "head_motion": "head_motion_percent",
+}
+#: Each channel type's own columns: (family, the type record's key, the
+#: column's ending; the column is ``<family>_<type>_<ending>``).
+TYPE_COLUMNS: Tuple[Tuple[str, str, str], ...] = (
+    ("channels", "percent", "percent"), ("channels", "percent_flat", "flat_percent"),
+    ("channels", "percent_unusually_variable", "unusually_variable_percent"),
+    ("segments", "percent", "percent"), ("line_noise", "level_db", "level_db"),
+    ("line_noise", "extent_percent", "extent_percent"), ("cardiac", "percent", "percent"),
+    ("ocular", "percent", "percent"),
+)
+#: Single values of a family's record in the tables: (family, key, column).
+EXTRA_COLUMNS: Tuple[Tuple[str, str, str], ...] = (
+    ("line_noise", "line_frequency", "line_frequency_hz"),
+    ("cardiac", "reference_source", "cardiac_reference_source"),
+    ("ocular", "reference_source", "ocular_reference_source"),
+    ("ocular", "blink_time_percent", "ocular_blink_time_percent"),
+    ("muscle", "seconds", "muscle_seconds"),
+    ("head_motion", "max_displacement_mm", "head_motion_max_displacement_mm"),
+    ("head_motion", "fd_mean_mm", "head_motion_fd_mean_mm"),
+)
+
 #: A family's status in a recording.
 MEASURED = "measured"
 #: Applicable but not computed (its metric off or failed, no reference, no

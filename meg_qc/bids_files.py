@@ -76,6 +76,7 @@ from meg_qc.outputs import kinds as K
 from meg_qc.outputs.columns import COLUMNS
 from meg_qc.outputs.kinds import NotInLayout
 from meg_qc.bids_digitization import coordsystem, headshape, say_without_digitization
+from meg_qc.reference_tables import no_blink_events
 from meg_qc.systems import is_axial
 
 #: A missing value, as BIDS writes it.
@@ -389,21 +390,26 @@ def _reference_events(files: Mapping[str, Found], metric: str, start: float) -> 
     found = files.get(f"{metric}channel")
     if found is None:
         return [], None
-    signal = header(found)[0]
     df = _columns(found, ("event_indexes", "fs", "signal_source", "carries_blinks"))
-    source = _first(df, "signal_source")
-    if metric == "EOG" and _first(df, "carries_blinks") == "False":
+    if no_blink_events(metric, df):
         return [], None  # no EOG channel carries blinks: its peaks are shown for inspection only
     fs = _number(_first(df, "fs"))
     if not np.isfinite(fs) or fs <= 0 or "event_indexes" not in df:
         return [], None
+    return _event_rows(files, metric, df, header(found)[0], start, fs), found
+
+
+def _event_rows(files: Mapping[str, Found], metric: str, df: pd.DataFrame, signal: str, start: float,
+                fs: float) -> List[dict]:
+    """The rows of a reference table's events (``df``: its columns as text, ``signal``: its first column's name)."""
+    source = _first(df, "signal_source")
     kind = "heartbeat" if metric == "ECG" else ("blink" if source in ("recorded", "") else _eye_kind(files, source))
     rows = []
     for index in _numbers(df["event_indexes"]):
         if np.isfinite(index):
             rows.append({"onset": start + int(index) / fs, "duration": 0.0, "trial_type": kind,
                          "signal_source": source or NA, "reference_channel": signal})
-    return rows, found
+    return rows
 
 
 def muscle_spans(times: np.ndarray, scores: np.ndarray, threshold: float,

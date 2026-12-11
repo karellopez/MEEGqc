@@ -185,6 +185,9 @@ def _artifact_reasons(rec: _Recording, kind: str, reference: Optional[dict]) -> 
         return f"the {kind} measure is off ([GENERAL] {kind} = False)"
     if reference is None or len(reference["events"]) == 0:
         return f"the {kind} measure found no reference events"
+    if reference.get("no_blinks"):
+        # One rule with the BIDS layout's events file (meg_qc.reference_tables): peaks shown for inspection.
+        return "no EOG channel carries blinks: the peaks found on the EOG are not blinks"
     if not physiology.enough(reference["events"]):
         return f"fewer than {physiology.MIN_EVENTS} {kind} reference events"
     return ""

@@ -8,6 +8,16 @@ Updates page.
 
 ### Fixed
 
+- GQI 2's Ocular family of a recording whose EOG channels carry no blinks is missing, and says why: "no EOG channel
+  carries blinks: the peaks found on the EOG are not blinks". The EOG measure keeps such a channel's peaks for
+  inspection, and the family measured them as blinks (a synthetic recording with peaks of 0.2 µV: 7.40 % of the
+  variance "explained by blinks", and their intervals taken from the usable time). The BIDS layout's events file and
+  GQI 2 now read the EOG reference by one rule. Every recording of the test datasets without blinks found no peak at
+  all, so no stored value moves.
+- Two lines of the calculation's log name the settings as the settings file names them: "Using the settings file:
+  <path>" (it said "Using config file"), and, for a subject with MEG and EEG files, "[GENERAL] ch_types names both
+  MEG and EEG channels: processing all files." and "Set [GENERAL] ch_types = eeg in the settings file to process EEG
+  instead." (they said "Config requests" and "in config").
 - A recording with none of the channel types `[GENERAL] ch_types` names (an EEG recording analyzed with `ch_types
   = mag, grad`, a MEG recording without EEG with `ch_types = eeg`) is computed without a failure, and every
   measure says it measured nothing: "Peak-to-peak amplitude not measured: the recording has none of the channel
@@ -1203,6 +1213,29 @@ Updates page.
   example, each measure against numpy, SciPy and MNE, a dose-response per family and the invariance to cropping,
   half the channels, resampling and units on synthetic recordings), `tests/realdata/test_gqi2_same_session.py`
   (Signal integrity across runs of one session, on the light corpus runs' outputs, `MEEGQC_LIGHT_OUTPUTS`).
+- The summaries hold GQI 2's family measures. A recording's `desc-Summary` has a block `gqi2_measures`: its family
+  measures as the calculation stored them (each family's status, value, why it is missing, unit, scored measures and
+  each channel type's own values, the usable time and channels, the versions and settings that computed them), with
+  the lists left in `desc-FamilyMeasures` (channel names, lost segments, intervals); the dataset's
+  `desc-DatasetRecordings` has 33 `gqi2_*` columns beside GQI 1's `gqi_*` ones (every family's status and measures,
+  the references' sources, the blink time, the muscle seconds, the head displacement, the usable data, and the
+  values of the row's channel type), each described in the table's sidecar. GQI 2's scores are not in the
+  summaries: they belong to a GQI attempt, and the `globalqualityindex` command makes new attempts from the same
+  measures, so the reports read them from the attempt they show. A Summary is made again when the recording's family
+  measures change; summaries made before (form 3) are made again from the stored outputs by the reports or by
+  `meegqc-summarize`, nothing computed again. A recording computed before GQI 2 (MEEGqc 1.2.0 or earlier) has
+  `gqi2_measures: null` and its columns `n/a`.
+- For developers: what GQI 2's reports read and say is defined once for the three report levels.
+  `meg_qc/gqi2_reading.py` reads, through `meg_qc.outputs`, a recording's family measures (or its Summary's block),
+  its GQI 2 in an attempt (standard and custom, their ranges, groups, families and anchors), a dataset's GQI 2 table
+  of an attempt with its versions, anchors' origin and scoring settings, which GQI an attempt shows (`[GlobalQualityIndex]
+  version` of its settings, 1 when they name none), and what a comparison of datasets may compare; every absence is
+  an `Absence` with a code (released outputs and attempts made before GQI 2 read unchanged). `meg_qc/gqi2_words.py`
+  holds every name and sentence those reports show (families, groups, measures, statuses, anchors, custom score,
+  provisional anchors, the headline, every absence and difference). `meg_qc/summary_gqi2.py` makes the summaries'
+  block and columns; `meg_qc/reference_tables.py` holds the rule by which an EOG reference table holds no blink.
+  GQI 2's table columns are defined once in `meg_qc/calculation/gqi2/definitions.py` (`MEASURE_COLUMNS`,
+  `TYPE_COLUMNS`, `EXTRA_COLUMNS`), for its attempt tables and DatasetRecordings.
 - The multi-dataset report is new: one page per modality across two datasets or more, QA and QC in one, built from
   each dataset's summaries and GQI tables (`--multi-dataset-report`, the app's "Multi-dataset report"; it replaces
   the multi-dataset QA and QC reports). The subject and dataset reports' page (menu, top bar, cards, Style menus,
