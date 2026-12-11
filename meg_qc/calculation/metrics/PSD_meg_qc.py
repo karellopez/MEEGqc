@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Tuple, Union
 
 from meg_qc.plotting.universal_plots import QC_derivative, get_tit_and_unit
 from meg_qc.calculation.loading import load_data
-from meg_qc.calculation.objects import chs_dict_to_csv
+from meg_qc.calculation.objects import chs_dict_to_csv, measure_note
 from meg_qc.calculation.metrics import aperiodic
 from meg_qc.plotting.universal_html_report import simple_metric_basic
 from meg_qc.summaries import mains_frequency
@@ -1298,7 +1298,7 @@ def PSD_meg_qc(psd_params: dict, psd_params_internal: dict, channels:dict, chs_b
     # not changed by it): per channel, and the fit of each type's average.
     with_slope(raw, psd_params, filtering, names_by_type, freqs, psds, simple_metric, derivs_psd)
 
-    psd_str = '' #blank for now. maybe will need to add notes later.
+    psd_str = measure_note('PSD', m_or_g_chosen, '')
 
     #Extract chs_by_lobe into a data frame
     df_deriv = chs_dict_to_csv(chs_by_lobe_psd,  file_name_prefix = 'PSDs')

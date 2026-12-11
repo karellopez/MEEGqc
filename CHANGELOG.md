@@ -8,6 +8,24 @@ Updates page.
 
 ### Fixed
 
+- A recording with none of the channel types `[GENERAL] ch_types` names (an EEG recording analyzed with `ch_types
+  = mag, grad`, a MEG recording without EEG with `ch_types = eeg`) is computed without a failure, and every
+  measure says it measured nothing: "Peak-to-peak amplitude not measured: the recording has none of the channel
+  types [GENERAL] ch_types names.", and so for STD, PSD, muscle artifacts and drift. The peak-to-peak measure failed
+  (UnboundLocalError), the drift failed (MNE refused to read no channel), GQI 2's family measures failed as a whole
+  on a MEG recording, the muscle measure said the recording had no magnetometers, gradiometers or EEG channels at
+  all, and STD and PSD said nothing. The ECG and EOG still analyze the recording's reference and say that no
+  channel is ranked against it; GQI 2's families of channels are missing with that reason, and the usable share of
+  the recording's time is unknown, not 100 %. Head motion reads no channel of those types and is unchanged.
+- An EOG channel whose peaks are not blinks (peaks of 0.2 µV, "too small for blinks") but whose mean
+  has the shape of a blink no longer makes the EOG measure fail (AttributeError): no EOG channel carries blinks, so
+  the channel is shown for inspection, no channel is ranked, and MEGnet stands in where its settings ask
+  ("No recorded EOG channel carries blinks."). The record lists `eog_without_blinks` in `reference_problems`, also
+  where no EOG channel carries blinks otherwise (it listed nothing for channels without a blink-shaped peak); GQI
+  1's values do not move (it does not count the new code).
+- The note of a recording that could not be epoched names the settings as the settings file names them:
+  "2) naming the stimulus channel in [Epoching] stim_channel, 3) a different event duration in [Epoching]
+  event_dur"; it said "in the config file" twice.
 - The note naming the channels typed from `channels.tsv`, or by their names where `channels.tsv` gives no type
   (n/a), names every channel, grouped by the type each became ("ecg (EKG1, EKG2); emg (Chin1, LLeg); misc (DC1,
   ...)"). It named ten and ended in "...", so the reports, which show it, never said the rest (ds007347 sub-005
@@ -1497,6 +1515,11 @@ Updates page.
   (`scripts/explain_outputs.py`). `corpus_runs.py --full` is the end phase's before and after.
   Ruff now refuses a `# noqa` that silences nothing, and the quality check counts every `# noqa`
   of the package with its reason (`CONTRIBUTING.md`, "How to test").
+- For contributors: the light check's `megnet` part runs every test that skips where MEGnet is not installed,
+  found by its own skip (a `pytest.skip`, `skipif` or `importorskip` whose reason names MEGnet, in the test, at
+  the top of its module or in a fixture it asks for), besides the test files named for MEGnet; each GUI file in a
+  process of its own, and the number run in the summary. It ran three files from a list in the script, which
+  missed a test of `tests/test_ecg_eog_reference.py` that needs MEGnet.
 - For contributors: the calculation (`meg_qc/calculation/` and its `metrics/`) meets the code-quality standard, its
   values unchanged: no function above cyclomatic complexity 10, no module above 1,000 source lines, no duplicated
   block, no import cycle. Its long modules are split by purpose: the settings file is read in

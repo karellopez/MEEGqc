@@ -1703,6 +1703,10 @@ PLUGIN_FAILED = 'plugin_failed_checks'
 MEAN_WAVE_SHAPE = 'mean_wave_unexpected_shape'
 #: The recording has no EOG channel.
 NO_EOG_CHANNEL = 'no_eog_channel'
+#: No EOG channel carries blinks: the peaks found on each are not blinks (none of a blink's shape, too few or too
+#: many, at a heart's steady rhythm, or too small; :mod:`blinks`), so none is the reference and no channel is
+#: ranked, whatever the shape of their mean (C5.2).
+EOG_WITHOUT_BLINKS = 'eog_without_blinks'
 
 
 def mean_wave_problems(mean_good, n_events: int) -> List[str]:

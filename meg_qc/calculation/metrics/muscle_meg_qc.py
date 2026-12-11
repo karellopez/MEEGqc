@@ -29,7 +29,7 @@ import numpy as np
 # from mne.preprocessing import annotate_muscle_zscore
 from meg_qc.miscellaneous.optimizations.artifact_detection_ancp import annotate_muscle_zscore
 from typing import List
-from meg_qc.plotting.universal_plots import QC_derivative
+from meg_qc.calculation.objects import QC_derivative, not_measured
 from meg_qc.calculation.initial_meg_qc import remove_fif_and_splits, save_meg_with_suffix
 from meg_qc.calculation.loading import load_data
 
@@ -524,7 +524,9 @@ def MUSCLE_meg_qc(
         muscle_str = 'For this data file artifact detection was performed on EEG channels. EEG muscle artifacts are detected in the 20-100 Hz band. '
         print('___MEGqc___: ', muscle_str)
     else:
-        muscle_str = 'No magnetometers, gradiometers or EEG channels found in data. Artifact detection skipped.'
+        # No type analyzed (C5.1): the recording may well have channels of
+        # another type, which the settings do not name.
+        muscle_str = not_measured('Muscle artifacts')
         print('___MEGqc___: ', muscle_str)
         return [], {'description': muscle_str}, muscle_str, None
 

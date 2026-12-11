@@ -9,7 +9,7 @@ import pandas as pd
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import List, Optional
-from meg_qc.calculation.objects import QC_derivative, QC_channel, chs_dict_to_csv
+from meg_qc.calculation.objects import NONE_OF_THE_TYPES, QC_derivative, QC_channel, chs_dict_to_csv
 from meg_qc.outputs import Analysis, Recording, path_for
 from meg_qc.outputs.kinds import OLD_TEMPORARY, TEMPORARY
 from meg_qc.outputs.location import stored_path
@@ -613,8 +613,7 @@ def _absent_types_sentence(absent: List, analyzed: List) -> str:
     if analyzed or not absent:
         return ''
     named = ', '.join(_TYPE_LABELS.get(t, t) for t in absent)
-    return (f"The recording has none of the channel types [GENERAL] ch_types names ({named}): "
-            "none of its channels is analyzed.")
+    return f"The recording has {NONE_OF_THE_TYPES} ({named}): none of its channels is analyzed."
 
 
 def _types_found(m_or_g_chosen: List, channels_objs: dict) -> tuple:
@@ -931,9 +930,8 @@ def _epoching_sentence(dict_epochs_mg: dict, epoching_params: dict, event_summar
             '<p>No epoching could be done in this data set: no events found. '
             'Quality measurements were only performed on the entire time series. '
             'If this was not expected, try: 1) checking the presence of a stimulus '
-            'channel in the data set, 2) setting the stimulus channel explicitly in '
-            'the config file, 3) setting a different event duration in the config '
-            'file.</p><br></br>'
+            'channel in the data set, 2) naming the stimulus channel in [Epoching] '
+            'stim_channel, 3) a different event duration in [Epoching] event_dur.</p><br></br>'
         )
     # Successful event-based epoching — show full per-ID summary
     return _build_epoch_summary_html(event_summary) + '<br></br>'

@@ -16,14 +16,14 @@ from scipy.signal import find_peaks
 from meg_qc.calculation.loading import load_data
 from meg_qc.calculation.metrics import blinks
 from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (
-    NO_EOG_CHANNEL, PLUGIN_FAILED, REFERENCE_PROBLEMS,
+    EOG_WITHOUT_BLINKS, NO_EOG_CHANNEL, PLUGIN_FAILED, REFERENCE_PROBLEMS,
     _reconstructed_ecg, align_mean_rwave, alignment_score, calculate_artifacts_on_channels,
     check_mean_wave, find_affected_by_amplitude_ratio, find_affected_by_correlation,
     find_affected_by_similarity_score, get_ECG_data_choose_method,
     find_heartbeats, flat_channels_note, get_EOG_data, make_simple_metric_ECG_EOG, mean_wave_problems, shown_name,
     unranked_type_note, with_type_notes,
 )
-from meg_qc.calculation.objects import QC_derivative, chs_dict_to_csv
+from meg_qc.calculation.objects import NONE_OF_THE_TYPES, QC_derivative, chs_dict_to_csv
 
 
 def _build_reference_df(
@@ -229,6 +229,16 @@ def _epochs_at(raw, events, picks, tmin: float, tmax: float):
                       baseline=None, reject_by_annotation=False, proj=False, verbose=False)
 
 
+def _with_notes(text: str, notes: dict, m_or_g_chosen, kind: str) -> str:
+    """The text of the ``kind`` metric with the sentence of each channel type
+    not ranked (:func:`with_type_notes`); when no type is analyzed (the
+    recording has none of the types ``[GENERAL] ch_types`` names, C5.1), that
+    no channel is ranked."""
+    if m_or_g_chosen:
+        return with_type_notes(text, notes)
+    return text + f'<br><br>No channel is ranked against the {kind}: the recording has {NONE_OF_THE_TYPES}.'
+
+
 def _rank_against(raw, kind: str, events, mean_wave, *, channels, chs_by_lobe, m_or_g_chosen,
                   tmin, tmax, params_internal, thresh_lvl_peakfinder, gaussian_sigma):
     """Every channel's average artifact at the reference's events, ranked by
@@ -395,7 +405,7 @@ def _analyze_plugin_reference(raw, kind: str, ref, *, params, params_internal, c
         raw, kind, events, mean_wave, channels=channels, chs_by_lobe=lobes,
         m_or_g_chosen=m_or_g_chosen, tmin=tmin, tmax=tmax, params_internal=params_internal,
         thresh_lvl_peakfinder=thresh, gaussian_sigma=params['gaussian_sigma'])
-    text = with_type_notes(text, notes)
+    text = _with_notes(text, notes, m_or_g_chosen, kind)
     _add_ranked(lobes, ranked, kind, m_or_g_chosen, np.round(np.arange(tmin, tmax + 1 / sfreq, 1 / sfreq), 3))
     derivs = [_plugin_table(ref, kind, signal, events, sfreq, mean_wave, mean_time, agreement, suffix,
                             shifted=shifted if kind == 'ECG' else None)]
@@ -848,7 +858,8 @@ def _ecg_main(raw, ecg_params, ecg_params_internal, channels, chs_by_lobe, m_or_
     simple_metric_ECG = make_simple_metric_ECG_EOG(best_affected_channels, m_or_g_chosen, 'ECG', notes, found.method)
     simple_metric_ECG[REFERENCE_PROBLEMS] = found.problems
     ecg_derivs += ctx.add_to_channels(best_affected_channels)
-    return ecg_derivs, simple_metric_ECG, with_type_notes(ecg_str, notes), avg_objects_ecg, None, own_events
+    return (ecg_derivs, simple_metric_ECG, _with_notes(ecg_str, notes, m_or_g_chosen, 'ECG'), avg_objects_ecg, None,
+            own_events)
 
 
 
@@ -951,10 +962,20 @@ def _eog_table(ctx: _Context, ch, eog_data, mean_blink, mean_rwave_time, ranked:
     return [QC_derivative(content=eog_ch_df, name='EOGchannel', content_type='df')]
 
 
-def _failed_mean_blink(ch, eog_str: str, n_events: int, problems: list) -> tuple:
+def _blink_problems(ch, mean_good, n_events: int) -> List[str]:
+    """The problems of the EOG reference's record (C4.4): no EOG channel
+    carrying blinks (``ch``, the channel shown, does not: the channels
+    carrying blinks come first, :data:`EOG_WITHOUT_BLINKS`, C5.2), then the
+    shape of the mean blink shown (``mean_good``, at ``n_events`` blinks)."""
+    return ([] if ch.usable else [EOG_WITHOUT_BLINKS]) + mean_wave_problems(mean_good, n_events)
+
+
+def _failed_mean_blink(ch, eog_str: str, n_events: int, problems: list, mean_good) -> tuple:
     """The words and the simple metric when the mean blink failed its shape
     check (or no channel carries blinks): ``(text, simple metric)``
-    (``problems``: its record's)."""
+    (``problems``: its record's; ``mean_good``: the shape check's verdict,
+    True where no channel carries blinks but the mean of the best one's peaks
+    has the shape)."""
     if not ch.usable:
         eog_str += ('<br><br><b>Note:</b> no EOG channel carries blinks (' + ch.problem + ' on '
                     + ch.name + '). The raw EOG signal and the peaks found on it are displayed '
@@ -969,7 +990,7 @@ def _failed_mean_blink(ch, eog_str: str, n_events: int, problems: list) -> tuple
         'description': eog_str,
         'n_events': n_events,
         'events_rate_per_min': ch.rate_per_min,
-        'mean_waveform_ok': False,
+        'mean_waveform_ok': bool(mean_good),
         REFERENCE_PROBLEMS: problems,
     }
 
@@ -1021,16 +1042,21 @@ def _eog_main(raw, eog_params, eog_params_internal, channels, chs_by_lobe, m_or_
     eog_str += (eog_str_checked + '<br><br>EOG events detected: ' + str(n_events)
                 + '<br>Blink rate per minute: ' + str(ch.rate_per_min))
 
-    problems = mean_wave_problems(mean_good, n_events)
-    ref = None if mean_good else stand_in_reference(references, 'EOG')
+    problems = _blink_problems(ch, mean_good, n_events)
+    # A reference only where a channel carrying blinks has a mean blink of
+    # their shape (_blink_channel chose it): the mean of peaks that are not
+    # blinks (too small, too few ...) can have that shape too (C5.2: the
+    # channels were then ranked at the blinks of no channel and it failed).
+    good = chosen is not None
+    ref = None if good else stand_in_reference(references, 'EOG')
     if ref is not None:
         reason = ('The recorded EOG failed its checks.' if ch.usable
                   else 'No recorded EOG channel carries blinks.')
         return ctx.stood_in(ref, _eog_lead(eog_str, reason, ref), own_events, problems)[0]
 
     eog_derivs = _eog_table(ctx, ch, eog_data, mean_blink, mean_rwave_time, ranked)
-    if not mean_good:
-        eog_str, simple_metric_EOG = _failed_mean_blink(ch, eog_str, n_events, problems)
+    if not good:
+        eog_str, simple_metric_EOG = _failed_mean_blink(ch, eog_str, n_events, problems, mean_good)
         return eog_derivs, simple_metric_EOG, eog_str, [], None, own_events
 
     best_affected_channels, notes = _eog_ranked(ctx, chosen, mean_blink)
@@ -1039,8 +1065,8 @@ def _eog_main(raw, eog_params, eog_params_internal, channels, chs_by_lobe, m_or_
                                                    'correlation_recorded')
     simple_metric_EOG[REFERENCE_PROBLEMS] = problems
     eog_derivs += ctx.add_to_channels(best_affected_channels)
-    return (eog_derivs, simple_metric_EOG, with_type_notes(eog_str, notes), [None] * len(m_or_g_chosen), None,
-            own_events)
+    return (eog_derivs, simple_metric_EOG, _with_notes(eog_str, notes, m_or_g_chosen, 'EOG'),
+            [None] * len(m_or_g_chosen), None, own_events)
 
 
 

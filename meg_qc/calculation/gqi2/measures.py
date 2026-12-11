@@ -25,7 +25,7 @@ from meg_qc.calculation.gqi2.definitions import (
     CHANNEL_TYPES, DEFINITION, FAMILIES, MEASURED, MEASURES_VERSION, MISSING, NOT_APPLICABLE, SCORED, UNITS,
 )
 from meg_qc.calculation.loading import crop_of_file, load_data
-from meg_qc.calculation.objects import QC_derivative
+from meg_qc.calculation.objects import NONE_OF_THE_TYPES, QC_derivative
 
 #: The record's description, for a reader of the file.
 DESCRIPTION = (
@@ -257,7 +257,8 @@ def _usable(rec: _Recording, families: dict) -> dict:
     found that costs data: segments lost, muscle events, blinks, the head
     farther than the threshold; channels flat or unusually variable. Line
     noise is not among them: a notch filter removes it without losing time or
-    channels (its family scores it)."""
+    channels (its family scores it). Without a channel analyzed (C5.1) no
+    problem could be found: neither share is known (None), never 100 %."""
     seg = families["segments"]
     intervals = [[[k * seg.get("segment_length_s", 0), (k + 1) * seg.get("segment_length_s", 0)]
                   for k in seg.get("lost", [])]]
@@ -265,7 +266,7 @@ def _usable(rec: _Recording, families: dict) -> dict:
         intervals.append(families.get(family, {}).get("intervals_s", []))
     bad = [n for t in families["channels"].get("types", {}).values() for n in t["flat"] + t["unusually_variable"]]
     total = sum(len(names) for names in rec.types.values())
-    return {"percent_time": timeline.usable_time(rec.duration_s, intervals),
+    return {"percent_time": timeline.usable_time(rec.duration_s, intervals) if total else None,
             "percent_channels": timeline.usable_channels(total, bad), "n_channels": total,
             "duration_s": round(rec.duration_s, 3)}
 
@@ -278,13 +279,25 @@ def _with_measures(families: dict) -> dict:
     return families
 
 
+def _families(rec: _Recording) -> dict:
+    """Every family's record. When no channel type is analyzed (the recording
+    has none of the types ``[GENERAL] ch_types`` names, C5.1), every family of
+    channels is missing and says so (Line noise found no array to pool and
+    failed the whole record; the Channels family was missing without a
+    reason); Head motion reads no channel of them."""
+    if not rec.types:
+        why = f"the recording has {NONE_OF_THE_TYPES}"
+        return {**{family: _missing(why) for family in FAMILIES}, "head_motion": _head(rec)}
+    return {"channels": _channels(rec), "segments": _segments(rec), "line_noise": _line_noise(rec),
+            **_physiology(rec), "muscle": _muscle(rec), "head_motion": _head(rec)}
+
+
 def family_measures(run, qc_derivs: dict, qc_simple: dict) -> dict:
     """The record of one recording's family measures (see the module)."""
     import meg_qc
     rec = _Recording(run, qc_derivs, qc_simple)
     _windows(rec)
-    families = {"channels": _channels(rec), "segments": _segments(rec), "line_noise": _line_noise(rec),
-                **_physiology(rec), "muscle": _muscle(rec), "head_motion": _head(rec)}
+    families = _families(rec)
     families = _with_measures({f: families[f] for f in FAMILIES})
     return {"description": DESCRIPTION, "meegqc_version": meg_qc.__version__,
             "measures_version": MEASURES_VERSION, "modality": rec.modality, "channel_types": list(rec.types),

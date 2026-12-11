@@ -145,3 +145,173 @@ def test_the_light_part_names_each_run_not_equal_with_its_first_difference():
     assert lc.light_sentence(runs) == ("light: 2 run(s) not equal to the base: ds_b differs (values moved: "
                                        "desc-STDs_meg.tsv STD all: 3 value(s)); ds_c failed (calculation exit 1: "
                                        "ValueError: x)")
+
+
+# ── MEGnet's tests, found in the tests' own code (C5.4) ───────────────────────
+
+_SKIPPING = '''import pytest
+from x import find
+
+if find("megnet") is None:
+    pytest.skip("the MEGnet plugin is not installed", allow_module_level=True)
+
+
+def test_a():
+    pass
+'''
+
+_INSIDE = '''import pytest
+
+
+def test_needs_it():
+    if not plugins():
+        pytest.skip("MEGnet's libraries are not installed here")
+
+
+@pytest.mark.skipif(no_megnet(), reason="the editor shows [MEGNET] only with it")
+def test_marked():
+    pass
+
+
+def test_other_reason():
+    pytest.skip("this meg_qc was installed before the megnet extra existed")
+
+
+class TestGroup:
+    def test_method(self):
+        pytest.importorskip("MEGnet")
+
+    def helper(self):
+        pytest.skip("MEGnet")
+
+
+def test_fixture_of_the_module(needs_megnet_here):
+    pass
+
+
+def test_fixture_of_a_conftest(megnet_dataset):
+    pass
+
+
+def test_plain(tmp_path):
+    pass
+
+
+@pytest.fixture
+def needs_megnet_here():
+    pytest.skip("MEGnet is not installed")
+
+
+def helper():
+    pytest.skip("MEGnet is not installed")
+'''
+
+_CONFTEST = '''import pytest
+
+
+@pytest.fixture
+def megnet_dataset():
+    pytest.skip("no MEGnet here")
+
+
+def megnet_helper():
+    pytest.skip("MEGnet")
+'''
+
+
+def _tests_tree(root: Path) -> None:
+    (root / "tests" / "gui").mkdir(parents=True)
+    (root / "tests" / "conftest.py").write_text(_CONFTEST)
+    (root / "tests" / "test_inside.py").write_text(_INSIDE)
+    (root / "tests" / "gui" / "test_skipping.py").write_text(_SKIPPING)
+    (root / "tests" / "test_megnet_named.py").write_text("def test_x():\n    pass\n")
+    (root / "tests" / "helpers.py").write_text(_INSIDE)          # not a test file
+
+
+def test_megnet_s_tests_are_found_by_their_own_skips_not_a_list(tmp_path):
+    """A test that skips where MEGnet is missing says so in its skip: found in the test, at its module's top,
+    in a skipif mark, an importorskip or a fixture it asks for (its module's or a conftest's); a skip for
+    another reason (the megnet extra, in lower case) is not one of them."""
+    _tests_tree(tmp_path)
+    found = lc.megnet_tests(tmp_path)
+    assert found == {"named": ["tests/test_megnet_named.py"], "skipping": [
+        "tests/gui/test_skipping.py",
+        "tests/test_inside.py::test_needs_it", "tests/test_inside.py::test_marked",
+        "tests/test_inside.py::TestGroup::test_method", "tests/test_inside.py::test_fixture_of_the_module",
+        "tests/test_inside.py::test_fixture_of_a_conftest"]}
+
+
+def test_megnet_s_tests_of_this_repository_include_those_a_hand_kept_list_missed():
+    """Up to C5 the part ran three files named in the script; the provenance test of
+    tests/test_ecg_eog_reference.py, which needs MEGnet, failed unseen (3.3c4 to C4)."""
+    found = lc.megnet_tests()
+    assert {"tests/test_head_and_megnet_reports.py", "tests/test_megnet_plugin_code.py",
+            "tests/realdata/test_megnet_plugin.py"} <= set(found["named"])
+    assert "tests/test_ecg_eog_reference.py::test_the_provenance_reads_the_primary_reference_not_a_plugins" in \
+        found["skipping"]
+    assert "tests/gui/test_gui.py::test_megnet_combine_settings_follow_their_switch" in found["skipping"]
+    assert not any(nid.startswith("tests/test_update_helper.py") for nid in found["skipping"])
+
+
+def test_each_gui_file_runs_in_a_process_of_its_own():
+    assert lc.processes_for(["tests/test_a.py", "tests/gui/test_g.py::t1", "tests/b.py::x",
+                              "tests/gui/test_g.py::t2", "tests/gui/test_f.py"]) == [
+        ("tests", ["tests/test_a.py", "tests/b.py::x"]), ("gui-test_f", ["tests/gui/test_f.py"]),
+        ("gui-test_g", ["tests/gui/test_g.py::t1", "tests/gui/test_g.py::t2"])]
+    assert lc.processes_for(["tests/gui/test_g.py"]) == [("gui-test_g", ["tests/gui/test_g.py"])]
+
+
+def test_megnet_s_tests_run_each_process_and_say_what_failed_or_still_skipped(tmp_path, monkeypatch):
+    check = _check(tmp_path)
+    check.args.data = tmp_path
+    monkeypatch.setattr(lc, "megnet_tests", lambda: {"named": ["tests/test_megnet_a.py"],
+                                                     "skipping": ["tests/gui/test_g.py::t"]})
+    calls = []
+
+    def fake_run(argv, log, env=None, cwd=None):
+        calls.append((argv[3:argv.index("-q")], log.name, env["MEEGQC_TEST_DATA"]))
+        junit = Path(next(a for a in argv if a.startswith("--junitxml="))[len("--junitxml="):])
+        junit.parent.mkdir(parents=True, exist_ok=True)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("crashed\n")
+        if "gui" in junit.name:
+            junit.write_text('<testsuite><testcase classname="tests.gui.test_g" name="t"><skipped message="MEGnet is '
+                             'not installed"/></testcase></testsuite>')
+            return 0
+        junit.write_text(JUNIT)
+        return 1
+    monkeypatch.setattr(lc, "run", fake_run)
+    problems = check._megnet_tests()
+    assert calls == [(["tests/test_megnet_a.py"], "megnet_tests.log", str(tmp_path)),
+                     (["tests/gui/test_g.py::t"], "megnet_gui-test_g.log", str(tmp_path))]
+    assert problems == ["MEGnet's tests: 2 test(s) failed: tests.test_a::test_bad, tests.test_b::test_err",
+                        "2 of MEGnet's tests skipped: tests.test_b::test_skip"]
+    assert check.megnet_found == {"named": ["tests/test_megnet_a.py"], "skipping": ["tests/gui/test_g.py::t"],
+                                  "tests_run": 5}
+
+
+def test_a_crash_without_a_failed_test_is_said_from_its_log(tmp_path, monkeypatch):
+    check = _check(tmp_path)
+    check.args.data = tmp_path
+    monkeypatch.setattr(lc, "megnet_tests", lambda: {"named": ["tests/gui/test_g.py"], "skipping": []})
+
+    def fake_run(argv, log, env=None, cwd=None):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("Fatal Python error: Segmentation fault\n")
+        return 139
+    monkeypatch.setattr(lc, "run", fake_run)
+    assert check._megnet_tests() == ["MEGnet's tests did not pass: Fatal Python error: Segmentation fault"]
+
+
+def test_the_megnet_part_says_how_many_tests_ran_with_it(tmp_path, monkeypatch):
+    check = _check(tmp_path)
+    check.args.data = tmp_path
+    monkeypatch.setattr(lc.importlib.util, "find_spec", lambda name: object())
+    check.megnet_problems, check.megnet_seconds = [], 12.0
+    check.megnet_found = {"named": ["a", "b", "c"], "skipping": ["d", "e"], "tests_run": 60}
+    res = check.megnet()
+    assert (res.verdict, res.seconds) == ("pass", 12.0)
+    assert res.sentence == ("megnet: 60 test(s) run with MEGnet: the files named for it (3) and what skips "
+                            "without it (2 test(s) or file(s))")
+    check.megnet_problems = ["MEGnet's tests: 1 test(s) failed: t::x"]
+    assert check.megnet().sentence.startswith("megnet: MEGnet's tests: 1 test(s) failed: t::x; 60 test(s) run")

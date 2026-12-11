@@ -6,7 +6,7 @@ from typing import List
 from meg_qc.plotting.universal_plots import QC_derivative, assign_epoched_std_ptp_to_channels
 from meg_qc.plotting.universal_html_report import simple_metric_basic
 from meg_qc.calculation.loading import load_data
-from meg_qc.calculation.objects import chs_dict_to_csv
+from meg_qc.calculation.objects import chs_dict_to_csv, measure_note
 
 
 def get_std_all_data(data: mne.io.Raw, channels: List):
@@ -501,7 +501,7 @@ def STD_meg_qc(std_params: dict, channels: dict, chs_by_lobe: dict, dict_epochs_
         metric_local=False
         std_str = 'STD per epoch can not be calculated because no events are present. Check stimulus channel.'
         print('___MEGqc___: ', std_str)
-
+    std_str = measure_note('STD', m_or_g_chosen, std_str)
 
     simple_metric_std = make_simple_metric_std(std_params, big_std_with_value_all_data, small_std_with_value_all_data, channels, noisy_flat_epochs_derivs, metric_local, m_or_g_chosen, onset_times=dict_epochs_mg.get('epoch_onset_times_s'))
 

@@ -34,7 +34,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from meg_qc.calculation.objects import QC_derivative
+from meg_qc.calculation.objects import QC_derivative, not_measured
 from meg_qc.plotting.universal_html_report import simple_metric_basic
 
 #: ``[Drift]`` when a settings file has none (files of MEEGqc 1.2.0 and
@@ -148,6 +148,19 @@ def _type_content(names: List[str], measures: Dict[str, Dict[str, float]], drift
     }
 
 
+def _why_not_measured(names: List[str], duration: float, freq_max: float) -> str:
+    """Why the drift is not measured, '' when it is: no channel of the types
+    analyzed (``names`` empty: the recording has none of the types the
+    settings name, C5.1; MNE refused to read no channel), or a recording of
+    ``duration`` seconds shorter than three periods of ``freq_max``."""
+    if not names:
+        return not_measured("Drift")
+    if duration < MIN_PERIODS / freq_max:
+        return (f"Drift not measured: the recording is {duration:.1f} s long, shorter than three periods of "
+                f"[Drift] freq_max = {freq_max:g} Hz ({MIN_PERIODS / freq_max:g} s).")
+    return ""
+
+
 def DRIFT_meg_qc(drift_params: dict, channels: dict, chs_by_lobe: dict, raw, m_or_g_chosen: List[str],
                  high_pass: Optional[float] = None):
     """Drift of every channel of ``m_or_g_chosen`` of the loaded recording
@@ -159,13 +172,11 @@ def DRIFT_meg_qc(drift_params: dict, channels: dict, chs_by_lobe: dict, raw, m_o
     measured)."""
     freq_max = float(drift_params["freq_max"])
     drift_lvl = float(drift_params["drift_lvl"])
-    duration = raw.n_times / float(raw.info["sfreq"])
-    if duration < MIN_PERIODS / freq_max:
-        note = (f"Drift not measured: the recording is {duration:.1f} s long, shorter than three periods of "
-                f"[Drift] freq_max = {freq_max:g} Hz ({MIN_PERIODS / freq_max:g} s).")
+    names = [ch for m_or_g in m_or_g_chosen for ch in channels.get(m_or_g, [])]
+    note = _why_not_measured(names, raw.n_times / float(raw.info["sfreq"]), freq_max)
+    if note:
         print(f"___MEGqc___: {note}")
         return [], {"description": note}, note
-    names = [ch for m_or_g in m_or_g_chosen for ch in channels.get(m_or_g, [])]
     means, block_seconds = block_means(raw, names)
     slow = slow_part(means, block_seconds, freq_max)
     found = drift_measures(slow, block_seconds)

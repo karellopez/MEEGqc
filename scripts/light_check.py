@@ -23,12 +23,14 @@ The parts, and what each passes on:
 * ``light``: the light corpus runs (``scripts/corpus_runs.py``: every dataset
   of the corpus, two minutes, two subjects, its reports; the MEGnet run)
   equal those of the base, built when missing.
-* ``megnet``: MEGnet's tests pass and ran (``tests/test_head_and_megnet_reports.py``,
-  ``tests/test_megnet_plugin_code.py``, ``tests/realdata/test_megnet_plugin.py``
-  on the bundle), the golden G2 run (MEGnet always) and the light MEGnet run
-  both made MEGnet's references, and its subject report names them. Skipped,
-  said, where MEGnet is not installed or there is no bundle. Its tests run
-  while the runs go on; its verdict waits for them.
+* ``megnet``: MEGnet's tests pass and ran with MEGnet installed and the
+  bundle: every test file whose name names MEGnet, and every test that skips
+  where MEGnet is not installed, found by its own skip (its reason names
+  MEGnet: :func:`megnet_tests`; never a list kept by hand); the golden G2 run
+  (MEGnet always) and the light MEGnet run both made MEGnet's references, and
+  its subject report names them. Skipped, said, where MEGnet is not installed
+  or there is no bundle. Its tests run while the runs go on (a GUI file in a
+  process of its own); its verdict waits for them.
 
 ``--parts`` chooses (comma separated, default ``all``; ``code`` = ruff,
 codespell, unit, gui, quality; ``runs`` = golden, light, megnet); ``--skip``
@@ -47,9 +49,11 @@ the base moved builds the new base's runs once.
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -67,8 +71,11 @@ ORDER = ("ruff", "codespell", "unit", "gui", "quality", "golden", "light", "megn
 PRESETS = {"all": ORDER, "code": ("ruff", "codespell", "unit", "gui", "quality"),
            "runs": ("golden", "light", "megnet")}
 VARIANTS = ("G1", "G2", "G3", "G4", "G5")
-MEGNET_TESTS = ("tests/test_head_and_megnet_reports.py", "tests/test_megnet_plugin_code.py",
-                "tests/realdata/test_megnet_plugin.py")
+#: How a test that needs MEGnet says why it skips where MEGnet is not installed: its skip's reason (or its skipif
+#: condition, or the module importorskip asks for) names MEGnet as MEEGqc's texts name it, or its settings section.
+MEGNET_NAMED = re.compile(r"MEGnet|MEGNET")
+#: The calls and marks that skip a test.
+SKIPS = ("skip", "skipif", "importorskip")
 #: How long one command of a part may take (seconds).
 LIMIT = 3600
 
@@ -129,6 +136,88 @@ def failed_sentence(what: str, cases: dict, log: Path) -> str:
         shown = ", ".join(cases["failed"][:5])
         return f"{what}: {len(cases['failed'])} test(s) failed: {shown}{' ...' if len(cases['failed']) > 5 else ''}"
     return f"{what} did not pass: {last_lines(log)}"
+
+
+# ---- MEGnet's tests, found in the tests' own code ------------------------------------------------
+
+def _skips_naming_megnet(node: ast.AST, source: str) -> bool:
+    """Whether ``node`` (a function with its decorators, or a statement) holds a skip whose reason or condition
+    names MEGnet (:data:`MEGNET_NAMED`)."""
+    for call in ast.walk(node):
+        func = getattr(call, "func", None)
+        name = getattr(func, "attr", getattr(func, "id", ""))
+        if isinstance(call, ast.Call) and name in SKIPS and MEGNET_NAMED.search(
+                ast.get_source_segment(source, call) or ""):
+            return True
+    return False
+
+
+def _parsed(path: Path) -> tuple[ast.Module, str]:
+    source = path.read_text(encoding="utf-8")
+    return ast.parse(source), source
+
+
+def _tests_of(tree: ast.Module):
+    """``(node id within the file, the function)`` of every test function and test method of a module."""
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test"):
+            yield node.name, node
+        elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            yield from ((f"{node.name}::{f.name}", f) for f in node.body
+                        if isinstance(f, ast.FunctionDef) and f.name.startswith("test"))
+
+
+def _fixtures_naming_megnet(tree: ast.Module, source: str) -> set[str]:
+    """The fixtures of a module (a conftest's too) that skip naming MEGnet."""
+    return {node.name for node in tree.body if isinstance(node, ast.FunctionDef)
+            and any("fixture" in ast.unparse(d) for d in node.decorator_list) and _skips_naming_megnet(node, source)}
+
+
+def _conftest_fixtures(path: Path, root: Path) -> set[str]:
+    """The fixtures naming MEGnet of every conftest.py a test file sees (its folder's and those above, to tests/)."""
+    found, folder = set(), path.parent
+    while folder == root / "tests" or (root / "tests") in folder.parents:
+        if (folder / "conftest.py").is_file():
+            found |= _fixtures_naming_megnet(*_parsed(folder / "conftest.py"))
+        folder = folder.parent
+    return found
+
+
+def _skipping_tests(path: Path, root: Path) -> list[str]:
+    """The node ids of a test file that skip where MEGnet is not installed: the file itself when a statement
+    at its top skips naming MEGnet (``pytest.skip(..., allow_module_level=True)``, ``pytestmark``), else each
+    test whose own code, or a fixture it asks for, does."""
+    tree, source = _parsed(path)
+    rel = path.relative_to(root).as_posix()
+    if any(_skips_naming_megnet(node, source) for node in tree.body
+           if not isinstance(node, (ast.FunctionDef, ast.ClassDef))):
+        return [rel]
+    fixtures = _fixtures_naming_megnet(tree, source) | _conftest_fixtures(path, root)
+    return [f"{rel}::{name}" for name, func in _tests_of(tree)
+            if _skips_naming_megnet(func, source) or fixtures & {a.arg for a in func.args.args}]
+
+
+def megnet_tests(root: Path = REPO) -> dict:
+    """The tests MEGnet's part runs, found in the tests' own code, never in a list kept by hand (C5.4: a hand-kept
+    list missed a test of ``tests/test_ecg_eog_reference.py`` for weeks): ``{"named": every test file whose name
+    names MEGnet, "skipping": the node ids of every other test that skips where MEGnet is not installed, by
+    :func:`_skipping_tests`}``, paths relative to ``root``."""
+    paths = sorted((root / "tests").rglob("test_*.py"))
+    named = [p.relative_to(root).as_posix() for p in paths if "megnet" in p.name.lower()]
+    skipping = [nid for p in paths if p.relative_to(root).as_posix() not in named
+                for nid in _skipping_tests(p, root)]
+    return {"named": named, "skipping": skipping}
+
+
+def processes_for(node_ids: list[str]) -> list[tuple[str, list[str]]]:
+    """``(label, node ids)`` of each pytest process that runs ``node_ids``: the GUI files each in a process of
+    its own (as CI runs them: a process can crash after its last test passed), the others together."""
+    gui: dict[str, list[str]] = {}
+    other = []
+    for nid in node_ids:
+        path = nid.split("::")[0]
+        (gui.setdefault(Path(path).stem, []) if path.startswith("tests/gui/") else other).append(nid)
+    return ([("tests", other)] if other else []) + [(f"gui-{stem}", ids) for stem, ids in sorted(gui.items())]
 
 
 # ---- the parts -------------------------------------------------------------------------------
@@ -300,8 +389,12 @@ class Check:
         if not hasattr(self, "megnet_problems"):
             self.megnet_tests()
         problems = self.megnet_problems + self._megnet_runs()
+        found = getattr(self, "megnet_found", {})
+        ran = (f"{found.get('tests_run', 0)} test(s) run with MEGnet: the files named for it "
+               f"({len(found.get('named', []))}) and what skips without it ({len(found.get('skipping', []))} "
+               f"test(s) or file(s))")
         return Result("megnet", "fail" if problems else "pass", seconds=getattr(self, "megnet_seconds", 0.0),
-                      sentence="megnet: " + "; ".join(problems) if problems else "")
+                      sentence="megnet: " + "; ".join(problems + [ran]), details={"tests": found})
 
     def _megnet_runs(self) -> list[str]:
         """What the golden G2 run and the light MEGnet run show of MEGnet, when they ran."""
@@ -317,16 +410,25 @@ class Check:
         return out
 
     def _megnet_tests(self) -> list[str]:
+        """MEGnet's tests (:func:`megnet_tests`) run with MEGnet installed and the bundle: their problems (a
+        failure, a process that crashed, a test still skipped for MEGnet); what ran in ``megnet_found``."""
         if not self.args.data:
             return []
-        log, junit = self.logs / "megnet_tests.log", self.work / "megnet_tests.xml"
+        found = megnet_tests()
         env = dict(self.env, MEEGQC_TEST_DATA=str(self.args.data))
-        code = run([sys.executable, "-m", "pytest", *MEGNET_TESTS, "-q", "-p", "no:cacheprovider", "-rs",
-                    f"--basetemp={self.work / 'pytest_megnet'}", f"--junitxml={junit}"], log, env=env)
+        failed, junits = [], []
+        shutil.rmtree(self.work / "megnet_junit", ignore_errors=True)     # never an earlier check's results
+        for label, ids in processes_for(found["named"] + found["skipping"]):
+            junits.append(self.work / "megnet_junit" / f"{label}.xml")
+            log = self.logs / f"megnet_{label}.log"
+            if run([sys.executable, "-m", "pytest", *ids, "-q", "-p", "no:cacheprovider", "-rs",
+                    f"--basetemp={self.work / 'pytest_megnet'}", f"--junitxml={junits[-1]}"], log, env=env):
+                failed.append(log)
         shutil.rmtree(self.work / "pytest_megnet", ignore_errors=True)
-        cases = junit_cases([junit])
-        out = [failed_sentence("MEGnet's tests", cases, log)] if code != 0 else []
-        skipped = [name for name, reason in cases["skipped"] if "megnet" in (name + reason).lower()]
+        cases = junit_cases(junits)
+        self.megnet_found = dict(found, tests_run=cases["run"])
+        out = [failed_sentence("MEGnet's tests", cases, failed[0])] if failed else []
+        skipped = [name for name, reason in cases["skipped"] if MEGNET_NAMED.search(reason)]
         return out + ([f"{len(skipped)} of MEGnet's tests skipped: {skipped[0]}"] if skipped else [])
 
 

@@ -97,7 +97,10 @@ def test_without_a_channel_type_to_analyze_the_metric_is_skipped(tmp_path):
     path, analysis, recording, settings, internal, channels = _setup(tmp_path)
     (derivs, simple, text, scores), _said = _run(path, analysis, recording, settings, internal, channels, [],
                                                  noisy={})
-    assert (derivs, scores) == ([], None) and "Artifact detection skipped" in text and simple == {"description": text}
+    # C5.1: it said "No magnetometers, gradiometers or EEG channels found in data. Artifact detection skipped.",
+    # untrue of a recording with channels of types [GENERAL] ch_types does not name.
+    assert text == "Muscle artifacts not measured: the recording has none of the channel types [GENERAL] ch_types names."
+    assert (derivs, scores) == ([], None) and simple == {"description": text}
 
 
 def test_without_the_dummy_data_the_scores_keep_their_length(tmp_path):

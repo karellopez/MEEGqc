@@ -205,16 +205,86 @@ def _eog_cases(meg):
                                                True),
         "no EOG channel, the plugin fails": (_with(meg, drop=["EOG061"]), (_Plugin(np.zeros(n)),),
                                              [ee.NO_EOG_CHANNEL, ee.PLUGIN_FAILED], True),
-        "an EOG channel without blinks": (_with(meg, eog=np.zeros(n)), (), [], False),
+        "an EOG channel without blinks": (_with(meg, eog=np.zeros(n)), (), [ee.EOG_WITHOUT_BLINKS], False),
+        "blinks too small, a mean blink of their shape": (_with(meg, eog=_small_blinks(meg)), (),
+                                                          [ee.EOG_WITHOUT_BLINKS], False),
+        "blinks too small, a plugin stands in": (_with(meg, eog=_small_blinks(meg)), (_Plugin(blinks),),
+                                                 [ee.EOG_WITHOUT_BLINKS], False),
     }
 
 
+def _small_blinks(meg):
+    """Blinks of 0.2 microvolts, one every 4 s: blink-shaped peaks far above the channel's noise, too small for
+    blinks (blinks.MIN_AMPLITUDE_V), whose mean has the shape of a blink (C4's synthetic probe)."""
+    shape, _ = synth.blinks(meg.raw.times, every=4.0)
+    return 2e-7 * shape
+
+
 @pytest.mark.parametrize("case", ["recorded", "no EOG channel", "no EOG channel, a plugin stands in",
-                                  "no EOG channel, the plugin fails", "an EOG channel without blinks"])
+                                  "no EOG channel, the plugin fails", "an EOG channel without blinks",
+                                  "blinks too small, a mean blink of their shape",
+                                  "blinks too small, a plugin stands in"])
 def test_every_eog_path_records_its_problems_and_gqi1_judges_them_as_its_words(meg, case):
     raw, plugins, problems, noisy = _eog_cases(meg)[case]
     block = _measured(meg, raw, "EOG", plugins)
     assert block[KEY] == problems and _verdicts(block, "EOG") == (noisy, noisy)
+
+
+def test_blinks_too_small_are_no_reference_even_when_their_mean_has_the_shape(meg):
+    """C5.2: no EOG channel carries blinks, but the mean of the best one's peaks has the shape of a blink: the
+    metric ranked the channels at the blinks of no channel (``_eog_ranked(ctx, None)``: AttributeError) and
+    failed. Now it says what is true, shows the channel for inspection and ranks nothing."""
+    raw = _with(meg, eog=_small_blinks(meg))
+    assert not ee.blinks.rank_raw_channels(raw, ["EOG061"])[0].usable
+    with contextlib.redirect_stdout(io.StringIO()):
+        derivs, block, text = refs._eog_main(raw, meg.settings["EOG"], meg.internal["EOG"], meg.channels,
+                                             copy.deepcopy(meg.lobes), ["mag", "grad"], [])[:3]
+    assert block[KEY] == [ee.EOG_WITHOUT_BLINKS] and block["mean_waveform_ok"] is True
+    assert "Mean event of EOG channel has expected shape." in text and text == block["description"]
+    assert text.endswith("<b>Note:</b> no EOG channel carries blinks (the peaks are 0.2 µV, too small for blinks (at "
+                         "least 20 µV) on EOG061). The raw EOG signal and the peaks found on it are displayed for "
+                         "inspection.")
+    assert [d.name for d in derivs] == ["EOGchannel"] and not derivs[0].content["carries_blinks"].iloc[0]
+    assert "all_channels_ranked_by_EOG_contamination_level" not in block and block["n_events"] == 15
+
+
+def test_a_plugin_stands_in_for_blinks_too_small_and_says_why(meg):
+    blinks = meg.raw.get_data(picks=["EOG061"])[0]
+    block = _measured(meg, _with(meg, eog=_small_blinks(meg)), "EOG", (_Plugin(blinks),))
+    assert block["reference_source"] == "fake" and block[KEY] == [ee.EOG_WITHOUT_BLINKS]
+    assert "No recorded EOG channel carries blinks. Fake stands in for it (fallback)." in block["description"]
+
+
+class _OnlyFor(_Plugin):
+    """A plugin's reference for one kind only (MEGnet's settings can ask it to stand in for the ECG and not the
+    EOG): asked for another kind, it neither stands in nor has a signal."""
+
+    def __init__(self, signal, kind):
+        super().__init__(signal)
+        self.kind = kind
+
+    def stands_in(self, kind):
+        return kind == self.kind
+
+    def signal(self, kind):
+        return super().signal(kind) if kind == self.kind else None
+
+
+@pytest.mark.parametrize("kind, source", [("EOG", "fake"), ("ECG", "recorded")])
+def test_only_a_plugin_asked_to_stand_in_for_the_eog_stands_in_for_it(meg, kind, source):
+    """The EOG asks the plugins for an EOG reference (C5.2's line: the kind asked)."""
+    blinks = meg.raw.get_data(picks=["EOG061"])[0]
+    block = _measured(meg, _with(meg, eog=_small_blinks(meg)), "EOG", (_OnlyFor(blinks, kind),))
+    assert block["reference_source"] == source and block[KEY] == [ee.EOG_WITHOUT_BLINKS]
+
+
+@pytest.mark.parametrize("problem, good, n_events, problems", [
+    ("", True, 5, []), ("", False, 5, [ee.MEAN_WAVE_SHAPE]), ("too small", True, 5, [ee.EOG_WITHOUT_BLINKS]),
+    ("too small", False, 5, [ee.EOG_WITHOUT_BLINKS, ee.MEAN_WAVE_SHAPE]),
+    ("no blink-shaped peaks", False, 0, [ee.EOG_WITHOUT_BLINKS]), ("", None, 5, [ee.MEAN_WAVE_SHAPE])])
+def test_the_record_says_when_no_channel_carries_blinks_then_the_mean_blink_s_shape(problem, good, n_events,
+                                                                                  problems):
+    assert refs._blink_problems(ee.blinks.ChannelBlinks("EOG061", problem=problem), good, n_events) == problems
 
 
 def test_a_mean_blink_of_an_unexpected_shape_is_recorded_and_noisy(meg, monkeypatch):
@@ -252,10 +322,10 @@ def test_a_problem_before_the_recording_s_own_ranked_reference_does_not_count(so
 
 def test_the_problems_gqi1_counts_are_the_calculation_s_own_codes():
     codes = {ee.LEAD_TOO_NOISY, ee.LEAD_NOISY_USED, ee.LEAD_WITHOUT_HEARTBEAT, ee.RECONSTRUCTION_FAILED,
-             ee.RECONSTRUCTION_FLAT, ee.PLUGIN_FAILED, ee.MEAN_WAVE_SHAPE, ee.NO_EOG_CHANNEL}
+             ee.RECONSTRUCTION_FLAT, ee.PLUGIN_FAILED, ee.MEAN_WAVE_SHAPE, ee.NO_EOG_CHANNEL, ee.EOG_WITHOUT_BLINKS}
     assert gqi.NOISY_REFERENCE_PROBLEMS == {ee.LEAD_TOO_NOISY, ee.LEAD_WITHOUT_HEARTBEAT, ee.MEAN_WAVE_SHAPE,
                                             ee.NO_EOG_CHANNEL} and gqi.NOISY_REFERENCE_PROBLEMS <= codes
-    assert len(codes) == 8 and KEY == "reference_problems"
+    assert len(codes) == 9 and KEY == "reference_problems"
 
 
 @pytest.mark.parametrize("good, n_events, problems", [(True, 5, []), (False, 5, [ee.MEAN_WAVE_SHAPE]),
@@ -339,9 +409,11 @@ def test_a_record_without_problems_or_description_is_not_noisy():
 def test_the_codes_are_the_words_the_records_hold():
     """The codes are what the outputs hold, read back by GQI 1 and by anyone reading the records."""
     assert (ee.LEAD_TOO_NOISY, ee.LEAD_NOISY_USED, ee.LEAD_WITHOUT_HEARTBEAT, ee.RECONSTRUCTION_FAILED,
-            ee.RECONSTRUCTION_FLAT, ee.PLUGIN_FAILED, ee.MEAN_WAVE_SHAPE, ee.NO_EOG_CHANNEL) == (
+            ee.RECONSTRUCTION_FLAT, ee.PLUGIN_FAILED, ee.MEAN_WAVE_SHAPE, ee.NO_EOG_CHANNEL,
+            ee.EOG_WITHOUT_BLINKS) == (
         "lead_too_noisy", "lead_noisy_used", "lead_without_heartbeat", "reconstruction_failed_checks",
-        "reconstruction_from_flat_channels", "plugin_failed_checks", "mean_wave_unexpected_shape", "no_eog_channel")
+        "reconstruction_from_flat_channels", "plugin_failed_checks", "mean_wave_unexpected_shape", "no_eog_channel",
+        "eog_without_blinks")
 
 
 def test_the_reconstruction_s_source_is_mne_s_magnetometers_without_eeg_or_reference_sensors():

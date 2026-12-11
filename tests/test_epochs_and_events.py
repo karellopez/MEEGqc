@@ -176,3 +176,37 @@ def test_a_drift_that_fails_is_recorded_and_the_digitization_that_cannot_be_made
 def test_an_empty_event_summary_gives_no_html():
     """No event summary (the epoching found nothing to summarize): nothing for the report."""
     assert imq._build_epoch_summary_html({}) == ""
+
+
+def test_without_epochs_the_note_names_the_settings_as_the_settings_file_does():
+    """C5.3: the note told the user to set the stimulus channel and the event duration "in the config file";
+    MEEGqc reads a settings file, whose [Epoching] section names them stim_channel and event_dur."""
+    note = imq._epoching_sentence({"mag": None, "grad": None, "eeg": None}, _PARAMS, {})
+    assert note == ("<p>No epoching could be done in this data set: no events found. Quality measurements were only "
+                    "performed on the entire time series. If this was not expected, try: 1) checking the presence of "
+                    "a stimulus channel in the data set, 2) naming the stimulus channel in [Epoching] stim_channel, "
+                    "3) a different event duration in [Epoching] event_dur.</p><br></br>")
+    assert "config" not in note
+    assert imq._epoching_sentence({"mag": None, "grad": None}, _PARAMS, {}) == note
+
+
+@pytest.mark.parametrize("epochs", [
+    {"mag": "epochs", "grad": None, "eeg": None}, {"mag": None, "grad": "epochs", "eeg": None},
+    {"mag": None, "grad": None, "eeg": "epochs"}])
+def test_any_type_s_epochs_are_summarized_by_their_events_word_for_word(epochs):
+    """The note's three cases word for word (the no-epochs note changed in C5.3): events, by their summary."""
+    summary = {"source": "find_events", "all_ids": [1], "count_before_merge": {1: 3}, "count_after_merge": {1: 3},
+               "total_before_merge": 3, "total_after_merge": 3}
+    html = imq._build_epoch_summary_html(summary)
+    assert html.startswith("<p><b>Event source:</b> stimulus channel (mne.find_events)</p>")
+    assert imq._epoching_sentence(epochs, _PARAMS, summary) == html + "<br></br>"
+
+
+def test_fixed_length_epochs_say_their_length_and_overlap_word_for_word():
+    params = dict(_PARAMS, fixed_epoch_duration=2.0, fixed_epoch_overlap=0.5)
+    summary = {"source": "fixed_length", "all_ids": [1], "total_before_merge": 15, "total_after_merge": 15}
+    note = imq._epoching_sentence({"epoching_mode": "fixed_length", "mag": None, "grad": None}, params, summary)
+    assert note == ("<p>No stimulus channels were detected or too few events found. The data was epoched into "
+                    "fixed-length segments with duration 2.0 s and overlap 0.5 s.</p>"
+                    + imq._build_epoch_summary_html(summary) + "<br></br>")
+    assert "fixed-length segmentation (no event channel)" in note

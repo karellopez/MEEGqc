@@ -54,7 +54,7 @@ from meg_qc.plotting.universal_plots import assign_epoched_std_ptp_to_channels
 from meg_qc.plotting.universal_html_report import simple_metric_basic
 from meg_qc.calculation.metrics.STD_meg_qc import make_dict_global_std_ptp, make_dict_local_std_ptp, \
     get_big_small_std_ptp_all_data, get_noisy_flat_std_ptp_epochs
-from meg_qc.calculation.objects import chs_dict_to_csv
+from meg_qc.calculation.objects import chs_dict_to_csv, measure_note
 from meg_qc.calculation.loading import load_data
 
 #: Samples put end to end at once (8 MB of float64): bounds the memory the
@@ -516,13 +516,16 @@ def PP_manual_meg_qc(
                                                                                  'allow_percent_noisy_flat_epochs'])
             derivs_list += noisy_flat_epochs_derivs[m_or_g]
 
-            metric_local = True
+        # Set once the epochs are there, whatever the types (C5.1: set inside
+        # the loop, it was never set when no type was analyzed).
+        metric_local = True
         pp_manual_str = ''
 
     else:
         metric_local = False
         pp_manual_str = 'Peak-to-Peak amplitude per epoch can not be calculated because no events are present. Check stimulus channel.'
         print('___MEGqc___: ', pp_manual_str)
+    pp_manual_str = measure_note('Peak-to-peak amplitude', m_or_g_chosen, pp_manual_str)
 
     simple_metric_ptp_manual = make_simple_metric_ptp_manual(ptp_manual_params, big_ptp_with_value_all_data,
                                                              small_ptp_with_value_all_data, channels,

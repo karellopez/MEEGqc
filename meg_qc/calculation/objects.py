@@ -7,6 +7,31 @@ import pandas as pd
 from typing import List, Union
 
 
+#: What every note says of a recording without a channel of the types the settings name (C4.2, C5.1), the
+#: setting named as the settings file names it.
+NONE_OF_THE_TYPES = 'none of the channel types [GENERAL] ch_types names'
+
+
+def not_measured(measure: str) -> str:
+    """The note of a measure of channels (``measure``, as the note names it)
+    when the recording has none of the channel types ``[GENERAL] ch_types``
+    names, so that none of its channels is analyzed (C5.1): said plainly, the
+    measure never failing for it (the notes of initial processing name the
+    types)."""
+    return f'{measure} not measured: the recording has {NONE_OF_THE_TYPES}.'
+
+
+def measure_note(measure: str, m_or_g_chosen: List[str], note: str) -> str:
+    """The note of a measure of channels: its own (``note``) while a channel
+    type is analyzed (``m_or_g_chosen``), else :func:`not_measured`, said in
+    the log too."""
+    if m_or_g_chosen:
+        return note
+    note = not_measured(measure)
+    print(f'___MEGqc___: {note}')
+    return note
+
+
 #: The column of the channel table each attribute of a :class:`QC_channel` fills.
 _COLUMN_OF = {
     'name': 'Name', 'type': 'Type', 'lobe': 'Lobe', 'lobe_color': 'Lobe Color', 'system': 'System', 'loc': 'Sensor_location',

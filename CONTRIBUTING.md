@@ -42,7 +42,7 @@ every log. Exit 0 when no part failed.
 | `quality` | `scripts/quality_metrics.py --check --base REF` with that coverage | no regression against `quality/baseline.json` |
 | `golden` | the five golden runs of the tree on the fixture bundle (`scripts/golden_runs.py`), compared with those of the commit `--base`, order included | every output equal |
 | `light` | the light corpus runs (`scripts/corpus_runs.py`, below), compared with those of `--base` | every run passes and every output is equal |
-| `megnet` | MEGnet's tests (`tests/test_head_and_megnet_reports.py`, `tests/test_megnet_plugin_code.py`, `tests/realdata/test_megnet_plugin.py`), and what the golden G2 run and the light MEGnet run show | the tests pass and ran, and both runs made MEGnet's references and named them in their subject reports; skipped, said, where MEGnet is not installed or there is no bundle |
+| `megnet` | MEGnet's tests with MEGnet installed and the bundle: the test files named for MEGnet and every test that skips where MEGnet is not installed, found by its own skip (below, "MEGnet's tests"), each GUI file in a process of its own; and what the golden G2 run and the light MEGnet run show | the tests pass and ran, and both runs made MEGnet's references and named them in their subject reports; skipped, said, where MEGnet is not installed or there is no bundle |
 
 Choose parts with `--parts` (names, or `code` for ruff to quality, `runs`
 for golden, light and megnet) and leave some out with `--skip`: a change to
@@ -439,9 +439,16 @@ python scripts/golden_runs.py --tree . --tag mine --only G2   # the golden run t
 ```
 
 Each of those skips, with a sentence, where the plugin is not installed;
-with it installed they run. The light check's `megnet` part runs MEGnet's
-tests and reads what the golden G2 run and the light MEGnet run (one ds_camcan
-subject, MEGnet always) made ("How to test"). The coverage floors of
+with it installed they run. A test that needs MEGnet skips without it with a
+reason that names MEGnet (`pytest.skip("MEGnet's libraries (megnet-neuro) are
+not installed here")`, a `skipif` mark, `pytest.importorskip("MEGnet")`), in
+the test, at the top of its module or in a fixture it asks for: that is how
+the light check's `megnet` part finds it (`light_check.megnet_tests`, which
+reads the tests' code), with every test file named for MEGnet; no list is kept
+by hand (one missed a test of `tests/test_ecg_eog_reference.py` for weeks). The
+part runs them with MEGnet visible, says how many ran, and reads what the
+golden G2 run and the light MEGnet run (one ds_camcan subject, MEGnet always)
+made ("How to test"). The coverage floors of
 `quality/baseline.json` are measured as CI measures them, MEGnet absent (see
 "Coverage floors and platforms").
 
