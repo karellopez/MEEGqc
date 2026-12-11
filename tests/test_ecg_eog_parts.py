@@ -758,3 +758,142 @@ def test_without_heartbeats_heartbeat_epochs_say_so_as_mne_does(meg):
     raw._data[raw.ch_names.index("ECG063")] = 0.0
     with pytest.raises(ValueError, match="^No ECG events could be found.$"):
         refs.heartbeat_epochs(raw, "ECG063", meg.channels["mag"], -0.04, 0.04)
+
+
+# ── what the report says of the ECG lead and its reconstruction, word for word (C3b) ──
+
+_LEAD_SETTINGS = {"n_breaks_bursts_allowed_per_10min": 3, "allowed_range_of_peaks_stds": 0.05,
+                  "height_multiplier": 0.6}
+#: A lead's three conditions as the report says them, and the words for a lead without a peak.
+_CONDITIONS = (" \n - Peaks have similar amplitude: {} \n - No breaks (too long distances between peaks): {} \n - "
+               "No bursts (too short distances between peaks): {}\n")
+_NO_PEAK = (" \n - No {} found: no peak rises above the mean + 0.6 standard deviations of the channel, so the "
+            "amplitudes of its peaks, breaks and bursts are not judged.\n")
+
+
+def _lead(kind):
+    """A lead's signal in volts: regular heartbeats, heartbeats of unlike
+    heights with breaks and bursts (noisy), or no peak at all."""
+    if kind == "regular":
+        return 1e-3 * _beats(np.arange(0.5, 59.5, 0.8))
+    if kind == "noisy":
+        times = [s + k * 0.8 for s in np.arange(0.5, 30.0, 6.4) for k in range(4)] + list(np.arange(31.0, 59.0, 0.55))
+        return 1e-3 * _beats(times, heights=np.random.default_rng(0).uniform(0.3, 1.0, len(times)))
+    return np.zeros(30000)
+
+
+@pytest.mark.parametrize("signal, kind, words", [
+    ("regular", "ECG", "Overall good ECG channel: ECG1:" + _CONDITIONS.format(True, True, True)),
+    ("noisy", "ECG", "Overall bad ECG channel: ECG1:" + _CONDITIONS.format(False, False, False)),
+    ("flat", "ECG", "Overall bad ECG channel: ECG1:" + _NO_PEAK.format("heartbeat")),
+    ("noisy", "EOG", "Overall bad EOG channel: EOG1:" + _CONDITIONS.format(False, True, False)),
+    ("flat", "EOG", "Overall bad EOG channel: EOG1:" + _NO_PEAK.format("blink")),
+])
+def test_the_check_of_a_recorded_lead_is_said_word_for_word(signal, kind, words):
+    """The words of a lead's check, which the report shows after the ECG
+    text: its verdict, then its three conditions, or for a lead without a
+    peak that none was found above the mean + height_multiplier standard
+    deviations (no blink for an EOG lead, which the check also takes)."""
+    raw = _lead_raw(_lead(signal), name=f"{kind}1", kind=kind.lower())
+    with contextlib.redirect_stdout(io.StringIO()):
+        bad, _data, peaks, said = ee.detect_noisy_ecg(raw, f"{kind}1", kind, 3, 0.05, 0.6)
+    assert said == words and bad == {f"{kind}1": "good" if signal == "regular" else "bad"}
+    assert (len(peaks) == 0) == (signal == "flat")
+
+
+_DROPPED = " dropped from the analysis. Consider checking the quality of the ECG channel on your recording device. <br>"
+_KEPT = ", but drop_bad_ch=False so recorded ECG is still used for heartbeat detection. <br>"
+
+
+@pytest.mark.parametrize("signal, drop, said", [
+    ("regular", True, "ECG1 is used to identify heartbeats. <br>Overall good ECG channel: ECG1:"
+     + _CONDITIONS.format(True, True, True).replace("\n", "<br>")),
+    ("noisy", False, "ECG channel data is noisy" + _KEPT + "Overall bad ECG channel: ECG1:"
+     + _CONDITIONS.format(False, False, False).replace("\n", "<br>")),
+    ("flat", False, "No heartbeat was found in the ECG channel" + _KEPT + "Overall bad ECG channel: ECG1:"
+     + _NO_PEAK.format("heartbeat").replace("\n", "<br>")),
+    ("noisy", True, "ECG channel data is too noisy and was" + _DROPPED),
+    ("flat", True, "No heartbeat was found in the ECG channel: it was" + _DROPPED),
+])
+def test_the_report_says_what_became_of_the_recorded_ecg_word_for_word(signal, drop, said):
+    """The ECG text of the report for a recorded lead: used; kept although
+    noisy or without a heartbeat (drop_bad_ch=False), with its check; or
+    dropped, which the reconstruction's own words then follow."""
+    raw = _lead_raw(_lead(signal), meg=True)
+    with contextlib.redirect_stdout(io.StringIO()):
+        method, text, *_ = ee.get_ECG_data_choose_method(raw, dict(_LEAD_SETTINGS, drop_bad_ch=drop))
+    if drop and signal != "regular":
+        assert text.startswith(said + "The ECG is reconstructed from the magnetometers. <br>Overall ")
+        assert method in ("correlation_reconstructed", "reconstructed-bad") and "ECG1" not in raw.ch_names
+    else:
+        assert text == said and method == "correlation_recorded"
+
+
+@pytest.mark.parametrize("flat", [False, True], ids=["heartbeats", "flat MEG channels"])
+def test_the_report_says_the_check_of_the_reconstructed_ecg_word_for_word(meg, flat):
+    """MNE's ECG reconstructed from the magnetometers, with its check: the
+    synthetic heartbeats pass it; MEG channels that are flat give no peak,
+    said as for a recorded lead."""
+    raw = meg.raw.copy().drop_channels(["ECG063", "EOG061"])
+    if flat:
+        raw._data[:] = 0.0
+    with contextlib.redirect_stdout(io.StringIO()):
+        method, text, name, _data, events = ee._reconstructed_ecg(raw, _LEAD_SETTINGS)
+    words = _NO_PEAK.format("heartbeat") if flat else _CONDITIONS.format(True, True, True)
+    assert name == "Reconstructed_ECG_ch" and (len(events) == 0) == flat
+    assert method == ("reconstructed-bad" if flat else "correlation_reconstructed")
+    assert text == ("The ECG is reconstructed from the magnetometers. <br>Overall "
+                    + ("bad" if flat else "good") + " Reconstructed_ECG_ch :" + words.replace("\n", "<br>"))
+
+
+# ── the heartbeat epochs as MNE makes them, on what a recording can hold (C3b) ──
+
+def test_heartbeat_epochs_are_mne_s_with_a_projector_not_applied_and_a_bad_mark(meg):
+    """create_ecg_epochs' epochs on a recording with an SSP projector it has
+    not applied and a BAD mark, event for event and value for value: the
+    data as recorded (an unapplied projector stays unapplied; [GENERAL]
+    apply_projectors applies it to the recording before every measure when
+    asked, decision 20 (1)), and no epoch that touches the mark."""
+    raw, mags = meg.raw.copy(), meg.channels["mag"]
+    raw.add_proj([mne.Projection(data=dict(nrow=1, ncol=len(mags), row_names=None, col_names=mags,
+                                           data=np.ones((1, len(mags))) / np.sqrt(len(mags))),
+                                 active=False, desc="test", kind=1, explained_var=None)])
+    raw.set_annotations(mne.Annotations([20.0], [10.0], ["BAD_test"]))
+    with mne.utils.use_log_level("ERROR"):
+        ours = refs.heartbeat_epochs(raw, "ECG063", mags, -0.5, 0.5)
+        theirs = mne.preprocessing.create_ecg_epochs(raw, ch_name="ECG063", picks=mags, tmin=-0.5, tmax=0.5)
+    assert ours.drop_log == theirs.drop_log and sum("BAD_test" in d for d in ours.drop_log) >= 2
+    np.testing.assert_array_equal(ours.events, theirs.events)
+    np.testing.assert_array_equal(ours.get_data(), theirs.get_data())
+    assert not ours.info["projs"][0]["active"]
+    projected = ours.copy().apply_proj().get_data()
+    assert np.max(np.abs(projected - ours.get_data())) > 0.1 * np.max(np.abs(ours.get_data()))
+
+
+def test_the_heartbeat_epochs_hold_only_the_channels_of_the_type_ranked(meg, monkeypatch):
+    """Each type's epochs at the heartbeats hold that type's channels only:
+    epochs of every channel, made once per type, would hold three times a
+    MEGIN recording's magnetometers (306 channels for 102) and spend the
+    memory for nothing (MEEGqc keeps a memory guard)."""
+    original, held = refs.heartbeat_epochs, []
+
+    def spy(*args, **kwargs):
+        epochs = original(*args, **kwargs)
+        held.append(epochs.ch_names)
+        return epochs
+
+    monkeypatch.setattr(refs, "heartbeat_epochs", spy)
+    with contextlib.redirect_stdout(io.StringIO()):
+        refs._ecg_main(meg.raw.copy(), *_main_inputs(meg, "ECG"))
+    assert held == [meg.channels["mag"], meg.channels["grad"]]
+
+
+def test_a_plugin_reference_s_heartbeats_are_found_without_mne_s_lines_in_the_log():
+    """MNE logs at INFO unless told otherwise, and MEEGqc's calculation log
+    keeps what is printed: the heartbeats of a plugin's reference are found
+    with MNE's warnings only, not its 'Using channel ECG' and filter lines."""
+    sfreq = 250.0
+    signal = synth.heartbeat(np.arange(int(60 * sfreq)) / sfreq)[0]
+    with mne.utils.use_log_level("INFO"), mne.utils.catch_logging() as log:
+        events, sign = refs._reference_events(signal, "ECG", sfreq)
+    assert abs(len(events) - 71) <= 1 and sign == 1.0 and log.getvalue() == ""

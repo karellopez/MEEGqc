@@ -125,3 +125,14 @@ def test_the_data_is_never_changed():
 def test_a_mistyped_mode_is_refused_with_the_choices():
     with pytest.raises(ValueError, match="off, suggest, use"):
         physio_leads.mode_of({"eeg_typed_channels": "maybe"})
+
+
+def test_a_lead_s_heartbeats_are_found_without_mne_s_lines_in_the_log():
+    """Every EEG-typed channel of a MEG recording is searched for heartbeats.
+    MNE logs at INFO unless told otherwise, and MEEGqc's calculation log keeps
+    what is printed: each search asks MNE for its warnings only, not a dozen
+    lines ('Using channel lead', the filter's parameters) per channel (C3b)."""
+    signal = _ecg(np.random.default_rng(0))
+    with mne.utils.use_log_level("INFO"), mne.utils.catch_logging() as log:
+        found = physio_leads.heartbeats("EEG059", signal, SF)
+    assert found.usable and found.rate_per_min == pytest.approx(66, abs=6) and log.getvalue() == ""

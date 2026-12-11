@@ -15,6 +15,7 @@ import mne
 import numpy as np
 import pytest
 
+from meg_qc.calculation.metrics import ECG_EOG_meg_qc as ee
 from meg_qc.calculation.metrics import ECG_EOG_references as refs
 
 _spec = importlib.util.spec_from_file_location("synthetic_meeg", Path(__file__).parent / "fixtures" / "synthetic_meeg.py")
@@ -334,3 +335,65 @@ def test_a_plugin_reference_ranks_no_channel_of_a_flat_type_and_says_so(recordin
     assert block[flat] in simple["description"]
     for other in set(chosen) - {flat}:
         assert len(block[other]["details"]) == {"mag": 6, "grad": 12}[other]
+
+
+# ── the channels at the lead's heartbeats, the similarity score, a plugin's flat channel (C3b) ──
+
+def test_the_channels_mean_heartbeats_are_taken_at_the_lead_the_text_names(recordings, params):
+    """A MEG recording whose ECG is a lead typed EEG (used: eeg_typed_channels
+    = use). MNE, given no channel, would take a channel typed ECG or
+    reconstruct one from the magnetometers; every channel's mean heartbeat
+    is create_ecg_epochs' at the lead's own heartbeats, value for value, and
+    not the reconstruction's."""
+    path = recordings["meg_eeg_leads"]
+    derivs, simple, text, _a = _run(refs.ECG_meg_qc, path, params, "ECG", eeg_typed_channels="use")
+    assert simple["reference_source"] == "recorded" and "EEG062 (ECG) is used to identify heartbeats" in text
+    table = _table(derivs, "ECGs").set_index("Name")
+    columns = [c for c in table.columns if c.startswith("mean_ecg_sec_")]
+    raw = mne.io.read_raw_fif(path, preload=True, verbose=False)
+    internal = params[1]["ECG"]
+    window = dict(tmin=internal["ecg_epoch_tmin"], tmax=internal["ecg_epoch_tmax"])
+    for names in synth.meg_names():
+        ours = table.loc[names, columns].to_numpy(dtype=float)
+        with mne.utils.use_log_level("ERROR"):
+            at_lead = mne.preprocessing.create_ecg_epochs(raw, ch_name="EEG062", picks=names, **window).average()
+            rebuilt = mne.preprocessing.create_ecg_epochs(raw, picks=names, **window).average()
+        np.testing.assert_array_equal(ours, at_lead.data)
+        assert np.max(np.abs(ours - rebuilt.data)) > 0.02 * np.max(np.abs(ours))
+
+
+@pytest.mark.parametrize("kind", ["ECG", "EOG"])
+def test_the_similarity_score_is_the_size_of_r_times_the_size_of_the_amplitude_ratio(recordings, params, kind):
+    """The channel table's similarity score against its definition, from
+    the table's own columns: |r| times |amplitude ratio|, for every channel
+    (the ratios lie far from 1, so a ratio divided instead would show)."""
+    func = refs.ECG_meg_qc if kind == "ECG" else refs.EOG_meg_qc
+    derivs, *_ = _run(func, recordings["meg"], params, kind)
+    table = _table(derivs, f"{kind}s")
+    r, ratio, score = (table[f"{kind.lower()}_{c}"].astype(float)
+                       for c in ("corr_coeff", "amplitude_ratio", "similarity_score"))
+    assert len(table) == 18 and (ratio.abs() - 1).abs().max() > 0.5
+    np.testing.assert_allclose(score, r.abs() * ratio.abs(), rtol=1e-12)
+
+
+@pytest.mark.parametrize("kind, made, events", [("ECG", "meg_no_ecg", "heartbeats"), ("EOG", "meg_no_eog", "blinks")])
+def test_a_plugin_reference_leaves_a_flat_channel_unranked_and_says_so(recordings, params, tmp_path, kind, made,
+                                                                       events):
+    """One flat magnetometer in a type that varies, a plugin's reference
+    standing in: the channel is not ranked, its place in the ranking says
+    why, and the text says it in the plugin reference's words (ECG or EOG,
+    heartbeats or blinks)."""
+    raw = mne.io.read_raw_fif(recordings[made], preload=True, verbose=False)
+    flat = synth.meg_names()[0][1]
+    raw._data[raw.ch_names.index(flat)] = 1e-13
+    path = str(tmp_path / f"one_flat_{Path(recordings[made]).name}")
+    raw.save(path, verbose=False)
+    func = refs.ECG_meg_qc if kind == "ECG" else refs.EOG_meg_qc
+    _d, simple, text, _a = _run(func, path, params, kind, references=[_Plugin("fallback")])
+    assert simple["reference_source"] == "fake"
+    sentence = (f"{flat} is not ranked against the mean {kind} wave: flat at the {events} (the average over them "
+                f"does not vary, so it has no correlation with the wave).")
+    assert f"<br><br>{sentence}" in text
+    block = simple[f"all_channels_ranked_by_{kind}_contamination_level"]["mag"]
+    assert block["not_ranked"] == {flat: ee.NOT_RANKED_FLAT} and flat not in block["details"]
+    assert len(block["details"]) == 5
