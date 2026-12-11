@@ -32,8 +32,8 @@ the MEEGqc folder's without profiles):
 
 Beside it the profile hierarchy is the MEEGqc layout's, the reports where
 it puts them: ``reports/sub-X/<mod>/sub-X_desc-subjectReport_<mod>.html``
-with the metric logs beside it with the modality's suffix (the MEEGqc
-layout's are always ``_meg``), the dataset's report at the top of
+with the metric logs beside it with the modality's suffix (as in the
+MEEGqc layout), the dataset's report at the top of
 ``reports/`` (``desc-datasetReport_<mod>.html``) and the one across datasets
 in ``reports/multi-dataset/``. The MEEGqc folder (above a profile, or the
 analysis folder itself without profiles) holds MEEGqc's own description, a

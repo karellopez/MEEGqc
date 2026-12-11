@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from meg_qc.outputs import Analysis, Found, Inventory, gqi_of, read, select
-from meg_qc.report.reading import TYPES, RecordingData, ini_file_values, note_lines, recording_order
+from meg_qc.report.reading import TYPES, RecordingData, ini_file_values, measured, note_lines, recording_order
 from meg_qc.summaries import CORRELATION_THRESHOLD, high_correlations, noise_power_percent
 from meg_qc.summary_reading import DatasetView, read_dataset
 from meg_qc.systems import amplitude_scale_unit, eeg_unit
@@ -64,7 +64,10 @@ class Recording:
 
     @property
     def types(self) -> List[str]:
-        return [t for t in TYPES if t in self.rows]
+        """Its channel types with a row of DatasetRecordings that the calculation measured
+        (:func:`meg_qc.report.reading.measured`, from its Summary)."""
+        blocks = self.summary.get("channel_types") or {}
+        return [t for t in TYPES if t in self.rows and (t not in blocks or measured(blocks[t]))]
 
     @property
     def label(self) -> str:

@@ -5,8 +5,11 @@ do not share a mistake with the conversion's own check.
 
 * :func:`compare_values` pairs every file of the released folder with its
   file in the converted folder by the NAMES alone (a recording's entities
-  without ``split``, a desc's letters without case and underscores, the
-  attempt of a GQI file, the modality in a report's name or folder), and
+  without ``split`` and with its run's number as a number, ``run-1`` the
+  ``run-01`` the conversion names after the raw file; a desc's letters
+  without case and underscores, a subject's or a dataset's report under the
+  name of its release or today's; the attempt of a GQI file, the modality in
+  a report's name or folder), and
   compares every table cell (as the text the file holds), every JSON value
   (NaN equal to NaN), every setting (``output_format`` the target layout's)
   and every other file byte for byte; a report's settings row may name the
@@ -68,7 +71,14 @@ def _letters(text: str) -> str:
 
 
 def _entities(ents: str) -> str:
-    return "_".join(e for e in ents.strip("_").split("_") if e and not e.startswith("split-"))
+    return "_".join(_run_number(e) for e in ents.strip("_").split("_") if e and not e.startswith("split-"))
+
+
+def _run_number(entity: str) -> str:
+    """``run-01`` as ``run-1``: a released version named an EEG recording's results ``run-1`` where its raw file is
+    ``run-01``, and the conversion names them as the raw file (since step C, decision 20 item 13)."""
+    key, _, value = entity.partition("-")
+    return f"run-{int(value)}" if key == "run" and value.isdigit() else entity
 
 
 def _modality_in(parts) -> str:
@@ -79,12 +89,14 @@ def _report_key(parts, name, found):
     subject = next((s for s in parts if s.startswith("sub-")), None)
     if found and "metriclog" in _letters(found.group("desc")):
         return ("metric_log", subject, _modality_in(parts[1:-1]) or "meg", found.group("ext"))
-    if found and "subjectqareport" in _letters(found.group("desc")):
+    # A subject's and a dataset's report under its release's name or today's (subjectReport and datasetReport since
+    # 3.3c3: the conversion names a released report as today's version names its kind).
+    if found and _letters(found.group("desc")) in ("subjectqareport", "subjectreport"):
         return ("subject_report", subject, found.group("suf"))
     low = _letters(name)
     modality = "eeg" if low.endswith("eeg.html") else "meg"
     attempt = re.search(r"attempt_?(\d+)", name, re.I)
-    if low.startswith(("qagroupreport", "descdatasetqareport")):
+    if low.startswith(("qagroupreport", "descdatasetqareport", "descdatasetreport")):
         return ("dataset_qa", modality)
     if low.startswith(("qcgroupreport", "descdatasetqcreport")) and "multi" not in low:
         return ("dataset_qc", attempt.group(1) if attempt else "", modality)

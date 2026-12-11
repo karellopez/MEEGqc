@@ -529,8 +529,8 @@ def test_recordings_without_a_usable_reference_are_counted_and_said_why():
 
     noisy = ["No heartbeat was found in the ECG channel: it was dropped from the analysis.",
              "The ECG cannot be reconstructed: MNE makes it from MEG channels, which this recording has none of."]
-    recs = [SimpleNamespace(label=f"sub-0{k}, task arithmetic", notes=lambda s: noisy if s == "ECG" else [])
-            for k in (1, 4)] + [SimpleNamespace(label="sub-05, task arithmetic", notes=lambda s: [])]
+    recs = [SimpleNamespace(label=f"sub-0{k}, task arithmetic", notes=lambda s: noisy if s == "ECG" else [], simple={})
+            for k in (1, 4)] + [SimpleNamespace(label="sub-05, task arithmetic", notes=lambda s: [], simple={})]
     said = _unmeasured(recs, "ecg")
     assert said.startswith("<h4>Why 3 recordings had none</h4>") and said.count("notebox warn") == 1
     assert "sub-01, task arithmetic; sub-04, task arithmetic" in said and all(x in said for x in noisy)

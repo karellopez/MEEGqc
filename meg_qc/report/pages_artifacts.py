@@ -8,7 +8,7 @@ from meg_qc.report.figures import artifacts as X
 from meg_qc.report.figures import maps as P
 from meg_qc.report.figures.common import num, percent
 from meg_qc.report.markup import E, as_float, kv, numbers_in
-from meg_qc.report.measures import not_ranked_list, not_ranked_words, unranked
+from meg_qc.report.measures import not_ranked_list, not_ranked_words, problem_lines, unranked
 from meg_qc.report.notes import grouped_note_boxes, note_box
 from meg_qc.report.page import Key, Page, Section
 from meg_qc.report.pages_quality import muscle_rate
@@ -47,7 +47,7 @@ class ArtifactPages:
 
         def info_key(r):
             rows = [row for ref in self.references(r, kind) for row in _reference_rows(ref, one)]
-            out = (kv(rows) if rows else "") + _noted(list(dict.fromkeys(r.notes(kind.upper()))))
+            out = (kv(rows) if rows else "") + _problems(r, kind) + _noted(list(dict.fromkeys(r.notes(kind.upper()))))
             return Key(html=out or "<p class='note'>No reference.</p>")
 
         def ref_views(r, fn):
@@ -150,7 +150,8 @@ class ArtifactPages:
                 and r.muscle["scores_muscle"].notna().any()]
         if not recs:
             return self.page(entry, [Section("No data", "muscle-none", [])], uses=(),
-                             absent="Muscle activity was not computed for this subject's recordings.")
+                             absent="Muscle activity was not computed for this subject's recordings."
+                                    + _noted_of(self.data.recordings, "MUSCLE"))
         try:
             threshold = float(self.setting("Muscle", "threshold_muscle", None))
         except (TypeError, ValueError):
@@ -208,7 +209,7 @@ class ArtifactPages:
             src = X.first_value(hm, "source") or "n/a"
             rows = [["Largest displacement from the start", f"{num(rv['head_max_displacement'])} mm"],
                     ["Framewise displacement, mean", f"{num(rv.get('head_fd_mean'))} mm"],
-                    ["Seconds above the framewise displacement threshold", percent(rv.get("head_fd_percent"))],
+                    ["Seconds above the framewise displacement threshold", _fd_share(rv, hm)],
                     ["Largest rotation", f"{num(rv.get('head_max_rotation'))} degrees"], ["Source", str(src)]]
             return Key(html=kv(rows))
 
@@ -259,11 +260,40 @@ def _why_absent(recs, kind: str) -> str:
     ECG channel without a heartbeat found, a reference that cannot be reconstructed without MEG channels, none
     found), else that no channel or reference was found."""
     short, _one, many = X.WORDS[kind]
-    noted = [(r.label, lines) for r in recs if (lines := list(dict.fromkeys(r.notes(kind.upper()))))]
+    noted = [(r.label, lines) for r in recs
+             if (lines := list(dict.fromkeys(problem_lines(r.simple, kind) + r.notes(kind.upper()))))]
     if not noted:
         return f"No {short} channel or reference was found for this subject's recordings, so the {many} were not measured."
     return (f"The {many} were not measured: no recording of this subject has a usable {short} reference. What the "
             f"calculation noted:{grouped_note_boxes(noted, warn=True)}")
+
+
+#: Said in place of the share of seconds above the framewise displacement threshold when the recording's head motion
+#: table holds no threshold (the calculation always writes it; outputs of other versions or layouts may not).
+NO_FD_THRESHOLD = ("Not counted: the head motion table holds no framewise displacement threshold (its column "
+                   "fd_threshold_mm)")
+
+
+def _fd_share(rv: dict, table) -> str:
+    """The share of seconds above the framewise displacement threshold, or why it was not counted
+    (:data:`NO_FD_THRESHOLD`; :func:`meg_qc.summary_values.head_fd_threshold` leaves it out then)."""
+    if not np.isfinite(as_float(X.first_value(table, "fd_threshold_mm"))):
+        return NO_FD_THRESHOLD
+    return percent(rv.get("head_fd_percent"))
+
+
+def _noted_of(recs, section: str) -> str:
+    """What the calculation noted of a measure (``section`` of its notes) for each of ``recs``, one box per distinct
+    note after "What the calculation noted:" ("" for none): why a page has no data, where its cards would be."""
+    noted = [(r.label, lines) for r in recs if (lines := list(dict.fromkeys(r.notes(section))))]
+    return f" What the calculation noted:{grouped_note_boxes(noted, warn=True)}" if noted else ""
+
+
+def _problems(r, kind: str) -> str:
+    """The problems of a recording's ``kind`` reference its record holds, said from the record
+    (:data:`meg_qc.report.measures.REFERENCE_PROBLEMS`: no recorded EOG channel carries blinks), "" for none."""
+    lines = problem_lines(r.simple, kind)
+    return f"<div class='notes' style='margin-top:8px'>{note_box(lines, warn=True)}</div>" if lines else ""
 
 
 def _band(value, default):
@@ -296,9 +326,10 @@ def _reference_rows(ref, one: str):
 
 
 def _noted(notes) -> str:
-    """What the calculation noted of the measure (its first ten lines; "" for nothing)."""
+    """What the calculation noted of the measure, every line (a long note folds after its first lines:
+    :func:`meg_qc.report.notes.note_box`); "" for nothing."""
     if not notes:
         return ""
-    return "<div class='notes' style='margin-top:8px'>" + note_box(notes[:10], "What the calculation noted") + "</div>"
+    return "<div class='notes' style='margin-top:8px'>" + note_box(notes, "What the calculation noted") + "</div>"
 
 __all__ = ["ArtifactPages"]

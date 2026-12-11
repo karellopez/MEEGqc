@@ -195,7 +195,7 @@ class OverviewPages:
                                ("ECG", "ECG"), ("EOG", "EOG"), ("MUSCLE", "Muscle"), ("HEAD", "Head motion"),
                                ("STIMULUS", "Events")):
             # each line once: the calculation repeats some (the same line in two measures, or twice in one)
-            lines = [x for x in dict.fromkeys(r.notes(section)) if x not in said][:12]
+            lines = [x for x in dict.fromkeys(r.notes(section)) if x not in said]
             said.update(lines)
             if lines:
                 # one measure's note is one note, its lines together (as its measure's page shows it)
@@ -207,11 +207,13 @@ class OverviewPages:
 
     # ------------------------------------------------------------------ What to look at
     def page_findings(self, entry) -> Page:
-        return self.page(entry, [Section("What stands out", "fd-top", [
-            self.card("subject.findings.flags", "fd-ranked", "What the thresholds flag, largest share first",
-                      self.keys_for(self.ranked), sub=RANK_RULE),
-            self.card("subject.findings.outliers", "fd-outliers", "Channels that stand out from their type",
-                      self.keys_for(self.outliers))])])
+        cards = [self.card("subject.findings.flags", "fd-ranked", "What the thresholds flag, largest share first",
+                           self.keys_for(self.ranked), sub=RANK_RULE),
+                 self.card("subject.findings.outliers", "fd-outliers", "Channels that stand out from their type",
+                           self.keys_for(self.outliers))]
+        # no card: no channel of the subject's recordings measured (none of the types [GENERAL] ch_types names)
+        absent = "" if any(cards) else NOTHING_MEASURED
+        return self.page(entry, [Section("What stands out", "fd-top", cards)], absent=absent)
 
     def ranked(self, r: RecordingData, t: str) -> Optional[Key]:
         items = (self._amplitude_items(r, t) + _drift_items(r, t) + self._following_items(r, t)
@@ -344,6 +346,11 @@ def _muscle_head_items(r: RecordingData, t: str):
         items.append((float(rv["head_fd_percent"]), f"{percent(rv['head_fd_percent'])} of the seconds move more than "
                       "the framewise displacement threshold", "#head", [], "Head"))
     return items
+
+
+#: What to look at without a value to rank: the calculation measured no channel of the subject's recordings.
+NOTHING_MEASURED = ("Nothing to rank: no channel of this subject's recordings has a measured value. What the "
+                    "calculation noted of each recording is on the Overview.")
 
 
 def _ranked_rows(items) -> str:

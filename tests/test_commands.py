@@ -54,7 +54,8 @@ def test_subjects_per_dataset():
     with pytest.raises(ValueError, match=r"^Each --subs_per_dataset entry must follow "
                                          r"<dataset_path>::<all\|sub1,sub2,\.\.\.>$"):
         D.parse_subs_per_dataset_entries(["/a/ds1"])
-    with pytest.raises(ValueError, match="Dataset path in --subs_per_dataset cannot be empty."):
+    with pytest.raises(ValueError, match=r'^The --subs_per_dataset entry "  ::001" names no dataset: give it as '
+                                         r"<dataset_path>::<all\|sub1,sub2,\.\.\.>\.$"):
         D.parse_subs_per_dataset_entries(["  ::001"])
 
 
@@ -64,8 +65,32 @@ def test_settings_per_dataset():
     with pytest.raises(ValueError, match=r"^Each --config_per_dataset entry must follow "
                                          r"<dataset_path>::<path/to/settings.ini>$"):
         D.parse_config_per_dataset_entries(["/a/ds1=/s/one.ini"])
-    with pytest.raises(ValueError, match="Config path in --config_per_dataset cannot be empty."):
+    with pytest.raises(ValueError, match=r'^The --config_per_dataset entry "/a/ds1::  " names no settings file: '
+                                         r"give it as <dataset_path>::<path/to/settings\.ini>\.$"):
         D.parse_config_per_dataset_entries(["/a/ds1::  "])
+
+
+@pytest.mark.parametrize("entry", ["::x.ini", "  ::x.ini"])
+def test_a_settings_entry_without_a_dataset_is_refused_not_read_as_the_current_folder(entry):
+    """Q2a's defect 1: the empty dataset was checked after ``os.path.normpath``, which makes "" the current folder
+    ".", so ``::x.ini`` gave dataset "." the settings ``x.ini``."""
+    with pytest.raises(ValueError, match=rf'^The --config_per_dataset entry "{re.escape(entry)}" names no dataset: '
+                                         r"give it as <dataset_path>::<path/to/settings\.ini>\.$"):
+        D.parse_config_per_dataset_entries(["/a/ds1::one.ini", entry])
+
+
+def test_the_command_line_refuses_such_an_entry_with_its_sentence(monkeypatch, capsys):
+    """What a user of ``run-meegqc`` and ``globalqualityindex`` sees: the sentence, exit status 2, nothing run."""
+    ran = []
+    monkeypatch.setattr(cli, "run_calculation_dispatch", lambda **kw: ran.append(kw) or [])
+    monkeypatch.setattr(cli, "run_gqi_dispatch", lambda *a, **kw: ran.append(kw) or [])
+    for argv, function in ((["run-meegqc"], cli.run_megqc), (["globalqualityindex"], cli.run_gqi)):
+        monkeypatch.setattr(sys, "argv", argv + ["--inputdata", "/a/ds1", "--config_per_dataset", "::x.ini"])
+        with pytest.raises(SystemExit) as stop:
+            function()
+        assert stop.value.code == 2
+        assert 'error: The --config_per_dataset entry "::x.ini" names no dataset' in capsys.readouterr().err
+    assert ran == []
 
 
 def test_each_dataset_gets_its_own_settings_subjects_and_workers_else_the_shared_ones():

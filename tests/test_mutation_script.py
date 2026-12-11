@@ -92,3 +92,19 @@ def test_the_counts_and_the_share_caught():
 def test_one_thread_per_numeric_library():
     # A forked mutant crashed in SciPy's SVD with Accelerate's thread pool (Q0).
     assert mutation.ONE_THREAD["VECLIB_MAXIMUM_THREADS"] == mutation.ONE_THREAD["OPENBLAS_NUM_THREADS"] == "1"
+
+
+def test_mutmut_runs_without_joblib_workers(tmp_path, monkeypatch, capsys):
+    """Q2a's defect 3: a test that starts loky workers in mutmut's own process (``n_jobs=2``) made mutmut 3.10.0
+    stop with a KeyError when they exited; the runs set ``JOBLIB_MULTIPROCESSING=0`` (and one thread per numeric
+    library), and the prepared command says both."""
+    seen = []
+    monkeypatch.setattr(mutation.subprocess, "run", lambda command, **kw: seen.append((command, kw["env"])) or
+                        type("Done", (), {"returncode": 3})())
+    assert mutation.main([MODULE, "--tests", "tests/test_drift.py", "--work", str(tmp_path / "run")]) == 3
+    ((command, env),) = seen
+    assert command[-1] == "run" and env["JOBLIB_MULTIPROCESSING"] == "0" and env["OMP_NUM_THREADS"] == "1"
+    assert "mutmut ended with exit code 3 before testing a mutant" in capsys.readouterr().out
+    assert mutation.main([MODULE, "--tests", "tests/test_drift.py", "--work", str(tmp_path / "ready"),
+                          "--prepare-only"]) == 0
+    assert "JOBLIB_MULTIPROCESSING=0 " in capsys.readouterr().out

@@ -96,6 +96,70 @@ def test_the_dataset_report_reads_each_recordings_head_motion(tmp_path, found_fi
     assert out["head_origin_z"] == pytest.approx(-60.0)
 
 
+@pytest.mark.parametrize("threshold", ["absent", [None, None, None]])
+def test_a_table_without_its_fd_threshold_has_no_share_above_one(tmp_path, found_file, threshold):
+    """Q2a's defect 2: a HeadMotion table without ``fd_threshold_mm`` (outputs of other versions or layouts) raised
+    AttributeError, and one whose column held no number was counted against 1 mm, a value it never named. Both read
+    the threshold as absent: no share of seconds above it; every other value as from a table with one."""
+    path = _motion_table(tmp_path / "sub-01_task-a_desc-HeadMotion_meg.tsv", displacement=[0, 2, 3], fd=[0, 2, 0.5])
+    df = pd.read_csv(path, sep="\t")
+    df = df.drop(columns="fd_threshold_mm") if threshold == "absent" else df.assign(fd_threshold_mm=threshold)
+    df.to_csv(path, sep="\t", index=False)
+    out = summary_values.head_motion_summary(found_file(path))
+    assert np.isnan(out["head_fd_percent"]) and np.isnan(summary_values.head_fd_threshold(df))
+    assert out["head_fd_mean"] == pytest.approx(1.25) and out["head_max_displacement"] == 3
+    assert out["head_origin_z"] == pytest.approx(-60.0)
+
+
+def test_a_table_without_framewise_displacement_has_none_of_its_values(tmp_path, found_file):
+    path = _motion_table(tmp_path / "sub-01_task-a_desc-HeadMotion_meg.tsv", displacement=[0, 2, 3], fd=[0, 2, 0.5])
+    pd.read_csv(path, sep="\t").drop(columns="fd").to_csv(path, sep="\t", index=False)
+    out = summary_values.head_motion_summary(found_file(path))
+    assert np.isnan(out["head_fd_mean"]) and np.isnan(out["head_fd_percent"]) and out["head_max_displacement"] == 3
+
+
+def _fixture(name: str):
+    """A module of tests/fixtures, loaded once."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parent / "fixtures" / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+def test_the_head_page_says_why_a_recording_has_no_share_above_the_threshold(tmp_path):
+    """Where the subject report shows head motion (its QC results): the share for a recording whose table names its
+    threshold, the reason for one whose table does not; each as its stored summary holds it."""
+    import html
+    import json
+
+    from meg_qc import summaries
+    from meg_qc.outputs import path_for, scan, select
+    from meg_qc.plotting.report_options import ReportOptions
+    from meg_qc.report.build import subject_reports
+    from meg_qc.report.pages_artifacts import NO_FD_THRESHOLD
+
+    analysis = _fixture("subject_analysis").analysis(tmp_path / "ds", gqi_attempts=0, summaries=False)
+    tables = sorted(select(scan(analysis), "head_motion"), key=lambda f: f.recording.stem)
+    assert len(tables) > 1
+    lacking = tables[0]
+    pd.read_csv(lacking.path, sep="\t").drop(columns="fd_threshold_mm").to_csv(lacking.path, sep="\t", index=False)
+    summaries.summarize(analysis)
+    subject_reports("01", analysis, "ds", ReportOptions(), ["meg"])
+    report = _fixture("explained_pages").read_report(path_for(analysis, "subject_report", subject="01", modality="meg"))
+    said = html.unescape(report.card("head-num").html)
+    assert said.count(NO_FD_THRESHOLD) == 1
+    shares = {f.recording: json.loads(f.path.read_text())["recording_values"]["head_fd_percent"]
+              for f in select(scan(analysis), "recording_summary") if f.recording.modality == "meg"}
+    assert [rec for rec, share in shares.items() if share is None] == [lacking.recording]
+    assert all(f"{share:.1f} %" in said for share in shares.values() if share is not None)
+
+
 def _recordings(rows):
     """Dataset report recordings (meg_qc.report.dataset_reading.Recording) from rows of DatasetRecordings."""
     from meg_qc.report.dataset_reading import Recording
@@ -140,3 +204,15 @@ def test_the_dataset_report_says_how_far_a_plugin_agreed_with_the_recordings(tmp
     ((source, kind, n, prec, rec, low),) = plugin_agreements(_recordings(rows.to_dict("records")))
     assert (source, kind, n) == ("megnet", "ECG", 2)        # one per recording
     assert prec == pytest.approx(0.94) and rec == pytest.approx(0.90) and low == pytest.approx(0.85)
+
+
+def test_a_second_at_the_threshold_is_not_above_it_and_text_cells_are_no_numbers(tmp_path, found_file):
+    """The share counts the seconds ABOVE the threshold (one at it is not); a cell of text in the threshold or the
+    framewise displacement (as a table of another version may hold) is no number, never an error."""
+    path = _motion_table(tmp_path / "sub-01_task-a_desc-HeadMotion_meg.tsv", displacement=[0, 1, 2], fd=[0, 1.0, 2.0])
+    assert summary_values.head_motion_summary(found_file(path))["head_fd_percent"] == pytest.approx(50.0)
+    df = pd.read_csv(path, sep="\t").astype({"fd_threshold_mm": object, "fd": object})
+    df.loc[0, "fd_threshold_mm"], df.loc[1, "fd"] = "none given", "none given"
+    df.to_csv(path, sep="\t", index=False)
+    out = summary_values.head_motion_summary(found_file(path))
+    assert np.isnan(out["head_fd_percent"]) and out["head_fd_mean"] == pytest.approx(2.0)

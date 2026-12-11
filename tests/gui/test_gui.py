@@ -418,6 +418,48 @@ def test_every_setting_name_is_shown_whole(settings_dialog, qapp):
     assert "\n" not in dlg.labels[("Epoching", "event_dur")].text()
 
 
+def _editor_with(qapp, tmp_path, values):
+    """The settings editor of a settings file with ``values`` ({(section, key): text}) over the package's."""
+    import configparser
+    import os.path as p
+    import meg_qc
+    from meg_qc.miscellaneous.GUI.megqcGUI import SettingsEditorDialog
+    defaults = p.join(p.dirname(meg_qc.__file__), "settings", "settings.ini")
+    cfg = configparser.ConfigParser()
+    cfg.optionxform = str
+    cfg.read(defaults)
+    for (section, key), text in values.items():
+        cfg[section][key] = text
+    source = tmp_path / "settings.ini"
+    with open(source, "w") as fh:
+        cfg.write(fh)
+    return SettingsEditorDialog(str(source), defaults, "test")
+
+
+def test_a_setting_declared_float_takes_a_decimal_whatever_its_value(qapp, tmp_path):
+    """3.3c5 R11 (the user: "the l_freq option in the gui does not let you put decimal"): a whole value of a setting
+    the settings file declares float ("l_freq (int or float)", "weight_channels (float)", "height_multiplier(float)")
+    got the integer box; each takes a decimal now, an int setting stays an integer box and a blank h_freq (no
+    low-pass) is saved blank."""
+    dlg = _editor_with(qapp, tmp_path, {("Filtering", "l_freq"): "1", ("GlobalQualityIndex", "weight_channels"): "1",
+                                        ("ECG", "height_multiplier"): "1", ("STD", "std_lvl"): "1",
+                                        ("Filtering", "h_freq"): ""})
+    try:
+        for key in (("Filtering", "l_freq"), ("GlobalQualityIndex", "weight_channels"), ("ECG", "height_multiplier")):
+            box, kind = dlg.widgets[key]
+            assert kind == "float" and box.decimals() == 3, key
+            box.setValue(0.1)
+            assert dlg.to_config()[key[0]][key[1]] == "0.1", key
+        box, kind = dlg.widgets[("STD", "std_lvl")]
+        assert kind == "int" and dlg.declared_type(("STD", "std_lvl")) == "int"
+        assert dlg.to_config()["STD"]["std_lvl"] == "1"
+        assert dlg.widgets[("Filtering", "h_freq")][1] == "text" and dlg.to_config()["Filtering"]["h_freq"] == ""
+        assert [k for k, (_w, kind) in dlg.widgets.items() if kind == "int" and "float" in dlg.declared_type(k)] \
+            == [], "every setting declared float takes a decimal"
+    finally:
+        dlg.close()
+
+
 def test_decimals_use_a_point_whatever_the_system_language(qapp):
     """A German or Spanish system showed 0,900 for settings.ini's 0.9."""
     import os.path as p

@@ -754,6 +754,13 @@
     hoverWatch.set(el, watch);
   }
   function unwatchHover(el) { const watch = hoverWatch.get(el); if (watch) { watch.disconnect(); hoverWatch.delete(el); } }
+  /** A figure's hover labels taken away, and its hover forgotten as plotly forgets it when the pointer leaves the plot
+      area. plotly does not when the pointer leaves over a label (its hover layer has no mouseout), and its next redraw
+      (a resize, a theme) draws that hover again where its point no longer is: over an axis title (3.3c5). */
+  function forgetHover(el) {
+    unwatchHover(el);
+    if (el._fullLayout) { el._fullLayout._hoversubplot = null; Plotly.Fx.unhover(el); }
+  }
 
   /** A 3-D map's camera as the reader sees it: during a turn the one the turn's event carries (plotly writes the
       figure's own camera only when the drag ends), else the figure's. */
@@ -843,6 +850,7 @@
     el.on("plotly_relayout", (ev) => rememberView(el, ev));
     el.on("plotly_hover", () => watchHover(el));
     el.on("plotly_unhover", () => unwatchHover(el));
+    el.onmouseleave = () => { if (!el._dragging) forgetHover(el); };   // a drag (a zoom box) is plotly's to end
     if (L.s.t === "longtrace") el.on("plotly_relayout", (ev) => {
       if (!("xaxis.range[0]" in ev || "xaxis.range" in ev || "xaxis.autorange" in ev)) return;
       const r = el._fullLayout.xaxis.range, auto = ev["xaxis.autorange"];
@@ -1574,7 +1582,12 @@
   // ------------------------------------------------------------------ reading mode, theme, palette, grids
   function setMode(m) { prefs.mode = m; savePrefs(); root.dataset.mode = m; markTop(); rethemeAll(); }
   function setPalette(p) { prefs.palette = p; savePrefs(); root.dataset.palette = p; rethemeAll(); }
-  function setRead(r) { prefs.read = r; savePrefs(); root.dataset.read = r ? "read" : "dash"; body.classList.toggle("read", r); markTop(); numberFigures(); afterLayout(); foldAll($(".topbar")); rethemeAll(); }
+  function setRead(r) { prefs.read = r; savePrefs(); root.dataset.read = r ? "read" : "dash"; body.classList.toggle("read", r); unfoldNotes(r); markTop(); numberFigures(); afterLayout(); foldAll($(".topbar")); rethemeAll(); }
+  /** The lines a long note folds (meg_qc.report.notes.note_box: "3 more lines"): open in Read mode and in print, where
+      nothing is a click away, folded again in Dashboard. */
+  function unfoldNotes(open) { for (const d of $$("details.nl-more")) d.open = open; }
+  window.addEventListener("beforeprint", () => unfoldNotes(true));
+  window.addEventListener("afterprint", () => unfoldNotes(prefs.read));
   async function setGrids(on) {
     prefs.grids = on; savePrefs(); markTop();
     for (const el of live.keys()) { if (!el._fullLayout) continue; const lay = {};
@@ -1699,7 +1712,7 @@
   let resizeT = null;
   // a resize draws every figure again: a hover label left from before would stand where its point no longer is
   window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => {
-    for (const el of live.keys()) if (el._fullLayout) { unwatchHover(el); Plotly.Fx.unhover(el); }
+    for (const el of live.keys()) forgetHover(el);
     layoutPage($(".page.active")); foldAll(); }, 120); });
 
   // ------------------------------------------------------------------ the settings viewer, copy and download of the .ini
@@ -1775,7 +1788,7 @@
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(setTop).observe(topbar);
   setTop();
   root.dataset.mode = prefs.mode; root.dataset.read = prefs.read ? "read" : "dash"; root.dataset.palette = prefs.palette;
-  body.classList.toggle("read", prefs.read); body.classList.toggle("qc-off", !prefs.qc);
+  body.classList.toggle("read", prefs.read); body.classList.toggle("qc-off", !prefs.qc); unfoldNotes(prefs.read);
   for (const card of $$(".card")) { if (mem.card[card.dataset.card] && $(`.vbar button[data-view="${CSS.escape(mem.card[card.dataset.card])}"]`, card)) card.dataset.view = mem.card[card.dataset.card];
     const value = mem.card[card.dataset.card + "|value"];
     if (value !== undefined && $(`.vbar button[data-figvalue="${CSS.escape(value)}"]`, card)) card.dataset.figvalue = value;

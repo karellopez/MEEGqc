@@ -100,6 +100,27 @@ def plugin_agreement(files: Dict[str, Found]) -> str:
     return ";".join(parts)
 
 
+def head_fd_threshold(df: pd.DataFrame) -> float:
+    """The framewise displacement threshold a ``desc-HeadMotion`` table holds
+    (its column ``fd_threshold_mm``, first row), NaN when it holds none: the
+    calculation always writes it, outputs of other versions or layouts may
+    not, and no other value is assumed in its place."""
+    if "fd_threshold_mm" not in df.columns:
+        return np.nan
+    found = pd.to_numeric(df["fd_threshold_mm"], errors="coerce").dropna()
+    return float(found.iloc[0]) if len(found) else np.nan
+
+
+def _fd_values(df: pd.DataFrame) -> Dict[str, float]:
+    """The mean framewise displacement and the share of seconds above the
+    table's threshold (NaN without the column ``fd``, or without a threshold:
+    :func:`head_fd_threshold`)."""
+    fd = pd.to_numeric(df["fd"], errors="coerce").to_numpy(dtype=float)[1:] if "fd" in df.columns else np.empty(0)
+    thr = head_fd_threshold(df)
+    return {"head_fd_mean": float(np.nanmean(fd)) if fd.size else np.nan,
+            "head_fd_percent": float(100.0 * np.nanmean(fd > thr)) if fd.size and np.isfinite(thr) else np.nan}
+
+
 def head_motion_summary(found: Found) -> Dict[str, float]:
     """A recording's head motion in a few numbers, from its ``desc-HeadMotion``
     table (one row per second): largest displacement from the start, mean
@@ -111,13 +132,9 @@ def head_motion_summary(found: Found) -> Dict[str, float]:
         return {}
     if df.empty or "displacement" not in df.columns:
         return {}
-    fd = pd.to_numeric(df["fd"], errors="coerce").to_numpy(dtype=float)[1:]
-    thr = pd.to_numeric(df.get("fd_threshold_mm"), errors="coerce").dropna()
-    thr = float(thr.iloc[0]) if len(thr) else 1.0
     out = {
         "head_max_displacement": float(np.nanmax(df["displacement"])),
-        "head_fd_mean": float(np.nanmean(fd)) if fd.size else np.nan,
-        "head_fd_percent": float(100.0 * np.nanmean(fd > thr)) if fd.size else np.nan,
+        **_fd_values(df),
         "head_max_rotation": float(np.nanmax(df["rotation"])) if "rotation" in df.columns else np.nan,
     }
     for axis in "xyz":

@@ -269,9 +269,10 @@ BIDS layout), and the refusal of a `Meg_QC` folder naming its conversion.
 ## The summaries: do they hold what the reports compute?
 
 `tests/fixtures/summary_equality.py` reads an analysis folder's summaries
-(`meg_qc.summaries`: the per-recording and dataset tables the calculation
-stores) and computes the same quantities through the reports' own code (the
-dataset report's accumulation of each recording and of the dataset, its
+(`meg_qc.summaries` and its parts `meg_qc/summary_*.py`: the per-recording
+and dataset tables the calculation stores) and computes the same
+quantities through the reports' own code (the dataset report's
+accumulation of each recording and of the dataset, its
 heatmap variants and recording rows, the subject report's PSD topography value,
 the GQI's measures); what no report computes is checked against the metric
 table directly. Every number must be bit-identical. `tests/test_summaries.py`

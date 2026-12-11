@@ -19,10 +19,10 @@ from meg_qc.plotting.reference_sources import remember_label, source_key
 from meg_qc.report import info as INFO
 from meg_qc.report import preparation as PREP
 from meg_qc.report.dataset_about import settings_html
-from meg_qc.report.dataset_quality import _agreement_html, _source_words
+from meg_qc.report.dataset_quality import _agreement_html, _source_words, noted_without_values
 from meg_qc.report.dataset_reading import plugin_agreements
 from meg_qc.report.markup import E, table, wrappable
-from meg_qc.report.measures import unranked_lines
+from meg_qc.report.measures import REFERENCE_PROBLEMS, reference_problems, unranked_lines
 from meg_qc.report.page import Card, Key, Page, Section
 from meg_qc.report.reading import TYPES
 
@@ -142,6 +142,21 @@ class AboutPages:
                 f"<dl class='facts'><dt>Detail</dt><dd>{E(detail)}</dd>"
                 f"<dt>Parts</dt><dd>{E(self.parts_note or 'every part built by default')}</dd></dl>")
 
+    # ------------------------------------------------------------------ recordings without values
+    def dataset_notes(self, family, with_reference_only: bool = False) -> str:
+        """What the calculation noted of ``family``'s measure for each dataset's recordings without a value of it, one
+        box per distinct note labeled with the recordings, each named with its dataset
+        (:func:`meg_qc.report.dataset_quality.noted_without_values`)."""
+        return noted_without_values([(r.label, r) for r in self.data.recordings], family, with_reference_only)
+
+    def unmeasured_card(self, e: str, family):
+        """Beside a family's distribution: every dataset's recordings without a value of its measure, with what the
+        calculation noted of each; None when none lacks one or none noted why."""
+        noted = self.dataset_notes(family, family.key in ("ecg", "eog"))
+        return self.card(f"{e}.distribution", f"{family.key}-unmeasured",
+                         f"Recordings without {family.short} values, by dataset", [Key(html=noted)],
+                         width="half") if noted else None
+
     # ------------------------------------------------------------------ where the references came from
     def provenance_card(self, kind: str):
         """Where each dataset's references of ``kind`` came from, and every dataset's pooled; how far each plugin's
@@ -159,7 +174,8 @@ class AboutPages:
         body = table(["Dataset"] + [_source_words(s) if s != UNMEASURED else "No usable reference: not measured"
                                     for s in sources] + ["Recordings"],
                      [r(sources) for r in rows], num_cols=tuple(range(1, len(sources) + 2)))
-        body += _unranked_counts(self.data, kind) + _agreement_html(plugin_agreements(self.data.recordings), kind.upper())
+        body += (_unranked_counts(self.data, kind) + _problem_counts(self.data, kind)
+                 + _agreement_html(plugin_agreements(self.data.recordings), kind.upper()))
         return self.card(f"multi.{kind}.provenance", f"{kind}-prov", "Where the references came from, by dataset",
                          [Key(html=body)], width="half")
 
@@ -209,6 +225,21 @@ def _unranked_counts(data, kind: str) -> str:
     named = "; ".join(f"{E(name)}: {n}" for name, n in counts if n)
     return (f"<p class='note'>Recordings with channels not ranked against the reference (flat at the events: a whole "
             f"type, or some of its channels; each dataset report says which): {named}.</p>") if named else ""
+
+
+def _problem_counts(data, kind: str) -> str:
+    """How many recordings of each dataset have a problem of their ``kind`` reference said from the record (no
+    recorded EOG channel carries blinks), each problem a sentence ("" for none)."""
+    counts = Counter()
+    for m in data.members:
+        for r in data.of(m.name):
+            for code in reference_problems(r.simple, kind):
+                counts[(REFERENCE_PROBLEMS[code][0], m.name)] += 1
+    said = {}
+    for (problem, name), n in counts.items():
+        said.setdefault(problem, []).append(f"{E(name)}: {n}")
+    return "".join(f"<p class='note'>Recordings where {E(problem[0].lower() + problem[1:])}, by dataset (each dataset "
+                   f"report says which): {'; '.join(named)}.</p>" for problem, named in said.items())
 
 
 def _provenance_row(name: str, counts: Counter, strong: bool = False):

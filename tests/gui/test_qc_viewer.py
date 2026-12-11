@@ -730,3 +730,28 @@ def test_a_recording_with_a_stimulus_table_still_shows_its_channels(qapp, viewer
     annotations = viewer._annotation_mgr.annotations
     assert annotations.stim_channels == ["STI101"]
     assert [(e.time, e.event_id) for e in annotations.events] == [(0.5, 5)]
+
+
+def test_a_subject_s_metric_logs_of_either_name_are_listed_and_opened(qapp, widgets, tmp_path):
+    """An EEG subject's metric log is named by its modality since 3.3c5 and was named _meg before: the file
+    list shows both names (it lists by extension) and the content panel opens each as JSON."""
+    from meg_qc.miscellaneous.GUI.qc_viewer.content_panel import ContentPanel
+    from meg_qc.miscellaneous.GUI.qc_viewer.file_panel import FilePanel
+    from meg_qc.outputs import Analysis, write
+    root = tmp_path / "MEEGqc"
+    today = write(Analysis(root=root, source=root, dataset=tmp_path), "metric_log", {"subject": "02", "metrics": []},
+                  subject="02", modality="eeg")
+    old = today.parent.parent.parent / "sub-01" / "eeg" / "sub-01_desc-MetricLog_meg.json"
+    old.parent.mkdir(parents=True)
+    old.write_text('{"subject": "01", "metrics": []}')
+    files, content = FilePanel(initial_dir=str(root)), ContentPanel()
+    widgets(files)
+    widgets(content)
+    for path in (old, today):
+        files.set_root_directory(str(path.parent))
+        index = files.model.index(str(path.parent))
+        wait_until(qapp, lambda: files.model.rowCount(index) > 0)
+        listed = [files.model.index(i, 0, index).data() for i in range(files.model.rowCount(index))]
+        assert listed == [path.name]
+        content.load_file(str(path))
+        assert content._stack.currentIndex() == 4 and f'"subject": "{path.name[4:6]}"' in content._text_edit.toPlainText()

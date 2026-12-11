@@ -79,9 +79,11 @@ class MeasurePages:
     def page_family(self, entry, key: str) -> Page:
         family = FAMILIES[key]
         if not any(_has_values(r, family) for r in self.data.recordings):
-            return self.page(entry, [], uses=(), absent="" if key == "drift" else _absent(family))
+            noted = self.dataset_notes(family)
+            return self.page(entry, [], uses=(), absent="" if key == "drift" else _absent(family) + (
+                f" What the calculation noted:{noted}" if noted else ""))
         e = f"multi.{key}"
-        values = [self.distribution_card(e, family)]
+        values = [self.distribution_card(e, family), self.unmeasured_card(e, family)]
         if key == "psd":
             values.append(self.aperiodic_card())
         sections = [Section("Over the datasets", f"{key}-values", values), self.recordings_section(e, family)]

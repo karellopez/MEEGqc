@@ -56,11 +56,16 @@ def _parse_subs_token(token: str) -> Union[str, List[str]]:
 
 
 def _dataset_entry(raw: str, option: str, form: str) -> Tuple[str, str]:
-    """``<dataset>::<value>`` of ``option`` split in two; a ValueError naming
-    the ``form`` when it has no ``::``."""
-    if "::" not in str(raw):
+    """``<dataset>::<value>`` of ``option`` split in two, the dataset's path
+    stripped; a ValueError naming the ``form`` when it has no ``::``, and the
+    entry too when it names no dataset (checked before the path is
+    normalized, which makes an empty path ".")."""
+    entry = str(raw)
+    if "::" not in entry:
         raise ValueError(f"Each {option} entry must follow {form}")
-    ds_part, value = str(raw).split("::", 1)
+    ds_part, value = entry.split("::", 1)
+    if not ds_part.strip():
+        raise ValueError(f'The {option} entry "{entry}" names no dataset: give it as {form}.')
     return ds_part.strip(), value
 
 
@@ -73,8 +78,6 @@ def parse_subs_per_dataset_entries(
     parsed: Dict[str, Union[str, List[str]]] = {}
     for raw in entries:
         ds_path, subs_part = _dataset_entry(raw, "--subs_per_dataset", "<dataset_path>::<all|sub1,sub2,...>")
-        if not ds_path:
-            raise ValueError("Dataset path in --subs_per_dataset cannot be empty.")
         parsed[os.path.normpath(ds_path)] = _parse_subs_token(subs_part)
     return parsed or None
 
@@ -86,15 +89,13 @@ def parse_config_per_dataset_entries(
     if not entries:
         return None
     parsed: Dict[str, str] = {}
+    form = "<dataset_path>::<path/to/settings.ini>"
     for raw in entries:
-        ds_part, cfg_part = _dataset_entry(raw, "--config_per_dataset", "<dataset_path>::<path/to/settings.ini>")
-        ds_path = os.path.normpath(ds_part)
+        ds_part, cfg_part = _dataset_entry(raw, "--config_per_dataset", form)
         cfg_path = cfg_part.strip()
-        if not ds_path:
-            raise ValueError("Dataset path in --config_per_dataset cannot be empty.")
         if not cfg_path:
-            raise ValueError("Config path in --config_per_dataset cannot be empty.")
-        parsed[ds_path] = cfg_path
+            raise ValueError(f'The --config_per_dataset entry "{raw}" names no settings file: give it as {form}.')
+        parsed[os.path.normpath(ds_part)] = cfg_path
     return parsed or None
 
 

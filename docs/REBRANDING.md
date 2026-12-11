@@ -71,7 +71,7 @@ User-visible "MEGqc" was replaced with "MEEGqc" across the GUI subtree:
 - All early-startup `[MEGqc]` log prefixes -> `[MEEGqc]`.
 - HTTP `User-Agent` in the PyPI update check.
 - Module docstrings across `updater.py`, `update_widgets.py`, `worker_entry.py`, `output_monitoring/`, `qc_viewer/`.
-- Argparse `--help` descriptions and example strings in `meg_qc/test.py`.
+- Argparse `--help` descriptions and example strings (then in `meg_qc/test.py`, now in `meg_qc/commands/parsers.py`).
 
 ### 5. Persistence migration (one-shot, idempotent)
 

@@ -89,6 +89,28 @@ def unranked_lines(simple: dict, kind: str, types: Sequence[str]) -> List[str]:
     return out
 
 
+#: The problems of a reference the calculation records (SimpleMetrics ECG/EOG ``reference_problems``, its codes) that
+#: the reports say from the record, never from the notes' words: (the problem, its reason). The notes say the others.
+REFERENCE_PROBLEMS = {
+    "eog_without_blinks": ("No recorded EOG channel carries blinks",
+                           "the peaks found on each are not blinks (not a blink's shape, too few or too many, at a "
+                           "heart's steady rhythm, or too small), so no channel is ranked against them"),
+}
+
+
+def reference_problems(simple: dict, kind: str) -> List[str]:
+    """The codes of :data:`REFERENCE_PROBLEMS` a recording's record of its ``kind`` reference holds, in its order."""
+    block = simple.get(kind.upper()) if isinstance(simple, dict) else None
+    codes = block.get("reference_problems") if isinstance(block, dict) else None
+    return [c for c in codes if c in REFERENCE_PROBLEMS] if isinstance(codes, list) else []
+
+
+def problem_lines(simple: dict, kind: str) -> List[str]:
+    """:func:`reference_problems` as sentences ("No recorded EOG channel carries blinks: the peaks found on each are
+    not blinks ...")."""
+    return [f"{REFERENCE_PROBLEMS[c][0]}: {REFERENCE_PROBLEMS[c][1]}." for c in reference_problems(simple, kind)]
+
+
 def _left_out(df: pd.DataFrame, kind: str, named: Dict[str, str]) -> Dict[str, str]:
     """The channels of a per-channel table the calculation did not rank: named in its ``not_ranked`` and without a
     correlation in the table (a plugin's table may rank a channel the main reference did not), with the reason."""
@@ -576,4 +598,5 @@ def _band_amplitudes(waves_df: Optional[pd.DataFrame], ch_type: str, factor: flo
 
 
 __all__ = ["AMPLITUDE_BLOCKS", "AMPLITUDE_TABLES", "Amplitude", "Aperiodic", "Correlated", "Drift", "EPOCH_FLAGS",
-           "MeasureReading", "Reference", "Spectra", "drift_of", "drift_reason", "mains_ratio"]
+           "MeasureReading", "REFERENCE_PROBLEMS", "Reference", "Spectra", "drift_of", "drift_reason", "mains_ratio",
+           "problem_lines", "reference_problems"]

@@ -202,7 +202,7 @@ class MeasurePages:
     def values_cards(self, e: str, family: Family) -> list:
         """The map and the distribution side by side, then what runs over time, full width."""
         return [self.map_card(f"{e}.map", family) if family.map_value else None,
-                self.distribution_card(e, family),
+                self.distribution_card(e, family), self.unmeasured_card(e, family),
                 self.muscle_envelope_card() if family.key == "muscle" else None,
                 self.psd_profile_card() if family.key == "psd" else None]
 

@@ -26,7 +26,7 @@ without ``split``, :mod:`meg_qc.outputs.names`):
   (BIDS applies it to every table of that name below);
 * the reports (decision 16: one per level, QA and QC in one): a subject's
   ``reports/sub-X/<mod>/sub-X_desc-subjectReport_<mod>.html`` (and the metric logs beside it,
-  always ``_meg``); a dataset's at the top of ``reports/``, the modality only in the name
+  ``sub-X_desc-MetricLog_<mod>.{json,txt}``); a dataset's at the top of ``reports/``, the modality only in the name
   (``reports/desc-datasetReport_<mod>.html``; the QC reports of each attempt,
   ``reports/desc-datasetQcReport[Attempt<N>]_<mod>.html``, are read, no longer written); the one
   across datasets in ``reports/multi-dataset/`` (``desc-multiDatasetReport<stamp>_<mod>.html``;
@@ -91,10 +91,11 @@ PATHS: Dict[str, object] = {
     "recording_log": _join(K.LOGS, "{run_log}", "{stem}_{mod}.log"),
     "subject_report": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_{modality}.html",
                        _SUBJECT_REPORTS[1] + "/sub-{subject}_desc-{DESC}_meg.html"),
-    # The metric logs are always _meg (inventory, inconsistency 1).
-    "metric_log": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_meg.json",
+    # The metric logs named by their modality, as the reports beside them (_meg up to 3.3c5 whatever the
+    # modality: OLD_PATHS); in a folder without a modality, _meg.
+    "metric_log": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_{modality}.json",
                    _SUBJECT_REPORTS[1] + "/sub-{subject}_desc-{DESC}_meg.json"),
-    "metric_log_text": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_meg.txt",
+    "metric_log_text": (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-{DESC}_{modality}.txt",
                         _SUBJECT_REPORTS[1] + "/sub-{subject}_desc-{DESC}_meg.txt"),
     "progress": _join(K.PROGRESS, "sub-{subject}.jsonl"),
     "gqi_table": _join(K.SUMMARY_REPORTS, K.GROUP_METRICS, "{modality}", "desc-{DESC}_{modality}.tsv"),
@@ -145,11 +146,15 @@ NOT_WRITTEN = {
        for name in K.BIDS_FILES},
 }
 
-#: The forms released versions wrote and today's does not, read by
+#: The forms earlier versions wrote and today's does not, read by
 #: :func:`match` only: (template, kind, generation, fixed values). Every
 #: template is taken from the code of the release commits named beside it
-#: (kinds.GENERATIONS lists them).
+#: (kinds.GENERATIONS lists them), but the first, which no release wrote.
 OLD_PATHS: Tuple[Tuple[str, str, str, Mapping[str, str]], ...] = (
+    # An EEG subject's metric logs named _meg in its eeg folder, M2.4 up to 3.3c5 (report.build.write_metric_log):
+    # of today's generation, no release holds them; the reports' next build writes them by their modality.
+    (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-MetricLog_meg.json", "metric_log", K.CURRENT, {}),
+    (_SUBJECT_REPORTS[0] + "/sub-{subject}_desc-MetricLog_meg.txt", "metric_log_text", K.CURRENT, {}),
     # The GQI before 305d1f88 (summary_report_GQI.generate_gqi_summary at
     # 751ba29e, 12a387f6, dd42ece4, 43de63d5): "_attempt" names.
     (_join(K.SUMMARY_REPORTS, K.GQI_ATTEMPT_FOLDER, "sub-{sub}",

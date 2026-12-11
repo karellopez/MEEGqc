@@ -151,7 +151,9 @@ class Builder(Pages, MapPlaces):
         recs = self.data.recordings
         dims = _entity_switches(recs)
         types = self.data.types
-        switches = list(dims) + [{"id": "type", "label": "Channels", "options": _type_options(types, recs)}]
+        # no channel switch without a channel type measured (none of the types [GENERAL] ch_types names)
+        switches = list(dims) + ([{"id": "type", "label": "Channels", "options": _type_options(types, recs)}]
+                                 if types else [])
         attempts = [str(a) for a in self.data.attempts]
         if attempts:
             switches.append({"id": "attempt", "label": "GQI attempt", "options": [[a, f"Attempt {a}"] for a in attempts]})

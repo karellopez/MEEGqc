@@ -27,6 +27,8 @@ from meg_qc.systems import amplitude_scale_unit, eeg_unit
 
 #: The channel types a report shows, in its order.
 TYPES = ("mag", "grad", "eeg")
+#: The entries of a channel type's Summary block (``channel_types[<type>]``) that describe the type, not measure it.
+_DESCRIBING = frozenset({"units", "n_channels", "std_n_epochs", "ptp_n_epochs", "metrics"})
 #: What each type is called.
 TYPE_LABEL = {"mag": "MAG", "grad": "GRAD", "eeg": "EEG"}
 TYPE_WORDS = {"mag": "magnetometers", "grad": "gradiometers", "eeg": "EEG channels"}
@@ -143,11 +145,12 @@ class RecordingData(MeasureReading):
 
     @property
     def types(self) -> List[str]:
+        """The channel types the calculation measured (:func:`measured`); those of the channel table for outputs
+        whose Summary names none."""
         present = self.summary.get("channel_types") or {}
-        types = [t for t in TYPES if t in present]
-        if not types and len(self.channels):
-            types = [t for t in TYPES if t in set(self.channels["type"])]
-        return types
+        if present:
+            return [t for t in TYPES if measured(present.get(t))]
+        return [t for t in TYPES if t in set(self.channels["type"])] if len(self.channels) else []
 
     def unit(self, ch_type: str) -> Tuple[float, str]:
         """``ch_type``'s display unit (fT, fT/cm, µV) and its factor from the stored SI values; for EEG after a
@@ -194,6 +197,15 @@ class RecordingData(MeasureReading):
     def notes(self, section: str) -> List[str]:
         """The calculation's notes of a measure (ReportStrings), as plain lines."""
         return note_lines(self.strings.get(section, "") or "")
+
+
+def measured(block) -> bool:
+    """True when a channel type's Summary block holds a measured number. The block of a type whose channels the
+    calculation did not analyze (a recording with none of the channel types ``[GENERAL] ch_types`` names: its
+    channels are in the tables, without a value) holds none, so the reports show no figure, number or flag of it
+    and say what the calculation noted instead."""
+    return isinstance(block, dict) and any(isinstance(v, (int, float)) and not isinstance(v, bool) and np.isfinite(v)
+                                           for k, v in block.items() if k not in _DESCRIBING)
 
 
 def eeg_reference(simple: dict) -> dict:

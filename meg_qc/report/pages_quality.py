@@ -212,7 +212,10 @@ def _items(g: dict, key: str):
 
 
 def _metric_text(x) -> str:
-    """A scored metric's value as text (a number written as the report writes numbers)."""
+    """A scored metric's value as text (a number written as the report writes numbers; "not measured" for none, which
+    the GQI stores for a measure the recording has no value of)."""
+    if x is None:
+        return "not measured"
     return num(x) if isinstance(x, (int, float)) else str(x)
 
 

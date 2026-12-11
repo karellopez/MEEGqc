@@ -252,7 +252,7 @@ def test_a_released_version_s_file_is_read_as_its_kind(generation, rel, kind, va
     ("calculation/eeg/sub-01/ses-eeg/sub-01_ses-eeg_task-action_run-01_desc-STDs_eeg.tsv",
      "calculation/sub-01/ses-eeg/eeg/sub-01_ses-eeg_task-action_run-01_desc-STDs_eeg.tsv"),
     ("reports/meg/sub-009/sub-009_desc-subjectQaReport_meg.html", "reports/sub-009/meg/sub-009_desc-subjectReport_meg.html"),
-    ("reports/eeg/sub-01/sub-01_desc-MetricLog_meg.json", "reports/sub-01/eeg/sub-01_desc-MetricLog_meg.json"),
+    ("reports/eeg/sub-01/sub-01_desc-MetricLog_meg.json", "reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.json"),
     ("reports/meg/desc-datasetQaReport_meg.html", "reports/desc-datasetReport_meg.html"),
     ("reports/eeg/desc-datasetQcReportAttempt3_eeg.html", "reports/desc-datasetQcReportAttempt3_eeg.html"),
     ("reports/meg/desc-multiDatasetQaReportDate20260402Time101010_meg.html",
@@ -302,6 +302,22 @@ def test_1_2_0_s_names_are_the_same_kind_recording_and_values_as_today_s(old, ne
 ])
 def test_names_no_version_wrote_are_not_read(rel):
     assert layout_meegqc.match(rel) is None
+
+
+@pytest.mark.parametrize("extension, kind", [("json", "metric_log"), ("txt", "metric_log_text")])
+def test_a_metric_log_is_named_by_its_modality_and_the_eeg_one_named_meg_is_still_read(extension, kind):
+    """The metric logs were named _meg in an EEG subject's folder too (M2.4 up to 3.3c5, no release): today's name
+    is the modality's, and the old one is read as the same file, of today's generation (no release lies between)."""
+    today = f"reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.{extension}"
+    old = f"reports/sub-01/eeg/sub-01_desc-MetricLog_meg.{extension}"
+    assert layout_meegqc.relpath(kind, None, {"subject": "01", "modality": "eeg"}) == today
+    assert layout_meegqc.relpath(kind, None, {"subject": "01", "modality": "meg"}) == \
+        f"reports/sub-01/meg/sub-01_desc-MetricLog_meg.{extension}"
+    assert layout_meegqc.relpath(kind, None, {"subject": "01"}) == f"reports/sub-01/sub-01_desc-MetricLog_meg.{extension}"
+    now, was = layout_meegqc.match(today), layout_meegqc.match(old)
+    assert (was.kind, was.params, was.variant) == (now.kind, now.params, now.variant) == (
+        kind, (("subject", "01"), ("modality", "eeg")), K.CURRENT)
+    assert layout_meegqc.match(f"reports/sub-01/meg/sub-01_desc-MetricLog_eeg.{extension}") is None
 
 
 def _tree(base: Path, rels):
@@ -593,8 +609,9 @@ def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
     is not read as a MEEGqc-layout file. Since the MEEGqc layout is subject
     first too (14e) and puts a dataset's reports at the top of reports/
     (14g), the two differ only by what the BIDS layout adds or places
-    otherwise: the files a BIDS rule defines, EEG's metric logs, and the
-    derivative dataset's and the MEEGqc folder's own files."""
+    otherwise: the files a BIDS rule defines, and the derivative dataset's
+    and the MEEGqc folder's own files (both name the metric logs by their
+    modality since 3.3c5)."""
     rels, apart = [], set()
     for rel, name, recording, values in _every_bids_name():
         found = files._match(rel)
@@ -607,8 +624,7 @@ def test_the_bids_layout_reads_every_name_it_writes_back(tmp_path):
             assert layout_meegqc.match(rel) is None and found.layout == "bids", rel
             apart.add(name)
         rels.append(rel)
-    assert apart == {"metric_log", "metric_log_text", "description", "readme", "bidsignore", "holder_readme",
-                     "holder_bidsignore"} | set(K.BIDS_FILES)
+    assert apart == {"description", "readme", "bidsignore", "holder_readme", "holder_bidsignore"} | set(K.BIDS_FILES)
     root = tmp_path / "MEEGqc"
     _tree(root, rels)
     inventory = scan(Analysis(root=root, source=root, dataset=tmp_path, layout="bids"))

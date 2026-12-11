@@ -29,10 +29,17 @@ RANKED = (("std", "std_upper_tail", "STD, upper tail of the channels", 1.0),
 PROFILED = 6
 
 
+#: What to look at without a value to rank: the calculation measured no channel of the dataset's recordings.
+NOTHING_MEASURED = ("Nothing to rank: no channel of this dataset's recordings has a measured value. Each quality "
+                    "metric's page says what the calculation noted of them.")
+
+
 class FindingsPages:
     """What to look at of :class:`meg_qc.report.dataset.Builder`."""
 
     def page_findings(self, entry) -> Page:
+        if not self.data.types:   # no channel measured (none of the types [GENERAL] ch_types names): nothing to rank
+            return self.page(entry, [], uses=(), absent=NOTHING_MEASURED)
         return self.page(entry, [
             Section("Ranked", "fd-ranked", [
                 self.card("dataset.findings.ranking", "fd-ranking", "The subjects ranked", self.rankings(),

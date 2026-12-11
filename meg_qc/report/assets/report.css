@@ -257,6 +257,11 @@ table.kv td:first-child { color: var(--fg2); width: 45%; }
 .notebox .nl { display: block; }
 .notebox .nl + .nl { margin-top: 2px; }
 .notebox b { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 2px; }
+/* a long note's lines after its first ones (meg_qc.report.notes.note_box): folded in Dashboard, open in Read and print */
+.notebox details.nl-more { margin-top: 4px; }
+.notebox details.nl-more summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.notebox details.nl-more[open] summary { margin-bottom: 2px; }
+body.read .notebox details.nl-more summary { display: none; }
 .ranked { display: grid; gap: 8px; }
 .ranked a.rk { display: grid; grid-template-columns: minmax(60px, 90px) minmax(0, 1fr) minmax(90px, auto); gap: 12px; align-items: center; padding: 9px 12px;
   border: 1px solid var(--border); border-radius: 10px; color: var(--fg); background: var(--surface2); }
@@ -353,7 +358,8 @@ body.read .page-index a { border-radius: 0; border: 0; border-bottom: 1px solid 
 
 /* ---------------------------------------------------------------- print: Read mode, one column, figures as drawn */
 @media print {
-  .topbar, .menu, .card-icons, .vbar, .ctl-rows, .hidden-bar, .drawer, .toast, .page-index, .resize-grip, details.figure-help summary { display: none !important; }
+  .topbar, .menu, .card-icons, .vbar, .ctl-rows, .hidden-bar, .drawer, .toast, .page-index, .resize-grip, details.figure-help summary,
+  details.nl-more summary { display: none !important; }
   body { background: #fff; color: #111; font-size: 11pt; }
   .shell { display: block; }
   main { padding: 0; }

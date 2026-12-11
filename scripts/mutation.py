@@ -53,6 +53,12 @@ IGNORED = shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "_local")
 #: reported as crashes, most of them survivors (Q0, 2026-12-10).
 ONE_THREAD = {name: "1" for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS",
                                      "VECLIB_MAXIMUM_THREADS", "NUMEXPR_NUM_THREADS")}
+#: No worker processes for joblib. mutmut runs the tests once in its own process before it forks
+#: the mutants, and a test that starts joblib's loky workers there (``n_jobs=2``) leaves them as
+#: children of that process: when one exits, mutmut 3.10.0's wait for its mutants collects it
+#: and stops with a KeyError (Q2a, 2026-12-11). joblib then runs those cases one after the
+#: other, with the same results.
+NO_JOBLIB_WORKERS = {"JOBLIB_MULTIPROCESSING": "0"}
 #: mutmut's words for what became of a mutant, grouped: caught (a test failed, or the tests ran
 #: too long), survived, and not tested (no chosen test reaches the function, or it was skipped).
 CAUGHT = {"killed", "timeout", "caught by type check"}
@@ -234,10 +240,12 @@ def main(argv: list[str] | None = None) -> int:
                                                           if args.max_children else [])
     print(f"Work folder: {work}\nMutating {', '.join(modules)} with {', '.join(tests)}.")
     if args.prepare_only:
-        print("Prepared; run in the work folder, with one thread per numeric library: " + " ".join(command))
+        variables = " ".join(f"{k}={v}" for k, v in {**ONE_THREAD, **NO_JOBLIB_WORKERS}.items())
+        print(f"Prepared; run in the work folder: {variables} " + " ".join(command))
         return 0
     # The tests' settings in the work folder (tests/conftest.py sets one per session), Qt offscreen.
-    env = {**os.environ, **ONE_THREAD, "MEEGQC_SETTINGS_DIR": str(work / "settings"), "QT_QPA_PLATFORM": "offscreen"}
+    env = {**os.environ, **ONE_THREAD, **NO_JOBLIB_WORKERS, "MEEGQC_SETTINGS_DIR": str(work / "settings"),
+           "QT_QPA_PLATFORM": "offscreen"}
     started = time.monotonic()
     run = subprocess.run(command, cwd=work, env=env, check=False)
     if not (work / "mutants" / "mutmut-stats.json").exists():

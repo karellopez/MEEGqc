@@ -36,6 +36,51 @@ Updates page.
 - The note of a recording that could not be epoched names the settings as the settings file names them:
   "2) naming the stimulus channel in [Epoching] stim_channel, 3) a different event duration in [Epoching]
   event_dur"; it said "in the config file" twice.
+- The app's settings editor takes a decimal for every setting the settings file declares as a decimal number
+  ("l_freq (int or float)", the GQI 2 weights, `channel_outlier_k`, `segment_length`, `epoch_tmax`, ...), whatever
+  its value: a whole value (`l_freq = 1` or `0` in a user's settings file) gave a box of whole numbers, so 0.1 could
+  not be typed. A setting declared a whole number keeps its box of whole numbers, and a blank `h_freq` (no low-pass
+  filter) stays blank.
+- A recording none of whose channels the calculation measured (none of the channel types `[GENERAL] ch_types`
+  names: an EEG recording with `ch_types = mag, grad`) shows, at every report level, what the calculation noted
+  where the measure's figures would be ("STD not measured: the recording has none of the channel types [GENERAL]
+  ch_types names."), and no figure, number or flag of a type it did not measure. Its channels are in the tables
+  without a value, and the reports counted them as measured: "0 of 129 channels noisy by STD", maps and numbers of
+  no value, the PSD's "The calculation found no noise peak", the recording's quality metrics "ptp, std". The subject
+  report has no channel switch when no type was measured, its What to look at says there is nothing to rank, and
+  its Muscle page says what the calculation noted; a GQI measure the recording has no value of reads "not measured"
+  (it read "None").
+- The dataset and multi-dataset reports name, beside a measure's distribution, the recordings without a value of
+  it and what the calculation noted of each (a recording too short for drift, a recording none of whose channels
+  was measured, a reference against which no channel is ranked); a page without any value says what the
+  calculation noted of every recording, for every measure (it did for ECG and EOG only).
+- A recording whose recorded EOG channels carry no blinks (its record's `eog_without_blinks`) is said so from the
+  record: in the subject report's EOG reference card, in the dataset report's references (with the recordings) and
+  in the multi-dataset report's (counted by dataset): "No recorded EOG channel carries blinks: the peaks found on
+  each are not blinks (...)".
+- Every line of what the calculation noted is in the reports. An ECG or EOG reference card showed the first ten
+  lines of the calculation's notes, the Overview's notes and a measure's note card the first twelve, and said
+  nothing of the rest (MOUS A2004's ECG notes hold twelve lines: that EEG060 is not ranked against the mean
+  heartbeat, and why MEGnet gave no ECG reference, were left out). A note of more than twelve lines shows its first
+  ten and folds the rest under a line saying how many more ("3 more lines"), opened with a click in Dashboard and
+  always open in Read mode and in print.
+- A subject's metric log is named by its modality, as its reports are: an EEG subject's was named
+  `sub-X_desc-MetricLog_meg.json` (and `.txt`) in its `eeg` folder. One written under the old name is still read as
+  the subject's EEG log, and the next build of the subject's reports replaces it; in the BIDS layout the names were
+  right already.
+- A hover label of a figure no longer stays on a dataset report's Overview after the window is resized: the label a
+  pointer had left on a summary strip (a box's quartile, a recording's value) was drawn again where its point no
+  longer was, over the axis title.
+- `--config_per_dataset ::settings.ini` (an entry naming no dataset) is refused with a sentence naming the entry
+  ("The --config_per_dataset entry "::settings.ini" names no dataset: give it as
+  <dataset_path>::<path/to/settings.ini>."); it gave the current folder, ".", those settings. `--subs_per_dataset`
+  and an entry naming no settings file say the entry too.
+- A head motion table without its framewise displacement threshold (`fd_threshold_mm`, which the calculation always
+  writes; outputs of other versions or layouts may lack it) no longer stops the summaries with an error: no share of
+  seconds above a threshold is counted, and the subject report's head motion results say why ("Not counted: the
+  head motion table holds no framewise displacement threshold (its column fd_threshold_mm)"). A threshold column
+  holding no number is read the same way; it was taken as 1 mm. A table without framewise displacement (`fd`) gives
+  no mean framewise displacement either, where it stopped with an error.
 - The note naming the channels typed from `channels.tsv`, or by their names where `channels.tsv` gives no type
   (n/a), names every channel, grouped by the type each became ("ecg (EKG1, EKG2); emg (Chin1, LLeg); misc (DC1,
   ...)"). It named ten and ended in "...", so the reports, which show it, never said the rest (ds007347 sub-005
@@ -699,6 +744,9 @@ Updates page.
 
 ### Changed
 
+- For developers: `scripts/mutation.py` runs mutmut with `JOBLIB_MULTIPROCESSING=0` (and says so in the command
+  `--prepare-only` prints): a test that starts joblib's worker processes in mutmut's own process made mutmut 3.10.0
+  stop with a KeyError when they exited (`CONTRIBUTING.md`, "Mutation testing").
 - For developers: `ECG_EOG_meg_qc.get_ECG_data_choose_method` and `_reconstructed_ecg` return the problems met
   (`reference_problems`) as a last value, `reconstruct_ecg_and_check` too; new `ECG_EOG_meg_qc.REFERENCE_PROBLEMS`
   and its codes, `mean_wave_problems`, `reconstruction_source`, `flat_average`, `flat_source_words`;

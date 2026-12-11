@@ -482,6 +482,13 @@ fork: on a Mac a forked mutant crashed in SciPy's SVD, and 190 of 1,100
 mutants of `eeg_reference.py` were reported as crashes, most of them
 survivors.
 
+Why no joblib workers (`JOBLIB_MULTIPROCESSING=0`): mutmut runs the tests
+once in its own process before it forks the mutants, and a test that
+starts joblib's worker processes there (`n_jobs=2`) leaves them as that
+process's children: when one exits, mutmut 3.10.0's wait for its mutants
+collects it and stops with a KeyError. joblib then runs those cases one
+after the other, with the same results.
+
 What it costs: the three modules of the first measurement (below), 2,214
 mutants with their own three test files, took about five minutes on a
 ten-core Mac; one module about 40 seconds. That is too slow for every push

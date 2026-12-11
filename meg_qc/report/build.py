@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
-from meg_qc.outputs import Analysis, analysis_for, path_for, scan, write
+from meg_qc.outputs import Analysis, Inventory, analysis_for, path_for, scan, select, write
 from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
 from meg_qc.outputs.location import NON_PROFILE
 from meg_qc.outputs.split_reports import write_folder
@@ -149,8 +149,10 @@ def _log_entry(run: str, metric: str, n: int, note: str) -> Dict[str, object]:
 
 
 def write_metric_log(analysis: Analysis, subject: str, modalities: Sequence[str], entries: List[dict],
-                     has_meg: bool, has_eeg: bool) -> None:
-    """The subject's metric log as JSON and text, beside each of its reports."""
+                     has_meg: bool, has_eeg: bool, inventory: Optional[Inventory] = None) -> None:
+    """The subject's metric log as JSON and text, beside each of its reports, named by its modality; the logs
+    ``inventory`` (the analysis scanned before) holds in the same folder under another name are the same log
+    under a name no longer written (``_meg`` in an EEG folder), and are removed."""
     generated = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     counts = {s: sum(1 for m in entries if m.get("status") == s) for s in ("OK", "WARNING", "ERROR", "SKIPPED")}
     payload = {"subject": subject, "generated": generated, "modalities_detected": {"meg": has_meg, "eeg": has_eeg},
@@ -168,12 +170,21 @@ def write_metric_log(analysis: Analysis, subject: str, modalities: Sequence[str]
     lines.append("")
     for modality in modalities:
         for kind, content in (("metric_log", payload), ("metric_log_text", "\n".join(lines))):
-            try:
-                write(analysis, kind, content, subject=subject, modality=modality)
-            except Exception as exc:  # a log, never a reason to lose the report
-                print(f"___MEGqc___: Could not write the metric log of sub-{subject}: {exc}")
+            _write_log(analysis, kind, content, subject, modality, inventory)
     print(f"___MEGqc___: sub-{subject} metric log: {counts['OK']} OK, {counts['WARNING']} warnings, "
           f"{counts['ERROR']} errors, {counts['SKIPPED']} skipped")
+
+
+def _write_log(analysis: Analysis, kind: str, content, subject: str, modality: str,
+               inventory: Optional[Inventory]) -> None:
+    """One file of a subject's metric log (:func:`write_metric_log`), and the one it replaces."""
+    try:
+        written = write(analysis, kind, content, subject=subject, modality=modality)
+        for old in select(inventory, kind, subject=subject, modality=modality) if inventory else ():
+            if old.path.name != written.name and old.path.parent.resolve() == written.parent.resolve():
+                old.path.unlink(missing_ok=True)
+    except Exception as exc:  # a log, never a reason to lose the report
+        print(f"___MEGqc___: Could not write the metric log of sub-{subject}: {exc}")
 
 
 def subject_reports(subject: str, analysis: Analysis, dataset_name: str, options: ReportOptions,
@@ -194,7 +205,7 @@ def subject_reports(subject: str, analysis: Analysis, dataset_name: str, options
         written.append(modality)
         entries += metric_log(report, data)
     if written:
-        write_metric_log(analysis, subject, written, entries, "meg" in modalities, "eeg" in modalities)
+        write_metric_log(analysis, subject, written, entries, "meg" in modalities, "eeg" in modalities, inventory)
     return written
 
 

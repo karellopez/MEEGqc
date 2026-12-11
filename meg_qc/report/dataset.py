@@ -129,9 +129,10 @@ class Builder(AboutPages, OverviewPages, FindingsPages, MeasurePages, QualityPag
         types = self.data.types
         recs = [{"key": t, "ent": {"task": t}, "types": _types_of(self.recs(t)), "label": _task_words(t),
                  "attempts": [a.key for a in self.data.attempts]} for t in self.task_keys]
-        switches = [{"id": "task", "label": "Task", "options": [[t, _task_words(t)] for t in self.task_keys]},
-                    {"id": "type", "label": "Channels", "options": _type_options(types, [_Types(r["types"])
-                                                                                       for r in recs])}]
+        switches = [{"id": "task", "label": "Task", "options": [[t, _task_words(t)] for t in self.task_keys]}]
+        if types:  # no channel switch without a channel type measured (none of the types [GENERAL] ch_types names)
+            switches.append({"id": "type", "label": "Channels",
+                             "options": _type_options(types, [_Types(r["types"]) for r in recs])})
         if self.data.attempts:
             switches.append({"id": "attempt", "label": "GQI attempt",
                              "options": [[a.key, a.label] for a in self.data.attempts]})

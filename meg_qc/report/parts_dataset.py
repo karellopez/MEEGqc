@@ -134,8 +134,10 @@ def _family_parts(p: Callable, key: str) -> list:
                       views=("psd-profile",), explanations=("dataset_psd_profile",), reads=("psd_profile",)))
     out.append(p(f"{e}.distribution", "Distribution",
                   f"{words[0].upper() + words[1:]} of every recording (and, where stored, every channel and epoch) by "
-                  "task, as a box, violin, histogram, density or cumulative distribution, raw or normalized.",
-                  views=(f"{key}-dist",), explanations=(f"dataset_{key}_distribution",), reads=dist_reads))
+                  "task, as a box, violin, histogram, density or cumulative distribution, raw or normalized; beside "
+                  "it, the recordings without a value, with what the calculation noted of each.",
+                  views=(f"{key}-dist", f"{key}-unmeasured"), explanations=(f"dataset_{key}_distribution",),
+                  reads=dist_reads + ("report_texts",)))
     if key in ("std", "ptp"):
         out.append(p(f"{e}.channel_epoch_map", "Channel x epoch map",
                       "Every channel in every epoch, the median, mean or upper tail over the task's recordings, with "

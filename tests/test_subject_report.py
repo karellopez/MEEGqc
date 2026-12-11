@@ -81,6 +81,26 @@ def test_one_report_per_subject_and_modality_at_its_name_of_decision_16(made):
     assert [u["name"] for u in units] == ["sub-01"]
 
 
+def test_the_metric_logs_are_named_by_their_modality_and_replace_an_eeg_log_named_meg(tmp_path):
+    """3.3c4's defect: the metric log of an EEG subject was named _meg in its eeg folder. It is named by its
+    modality; one written before under the old name is read as that subject's EEG log, and a new build replaces it
+    (two logs of one subject and modality would be two files of one kind for every reader)."""
+    analysis = SA.analysis(tmp_path / "ds", gqi_attempts=0)
+    today = path_for(analysis, "metric_log", subject="01", modality="eeg")
+    assert today.name == "sub-01_desc-MetricLog_eeg.json"
+    old = today.with_name("sub-01_desc-MetricLog_meg.json")
+    old.parent.mkdir(parents=True)
+    old.write_text(json.dumps({"subject": "01", "metrics": []}))
+    (found,) = select(scan(analysis), "metric_log")
+    assert (found.path, found.param("modality")) == (old, "eeg")
+    subject_reports("01", analysis, "ds", ReportOptions(), ["meg", "eeg"])
+    names = {kind: {(f.param("modality"), f.path.name) for f in select(scan(analysis), kind)}
+             for kind in ("metric_log", "metric_log_text")}
+    assert names["metric_log"] == {("meg", "sub-01_desc-MetricLog_meg.json"), ("eeg", "sub-01_desc-MetricLog_eeg.json")}
+    assert names["metric_log_text"] == {("meg", "sub-01_desc-MetricLog_meg.txt"), ("eeg", "sub-01_desc-MetricLog_eeg.txt")}
+    assert not old.exists() and json.loads(today.read_text())["metrics"]
+
+
 def test_the_pages_are_in_the_menu_s_order_about_first(made):
     for report in made[3].values():
         assert report.pages == ["about", "overview", "findings", "std", "ptp", "drift", "psd", "ecg", "eog", "muscle",
@@ -997,14 +1017,52 @@ def test_an_artifact_page_without_a_reference_says_what_the_calculation_noted():
 
     lines = ["No heartbeat was found in the ECG channel: it was dropped from the analysis.",
              "The ECG cannot be reconstructed: MNE makes it from MEG channels, which this recording has none of."]
-    recs = [SimpleNamespace(label=f"task arithmetic, run {k}", notes=lambda section: lines if section == "ECG" else [])
-            for k in (1, 2)]
+    recs = [SimpleNamespace(label=f"task arithmetic, run {k}", notes=lambda section: lines if section == "ECG" else [],
+                            simple={}) for k in (1, 2)]
     said = html.unescape(_why_absent(recs, "ecg"))
     assert said.startswith("The heartbeats were not measured: no recording of this subject has a usable ECG reference.")
     assert all(x in said for x in lines) and said.count("No heartbeat was found") == 1, "one box for the two recordings"
     assert "task arithmetic, run 1; task arithmetic, run 2" in said
-    quiet = [SimpleNamespace(label="x", notes=lambda section: [])]
+    quiet = [SimpleNamespace(label="x", notes=lambda section: [], simple={})]
     assert _why_absent(quiet, "eog").startswith("No EOG channel or reference was found")
+
+
+@pytest.mark.parametrize("n", [1, 10, 12, 13, 30])
+def test_a_note_shows_every_line_a_long_one_folding_after_its_first_ten(n):
+    """3.3c4's defect: an ECG/EOG reference card showed the first ten lines of the calculation's note, the Overview's
+    notes and a measure's note card the first twelve. Every line is shown: a note of at most twelve unfolded, a
+    longer one its first ten and the rest folded under "N more lines" (opened in Read mode and in print)."""
+    from meg_qc.report.notes import note_box
+
+    lines = [f"Line {k} of the note <{k}>" for k in range(1, n + 1)]
+    box = note_box(lines, "What the calculation noted")
+    said = re.findall(r"<span class='nl'>(.*?)</span>", box)
+    assert [html.unescape(x) for x in said] == lines, "every line once, in order"
+    folded = re.findall(r"<details class='nl-more'><summary>(\d+) more lines</summary>(.*?)</details>", box)
+    if n <= 12:
+        assert folded == []
+    else:
+        ((count, inside),) = folded
+        assert int(count) == n - 10 and inside.count("<span class='nl'>") == n - 10
+        assert box.index("<details") > box.index(f">{html.escape(lines[9], quote=False)}<")
+
+
+def test_every_note_card_shows_every_line_of_a_long_note(tmp_path):
+    """The reference card, the Overview's notes and a measure's note card of a recording whose ECG and STD notes hold
+    fifteen lines: each line on the page, the last five folded."""
+    analysis = SA.analysis(tmp_path / "ds", gqi_attempts=0)
+    found = [f for f in select(scan(analysis), "report_texts") if f.recording.stem == REST1]
+    (strings,) = found
+    long = {key: [f"{key} line {k}: what the calculation noted." for k in range(1, 16)] for key in ("ECG", "STD")}
+    data = json.loads(strings.path.read_text())
+    data.update({key: "".join(f"<p>{x}</p>" for x in lines) for key, lines in long.items()})
+    strings.path.write_text(json.dumps(data))
+    subject_reports("01", analysis, "ds", ReportOptions(), ["meg"])
+    report = EP.read_report(path_for(analysis, "subject_report", subject="01", modality="meg"))
+    for card, key in (("ecg-info", "ECG"), ("ov-notes", "ECG"), ("ov-notes", "STD"), ("std-note", "STD")):
+        said = html.unescape(report.card(card).html)
+        assert all(line in said for line in long[key]), (card, key)
+        assert "5 more lines</summary>" in said, card
 
 
 def test_a_settings_file_that_is_not_utf8_is_said_never_silently_changed(tmp_path):

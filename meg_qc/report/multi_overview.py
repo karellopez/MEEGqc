@@ -46,6 +46,11 @@ GUIDE = ("<ul class='guide'>"
          "dataset's own figures are in its report: About this report links to each one.</p>")
 
 
+#: What to look at across datasets without a value: the calculation measured no channel of their recordings.
+NOTHING_MEASURED = ("Nothing to compare: no channel of these datasets' recordings has a measured value. Each quality "
+                    "metric's page says what the calculation noted of them.")
+
+
 class OverviewPages:
     """The Overview and What to look at of :class:`meg_qc.report.multi.Builder`."""
 
@@ -144,6 +149,8 @@ class OverviewPages:
 
     # ------------------------------------------------------------------ What to look at
     def page_findings(self, entry) -> Page:
+        if not self.data.types:   # no channel measured (none of the types [GENERAL] ch_types names): nothing to pool
+            return self.page(entry, [], uses=(), absent=NOTHING_MEASURED)
         cards = [self.pooled_card(fam, st) for fam, st in STRIP] + [self.pooled_card("head", HEAD)]
         cards.append(self.pooled_flags_card())
         return self.page(entry, [Section("Every recording of every dataset", "fd-pooled", cards,

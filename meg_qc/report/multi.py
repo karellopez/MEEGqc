@@ -119,7 +119,9 @@ class Builder(AboutPages, OverviewPages, MeasurePages, PerDatasetPages):
         types = self.data.types
         every = {"key": "all", "ent": {}, "types": types, "label": "Every dataset"}
         recs = self.dataset_keys or [every]
-        switches = [{"id": "type", "label": "Channels", "options": _type_options(types, self.data.recordings)}]
+        # no channel switch without a channel type measured (none of the types [GENERAL] ch_types names)
+        switches = [{"id": "type", "label": "Channels", "options": _type_options(types, self.data.recordings)}
+                    ] if types else []
         if self.dataset_keys:
             names = list(dict.fromkeys(r["ent"]["dataset"] for r in self.dataset_keys))
             tasks = list(dict.fromkeys(r["ent"]["task"] for r in self.dataset_keys))

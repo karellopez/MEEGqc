@@ -664,11 +664,11 @@ G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-12-10_080613_plotti
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	logs/2026-12-10_080613_plotting-dataset_timings.tsv
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	profile_manifest.json
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/desc-datasetReport_eeg.html
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-MetricLog_meg.json
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-MetricLog_meg.txt
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.json
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-MetricLog_eeg.txt
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-01/eeg/sub-01_desc-subjectReport_eeg.html
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-MetricLog_meg.json
-G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-MetricLog_meg.txt
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-MetricLog_eeg.json
+G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-MetricLog_eeg.txt
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	reports/sub-02/eeg/sub-02_desc-subjectReport_eeg.html
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt1_settings.ini
 G4	in-dataset		ds_eeg_example_1/derivatives/MEEGqc	summary_reports/config/desc-GlobalQualityIndexAttempt2_settings.ini

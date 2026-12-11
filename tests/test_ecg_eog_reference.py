@@ -69,13 +69,17 @@ def _reference_tsv(folder: Path, desc: str, source: str) -> None:
 def test_the_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
     """From the recording's Summary, which records both references: the dataset and multi-dataset reports count
     the recording's own (recorded) reference, and name the plugin's apart. The plugin's label ("MEGnet") comes from
-    the installed plugin, which loads only with MEGnet's libraries (the extra ``megnet``)."""
+    the installed plugin, which loads only with MEGnet's libraries (the extra ``megnet``).
+
+    The recording has no EOG reference, so the multi-dataset provenance counts it in the column "No usable
+    reference: not measured" (:data:`~meg_qc.report.multi_about.UNMEASURED`): a dataset's row there counts every one
+    of its recordings, and its dataset report says why each had none."""
     from collections import Counter
 
     from meg_qc import summary_reading
     from meg_qc.plugins.registry import find
     from meg_qc.report.dataset_reading import dataset_data
-    from meg_qc.report.multi_about import _sources
+    from meg_qc.report.multi_about import UNMEASURED, _sources
     if find("megnet") is None:
         pytest.skip("MEGnet's libraries (megnet-neuro) are not installed here")
     calc = tmp_path / "calculation" / "sub-01" / "meg"
@@ -96,7 +100,8 @@ def test_the_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
     from meg_qc.plotting.reference_sources import describe_source, parse_plugin_references
     assert list(parse_plugin_references(rec.text("plugin_references"))) == ["megnet"]
     assert describe_source("megnet") == "MEGnet synthetic component"   # its label from the installed plugin
-    assert _sources([rec], "ecg") == Counter({"recorded": 1}) and not _sources([rec], "eog")
+    assert _sources([rec], "ecg") == Counter({"recorded": 1})
+    assert _sources([rec], "eog") == Counter({UNMEASURED: 1})
 
 
 # ── timestamps ───────────────────────────────────────────────────────────

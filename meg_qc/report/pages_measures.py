@@ -149,7 +149,7 @@ class MeasurePages:
         for r in self.data.recordings:
             lines = [ln for ln in dict.fromkeys(r.notes(section)) if ln]
             if lines:
-                keys.append(Key(rec=r.key, html="<div class='notes'>" + note_box(lines[:12]) + "</div>"))
+                keys.append(Key(rec=r.key, html="<div class='notes'>" + note_box(lines) + "</div>"))
         return self.card(pid, cid, title, keys) if keys else None
 
     # ------------------------------------------------------------------ Drift

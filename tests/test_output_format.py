@@ -248,6 +248,16 @@ def test_the_settings_snapshot_says_the_layout_the_run_wrote(tmp_path, text, lay
 # --------------------------------------------------------------------------- #
 # Telling the layouts apart
 # --------------------------------------------------------------------------- #
+def test_an_eeg_subject_s_metric_log_is_named_alike_in_both_layouts_and_decides_neither(tmp_path):
+    """Both layouts name a subject's metric logs by the modality (the MEEGqc layout said _meg up to 3.3c5): a
+    folder whose only other file is shared is the MEEGqc layout's, as every shared file's."""
+    root = tmp_path / "ds" / "derivatives" / "MEEGqc"
+    written = {layout: write(Analysis(root=root, source=root, dataset=tmp_path / "ds", layout=layout), "metric_log",
+                             {"x": 1}, subject="01", modality="eeg") for layout in ("meegqc", "bids")}
+    assert written["meegqc"] == written["bids"] == root / "reports" / "sub-01" / "eeg" / "sub-01_desc-MetricLog_eeg.json"
+    assert held(root).deciding == frozenset() and held(root).layouts == {"meegqc"}
+
+
 def test_a_folder_is_judged_by_the_files_only_one_layout_writes(tmp_path):
     bids = _calculated(_dataset(tmp_path, "b"), "bids")
     meegqc = _calculated(_dataset(tmp_path, "m"), "meegqc")
@@ -275,8 +285,7 @@ def _with(analysis: Analysis, kind: str, recording=None, **params) -> Analysis:
 @pytest.mark.parametrize("kind, recording, params", [
     ("readme", None, {}), ("bidsignore", None, {}), ("description", None, {}), ("holder_readme", None, {}),
     ("holder_bidsignore", None, {}), ("bids_channels", REC, {}), ("bids_events", REC, {}),
-    ("bids_motion", REC, {}), ("bids_physio_sidecar", REC, {"source": "megnet"}),
-    ("metric_log", None, {"subject": "01", "modality": "eeg"})],
+    ("bids_motion", REC, {}), ("bids_physio_sidecar", REC, {"source": "megnet"})],
     ids=lambda v: v if isinstance(v, str) else None)
 def test_each_file_only_the_bids_layout_writes_makes_a_folder_the_bids_layout_s(tmp_path, kind, recording, params):
     root = tmp_path / "ds" / "derivatives" / "MEEGqc"
@@ -295,9 +304,10 @@ def test_each_file_only_the_meegqc_layout_writes_makes_a_folder_the_meegqc_layou
     profile = holder / "profiles" / "p1"
     write(Analysis(root=profile, source=profile, dataset=tmp_path, holder=holder, profile="p1"), "description",
           {"Name": "x"})
-    # An EEG subject's metric log named _meg (the BIDS layout's says _eeg).
+    # An EEG subject's metric log named _meg, as the MEEGqc layout named it up to 3.3c5 (the BIDS layout never did).
     eeg = tmp_path / "e" / "MEEGqc"
-    write(Analysis(root=eeg, source=eeg, dataset=tmp_path), "metric_log", {"x": 1}, subject="01", modality="eeg")
+    (eeg / "reports" / "sub-01" / "eeg").mkdir(parents=True)
+    (eeg / "reports" / "sub-01" / "eeg" / "sub-01_desc-MetricLog_meg.json").write_text('{"x": 1}')
     # A released form: 1.2.0's modality-first folders.
     old = tmp_path / "o" / "MEEGqc"
     folder = old / "calculation" / "meg" / "sub-009" / "ses-1"

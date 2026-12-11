@@ -751,14 +751,6 @@ class SettingsEditorDialog(QDialog):
         ("Filtering", "downsample_to_hz"),
     }
 
-    # Parameters that are conceptually decimal but ship a whole-number default, so the
-    # value-sniffing logic below would otherwise render them as an integer-only spin
-    # box and block the decimal point. Listing a key here forces a decimal spin box.
-    # epoch_tmax defaults to 1 yet represents a time in seconds (e.g. 1.5).
-    _FLOAT_KEYS = {
-        ("Epoching", "epoch_tmax"),
-    }
-
     def __init__(self, source_path: Union[str, Path], defaults_path: Union[str, Path], title: str, parent=None):
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -1074,6 +1066,13 @@ class SettingsEditorDialog(QDialog):
                 pending = []
         return mapping
 
+    def declared_type(self, sec_key: Tuple[str, str]) -> str:
+        """The kind the settings file's comment declares for a setting, in its own words (the "int or float" of
+        "l_freq (int or float) - ..."), "" when it declares none. A setting declared float takes a decimal box,
+        whatever its value: a whole l_freq = 1 took no decimal point."""
+        found = re.search(rf"(?<!\w){re.escape(sec_key[1])}\s*\(([^)]*)\)", self.comment_map.get(sec_key, ""))
+        return found.group(1) if found else ""
+
     def _enum_combo(self, sec_key: Tuple[str, str], val: str) -> QComboBox:
         """A list of the values ``sec_key`` takes, showing ``val``: a value an
         older name stands for as that value (a montage MNE renamed), a value
@@ -1177,10 +1176,9 @@ class SettingsEditorDialog(QDialog):
             line.setCursorPosition(0)
             return line, "text"
 
-        # Force a decimal spin box for keys that represent a fractional quantity but
-        # ship a whole-number default (e.g. epoch_tmax = 1). Skipping the integer
-        # branch is what lets the user type a decimal point.
-        if sec_key not in self._FLOAT_KEYS:
+        # A whole number of a setting declared float (l_freq = 1, epoch_tmax = 1) takes a decimal box: the integer box
+        # below would refuse the decimal point.
+        if "float" not in self.declared_type(sec_key):
             try:
                 ival = int(val)
                 spin = QSpinBox()

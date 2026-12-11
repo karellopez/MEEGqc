@@ -370,7 +370,8 @@ def test_a_dry_run_writes_nothing_and_says_what_it_would_do(built, tmp_path):
     text = "\n".join(lines)
     assert f"{root}: 129 file(s) in the MEEGqc layout (form M2.4)." in text
     assert "by kind: recording_info 3, " in text and "used_settings 1, " in text
-    assert "written in the BIDS layout: 128 file(s), 2 at another place, changed where they name the layout or a " \
+    # Every file at its place: the EEG subject's metric log too, named by its modality in both layouts since 3.3c5.
+    assert "written in the BIDS layout: 128 file(s), 0 at another place, changed where they name the layout or a " \
            "file's hash: hashes, manifest, report, settings." in text
     assert "made: the files a BIDS rule defines, for each of its 3 recording(s); its descriptions (each with the " \
            "conversion's GeneratedBy entry), README and .bidsignore files." in text
@@ -529,12 +530,15 @@ def test_an_older_copy_of_a_file_is_not_converted_and_said_so(built, tmp_path):
 @pytest.mark.parametrize("target", ["meegqc", "bids"])
 def test_a_folder_holding_both_layouts_converts_to_either(built, tmp_path, target):
     """The folder 2.5 refuses to add to (and names this command for): a
-    MEEGqc-layout analysis with a BIDS-layout README and metric log. Either
-    conversion gives one layout, every value kept."""
+    MEEGqc-layout analysis with a BIDS-layout README and description. Either
+    conversion gives one layout, every value kept. The MEEGqc layout's is one
+    of before 3.3c5, its EEG subject's metric log named _meg: no other file of
+    today's MEEGqc layout is its alone."""
     root = _copy_of(built, "meegqc", tmp_path)
+    (log,) = select(scan(_analysis(root, "meegqc")), "metric_log", modality="eeg")
+    log.path.rename(log.path.with_name(log.path.name.replace("_eeg.json", "_meg.json")))
     bids = _analysis(root, "bids")
     write(bids, "readme", "x\n")
-    write(bids, "metric_log", {"subject": "01", "metrics": []}, subject="01", modality="eeg")
     derivative = {"Name": "the derivative dataset", "BIDSVersion": "1.10.0", "DatasetType": "derivative",
                   "GeneratedBy": [{"Name": "MEEGqc", "Version": "1.2.0"}]}
     write(bids, "description", derivative)
@@ -544,6 +548,9 @@ def test_a_folder_holding_both_layouts_converts_to_either(built, tmp_path, targe
     assert done.status == 0
     copy = root.parent / f"MEEGqc-{target}"
     assert detect(copy) == {(target, convert.LAYOUTS[target].VARIANT)}
+    (converted,) = select(scan(_analysis(copy, target)), "metric_log", modality="eeg")
+    assert converted.path.name == log.path.name and json.loads(converted.path.read_text()) == \
+        json.loads(log.path.with_name(log.path.name.replace("_eeg.json", "_meg.json")).read_text())
     # Read as the BIDS layout's: the MEEGqc folder's description apart from the derivative dataset's.
     _only_the_entry(folder, json.loads((copy / "dataset_description.json").read_text()), ("bids", "meegqc"), target)
     if target == "bids":
