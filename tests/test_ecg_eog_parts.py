@@ -8,12 +8,15 @@ import contextlib
 import copy
 import importlib.util
 import io
+import json
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 
 import mne
 import numpy as np
 import pytest
+from scipy import stats
 
 from meg_qc.calculation.metrics import ECG_EOG_meg_qc as ee
 from meg_qc.calculation.metrics import ECG_EOG_references as refs
@@ -230,7 +233,8 @@ def test_a_mean_wave_of_another_length_is_compared_on_their_common_part(capsys):
            ee.Avg_artif(name="B", artif_data=wave, artif_data_smoothed=None)]
     out = ee.find_affected_by_correlation(wave[:90], chs)
     assert "have different length" in capsys.readouterr().out
-    assert out[0].corr_coef == pytest.approx(1.0) and np.isnan(out[1].corr_coef)
+    # B has no smoothed average: zeros, flat, so no correlation (C3.2: was NaN, which reached the JSON file).
+    assert out[0].corr_coef == pytest.approx(1.0) and (out[1].corr_coef, out[1].p_value) == (None, None)
 
 
 def test_t0_of_a_wave_without_peaks_is_its_maximum_and_of_one_with_both_the_larger():
@@ -561,3 +565,196 @@ def test_a_plugin_s_mean_wave_is_aligned_for_ecg_and_left_as_given_for_eog(meg, 
         assert all(abs(c.corr_coef) > 0.9 for c in carriers)
     else:
         assert np.array_equal(shifted, given) and notes == {"mag": ""}
+
+
+# ── one flat channel in a type that varies (C3.2) ──────────────────────────
+
+def _without(meg, name):
+    """The fixture's channels and areas without the channel ``name``."""
+    channels = {k: [n for n in v if n != name] for k, v in meg.channels.items()}
+    lobes = copy.deepcopy(meg.lobes)
+    for kind in lobes:
+        lobes[kind] = {area: [ch for ch in chs if ch.name != name] for area, chs in lobes[kind].items()}
+    return channels, lobes
+
+
+@pytest.mark.parametrize("m_or_g", ["mag", "grad"])
+@pytest.mark.parametrize("kind", ["ECG", "EOG"])
+def test_one_flat_channel_is_not_ranked_said_and_the_others_ranked_as_without_it(meg, kind, m_or_g):
+    """A flat channel in a type that varies has no correlation (scipy's r is
+    NaN, with a ConstantInputWarning, and the NaN reached the SimpleMetrics
+    JSON): it is not ranked, its place in the ranking block says why, the
+    notes and the log say it, and the other channels are ranked exactly as
+    when the channel is not there."""
+    main = refs._ecg_main if kind == "ECG" else refs._eog_main
+    flat = meg.channels[m_or_g][1]
+    raw = meg.raw.copy()
+    raw._data[raw.ch_names.index(flat)] = 1e-13
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", stats.ConstantInputWarning)
+        warnings.filterwarnings("error", "invalid value", RuntimeWarning)
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            derivs, simple, text, *_ = main(raw, *_main_inputs(meg, kind))
+    channels, lobes = _without(meg, flat)
+    with contextlib.redirect_stdout(io.StringIO()):
+        _d, without, *_ = main(meg.raw.copy(), meg.settings[kind], meg.internal[kind], channels, lobes,
+                               ["mag", "grad"], [])
+    key = f"all_channels_ranked_by_{kind}_contamination_level"
+    block, other = simple[key][m_or_g], without[key][m_or_g]
+    assert block["details"] == other["details"] and list(block["details"]) == list(other["details"])
+    assert block["not_ranked"] == {flat: ee.NOT_RANKED_FLAT} and "not_ranked" not in other
+    json.dumps(simple[key], allow_nan=False)                           # no NaN left for the JSON file
+    events = "heartbeats" if kind == "ECG" else "blinks"
+    sentence = (f"{flat} is not ranked against the mean {kind} wave: flat at the {events} (the average over them "
+                f"does not vary, so it has no correlation with the wave).")
+    assert text.endswith(f"<br><br>{sentence}") and f"___MEGqc___: {sentence}" in said.getvalue()
+    table = next(d.content for d in derivs if d.name == f"{kind}s")
+    row = table[table["Name"] == flat].iloc[0]
+    assert row[f"{kind.lower()}_corr_coeff"] is None and row[f"{kind.lower()}_similarity_score"] is None
+    assert row[f"{kind.lower()}_amplitude_ratio"] == 0.0
+
+
+def test_flat_channels_are_named_together_and_a_varying_type_has_no_sentence():
+    wave = np.sin(np.linspace(0, 3, 9))
+    chs = [ee.Avg_artif(name=n, artif_data=np.full(9, 2.0) if n != "C" else wave) for n in "ABC"]
+    assert ee.flat_channels_note("ECG", chs).startswith("A and B are not ranked against the mean ECG wave: flat at "
+                                                        "the heartbeats")
+    assert ee.flat_channels_note("EOG", chs[2:]) == ""
+    three = [ee.Avg_artif(name=n, artif_data=np.zeros(9)) for n in "XYZ"] + chs[2:]
+    assert ee.flat_channels_note("EOG", three).startswith("X, Y and Z are not ranked against the mean EOG wave: "
+                                                          "flat at the blinks")
+    assert ee.is_flat(np.full(4, 3.0)) and not ee.is_flat([0.0, 1e-30]) and ee.is_flat([1.0, np.nan])
+
+
+def test_the_ranking_block_ranks_by_the_size_of_r_and_leaves_the_flat_out():
+    def ch(name, r):
+        return SimpleNamespace(name=name, corr_coef=r, p_value=None if r is None else 0.01)
+    block = ee.make_dict_global_ECG_EOG([ch("A", 0.2), ch("F", None), ch("B", -0.9), ch("G", None)],
+                                        "correlation_recorded")
+    assert list(block["details"].items()) == [("B", [-0.9, 0.01]), ("A", [0.2, 0.01])]
+    assert block["not_ranked"] == {"F": ee.NOT_RANKED_FLAT, "G": ee.NOT_RANKED_FLAT}
+    assert "not_ranked" not in ee.make_dict_global_ECG_EOG([ch("A", 0.2)], "correlation_megnet")
+
+
+# ── an ECG channel without a heartbeat (C3.3) ──────────────────────────────
+
+@pytest.mark.parametrize("signal", [np.zeros(5000), np.r_[np.full(4990, 1.0), np.linspace(1.0, 0.0, 10)]],
+                         ids=["flat", "no peak above the threshold"])
+def test_a_channel_without_a_peak_is_said_without_numpy_warnings(signal):
+    """No peak above the mean + 0.6 std: the conditions are about peaks, so
+    none is judged (before, np.std of no peaks warned three times and gave
+    NaN, and a flat channel's scaling divided 0 by 0)."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            ecg_eval, peaks = ee.check_3_conditions(signal, 500, "ECG", 3, 0.05, 0.6)
+    assert len(peaks) == 0 and ecg_eval == {"similar_ampl": None, "no_breaks": None, "no_bursts": None}
+    assert "No peak rises above the mean + 0.6 standard deviations of the channel." in said.getvalue()
+    assert ee.conditions_words(ecg_eval, "ECG", 0, 0.6) == (
+        " \n - No heartbeat found: no peak rises above the mean + 0.6 standard deviations of the channel, so the "
+        "amplitudes of its peaks, breaks and bursts are not judged.\n")
+    assert "No blink found" in ee.conditions_words(ecg_eval, "EOG", 0, 0.6)
+
+
+def test_the_conditions_of_a_channel_with_peaks_are_said_as_before():
+    found = {"similar_ampl": True, "no_breaks": False, "no_bursts": True}
+    assert ee.conditions_words(found, "ECG", 3, 0.6) == (
+        " \n - Peaks have similar amplitude: True \n - No breaks (too long distances between peaks): False \n - "
+        "No bursts (too short distances between peaks): True\n")
+
+
+def _lead_raw(values, name="ECG1", kind="ecg", meg=False):
+    names, types, data = [name], [kind], [values]
+    if meg:
+        names, types = names + ["MEG0111"], types + ["mag"]
+        data = data + [np.random.default_rng(0).normal(size=len(values)) * 1e-12]
+    return mne.io.RawArray(np.array(data), mne.create_info(names, 500.0, types), verbose=False)
+
+
+@pytest.mark.parametrize("drop", [True, False])
+def test_a_recorded_ecg_without_a_heartbeat_says_so_and_is_dropped_or_kept_as_a_noisy_one(drop):
+    raw = _lead_raw(np.zeros(5000), meg=True)
+    params = {"n_breaks_bursts_allowed_per_10min": 3, "allowed_range_of_peaks_stds": 0.05, "height_multiplier": 0.6,
+              "drop_bad_ch": drop}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with contextlib.redirect_stdout(io.StringIO()):
+            method, text, name, _data, events, words = ee._recorded_ecg(raw, params, ["ECG1"])
+    assert name == "ECG1" and len(events) == 0 and "No heartbeat found" in words
+    if drop:      # dropped, the ECG then reconstructed from the magnetometers, as for a noisy channel
+        assert method == "correlation_reconstructed" and "ECG1" not in raw.ch_names
+        assert text.startswith(ee.NO_HEARTBEAT + ": it was dropped from the analysis.")
+    else:
+        assert method == "correlation_recorded" and "ECG1" in raw.ch_names
+        assert text.startswith(ee.NO_HEARTBEAT + ", but drop_bad_ch=False so recorded ECG is still used")
+    assert "too noisy" not in text
+
+
+def test_an_eeg_recording_s_ecg_found_by_name_without_a_heartbeat_says_so():
+    raw = _lead_raw(np.zeros(5000), name="EKG1", kind="eeg")
+    params = {"n_breaks_bursts_allowed_per_10min": 3, "allowed_range_of_peaks_stds": 0.05, "height_multiplier": 0.6}
+    with contextlib.redirect_stdout(io.StringIO()):
+        method, text, *_ = ee._ecg_by_common_name(raw, params)
+    assert method == "no_ecg" and text.startswith("ECG channel EKG1 was found by name but no heartbeat was found in "
+                                                  "it. ECG metric cannot be computed")
+    noisy = _lead_raw(np.random.default_rng(1).normal(size=5000), name="EKG1", kind="eeg")
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert "was found by name but is too noisy." in ee._ecg_by_common_name(noisy, params)[1]
+
+
+def test_gqi1_judges_an_ecg_without_a_heartbeat_as_the_noisy_one_it_was_called_before():
+    from meg_qc.calculation.metrics.summary_report_GQI import _is_noisy
+    assert _is_noisy((ee.NO_HEARTBEAT + ": it was dropped").lower())
+    assert _is_noisy("ecg channel ekg1 was found by name but no heartbeat was found in it.")
+
+
+# ── MNE's ECG filter fitted to the data (C3.5) ─────────────────────────────
+
+@pytest.mark.parametrize("sfreq", [250.0, 600.0, 800.0, 1000.0, 1200.0, 2000.0])
+def test_the_ecg_filter_is_mne_s_own_and_never_longer_than_the_data(sfreq):
+    """MNE's find_ecg_events filters with "10s", forward and back, which it
+    makes the next power of two of 10 s of samples: kept for data at least
+    that long, cut to the data's length below it."""
+    with mne.utils.use_log_level("ERROR"):
+        mne_s = len(mne.filter.create_filter(np.zeros((1, 2 ** 17)), sfreq, 5.0, 35.0, filter_length="10s",
+                                             l_trans_bandwidth=0.5, h_trans_bandwidth=0.5, phase="zero-double",
+                                             fir_window="hann", fir_design="firwin2"))
+    assert ee.physio_leads.ecg_filter_length(10 ** 7, sfreq) == mne_s
+    assert ee.physio_leads.ecg_filter_length(int(10 * sfreq) + 1, sfreq) == int(10 * sfreq) + 1
+
+
+def test_heartbeat_epochs_are_mne_s_ecg_epochs_where_its_filter_fits(meg):
+    """On data longer than MNE's filter (60 s here) the epochs are
+    create_ecg_epochs' own, event for event and value for value."""
+    picks, (tmin, tmax) = meg.channels["mag"], (-0.04, 0.04)
+    ours = refs.heartbeat_epochs(meg.raw, "ECG063", picks, tmin, tmax)
+    with mne.utils.use_log_level("ERROR"):
+        theirs = mne.preprocessing.create_ecg_epochs(meg.raw, ch_name="ECG063", picks=picks, tmin=tmin, tmax=tmax)
+    np.testing.assert_array_equal(ours.events, theirs.events)
+    np.testing.assert_array_equal(ours.get_data(), theirs.get_data())
+    assert ours.ch_names == theirs.ch_names
+
+
+def test_a_ten_second_recording_s_heartbeats_are_found_without_mne_s_filter_warning(meg):
+    """A 10 s recording (the golden G1 and G5): MNE's 16,384-tap filter at
+    1,000 Hz (8,192 here at 500 Hz) is longer than its 5,000 samples, and MNE
+    warned "distortion is likely"; the filter now fits the data, and the
+    heartbeats are still found."""
+    short = meg.raw.copy().crop(0, 9.998)
+    assert short.n_times < ee.physio_leads.ecg_filter_length(10 ** 7, short.info["sfreq"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with contextlib.redirect_stdout(io.StringIO()):
+            epochs = refs.heartbeat_epochs(short, "ECG063", meg.channels["mag"], -0.04, 0.04)
+            name, _bad, data, peaks, _words = ee.reconstruct_ecg_and_check(short, 3, 0.14, 0.6)
+            events, _sign = refs._reference_events(short.get_data(picks=["ECG063"])[0], "ECG", 500.0)
+    assert len(epochs) >= 8 and len(data) == short.n_times and len(peaks) >= 8 and len(events) >= 8
+    with pytest.warns(RuntimeWarning, match="longer than the signal"):           # MNE's own length
+        mne.preprocessing.find_ecg_events(short, ch_name="ECG063", verbose=False)
+
+
+def test_without_heartbeats_heartbeat_epochs_say_so_as_mne_does(meg):
+    raw = meg.raw.copy()
+    raw._data[raw.ch_names.index("ECG063")] = 0.0
+    with pytest.raises(ValueError, match="^No ECG events could be found.$"):
+        refs.heartbeat_epochs(raw, "ECG063", meg.channels["mag"], -0.04, 0.04)

@@ -11,6 +11,8 @@ resampled."""
 import glob
 import os
 import re
+import warnings
+from unittest import mock
 from importlib.resources import files
 from pathlib import Path
 
@@ -509,3 +511,52 @@ def test_events_found_as_recorded_keep_their_times_on_the_resampled_copy(tmp_pat
     summary = _epoched(tmp_path, _pulses(tmp_path, width=48))
     assert summary["event_summary"]["source"] == "find_events"
     assert np.allclose(summary["epoch_onset_times_s"], np.arange(1, 19), atol=1e-3)
+
+
+def _with_pulses(sfreq: float = 2400.0, seconds: float = 8.0):
+    """Four magnetometers and a stimulus channel of events a resampling to
+    1,000 Hz changes (four samples of 1, then one of 2, every 1,000 samples:
+    38 events, 32 at 1,000 Hz: six of the 2s lost)."""
+    raw = _raw(sfreq, seconds)
+    stim = np.zeros((1, raw.n_times))
+    for start in range(200, raw.n_times - 200, 1000):
+        stim[0, start:start + 4], stim[0, start + 4] = 1.0, 2.0
+    raw.add_channels([mne.io.RawArray(stim, mne.create_info(["STI101"], sfreq, "stim"), verbose=False)],
+                     force_update_info=True)
+    return raw
+
+
+def test_the_amplitude_copy_is_resampled_without_mne_s_note_on_its_stimulus_channels(capsys):
+    """C3.7: MNE warns when the events it finds on the stimulus channels
+    change with a resampling; MEEGqc finds no event on the resampled
+    amplitude copy (the epochs' events are found at the recording's own
+    rate), so that one note is left out at that call, and no other."""
+    with mne.utils.use_log_level("WARNING"), pytest.warns(RuntimeWarning, match=calc_filtering.STIM_RESAMPLED):
+        _with_pulses().resample(1000.0)
+    raw = _with_pulses()
+    # Recorded, not raised: MNE issues this note inside a try that ignores every exception.
+    with mne.utils.use_log_level("WARNING"), warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        _run(raw, _settings(apply_filtering=False), capsys)
+    assert raw.info["sfreq"] == 1000.0 and [str(w.message) for w in said] == []
+    with pytest.warns(RuntimeWarning, match="another note"), mock.patch.object(
+            raw, "resample", lambda sfreq: mne.utils.warn("another note")):
+        calc_filtering._resampled(raw, 500.0)
+    with pytest.warns(UserWarning, match="Resampling of the stim"), mock.patch.object(     # MNE's category only
+            raw, "resample", lambda sfreq: warnings.warn(calc_filtering.STIM_RESAMPLED, UserWarning)):
+        calc_filtering._resampled(raw, 500.0)
+
+
+def test_the_epochs_events_are_those_found_at_the_recording_s_own_rate():
+    """The events the epochs are cut at are found on the recording at its own
+    rate (38 here) and carried to the resampled copy's samples by their
+    times, whatever the copy's stimulus channel holds (32 events)."""
+    own, resampled = _with_pulses(), _with_pulses()
+    with mne.utils.use_log_level("ERROR"):
+        calc_filtering._resampled(resampled, 1000.0)
+        found = imq._found_events(resampled, own, ["STI101"], 0.0)
+        expected = mne.find_events(own, stim_channel=["STI101"], min_duration=0.0, uint_cast=True)
+        assert len(mne.find_events(resampled, stim_channel=["STI101"], shortest_event=1)) == 32
+    assert len(found) == len(expected) == 38
+    np.testing.assert_array_equal(found[:, 0], np.round((expected[:, 0] - own.first_samp) / 2.4).astype(int))
+    np.testing.assert_array_equal(found[:, 2], expected[:, 2])

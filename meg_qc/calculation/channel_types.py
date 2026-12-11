@@ -39,6 +39,7 @@ import re
 from typing import Dict, Optional, Sequence, Tuple
 
 import mne
+from mne.io.constants import FIFF
 
 #: channels.tsv's type (upper case) as MNE's channel type.
 BIDS_TO_MNE = {
@@ -58,6 +59,10 @@ BIDS_TO_MNE = {
 
 #: A channels.tsv type that gives none: ``n/a`` (pandas reads it as NaN), or empty.
 UNTYPED = frozenset({'N/A', 'NAN', 'NA', ''})
+
+#: channels.tsv units that are volts or a part of one (upper case, micro as U): MNE's readers convert such
+#: values to volts.
+VOLTS = frozenset({'V', 'MV', 'UV', 'NV'})
 
 #: The type words of MNE's EDF reader (``mne.io.edf.edf.CH_TYPE_MAPPING``),
 #: as MNE's channel types, but EEG and the intracranial ones.
@@ -138,6 +143,54 @@ def said(from_tsv: Dict[str, str], by_name: Dict[str, str], after: str = '') -> 
     return '. '.join(parts)
 
 
+def tsv_units(channels_df) -> Dict[str, str]:
+    """Each channel's unit in ``channels_df`` (a channels.tsv), upper case, a
+    micro sign as U (``mV`` -> ``MV``, ``µV`` -> ``UV``); none without a units
+    column."""
+    if 'units' not in channels_df:
+        return {}
+    return {str(name).strip(): str(unit).strip().replace('µ', 'u').replace('μ', 'u').upper()
+            for name, unit in zip(channels_df['name'], channels_df['units'])}
+
+
+def _reader_unit_right(reader: int, typed: int, tsv_unit: str) -> bool:
+    """Whether a retyped channel's unit is the one its reader gave it
+    (``reader``) rather than its new type's (``typed``, MNE's): a channel the
+    reader did not convert to volts (its header gives no unit) is no volts as
+    an ECG or EOG either (ds_007262's D1, typed ECG by channels.tsv); a channel
+    it read in volts, a voltage in channels.tsv, is volts as MISC too
+    (ds_007181's RIP ECG, mV). Otherwise the type's unit is right: ds007347's
+    position, snore and DC channels, typed by their names, channels.tsv giving
+    no unit, have none known."""
+    if reader == FIFF.FIFF_UNIT_NONE and typed == FIFF.FIFF_UNIT_V:
+        return True
+    return reader == FIFF.FIFF_UNIT_V and typed == FIFF.FIFF_UNIT_NONE and tsv_unit in VOLTS
+
+
+def reader_units(raw, names) -> Dict[str, Tuple[int, int]]:
+    """The unit (and its multiplier) the reader gave each channel of ``names``."""
+    return {name: (raw.info['chs'][i]['unit'], raw.info['chs'][i]['unit_mul'])
+            for name, i in ((name, raw.ch_names.index(name)) for name in names)}
+
+
+def retype(raw, changed: Dict[str, str], units: Optional[Dict[str, str]] = None,
+           reader: Optional[Dict[str, Tuple[int, int]]] = None) -> None:
+    """``raw.set_channel_types(changed)``, each channel's unit then the unit
+    of its values (C3.6). MNE gives a retyped channel its type's unit (V for
+    an ECG, EOG, EMG or EEG lead, none for MISC) and warns of each change;
+    retyping does not change the values, so where the reader's unit
+    (``reader``, else read now: :func:`reader_units`) is the right one
+    (:func:`_reader_unit_right`, ``units``: channels.tsv's, :func:`tsv_units`)
+    it is kept. MNE's note is not wanted: the types and units are what this
+    decides."""
+    reader = reader or reader_units(raw, changed)
+    raw.set_channel_types(changed, on_unit_change='ignore')
+    for name in changed:
+        ch = raw.info['chs'][raw.ch_names.index(name)]
+        if _reader_unit_right(reader[name][0], ch['unit'], (units or {}).get(name, '')):
+            ch['unit'], ch['unit_mul'] = reader[name]
+
+
 def _without_projectors_of(raw, names) -> None:
     """Remove the projectors not applied yet that hold any of the channels
     ``names`` (MNE refuses to retype a channel a projector holds), each said.
@@ -161,13 +214,15 @@ def apply_channel_types(raw, channels_df) -> str:
     if not changed:
         print('___MEGqc___: BIDS channels.tsv found: all channel types already match MNE detection.')
         return ''
+    # The readers' units before the first try: MNE may have retyped some channels before it refused one.
+    units, reader = tsv_units(channels_df), reader_units(raw, changed)
     try:
         try:
-            raw.set_channel_types(changed)
+            retype(raw, changed, units, reader)
             text = said(from_tsv, by_name)
         except RuntimeError:
             _without_projectors_of(raw, changed)
-            raw.set_channel_types(changed)
+            retype(raw, changed, units, reader)
             text = said(from_tsv, by_name, ' (after removing conflicting projectors)')
     except Exception as exc:
         text = f'Failed to apply BIDS channel type corrections: {exc}'

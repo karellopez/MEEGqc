@@ -19,7 +19,7 @@ def _eeg(names=NAMES, placed=True, seconds=10.0, sfreq=250.0):
     data = np.random.default_rng(0).normal(size=(len(names), int(seconds * sfreq))) * 1e-5
     raw = mne.io.RawArray(data, mne.create_info(list(names), sfreq, "eeg"), verbose=False)
     if placed:
-        raw.set_montage("standard_1020", on_missing="ignore", verbose=False)
+        raw.set_montage("colin27_1020", on_missing="ignore", verbose=False)
     return raw
 
 

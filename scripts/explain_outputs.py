@@ -137,7 +137,8 @@ def _text_items(rel_path: str, name: str, cells: list, va: list, vb: list, label
     """Cells that differ as text: True/False flags apart from the rest."""
     out = []
     flags = [i for i in cells if va[i].lower() in _FLAGS and vb[i].lower() in _FLAGS]
-    for kind, some in (("flags changed", flags), ("text changed", [i for i in cells if i not in set(flags)])):
+    flagged = set(flags)                                    # built once: a column can differ in a million cells
+    for kind, some in (("flags changed", flags), ("text changed", [i for i in cells if i not in flagged])):
         if some:
             first = some[0]
             out.append(item(kind, rel_path, name, count=len(some), where=str(labels[first]),
@@ -163,16 +164,18 @@ def _rows_changed(rel_path: str, a, b) -> dict:
     _, lb = _row_labels(b)
     facts = {"count": abs(len(a) - len(b)), "example": f"rows {len(a)} -> {len(b)}"}
     if label is not None:
-        gone, added = [str(x) for x in la if x not in set(lb)], [str(x) for x in lb if x not in set(la)]
+        in_a, in_b = set(la), set(lb)                       # built once: a table can hold a million rows
+        gone, added = [str(x) for x in la if x not in in_b], [str(x) for x in lb if x not in in_a]
         facts["example"] += "".join(f"; {what} {', '.join(names[:6])}{' ...' if len(names) > 6 else ''}"
                                     for what, names in (("gone", gone), ("added", added)) if names)
     return item("rows changed", rel_path, label or "", **facts)
 
 
 def _columns_on_one_side(rel_path: str, a, b) -> list[dict]:
+    in_a, in_b = set(a.columns), set(b.columns)
     return [item(kind, rel_path, ", ".join(cols[:8]), count=len(cols))
-            for kind, cols in (("column gone", [c for c in a.columns if c not in set(b.columns)]),
-                               ("column added", [c for c in b.columns if c not in set(a.columns)])) if cols]
+            for kind, cols in (("column gone", [c for c in a.columns if c not in in_b]),
+                               ("column added", [c for c in b.columns if c not in in_a])) if cols]
 
 
 def table_changes(pa: Path, pb: Path, rel_path: str) -> list[dict]:
@@ -182,7 +185,8 @@ def table_changes(pa: Path, pb: Path, rel_path: str) -> list[dict]:
     out = _columns_on_one_side(rel_path, a, b)
     if len(a) != len(b):
         return out + [_rows_changed(rel_path, a, b)]
-    common = [c for c in a.columns if c in set(b.columns)]
+    in_b = set(b.columns)
+    common = [c for c in a.columns if c in in_b]
     a2, _ = co._align(a[common], rel_path)
     b2, _ = co._align(b[common], rel_path)
     _, labels = _row_labels(a2)

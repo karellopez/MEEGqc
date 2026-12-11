@@ -8,7 +8,9 @@ from scipy.stats import pearsonr
 from typing import List, Optional, Union
 from meg_qc.plotting.universal_html_report import simple_metric_basic
 from meg_qc.plotting.universal_plots import get_tit_and_unit
+from meg_qc.calculation.channel_types import retype
 from meg_qc.calculation.metrics import blinks, physio_leads
+from meg_qc.calculation.metrics.physio_leads import find_heartbeats
 
 
 def _widths_at_half(ch_data: np.ndarray, peaks: np.ndarray, baseline: float, reach: int) -> np.ndarray:
@@ -98,6 +100,11 @@ def check_3_conditions(ch_data: Union[List, np.ndarray], fs: int, ecg_or_eog: st
     height = np.mean(ch_data) + height_multiplier * np.std(ch_data)
     peaks, _ = find_peaks(ch_data, height=height, distance=round(0.5 * fs)) #assume there are no peaks within 0.5 seconds from each other.
     peaks = without_edge_waves(ch_data, peaks, round(0.5 * fs))
+    if not len(peaks):
+        # No heartbeat (or blink) found in the channel: the conditions are about its peaks, so none is judged
+        # (C3.3; before, the amplitude spread of no peaks was NaN and the channel was called noisy).
+        print(f'___MEGqc___: No peak rises above the mean + {height_multiplier} standard deviations of the channel.')
+        return {'similar_ampl': None, 'no_breaks': None, 'no_bursts': None}, peaks
 
     # scale ecg data between 0 and 1: here we dont care about the absolute values. important is the pattern: 
     # are the peak magnitudes the same on average or not? Since absolute values and hence mean and std 
@@ -214,10 +221,24 @@ def detect_noisy_ecg(raw: mne.io.Raw, ecg_ch: str,  ecg_or_eog: str, n_breaks_bu
     else:
         bad_ecg_eog[ecg_ch] = 'bad'
 
-    ecg_eval_str = 'Overall ' + bad_ecg_eog[ecg_ch] + ' ' + ecg_or_eog + ' channel: ' + ecg_ch + ': \n - Peaks have similar amplitude: ' + str(ecg_eval["similar_ampl"]) + ' \n - No breaks (too long distances between peaks): ' + str(ecg_eval["no_breaks"]) + ' \n - No bursts (too short distances between peaks): ' + str(ecg_eval["no_bursts"]) + '\n'
+    ecg_eval_str = ('Overall ' + bad_ecg_eog[ecg_ch] + ' ' + ecg_or_eog + ' channel: ' + ecg_ch + ':'
+                    + conditions_words(ecg_eval, ecg_or_eog, len(peaks), height_multiplier))
     print('___MEGqc___: ', ecg_eval_str)
 
     return bad_ecg_eog, ch_data, peaks, ecg_eval_str
+
+
+def conditions_words(ecg_eval: dict, ecg_or_eog: str, n_peaks: int, height_multiplier: float) -> str:
+    """The conditions of :func:`check_3_conditions` in the report's words;
+    for a channel without a peak (``n_peaks`` 0), that no heartbeat (or
+    blink) was found in it and its conditions are not judged."""
+    if not n_peaks:
+        what = 'heartbeat' if ecg_or_eog.upper() == 'ECG' else 'blink'
+        return (f' \n - No {what} found: no peak rises above the mean + {height_multiplier} standard deviations '
+                f'of the channel, so the amplitudes of its peaks, breaks and bursts are not judged.\n')
+    return (' \n - Peaks have similar amplitude: ' + str(ecg_eval["similar_ampl"]) + ' \n - No breaks (too long '
+            'distances between peaks): ' + str(ecg_eval["no_breaks"]) + ' \n - No bursts (too short distances '
+            'between peaks): ' + str(ecg_eval["no_bursts"]) + '\n')
 
 
 def find_epoch_peaks(ch_data: np.ndarray, thresh_lvl_peakfinder: float):
@@ -1108,13 +1129,30 @@ def find_affected_by_correlation(mean_rwave: np.ndarray, artif_per_ch: List):
         mean_rwave_trimmed = mean_rwave[:min_len]
         for ch in artif_per_ch:
             smoothed = ch.artif_data_smoothed[:min_len] if ch.artif_data_smoothed is not None else np.zeros(min_len)
-            ch.corr_coef, ch.p_value = pearsonr(smoothed, mean_rwave_trimmed)
+            ch.corr_coef, ch.p_value = _correlation(smoothed, mean_rwave_trimmed)
         return artif_per_ch
 
     for ch in artif_per_ch:
-        ch.corr_coef, ch.p_value = pearsonr(ch.artif_data_smoothed, mean_rwave)
+        ch.corr_coef, ch.p_value = _correlation(ch.artif_data_smoothed, mean_rwave)
     
     return artif_per_ch
+
+
+def is_flat(values) -> bool:
+    """Whether an average over the events does not vary (every value equal,
+    or not a number): a flat channel's, which has no correlation with a wave
+    (Pearson's r divides by its spread) and no peak."""
+    return not np.ptp(np.asarray(values, dtype=float)) > 0
+
+
+def _correlation(average, wave) -> tuple:
+    """Pearson's r of a channel's average with the mean wave, and its
+    p-value; ``(None, None)`` for a flat average (:func:`is_flat`), whose r
+    is not defined: the channel is not ranked (C3.2; scipy gave NaN, which
+    reached the SimpleMetrics JSON)."""
+    if is_flat(average):
+        return None, None
+    return pearsonr(average, wave)
 
 
 def rms_amplitude(wave):
@@ -1226,7 +1264,8 @@ def find_affected_by_similarity_score(artif_per_ch: List):
     """
 
     for ch in artif_per_ch:
-        ch.similarity_score = abs(ch.corr_coef) * abs(ch.amplitude_ratio)
+        # A flat channel has no correlation (:func:`_correlation`), so no similarity either.
+        ch.similarity_score = None if ch.corr_coef is None else abs(ch.corr_coef) * abs(ch.amplitude_ratio)
 
     return artif_per_ch
 
@@ -1418,11 +1457,28 @@ def unranked_type_note(m_or_g: str, kind: str, artif_per_ch: List) -> str:
     events is flat (it does not vary, so it has no correlation with the wave
     and no peak to align the wave with). ``''`` when a channel varies. Said
     in the log too; the type's ranking holds it instead of channels."""
-    if any(np.ptp(np.asarray(ch.artif_data)) > 0 for ch in artif_per_ch):
+    if not all(is_flat(ch.artif_data) for ch in artif_per_ch):
         return ''
     events = 'heartbeats' if kind == 'ECG' else 'blinks'
     note = (f'No {_TYPE_WORDS.get(m_or_g, m_or_g)} is ranked against the mean {kind} wave: every one is flat '
             f'at the {events} (its average over them does not vary).')
+    print('___MEGqc___: ' + note)
+    return note
+
+
+def flat_channels_note(kind: str, artif_per_ch: List) -> str:
+    """The sentence for the channels of a type that is ranked whose own
+    average over the events is flat (:func:`is_flat`): they are not ranked,
+    having no correlation with the wave, and their place in the ranking
+    says so (:func:`make_dict_global_ECG_EOG`); the other channels are
+    ranked as they are. ``''`` without such a channel. Said in the log too."""
+    flat = [ch.name for ch in artif_per_ch if is_flat(ch.artif_data)]
+    if not flat:
+        return ''
+    events = 'heartbeats' if kind == 'ECG' else 'blinks'
+    who = f'{flat[0]} is' if len(flat) == 1 else f'{", ".join(flat[:-1])} and {flat[-1]} are'
+    note = (f'{who} not ranked against the mean {kind} wave: flat at the {events} (the average over them '
+            f'does not vary, so it has no correlation with the wave).')
     print('___MEGqc___: ' + note)
     return note
 
@@ -1470,13 +1526,29 @@ def make_dict_global_ECG_EOG(channels_ranked: List, use_method: str):
         else:
             metric_global_content = {'details':  None}
     elif _is_correlation_method(use_method):
-        all_affected_channels_sorted = sorted(channels_ranked, key=lambda ch: abs(ch.corr_coef), reverse=True)
-        affected_chs = {ch.name: [ch.corr_coef, ch.p_value] for ch in all_affected_channels_sorted}
-        metric_global_content = {'details':  affected_chs}
+        metric_global_content = _correlation_ranking(channels_ranked)
     else:
         raise ValueError(f'Unknown method_used: {use_method!r}')
 
     return metric_global_content
+
+
+#: Why a channel is not ranked (:func:`flat_channels_note`), as its ranking block says it.
+NOT_RANKED_FLAT = 'flat: its average over the events does not vary, so it has no correlation with the wave'
+
+
+def _correlation_ranking(channels: List) -> dict:
+    """A type's ranking block: ``details``, every channel with a correlation
+    as ``name: [r, p]`` from the largest |r| to the smallest; and, when the
+    type has flat channels (no correlation: :func:`_correlation`),
+    ``not_ranked``, each with why (C3.2: their NaN reached the JSON file)."""
+    ranked = sorted((ch for ch in channels if ch.corr_coef is not None), key=lambda ch: abs(ch.corr_coef),
+                    reverse=True)
+    block = {'details': {ch.name: [ch.corr_coef, ch.p_value] for ch in ranked}}
+    flat = [ch.name for ch in channels if ch.corr_coef is None]
+    if flat:
+        block['not_ranked'] = {name: NOT_RANKED_FLAT for name in flat}
+    return block
 
 
 def make_simple_metric_ECG_EOG(channels_ranked: dict, m_or_g_chosen: List, ecg_or_eog: str, avg_artif_str: dict, use_method: str):
@@ -1604,6 +1676,11 @@ def _noisy_ecg_checked(raw: mne.io.Raw, ecg_ch_name: str, ecg_params: dict):
                             height_multiplier=ecg_params['height_multiplier'])
 
 
+#: What the ECG text says of a recorded ECG channel without a heartbeat (no peak above the mean +
+#: height_multiplier std): GQI 1 judges such a reference as the noisy one it was called before (C3.3).
+NO_HEARTBEAT = 'No heartbeat was found in the ECG channel'
+
+
 def _recorded_ecg(raw: mne.io.Raw, ecg_params: dict, ecg_ch_names: List[str]) -> tuple:
     """The first of the recorded ECG channels, checked: used when good; when
     noisy, dropped (the ECG then reconstructed) unless ``drop_bad_ch`` is
@@ -1616,14 +1693,19 @@ def _recorded_ecg(raw: mne.io.Raw, ecg_params: dict, ecg_ch_names: List[str]) ->
 
     bad_ecg_eog, ecg_data, event_indexes, ecg_eval_str = _noisy_ecg_checked(raw, ecg_ch_name, ecg_params)
 
-    if bad_ecg_eog[ecg_ch_name] == 'bad':  # ecg channel present but noisy:
+    if bad_ecg_eog[ecg_ch_name] == 'bad':  # ecg channel present but noisy, or without a heartbeat:
+        # A channel without a peak above the mean + height_multiplier std carries no heartbeat: said so (C3.3),
+        # and it is dropped (the ECG then reconstructed) or kept as a noisy one is.
         if ecg_params.get('drop_bad_ch', True):
-            ecg_str = 'ECG channel data is too noisy and was dropped from the analysis. Consider checking the quality of the ECG channel on your recording device. \n'
+            ecg_str = ((NO_HEARTBEAT + ': it was' if not len(event_indexes) else 'ECG channel data is too noisy and was')
+                       + ' dropped from the analysis. Consider checking the quality of the ECG channel on your '
+                       'recording device. \n')
             print('___MEGqc___: ', ecg_str)
             raw.drop_channels(ecg_ch_name)
             use_method = 'correlation_reconstructed'
         else:
-            ecg_str = 'ECG channel data is noisy, but drop_bad_ch=False so recorded ECG is still used for heartbeat detection. \n'
+            ecg_str = ((NO_HEARTBEAT + ',' if not len(event_indexes) else 'ECG channel data is noisy,')
+                       + ' but drop_bad_ch=False so recorded ECG is still used for heartbeat detection. \n')
             print('___MEGqc___: ', ecg_str)
             use_method = 'correlation_recorded'
         # TODO: here in case the recorded ECG was bad - we try to reconstruct. Think of this logic.
@@ -1640,15 +1722,16 @@ _COMMON_ECG_NAMES = ['ECG', 'EKG', 'ecg', 'ekg', 'ECG1', 'ECG2', 'EKG1', 'EKG2',
 
 
 def _retyped_as_ecg(raw: mne.io.Raw, ecg_ch_name: str) -> Optional[str]:
-    """The channel ``ecg_ch_name`` retyped ECG so MNE recognizes it; when a
-    projector holding it stops that (an 'Average EEG reference'), those
+    """The channel ``ecg_ch_name`` retyped ECG so MNE recognizes it, its unit
+    the unit of its values (:func:`meg_qc.calculation.channel_types.retype`);
+    when a projector holding it stops that (an 'Average EEG reference'), those
     projectors removed first. None, or the report's words when it cannot be
     retyped."""
     # If the channel is part of an SSP projector (e.g. 'Average
     # EEG reference'), we need to remove those projectors first,
     # otherwise set_channel_types will raise RuntimeError.
     try:
-        raw.set_channel_types({ecg_ch_name: 'ecg'})
+        retype(raw, {ecg_ch_name: 'ecg'})
     except RuntimeError:
         # Remove the projectors not applied yet that contain this channel
         # (MNE refuses an assignment of info['projs']: del_proj), and retry; an
@@ -1661,7 +1744,7 @@ def _retyped_as_ecg(raw: mne.io.Raw, ecg_ch_name: str) -> Optional[str]:
         for index in reversed(holding):
             raw.del_proj(index)
         try:
-            raw.set_channel_types({ecg_ch_name: 'ecg'})
+            retype(raw, {ecg_ch_name: 'ecg'})
         except Exception as exc2:
             print(f'___MEGqc___: Still cannot retype {ecg_ch_name}: {exc2}')
             return (f'ECG channel {ecg_ch_name} found but cannot be '
@@ -1694,7 +1777,8 @@ def _ecg_by_common_name(raw: mne.io.Raw, ecg_params: dict) -> tuple:
     if bad_ecg_eog[ecg_ch_name] == 'good':
         ecg_str = ecg_ch_name + ' is used to identify heartbeats (detected by common name). \n'
         return 'correlation_recorded', ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str
-    ecg_str = (f'ECG channel {ecg_ch_name} was found by name but is too noisy. '
+    problem = 'no heartbeat was found in it' if not len(event_indexes) else 'is too noisy'
+    ecg_str = (f'ECG channel {ecg_ch_name} was found by name but {problem}. '
                'ECG metric cannot be computed for EEG-only data without a good ECG channel. \n')
     return 'no_ecg', ecg_str, ecg_ch_name, ecg_data, event_indexes, ecg_eval_str
 
@@ -1890,7 +1974,7 @@ def reconstruct_ecg_and_check(raw: mne.io.Raw, n_breaks_bursts_allowed_per_10min
     ecg_ch = 'Reconstructed_ECG_ch'
     sfreq = raw.info['sfreq']
 
-    _, _, _, ecg_data = mne.preprocessing.find_ecg_events(raw, return_ecg=True)
+    _, _, _, ecg_data = find_heartbeats(raw, return_ecg=True)
     # here the RECONSTRUCTED ecg data will be outputted (based on magnetometers), 
     # and only if u set return_ecg=True and no real ecg channel present).
     ecg_data = ecg_data[0]
@@ -1905,7 +1989,8 @@ def reconstruct_ecg_and_check(raw: mne.io.Raw, n_breaks_bursts_allowed_per_10min
     else:
         bad_ecg_eog[ecg_ch] = 'bad'
 
-    ecg_eval_str = 'Overall ' + bad_ecg_eog[ecg_ch] + ' '  + ecg_ch + ' : \n - Peaks have similar amplitude: ' + str(ecg_eval["similar_ampl"]) + ' \n - No breaks (too long distances between peaks): ' + str(ecg_eval["no_breaks"]) + ' \n - No bursts (too short distances between peaks): ' + str(ecg_eval["no_bursts"]) + '\n'
+    ecg_eval_str = ('Overall ' + bad_ecg_eog[ecg_ch] + ' '  + ecg_ch + ' :'
+                    + conditions_words(ecg_eval, 'ECG', len(peaks), height_multiplier))
     print('___MEGqc___: ', ecg_eval_str)
 
     return ecg_ch, bad_ecg_eog, ecg_data, peaks, ecg_eval_str

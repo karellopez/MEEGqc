@@ -600,6 +600,7 @@
    "meg_qc.timing"
   ],
   "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py": [
+   "meg_qc.calculation.channel_types",
    "meg_qc.calculation.metrics.blinks",
    "meg_qc.calculation.metrics.physio_leads",
    "meg_qc.plotting.universal_html_report",
@@ -1338,7 +1339,8 @@
   ],
   "meg_qc/calculation/gqi2/__init__.py": [],
   "meg_qc/calculation/gqi2/amplitude.py": [
-   "meg_qc.calculation.gqi2.definitions"
+   "meg_qc.calculation.gqi2.definitions",
+   "meg_qc.calculation.loading"
   ],
   "meg_qc/calculation/gqi2/attempt.py": [
    "meg_qc.calculation.gqi2.definitions",
@@ -1469,11 +1471,11 @@
   "meg_qc/bids_digitization.py": 9,
   "meg_qc/bids_files.py": 8,
   "meg_qc/calculation/brain_areas.py": 9,
-  "meg_qc/calculation/channel_types.py": 21,
-  "meg_qc/calculation/eeg_reference.py": 21,
+  "meg_qc/calculation/channel_types.py": 25,
+  "meg_qc/calculation/eeg_reference.py": 24,
   "meg_qc/calculation/filtering.py": 8,
   "meg_qc/calculation/initial_meg_qc.py": 7,
-  "meg_qc/calculation/loading.py": 20,
+  "meg_qc/calculation/loading.py": 23,
   "meg_qc/calculation/lobes.py": 8,
   "meg_qc/calculation/meg_qc_pipeline.py": 4,
   "meg_qc/calculation/metrics/ECG_EOG_meg_qc.py": 6,
@@ -1489,14 +1491,14 @@
   "meg_qc/calculation/metrics/physio_leads.py": 15,
   "meg_qc/calculation/metrics/summary_report_GQI.py": 5,
   "meg_qc/calculation/objects.py": 23,
-  "meg_qc/calculation/positions.py": 58,
+  "meg_qc/calculation/positions.py": 61,
   "meg_qc/calculation/preparation.py": 8,
   "meg_qc/calculation/raw_recordings.py": 5,
   "meg_qc/calculation/recording_progress.py": 5,
   "meg_qc/calculation/recording_size.py": 6,
   "meg_qc/calculation/references.py": 5,
   "meg_qc/calculation/resource_budget.py": 5,
-  "meg_qc/calculation/robust_reference.py": 22,
+  "meg_qc/calculation/robust_reference.py": 25,
   "meg_qc/calculation/settings_reading.py": 12,
   "meg_qc/create_dataset_plots.py": 0,
   "meg_qc/create_dataset_qc_plots.py": 0,
@@ -1618,7 +1620,7 @@
   "meg_qc/report/subject.py": 15,
   "meg_qc/report/surfaces.py": 37,
   "meg_qc/summaries.py": 48,
-  "meg_qc/systems.py": 71,
+  "meg_qc/systems.py": 74,
   "meg_qc/test.py": 2,
   "meg_qc/timing.py": 77,
   "meg_qc/calculation/gqi2/__init__.py": 0,

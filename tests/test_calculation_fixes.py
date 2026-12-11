@@ -22,12 +22,14 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import warnings
 from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from mne.io.constants import FIFF
 
 from meg_qc.calculation import channel_types as ct
 from meg_qc.calculation import initial_meg_qc as imq
@@ -318,6 +320,75 @@ def test_a_projector_holding_a_retyped_channel_is_removed_first_or_the_failure_s
                    "projectors): ECG→ecg"
     assert raw.get_channel_types()[-1] == "ecg" and not raw.info["projs"]
     assert 'Removing projector "empty room PCA-v1"' in capsys.readouterr().out
+
+
+def _units(raw) -> dict:
+    return {ch["ch_name"]: int(ch["unit"]) for ch in raw.info["chs"]}
+
+
+def test_a_retyped_channel_keeps_the_unit_of_its_values_and_mne_does_not_warn():
+    """C3.6. MNE gives a retyped channel its type's unit and warns of the
+    change. D1 (ds_007262: no unit in its header, read unscaled, typed MISC
+    by MNE) typed ECG stays without a unit, not volts; RIP ECG (ds_007181: mV
+    in its header and channels.tsv, read in volts) typed MISC stays in volts;
+    POS (ds007347: typed MISC by its name, channels.tsv giving no unit) has
+    MISC's none: no unit is known."""
+    names = ["D1", "RIP ECG", "POS", "Cz"]
+    raw = mne.io.RawArray(np.random.default_rng(4).normal(0, 1e-5, (4, 500)),
+                          mne.create_info(names, SFREQ, ["misc", "eeg", "eeg", "eeg"]), verbose=False)
+    assert _units(raw) == {"D1": FIFF.FIFF_UNIT_NONE, "RIP ECG": FIFF.FIFF_UNIT_V, "POS": FIFF.FIFF_UNIT_V,
+                           "Cz": FIFF.FIFF_UNIT_V}
+    frame = pd.DataFrame({"name": names, "type": ["ECG", "MISC", "n/a", "EEG"], "units": ["n/a", "mV", "n/a", "µV"]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        said = ct.apply_channel_types(raw, frame)
+    assert said == ("Corrected channel types from BIDS channels.tsv for 2 channel(s): D1→ecg, RIP ECG→misc. Typed by "
+                    "their names, channels.tsv giving no type (n/a), 1 channel(s): POS→misc")
+    assert raw.get_channel_types() == ["ecg", "misc", "misc", "eeg"]
+    assert _units(raw) == {"D1": FIFF.FIFF_UNIT_NONE, "RIP ECG": FIFF.FIFF_UNIT_V, "POS": FIFF.FIFF_UNIT_NONE,
+                           "Cz": FIFF.FIFF_UNIT_V}
+    assert raw.info["chs"][1]["unit_mul"] == 0
+    assert ct.tsv_units(frame) == {"D1": "N/A", "RIP ECG": "MV", "POS": "N/A", "Cz": "UV"}
+    assert ct.tsv_units(pd.DataFrame({"name": ["A"], "units": ["\u03bcV"]})) == {"A": "UV"}
+    assert ct.tsv_units(frame[["name", "type"]]) == {}
+
+
+def test_the_readers_units_are_those_before_mne_retyped_a_channel_and_refused_the_next():
+    """MNE retypes the channels one by one and refuses one a projector holds:
+    the first may be retyped already when the projector is removed and all
+    are retyped again; its unit is still the one its reader gave it."""
+    names = ["D1", "E3", "E4", "E5", "E6", "E7", "E8", "ECG", "RESP"]
+    raw = mne.io.RawArray(np.random.default_rng(0).normal(0, 1e-5, (9, 500)),
+                          mne.create_info(names, SFREQ, ["misc"] + ["eeg"] * 8), verbose=False)
+    raw.add_proj([_projector(names[1:], np.ones(8))], verbose=False)
+    frame = pd.DataFrame({"name": ["D1", "ECG", "RESP"], "type": ["ECG", "ECG", "MISC"], "units": ["n/a", "uV", "mV"]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        said = ct.apply_channel_types(raw, frame)
+    assert "(after removing conflicting projectors)" in said
+    assert [raw.get_channel_types()[i] for i in (0, 7, 8)] == ["ecg", "ecg", "misc"]
+    assert [_units(raw)[name] for name in ("D1", "ECG", "RESP")] == [FIFF.FIFF_UNIT_NONE, FIFF.FIFF_UNIT_V,
+                                                                    FIFF.FIFF_UNIT_V]
+
+
+def test_only_a_unit_the_new_type_would_get_wrong_is_the_reader_s():
+    """A channel the reader read in another unit than volts or none (a
+    magnetometer's tesla) typed EEG takes MNE's unit for EEG; a unit the
+    reader kept keeps its multiplier too."""
+    raw = mne.io.RawArray(np.zeros((2, 10)), mne.create_info(["MEG0111", "D1"], SFREQ, ["mag", "misc"]),
+                          verbose=False)
+    raw.info["chs"][1]["unit_mul"] = -3
+    ct.retype(raw, {"MEG0111": "eeg", "D1": "ecg"})
+    assert _units(raw) == {"MEG0111": FIFF.FIFF_UNIT_V, "D1": FIFF.FIFF_UNIT_NONE}
+    assert raw.info["chs"][1]["unit_mul"] == -3 and raw.info["chs"][0]["unit_mul"] == 0
+
+
+def test_an_eeg_recording_s_ecg_found_by_name_keeps_the_unit_of_its_values():
+    raw = mne.io.RawArray(np.zeros((2, 10)), mne.create_info(["Cz", "ECG"], SFREQ, ["eeg", "misc"]), verbose=False)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert ee._retyped_as_ecg(raw, "ECG") is None
+    assert raw.get_channel_types() == ["eeg", "ecg"] and _units(raw)["ECG"] == FIFF.FIFF_UNIT_NONE
 
 
 def test_more_than_ten_corrections_are_said_with_an_ellipsis():

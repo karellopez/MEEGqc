@@ -315,7 +315,9 @@ def _correlation_table(data: dict, section: str, contamination_key: str, thresho
 
 def _is_noisy(desc: str) -> bool:
     """Return ``True`` if the description indicates a noisy channel."""
-    noisy_markers = ["too noisy", "does not have expected", "can not be detected"]
+    # An ECG channel in which no heartbeat was found (ECG_EOG_meg_qc.NO_HEARTBEAT) was called too noisy up to
+    # C3.3, and is judged as it was then.
+    noisy_markers = ["too noisy", "does not have expected", "can not be detected", "no heartbeat was found"]
     return any(m in desc for m in noisy_markers)
 
 

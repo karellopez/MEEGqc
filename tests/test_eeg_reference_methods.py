@@ -23,7 +23,7 @@ def _eeg(names=NAMES, seconds=20.0, sfreq=250.0, seed=0, placed=True, dig=True):
     points when ``dig``, else as channel positions only)."""
     rng = np.random.default_rng(seed)
     n = int(seconds * sfreq)
-    positions = mne.channels.make_standard_montage("standard_1020").get_positions()["ch_pos"]
+    positions = mne.channels.make_standard_montage("colin27_1020").get_positions()["ch_pos"]
     pos = np.array([positions[name] for name in names])
     # Six smooth sources mixed by distance, as the robust average's tests make a cap.
     weights = np.exp(-np.linalg.norm(pos[:, None] - pos[None, ::3][:, :6], axis=2) / 0.05)

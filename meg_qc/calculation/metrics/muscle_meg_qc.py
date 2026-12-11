@@ -221,10 +221,33 @@ def attach_dummy_data(raw: mne.io.Raw, attach_seconds: int = 5):
 
 
 def _mirrored(piece: mne.io.Raw) -> mne.io.Raw:
-    """``piece`` loaded, its samples in the reverse order."""
+    """``piece`` loaded, its samples in the reverse order, and its marks with
+    them (:func:`_mirror_marks`)."""
     piece.load_data()
     piece._data = np.ascontiguousarray(np.flip(piece._data, axis=1))
+    _mirror_marks(piece)
     return piece
+
+
+def _mirror_marks(piece: mne.io.Raw) -> None:
+    """The marks of ``piece`` (the recording's within it: a crop keeps them)
+    turned around with its samples: a mark from ``t`` to ``t + d`` seconds
+    from its start is put from ``T - t - d`` to ``T - t`` (``T`` its length),
+    so in an attached end a mark lies on the mirror image of the samples it
+    marks in the recording (C3.10). Before, the marks stayed where they were:
+    a bad mark took a stretch of the end out of the z-score (MNE's
+    ``reject_by_annotation``) and left in the mirror of the stretch the
+    recording has out of it."""
+    marks = piece.annotations
+    if not len(marks):
+        return
+    length = piece.n_times / piece.info['sfreq']
+    from_start = np.asarray(marks.onset) - piece.first_time
+    # MNE reads onsets from the measurement's start when the recording has a date, else from its first sample.
+    start = piece.first_time if marks.orig_time is not None else 0.0
+    onsets = start + length - from_start - np.asarray(marks.duration)
+    piece.set_annotations(mne.Annotations(onsets, marks.duration, marks.description, orig_time=marks.orig_time,
+                                          ch_names=marks.ch_names, extras=marks.extras))
 
 
 def _drop_join_marks(raw: mne.io.Raw, joins: np.ndarray) -> None:

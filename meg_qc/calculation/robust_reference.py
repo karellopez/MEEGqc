@@ -174,6 +174,17 @@ def _per_channel(stage: _Stage, idx: np.ndarray, fn) -> np.ndarray:
     return np.concatenate(out) if out else np.zeros(0)
 
 
+def _z_scores(values: np.ndarray, center: float, spread: float) -> np.ndarray:
+    """``(values - center) / spread``. Without a spread (one usable channel,
+    or channels all alike: 0) no channel can be judged against the others:
+    every one gets NaN, which the criteria count as broken, as PyPREP's
+    division by 0 does (its 0 / 0 is NaN, its x / 0 infinite), without the
+    division (C3.9: numpy warned)."""
+    if spread > 0:
+        return (values - center) / spread
+    return np.full(np.shape(values), np.nan)
+
+
 def noisy_channels(stage: _Stage, names: Sequence[str], manual: Sequence[str], sfreq: float,
                    settings: Dict[str, float]) -> Dict[str, List[str]]:
     """PREP's broken channels of one pass (PyPREP's ``NoisyChannels`` with
@@ -200,7 +211,7 @@ def noisy_channels(stage: _Stage, names: Sequence[str], manual: Sequence[str], s
     amplitudes = _per_channel(stage, idx, lambda s, _f: _iqr(s, axis=1) * IQR_TO_SD)
     z = np.zeros(n)
     if len(idx):
-        z[usable] = (amplitudes - np.nanmedian(amplitudes)) / (_iqr(amplitudes) * IQR_TO_SD)
+        z[usable] = _z_scores(amplitudes, np.nanmedian(amplitudes), _iqr(amplitudes) * IQR_TO_SD)
     out["deviation"] = names[np.isnan(z) | (np.abs(z) > settings["robust_deviation_threshold"])].tolist()
 
     # High-frequency noise: the part above 50 Hz over the part below.
@@ -208,7 +219,7 @@ def noisy_channels(stage: _Stage, names: Sequence[str], manual: Sequence[str], s
     if sfreq > 100 and len(idx):
         noisiness = _per_channel(stage, idx, lambda s, f: _mad(s - f, axis=1) / _mad(f, axis=1))
         median = np.nanmedian(noisiness)
-        z[usable] = (noisiness - median) / (np.median(np.abs(noisiness - median)) * MAD_TO_SD)
+        z[usable] = _z_scores(noisiness, median, np.median(np.abs(noisiness - median)) * MAD_TO_SD)
     out["hf_noise"] = names[np.isnan(z) | (z > settings["robust_hf_noise_threshold"])].tolist()
 
     corr, dropout = _correlation(stage, idx, n, sfreq, settings)

@@ -166,6 +166,46 @@ def test_the_attached_ends_and_the_recording_are_one_signal_its_own_marks_kept(c
     assert "Filtering raw data in 1 contiguous segment" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("first_samp, dated", [(0, False), (12_345, False), (250, True)])
+def test_a_mark_within_an_end_lies_on_the_mirror_image_of_what_it_marks(first_samp, dated):
+    """A mark of the recording within its first or last 3 s is copied into
+    the attached end (the crop keeps it): it lies there on the mirror image
+    of the samples it marks, so MNE's ``reject_by_annotation`` leaves out of
+    the z-score the mirror of what it leaves out of the recording (C3.10).
+    Before, the copy stayed where it was in the end, beside them."""
+    sfreq, n = 500.0, 1500
+    data = np.random.default_rng(2).normal(size=(1, 10_000))
+    raw = mne.io.RawArray(data, mne.create_info(["MEG0111"], sfreq, ["mag"]), first_samp=first_samp, verbose=False)
+    if dated:
+        raw.set_meas_date(1_700_000_000.0)
+    # within the first 3 s, across its end, within the last 3 s, and one between them (not copied)
+    # MNE reads onsets from the measurement's start when the recording has a date, else from its first sample.
+    raw.set_annotations(mne.Annotations(np.array([0.5, 2.6, 17.2, 9.0]) + (raw.first_time if dated else 0.0),
+                                        [0.4, 0.8, 1.1, 0.3],
+                                        ["BAD_a", "BAD_b", "BAD_c", "BAD_d"],
+                                        orig_time=raw.info["meas_date"]))
+    kept = raw.get_data(reject_by_annotation="NaN")[0]
+    padded = muscle.attach_dummy_data(raw.copy(), 3)
+    marked = np.isnan(padded.get_data(reject_by_annotation="NaN")[0])
+    own = np.isnan(kept)
+    np.testing.assert_array_equal(marked[n:-n], own)
+    np.testing.assert_array_equal(marked[:n], own[:n][::-1])
+    np.testing.assert_array_equal(marked[-n:], own[-n:][::-1])
+    assert marked[:n].sum() > 0 and marked[-n:].sum() > 0
+    assert sorted(a["description"] for a in padded.annotations) == ["BAD_a", "BAD_a", "BAD_b", "BAD_b", "BAD_c",
+                                                                    "BAD_c", "BAD_d"]
+
+
+def test_a_mark_mirrored_into_an_end_keeps_its_channels_and_extras():
+    raw = mne.io.RawArray(np.zeros((2, 5000)), mne.create_info(["MEG0111", "MEG0121"], 500.0, ["mag", "mag"]),
+                          verbose=False)
+    raw.set_annotations(mne.Annotations([0.5], [0.4], ["BAD_one"], ch_names=[("MEG0121",)],
+                                        extras=[{"rater": "R1"}]))
+    marks = muscle.attach_dummy_data(raw.copy(), 3).annotations
+    assert [(round(a["onset"], 3), a["ch_names"], a["extras"]) for a in marks] == [
+        (2.1, ("MEG0121",), {"rater": "R1"}), (3.5, ("MEG0121",), {"rater": "R1"})]
+
+
 def test_the_scores_are_those_of_the_recording_filtered_as_one_signal_with_its_mirrored_ends(tmp_path):
     """The muscle z-scores against MNE's filters on the mirror-padded
     recording as one array (numpy padding, mne.filter, scipy's z-score): the

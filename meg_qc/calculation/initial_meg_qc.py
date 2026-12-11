@@ -21,7 +21,7 @@ from meg_qc.calculation.lobes import (
     _eeg_lobes_by_position, add_3d_ch_locations, assign_channels_properties, sort_channels_by_lobe,
 )
 from meg_qc.calculation.loading import (
-    EEG_TYPES, PreparedRecording, choose_channels, first_split_part, load_data, prepare_header_placed,
+    EEG_TYPES, PreparedRecording, choose_channels, crop_of_file, first_split_part, load_data, prepare_header_placed,
     references_eeg,
 )
 from meg_qc.calculation.preparation import amplitude_check, projectors, remove_chpi
@@ -1053,7 +1053,8 @@ def initial_processing(default_settings: dict, filtering_settings: dict, epochin
     # Crop the data to calculate faster. The recording is read lazily, so
     # the copy is of the header only; with no crop there is no copy at all.
     tmin, tmax, whole_recording = _crop_of(raw, default_settings)
-    raw_cropped = raw if whole_recording else raw.copy().crop(tmin=tmin, tmax=tmax)
+    # (An EDF of mixed rates is read now, from whole records: loading.crop_of_file.)
+    raw_cropped = raw if whole_recording else crop_of_file(raw, tmin, tmax)
 
     stim_deriv, stim_channel_event_counts = stim_data_to_df(raw_cropped, epoching_params)
 

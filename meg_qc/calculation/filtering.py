@@ -1,6 +1,7 @@
 """The filters and the resampling of initial processing: the spectral copy
 high-passed only, the amplitude copy high-passed, low-passed and resampled,
 each channel mirrored at its ends before a filter (:func:`mirrored_filter`)."""
+import warnings
 from typing import Optional
 
 import mne
@@ -189,6 +190,25 @@ def resampling_target(sfreq: float, downsample_to_hz, h_freq: Optional[float], f
     return target, sentence
 
 
+#: MNE's note when the events it finds on a recording's stimulus channels differ after resampling.
+STIM_RESAMPLED = 'Resampling of the stim channels caused event information to become unreliable'
+
+
+def _resampled(raw, target: float) -> None:
+    """``raw`` (the amplitude copy) resampled to ``target`` Hz, in place.
+
+    MNE compares the events it finds on the stimulus channels before and
+    after, and warns when they differ (ds_MNI's UDIO001: 1,151 events at
+    2,400 Hz, 820 at 1,000 Hz). MEEGqc finds no event on this copy: the
+    epochs' events are found on the recording at its own rate
+    (initial_meg_qc._found_events) or read from the events table, and each
+    stimulus channel's events are counted before (stim_data_to_df). That one
+    note is not wanted here (C3.7)."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', message=STIM_RESAMPLED, category=RuntimeWarning)
+        raw.resample(sfreq=target)
+
+
 def filter_and_resample(raw, filtering_settings: dict, meg_system: str, save) -> tuple:
     """Filter the cropped, referenced recording ``raw`` (loaded; changed in
     place) by kind of measure, and resample it, as ``[Filtering]`` asks.
@@ -218,7 +238,7 @@ def filter_and_resample(raw, filtering_settings: dict, meg_system: str, save) ->
     target, resample_str = resampling_target(raw.info['sfreq'], filtering_settings['downsample_to_hz'],
                                              h_freq, filtered)
     if target is not None:
-        raw.resample(sfreq=target)
+        _resampled(raw, target)
         amplitude_path = save(raw, "AMPLITUDE_RESAMPLED")
     elif h_freq is not None:
         amplitude_path = save(raw, "AMPLITUDE")

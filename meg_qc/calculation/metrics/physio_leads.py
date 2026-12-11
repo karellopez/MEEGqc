@@ -86,6 +86,25 @@ class Heartbeats:
         return f"{self.shown}: {self.details()}"
 
 
+def ecg_filter_length(n_samples: int, sfreq: float) -> int:
+    """The length of the filter MNE's ECG detection (find_ecg_events) filters
+    ``n_samples`` with: MNE's own, ``"10s"``, which MNE makes the next power of
+    two of 10 s of samples (its filter runs forward and back: 16,384 at 1,000
+    Hz, 8,192 at 600 Hz), cut to the data's length so it is never longer than
+    the data. MNE's for data at least that long; on a 10 s recording MNE's was
+    longer than the data and warned "distortion is likely" (C3.5)."""
+    return int(min(2 ** int(np.ceil(np.log2(np.ceil(10.0 * sfreq)))), n_samples))
+
+
+def find_heartbeats(raw, **kwargs):
+    """``mne.preprocessing.find_ecg_events(raw, **kwargs)`` with its filter fitted
+    to the data (:func:`ecg_filter_length`)."""
+    import mne
+
+    length = ecg_filter_length(raw.n_times, raw.info["sfreq"])
+    return mne.preprocessing.find_ecg_events(raw, filter_length=length, **kwargs)
+
+
 def heartbeats(name: str, signal: np.ndarray, sfreq: float) -> Heartbeats:
     """The heartbeats of one channel (``signal`` in volts), found by MNE's
     QRS detector, and why they are not heartbeats when they are not."""
@@ -97,7 +116,7 @@ def heartbeats(name: str, signal: np.ndarray, sfreq: float) -> Heartbeats:
     raw = mne.io.RawArray(signal[np.newaxis], mne.create_info(["lead"], sfreq, ["ecg"]), verbose=False)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        found, _, _ = mne.preprocessing.find_ecg_events(raw, ch_name="lead", verbose=False)
+        found, _, _ = find_heartbeats(raw, ch_name="lead", verbose=False)
         band = mne.filter.filter_data(signal, sfreq, 5.0, 35.0, verbose=False)
     events = np.asarray(found[:, 0] - raw.first_samp, dtype=int)
     minutes = signal.size / float(sfreq) / 60.0

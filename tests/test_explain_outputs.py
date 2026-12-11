@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import random
+import threading
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -143,3 +146,97 @@ def test_the_command_prints_the_groups_and_writes_every_item(tmp_path, capsys):
     assert "different: 1 difference(s) in 1 group(s)" in out and "values moved: desc-STDs_meg.tsv STD all" in out
     written = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
     assert not written["equal"] and len(written["items"]) == 1
+
+
+# ---- large tables (C3): every set built once, so a table of a million rows is explained in seconds --------------
+
+def _within(seconds: float, call, *args):
+    """``call(*args)``'s result, failing when it has not returned within ``seconds`` (it runs on a daemon thread,
+    so a regression to a loop that never ends fails the test instead of holding the run)."""
+    result = []
+    worker = threading.Thread(target=lambda: result.append(call(*args)), daemon=True)
+    worker.start()
+    worker.join(seconds)
+    assert result, f"{call.__name__} did not finish within {seconds} s"
+    return result[0]
+
+
+def _names_table(path: Path, n: int, left_out: int | None = None) -> Path:
+    path.write_text("Name\tSTD all\n" + "".join(f"MEG{i:07d}\t{i * 0.5}\n" for i in range(n) if i != left_out),
+                    encoding="utf-8")
+    return path
+
+
+def test_a_table_of_a_million_rows_that_loses_one_row_is_explained_in_seconds(tmp_path):
+    a = _names_table(tmp_path / "a_desc-Muscle_meg.tsv", 1_000_000)
+    b = _names_table(tmp_path / "b_desc-Muscle_meg.tsv", 1_000_000, left_out=500_000)
+    (rows,) = _within(30, ex.table_changes, a, b, "a_desc-Muscle_meg.tsv")
+    assert (rows["kind"], rows["what"], rows["count"]) == ("rows changed", "Name", 1)
+    assert rows["example"] == "rows 1000000 -> 999999; gone MEG0500000"
+
+
+def test_a_column_that_differs_in_a_million_cells_is_explained_in_seconds():
+    n = 1_000_000
+    va = ["True" if i % 2 else "a" for i in range(n)]
+    vb = ["False" if i % 2 else "b" for i in range(n)]
+    flags, text = _within(30, ex._text_items, "t.tsv", "Flag", list(range(n)), va, vb, [f"r{i}" for i in range(n)])
+    assert (flags["kind"], flags["count"], flags["where"]) == ("flags changed", n // 2, "r1")
+    assert (text["kind"], text["count"], text["where"], text["example"]) == ("text changed", n // 2, "r0",
+                                                                             "'a' -> 'b'")
+
+
+def test_a_table_of_twenty_thousand_columns_that_gains_one_is_explained_in_seconds(tmp_path):
+    head = "\t".join(f"c{i}" for i in range(20_000))
+    (tmp_path / "a.tsv").write_text(head + "\n" + "\t".join("1" * 20_000) + "\n", encoding="utf-8")
+    (tmp_path / "b.tsv").write_text(head + "\textra\n" + "\t".join("1" * 20_001) + "\n", encoding="utf-8")
+    assert _within(30, ex.table_changes, tmp_path / "a.tsv", tmp_path / "b.tsv", "a.tsv") == [
+        ex.item("column added", "a.tsv", "extra", count=1)]
+
+
+# The functions as they were before C3, each set built again for every row: what they said is what the
+# functions say now, on tables small enough for them.
+def _old_rows_changed(rel_path, a, b):
+    label, la = ex._row_labels(a)
+    _, lb = ex._row_labels(b)
+    facts = {"count": abs(len(a) - len(b)), "example": f"rows {len(a)} -> {len(b)}"}
+    if label is not None:
+        gone, added = [str(x) for x in la if x not in set(lb)], [str(x) for x in lb if x not in set(la)]
+        facts["example"] += "".join(f"; {what} {', '.join(names[:6])}{' ...' if len(names) > 6 else ''}"
+                                    for what, names in (("gone", gone), ("added", added)) if names)
+    return ex.item("rows changed", rel_path, label or "", **facts)
+
+
+def _old_columns_on_one_side(rel_path, a, b):
+    return [ex.item(kind, rel_path, ", ".join(cols[:8]), count=len(cols))
+            for kind, cols in (("column gone", [c for c in a.columns if c not in set(b.columns)]),
+                               ("column added", [c for c in b.columns if c not in set(a.columns)])) if cols]
+
+
+def _old_text_items(rel_path, name, cells, va, vb, labels):
+    out = []
+    flags = [i for i in cells if va[i].lower() in ex._FLAGS and vb[i].lower() in ex._FLAGS]
+    for kind, some in (("flags changed", flags), ("text changed", [i for i in cells if i not in set(flags)])):
+        if some:
+            first = some[0]
+            out.append(ex.item(kind, rel_path, name, count=len(some), where=str(labels[first]),
+                               example=f"{va[first][:60]!r} -> {vb[first][:60]!r}"))
+    return out
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_the_explainers_say_what_they_said_before_on_small_tables(seed):
+    rng = random.Random(seed)
+    names = [f"MEG{rng.randrange(40):04d}" for _ in range(rng.randrange(0, 30))]
+    first = "Name" if seed % 3 else ("" if seed % 2 else "Unnamed: 0")
+    columns = [first] + rng.sample(["A", "B", "C", "D", "E"], rng.randrange(0, 5))
+    other = [first] + rng.sample(["A", "B", "C", "D", "F"], rng.randrange(0, 5))
+    a = pd.DataFrame({c: (names if c == first else [str(rng.random()) for _ in names]) for c in columns})
+    names_b = [n for n in names if rng.random() < 0.7] + [f"MEG{rng.randrange(40):04d}" for _ in range(rng.randrange(4))]
+    b = pd.DataFrame({c: (names_b if c == first else ["1"] * len(names_b)) for c in other})
+    assert ex._rows_changed("t.tsv", a, b) == _old_rows_changed("t.tsv", a, b)
+    assert ex._columns_on_one_side("t.tsv", a, b) == _old_columns_on_one_side("t.tsv", a, b)
+    words = ["True", "false", "ok", "bad", "", "FALSE"]
+    va, vb = [rng.choice(words) for _ in names], [rng.choice(words) for _ in names]
+    cells = sorted(rng.sample(range(len(names)), rng.randrange(len(names) + 1)))
+    assert ex._text_items("t.tsv", "Flag", cells, va, vb, names) == _old_text_items("t.tsv", "Flag", cells, va, vb,
+                                                                                    names)

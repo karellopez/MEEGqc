@@ -3,6 +3,8 @@ that survived its first tests): the robust spreads per channel, the blocks
 and chunks it reads, the reference taken off the rows it was taken from,
 PREP's correlation and dropout over windows (the second batch too), each
 criterion of one pass, the loop's end and its reasons."""
+import warnings
+
 import numpy as np
 import pytest
 
@@ -226,3 +228,39 @@ def test_the_data_handed_in_are_detrended_in_place_when_asked_and_whole_numbers_
     assert RR.robust_channels(kept, names, 250.0).good == found.good and kept.mean() > 9e-4
     counts = np.round(kept * 1e8).astype(int)
     assert RR.robust_channels(counts, names, 250.0).good == found.good
+
+
+@pytest.mark.parametrize("usable", [1, 3], ids=["one usable channel", "three alike"])
+def test_channels_that_cannot_be_judged_against_each_other_are_counted_broken_without_a_division_by_zero(usable):
+    """No spread among the usable channels (one usable channel, or channels
+    exactly alike): no z-score is defined; each usable channel counts as
+    deviating and noisy, as PyPREP's division by 0 (NaN or infinite) makes
+    it, and numpy does not warn (C3.9)."""
+    rng = np.random.default_rng(3)
+    data = np.zeros((4, 2500))
+    data[:usable] = rng.normal(size=2500) * 1e-5                     # the same signal on each usable channel
+    names = ["A", "B", "C", "D"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        found = RR.noisy_channels(RR._Stage(data, RR._lowpassed(data, 250.0)), names, (), 250.0, RR.DEFAULTS)
+    assert found["flat"] == names[usable:]
+    assert found["deviation"] == names[:usable] and found["hf_noise"] == names[:usable]
+    no_spread = RR._z_scores(np.array([1.0, 2.0]), 1.0, 0.0)
+    assert no_spread.shape == (2,) and np.isnan(no_spread).all()
+    np.testing.assert_array_equal(RR._z_scores(np.array([1.0, 3.0]), 2.0, 0.5), [-2.0, 2.0])
+
+
+def test_the_deviation_is_each_amplitude_from_the_median_in_robust_standard_deviations_of_the_amplitudes():
+    """PREP's deviation criterion: a channel's robust amplitude (its IQR as a
+    standard deviation) from the median of the channels', in IQR-based
+    standard deviations of those amplitudes; flagged above the threshold."""
+    rng = np.random.default_rng(11)
+    scales = np.array([1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 3.0])
+    data = rng.normal(size=(9, 5000)) * scales[:, None] * 1e-5
+    names = [f"C{k}" for k in range(9)]
+    amplitudes = RR._iqr(data, axis=1) * RR.IQR_TO_SD
+    z = (amplitudes - np.median(amplitudes)) / (RR._iqr(amplitudes) * RR.IQR_TO_SD)
+    stage = RR._Stage(data, RR._lowpassed(data, 250.0))
+    for threshold, flagged in ((0.95 * z[-1], ["C8"]), (1.05 * z[-1], [])):
+        found = RR.noisy_channels(stage, names, (), 250.0, {**RR.DEFAULTS, "robust_deviation_threshold": threshold})
+        assert found["deviation"] == flagged

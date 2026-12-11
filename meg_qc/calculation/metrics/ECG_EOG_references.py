@@ -19,7 +19,8 @@ from meg_qc.calculation.metrics.ECG_EOG_meg_qc import (
     _reconstructed_ecg, align_mean_rwave, alignment_score, calculate_artifacts_on_channels,
     check_mean_wave, find_affected_by_amplitude_ratio, find_affected_by_correlation,
     find_affected_by_similarity_score, get_ECG_data_choose_method,
-    get_EOG_data, make_simple_metric_ECG_EOG, shown_name, unranked_type_note, with_type_notes,
+    find_heartbeats, flat_channels_note, get_EOG_data, make_simple_metric_ECG_EOG, shown_name, unranked_type_note,
+    with_type_notes,
 )
 from meg_qc.calculation.objects import QC_derivative, chs_dict_to_csv
 
@@ -151,7 +152,7 @@ def _reference_events(signal: np.ndarray, ref_kind: str, sfreq: float) -> tuple:
         info = mne.create_info(['ECG'], float(sfreq), ['ecg'])
         ref_raw = mne.io.RawArray(sig[np.newaxis, :], info, verbose=False)
         try:
-            events, _, _ = mne.preprocessing.find_ecg_events(ref_raw, ch_name='ECG', verbose=False)
+            events, _, _ = find_heartbeats(ref_raw, ch_name='ECG', verbose=False)
         except Exception as exc:
             print(f'___MEGqc___: heartbeat detection on the reference failed: {exc}')
             return np.array([], dtype=int), 1.0
@@ -253,6 +254,7 @@ def _rank_against(raw, kind: str, events, mean_wave, *, channels, chs_by_lobe, m
         if notes[m_or_g]:
             ranked[m_or_g] = []
             continue
+        notes[m_or_g] = flat_channels_note(kind, artif)
         ranked[m_or_g], shifted = _ranked_type(kind, artif, mean_wave, tmin, tmax)
         shifted_best = shifted_best if shifted is None else shifted
     return ranked, shifted_best, notes
@@ -734,6 +736,19 @@ def _failed_mean_heartbeat(ctx: _Context, found: _EcgReference, ecg_str: str, n_
     return derivs, simple_metric_ECG, ecg_str, [], None, own_events
 
 
+def heartbeat_epochs(raw, ch_name, picks, tmin: float, tmax: float):
+    """``mne.preprocessing.create_ecg_epochs(raw, ch_name=ch_name, picks=picks,
+    tmin=tmin, tmax=tmax)``, its heartbeats found with the filter fitted to
+    the data (:func:`find_heartbeats`): create_ecg_epochs takes no filter
+    length, and MNE's was longer than a 10 s recording (C3.5). Its events in
+    MNE's 8-16 Hz band, the epochs as it makes them."""
+    events = find_heartbeats(raw, ch_name=ch_name, event_id=999, l_freq=8, h_freq=16)[0]
+    if not len(events):
+        raise ValueError('No ECG events could be found.')
+    return mne.Epochs(raw, events=events, event_id=999, tmin=tmin, tmax=tmax, proj=False, picks=picks,
+                      baseline=None, reject_by_annotation=True, preload=True)
+
+
 def _best_alignment(ctx: _Context, mean_rwave, artif_per_ch: list, m_or_g: str, shifted_best):
     """The mean ECG wave aligned with the artifacts on the channels: of all
     the shifts tried, the one the type's channels correlate most with
@@ -764,14 +779,14 @@ def _ecg_ranked(ctx: _Context, found: _EcgReference, mean_rwave) -> tuple:
     # channel was chosen (a lead typed EEG, fixed_channel_names).
     recorded_channel = found.name if found.method == 'correlation_recorded' else None
     for m_or_g in ctx.m_or_g_chosen:
-        ecg_epochs = mne.preprocessing.create_ecg_epochs(
-            ctx.raw, ch_name=recorded_channel, picks=ctx.channels[m_or_g], tmin=ctx.tmin, tmax=ctx.tmax)
+        ecg_epochs = heartbeat_epochs(ctx.raw, recorded_channel, ctx.channels[m_or_g], ctx.tmin, ctx.tmax)
         artif_per_ch = ctx.artifacts_at(ecg_epochs, m_or_g)
         avg_objects_ecg.append(None)
         notes[m_or_g] = unranked_type_note(m_or_g, 'ECG', artif_per_ch)
         if notes[m_or_g]:
             best_affected_channels[m_or_g] = []
             continue
+        notes[m_or_g] = flat_channels_note('ECG', artif_per_ch)
         best, best_mean_rwave_shifted = _best_alignment(ctx, mean_rwave, artif_per_ch, m_or_g,
                                                         best_mean_rwave_shifted)
         if best is not None:
@@ -955,6 +970,7 @@ def _eog_ranked(ctx: _Context, chosen, mean_blink) -> tuple:
         if notes[m_or_g]:
             best_affected_channels[m_or_g] = []
             continue
+        notes[m_or_g] = flat_channels_note('EOG', artif_per_ch)
         affected = find_affected_by_correlation(mean_blink, artif_per_ch)
         best = find_affected_by_amplitude_ratio(copy.deepcopy(affected))
         best_affected_channels[m_or_g] = find_affected_by_similarity_score(best)

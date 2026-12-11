@@ -8,6 +8,7 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -362,3 +363,16 @@ def test_the_flags_offered_are_read_from_the_trees_own_help(tmp_path):
     env = golden.child_environment(REPO, tmp_path, "t")
     offered = golden.offered_flags(REPO, env)
     assert {"--inputdata", "--njobs"} <= offered and offered & {"--qa-subject", "--subject-report"}
+
+
+def test_a_table_of_twenty_thousand_columns_that_gains_one_is_compared_in_seconds(tmp_path):
+    """C3: the columns' sets are built once (built again for every column, 20,000 columns took minutes)."""
+    head = "\t".join(f"c{i}" for i in range(20_000))
+    (tmp_path / "a.tsv").write_text(head + "\n" + "\t".join("1" * 20_000) + "\n", encoding="utf-8")
+    (tmp_path / "b.tsv").write_text(head + "\textra\n" + "\t".join("1" * 20_001) + "\n", encoding="utf-8")
+    result = []
+    worker = threading.Thread(daemon=True, target=lambda: result.append(
+        compare.compare_tsv(tmp_path / "a.tsv", tmp_path / "b.tsv", "a.tsv", compare.Tally())))
+    worker.start()
+    worker.join(30)
+    assert result == [("diff", "columns only in A [] (0), only in B ['extra'] (1); the common columns are equal")]

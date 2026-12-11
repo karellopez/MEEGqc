@@ -34,6 +34,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from meg_qc.calculation.gqi2.definitions import MIN_CHANNELS_AT_ONCE, STUCK_MIN_SAMPLES, STUCK_MIN_SECONDS
+from meg_qc.calculation.loading import read_span
 
 #: FIFF units: what each channel measures (tesla, tesla per meter, volt), and
 #: the floor setting it is flat below.
@@ -131,11 +132,12 @@ class _Spread:
 def _pieces(raw, picks, w: int, n_windows: int):
     """``(first segment, its data)`` of ``raw`` about ten seconds at a time
     (a whole number of segments of ``w`` samples; the last piece runs to the
-    recording's end), read lazily."""
+    recording's end), read lazily (an EDF of mixed rates from whole records:
+    :func:`meg_qc.calculation.loading.read_span`)."""
     per_piece = max(1, int(round(_PIECE_SECONDS * raw.info["sfreq"])) // w)
     for first in range(0, max(n_windows, 1), per_piece):
         stop = raw.n_times if first + per_piece >= n_windows else (first + per_piece) * w
-        yield first, per_piece, raw.get_data(picks=picks, start=first * w, stop=stop)
+        yield first, per_piece, read_span(raw, picks, first * w, stop)
 
 
 def amplitude_windows(raw, names, seconds: float) -> Windows:

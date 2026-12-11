@@ -328,12 +328,13 @@ def compare_tsv(pa: Path, pb: Path, rel: str, tally: Tally):
     notes = []
     columns_differ = False
     if list(a.columns) != list(b.columns):
-        if set(a.columns) != set(b.columns):
-            only_a = [c for c in a.columns if c not in set(b.columns)]
-            only_b = [c for c in b.columns if c not in set(a.columns)]
+        in_a, in_b = set(a.columns), set(b.columns)     # built once: a table can have thousands of columns
+        if in_a != in_b:
+            only_a = [c for c in a.columns if c not in in_b]
+            only_b = [c for c in b.columns if c not in in_a]
             notes.append(f"columns only in A {only_a[:8]} ({len(only_a)}), only in B {only_b[:8]} ({len(only_b)})")
             columns_differ = True
-            common = [c for c in a.columns if c in set(b.columns)]
+            common = [c for c in a.columns if c in in_b]
             a, b = a[common], b[common]
         else:
             if STRICT:

@@ -24,7 +24,7 @@ from meg_qc.calculation.gqi2 import amplitude, line_noise, physiology, timeline
 from meg_qc.calculation.gqi2.definitions import (
     CHANNEL_TYPES, DEFINITION, FAMILIES, MEASURED, MEASURES_VERSION, MISSING, NOT_APPLICABLE, SCORED, UNITS,
 )
-from meg_qc.calculation.loading import load_data
+from meg_qc.calculation.loading import crop_of_file, load_data
 from meg_qc.calculation.objects import QC_derivative
 
 #: The record's description, for a reader of the file.
@@ -70,7 +70,8 @@ def _original(run):
     tmax = default.get("crop_tmax")
     end = raw.times[-1]
     if tmin > 0 or (tmax is not None and tmax < end):
-        raw.crop(tmin=tmin, tmax=end if tmax is None or tmax > end else tmax)
+        # An EDF of mixed rates is read now, from whole records (loading.crop_of_file, C3.8).
+        raw = crop_of_file(raw, tmin, end if tmax is None or tmax > end else tmax)
     return raw
 
 

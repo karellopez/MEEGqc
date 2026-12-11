@@ -7,10 +7,12 @@ import glob
 import os
 import re
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Optional
 
 import mne
+import numpy as np
 import pandas as pd
 
 from meg_qc.calculation.channel_types import apply_channel_types
@@ -627,3 +629,83 @@ def apply_eeg_montage(raw, eeg_settings):
         # one of MNE's montages.
         return raw, _auto_montage(raw, eeg_ch_names)
     return raw, _named_montage(raw, eeg_ch_names, montage_name)
+
+
+# --- spans of a recording whose channels have different rates (C3.8) ------------------------------------------
+
+#: Seconds read beyond each end of a span of such a recording (in whole data records), cut off again: MNE
+#: upsamples the slower channels of each read with an FFT, whose first and last samples ring (ds_007181:
+#: 0.18 of a channel's STD at a read's ends, 0.0002 with two records more).
+MIXED_RATE_MARGIN_SECONDS = 5.0
+#: MNE's note on every read of part of such a recording ("Loading an EDF with mixed sampling frequencies and
+#: preload=False will result in edge artifacts"): the reads below fall on whole records with a margin.
+MIXED_RATE_NOTE = 'Loading an EDF with mixed sampling frequencies and preload=False'
+
+
+def record_samples(raw) -> Optional[int]:
+    """The samples (at the recording's rate) of one data record of an EDF,
+    BDF or GDF recording read lazily some of whose channels have a lower rate
+    than the recording's; None for any other recording.
+
+    MNE upsamples those channels in each read, and a read that does not start
+    and end at a record places their samples wrongly: ds_007181's 120 s crop
+    (122,881 samples, part of a 121st record) held 121 s of its 256 Hz EEG
+    squeezed into 120 s, 0.98 s late at its end (its PSD stretched by 0.8 %)."""
+    extras = (getattr(raw, '_raw_extras', None) or [{}])[0]
+    if raw.preload or not {'n_samps', 'max_samp', 'sel'} <= set(extras):
+        return None
+    per_record = int(extras['max_samp'])
+    slower = np.asarray(extras['n_samps'])[np.asarray(extras['sel'])] != per_record
+    return per_record if slower.any() else None
+
+
+def _whole_records(raw, start: int, stop: int, per_record: int) -> tuple:
+    """``(first, stop)``, samples of ``raw`` (from its first sample): the
+    records holding ``start`` to ``stop`` (excluded), with
+    :data:`MIXED_RATE_MARGIN_SECONDS` of records more on each side, within
+    the data (the file's records count from its first sample)."""
+    margin = int(np.ceil(MIXED_RATE_MARGIN_SECONDS * raw.info['sfreq'] / per_record)) * per_record
+    absolute = raw.first_samp
+    first = max(absolute, (absolute + start) // per_record * per_record - margin)
+    last = min(absolute + raw.n_times, -(-(absolute + stop) // per_record) * per_record + margin)
+    return first - absolute, last - absolute
+
+
+@contextmanager
+def _reading_whole_records():
+    """A read of whole records with a margin (:func:`_whole_records`): MNE's
+    note of edge artifacts is about the ends of a read, which lie in the
+    margin cut off, so that note is not wanted."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore', message=MIXED_RATE_NOTE, category=RuntimeWarning)
+        yield
+
+
+def read_span(raw, picks, start: int, stop: int):
+    """``raw.get_data(picks=picks, start=start, stop=stop)``; for a recording
+    whose slower channels MNE upsamples per read (:func:`record_samples`),
+    read from whole records with a margin (:func:`_whole_records`) and cut,
+    so those channels are as MNE gives them read whole."""
+    per_record = record_samples(raw)
+    if per_record is None:
+        return raw.get_data(picks=picks, start=start, stop=stop)
+    first, last = _whole_records(raw, start, stop, per_record)
+    with _reading_whole_records():
+        return raw.get_data(picks=picks, start=first, stop=last)[:, start - first:stop - first]
+
+
+def crop_of_file(raw, tmin: float, tmax: float):
+    """``raw.copy().crop(tmin=tmin, tmax=tmax)``, read lazily as ``raw`` is;
+    for a recording whose slower channels MNE upsamples per read
+    (:func:`record_samples`), loaded from whole records with a margin
+    (:func:`_whole_records`) and cut to the same samples in memory."""
+    out = raw.copy().crop(tmin=tmin, tmax=tmax)
+    per_record = record_samples(raw)
+    if per_record is None:
+        return out
+    start = out.first_samp - raw.first_samp
+    first, last = _whole_records(raw, start, start + out.n_times, per_record)
+    wide = raw.copy().crop(tmin=raw.times[first], tmax=raw.times[last - 1])
+    with _reading_whole_records():
+        wide.load_data()
+    return wide.crop(tmin=wide.times[start - first], tmax=wide.times[start - first + out.n_times - 1])

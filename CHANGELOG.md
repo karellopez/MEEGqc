@@ -8,6 +8,45 @@ Updates page.
 
 ### Fixed
 
+- An EDF (or BDF, GDF) recording whose channels have different rates, analyzed cropped, has its slower channels in
+  place. MNE upsamples them to the fastest rate in each read, and a read that does not start and end at a data
+  record placed them wrongly: ds_007181's 120 s (its EEG at 256 Hz beside one channel at 1,024 Hz) held 121 s of
+  its EEG squeezed into 120 s, 0.98 s late at the end, and every EEG value of ds_007181's light runs was measured
+  on that. The crop, and GQI 2's reads of the recording as recorded, are read from whole records with 5 s more on
+  each side, cut off again (MNE's upsampling rings at the ends of a read). Every EEG value of ds_007181 moves: GQI 1
+  75.87 to 76.10 and 77.16 to 78.69, GQI 2 86.72 to 86.67 and 71.93 to 77.80 (sub-04's ocular family is measured
+  now; it was missing), the median STD 1.149e-05 to 1.152e-05 V; a recording analyzed whole is unchanged.
+- A channel whose average over the heartbeats or blinks is flat, in a channel type whose other channels vary, is no
+  longer ranked with a correlation of NaN: it has none (Pearson's r divides by its spread). It is left out of the
+  ranking's `details`, a new key `not_ranked` beside them names it and says why, and the recording's notes and the
+  log say so ("EEG060 is not ranked against the mean ECG wave: flat at the heartbeats ..."). The other channels are
+  ranked exactly as before. The simple metrics held `[NaN, NaN]` for it, NaN in a JSON file. GQI 1's ECG and EOG
+  percentages counted it among the channels (never among the contaminated ones) and now count the ranked channels:
+  MOUS's EEG channels 2 of 8 (25.0 %) are 2 of 7 (28.6 %), GQI 1 65.69 to 65.51 (A2004 rest), 65.32 to 65.14 (V1028
+  rest), 79.52 to 79.35 (V1028 visual); ds004837 2221A's gradiometers (MEG0332) and ds005356 M87100403's (MEG0443)
+  move GQI 1 by less than 0.02.
+- An ECG channel in which no peak rises above the mean + 0.6 standard deviations (`[ECG] height_multiplier`) is said
+  to carry no heartbeat ("No heartbeat was found in the ECG channel"), its conditions (the peaks' amplitudes, breaks
+  and bursts) not judged. It is dropped and the ECG reconstructed, or for an EEG recording no ECG measure made, as
+  for a noisy channel, and GQI 1 judges it as before. It was called too noisy, after numpy warned three times
+  computing the spread of no peaks (ds007347 sub-001 ses-2's EKG1, its values mostly at one value, a rail).
+- MNE's ECG detection filters with a filter no longer than the data: MNE's own ("10s", made the next power of two of
+  10 s of samples: 16,384 at 1,000 Hz) was longer than a 10 s recording, and MNE warned "distortion is likely". A
+  recording at least as long as that filter (16.4 s at 1,000 Hz, 13.7 s at 1,200 and 600 Hz) is unchanged. On the
+  golden 10 s recordings the ECG MNE reconstructs moves (ds005356 M87100058: one of its 12 heartbeats found at
+  5.567 s instead of 5.249 s, GQI 2's cardiac share 0.62 to 0.87; MOUS A2004 auditory: its correlations by up to
+  0.36 relative).
+- A channel retyped from `channels.tsv` or by its name keeps the unit of its values where its new type's unit would
+  be wrong: an ECG lead whose header gives no unit (ds_007262's D1, its values never converted to volts) is not
+  called volts, and a lead read in volts that `channels.tsv` types MISC with a voltage unit (ds_007181's RIP ECG,
+  mV) stays in volts. MNE's note that the units changed is no longer printed. Only the recording's information
+  (`desc-RawInfo`) changes.
+- The muscle metric's mirrored ends carry the recording's marks mirrored too: a bad mark within the recording's
+  first or last 3 s was copied into the attached end where it lay in the recording, so the z-score left out a
+  stretch of the end unlike the one the recording leaves out. No light or golden recording has such a mark; the
+  test bundle's 11 s cuts of ds007338 and ds_007181, whose last second is marked BAD_ACQ_SKIP, move by up to 4.4.
+- The robust average reference finding one usable EEG channel, or channels exactly alike, no longer makes numpy
+  warn: each usable channel counts as deviating and noisy, as before (PyPREP's division by 0).
 - The mean ECG wave is aligned with the heartbeat on the channels where the type's channels correlate with it
   best. Two things chose the alignment. The channels' side was one point: the mean of the peaks of the ten channels
   with the largest peaks or, when those did not lie within 10 ms, the latest of the ten peaks (the largest of their
@@ -586,6 +625,15 @@ Updates page.
 
 ### Changed
 
+- For developers: `scripts/explain_outputs.py` and `scripts/compare_outputs.py` build each set they look a table's
+  rows or columns up in once: a table that gained or lost rows took minutes at 120,000 rows and did not end at the
+  golden G2's 1.2 million (a million rows now take under a second), 20,000 columns took 3.5 minutes (now 2 s). New:
+  `loading.record_samples`, `read_span`, `crop_of_file`; `channel_types.retype`, `reader_units`, `tsv_units`;
+  `physio_leads.ecg_filter_length`, `find_heartbeats`; `ECG_EOG_references.heartbeat_epochs` (MNE's
+  `create_ecg_epochs` with that filter); `ECG_EOG_meg_qc.is_flat`, `flat_channels_note`, `conditions_words`,
+  `NO_HEARTBEAT`, `NOT_RANKED_FLAT`; `filtering._resampled` leaves out MNE's note on the amplitude copy's stimulus
+  channels, which MEEGqc never finds events on; `check_3_conditions` gives `None` for each condition of a channel
+  without a peak. The tests use the montage `colin27_1020` (`standard_1020` is removed in MNE 1.14).
 - For developers: `ECG_EOG_meg_qc.find_t0_channels` returns the candidate points of the channels (a sorted list,
   empty without a peak) instead of one point, `align_mean_rwave` tries each, and `alignment_score` (new) chooses; `ECG_EOG_references._rank_against`
   returns the sentences of the types it did not rank as a third value; `ECG_EOG_meg_qc.without_edge_waves`,
