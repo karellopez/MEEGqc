@@ -13,7 +13,7 @@ import pytest
 
 from meg_qc.outputs import analyses_near, recording_from_raw, scan, select
 from meg_qc.outputs import kinds as K
-from meg_qc.outputs.location import DERIVATIVES_FOLDER, MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER
+from meg_qc.outputs.folders import DERIVATIVES_FOLDER, MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER
 
 FIXTURE = Path(__file__).parent / "fixtures" / "golden_output_names.tsv"
 STEM = "sub-01_ses-1_task-rest_run-1"

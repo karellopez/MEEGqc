@@ -39,8 +39,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from . import formats
 from . import kinds as K
 from .files import LAYOUTS, MEEGQC_FOLDER_FILES, Found, Inventory, found_for, read, select
-from .location import (CONVERT_COMMAND, DERIVATIVES_FOLDER, LEGACY_DERIVATIVES_HINT, OLD_MEEGQC_FOLDER, Analysis,
-                       has_only_legacy_derivatives, output_roots)
+from .folders import DERIVATIVES_FOLDER, OLD_MEEGQC_FOLDER, Analysis
+from .location import CONVERT_COMMAND, LEGACY_DERIVATIVES_HINT, has_only_legacy_derivatives, output_roots
 from .names import Recording, recording_from_raw, same_entities
 
 #: Why a file is kept unchanged that the target layout has no place for.

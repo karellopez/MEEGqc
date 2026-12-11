@@ -18,6 +18,12 @@ import pandas as pd
 import pytest
 
 from meg_qc import summaries as S
+from meg_qc import summary_dataset
+from meg_qc import summary_freshness
+from meg_qc import summary_reading
+from meg_qc import summary_recording
+from meg_qc import summary_records
+from meg_qc import summary_tables
 from meg_qc.calculation.objects import QC_derivative
 from meg_qc.outputs import Analysis, analyses_in, kind_for_desc, recording_from_raw, scan, select, write
 from meg_qc.outputs import kinds as K
@@ -257,7 +263,7 @@ def test_every_column_and_key_is_described(calculated):
             assert not undescribed(kind, columns), kind
             assert list(columns) == column_names(kind) or kind == "dataset_matrix", kind
     for f in select(inventory, "recording_summary"):
-        assert list(json.loads(f.path.read_text())) == list(S.SUMMARY_KEYS)
+        assert list(json.loads(f.path.read_text())) == list(summary_recording.SUMMARY_KEYS)
 
 
 def test_the_json_summaries_are_valid_json_and_the_tables_say_n_a(calculated):
@@ -317,9 +323,9 @@ def test_the_muscle_profile_lines_recordings_up_by_time_not_by_sample(tmp_path):
     analysis = _analysis(tmp_path / "MEEGqc")
     for raw, rate in (("sub-01_task-a_meg.fif", 1000.0), ("sub-02_task-a_meg.fif", 250.0)):
         write_recording(analysis, raw, contents(seed=7, muscle_rate=rate, seconds=9, burst=5.0))
-    records = S.run_records(scan(analysis))
-    by_sample = [S.read_recording_tables(r).muscle_data["mag"] for r in records.values()]
-    old = S.muscle_quantiles(by_sample)
+    records = summary_records.run_records(scan(analysis))
+    by_sample = [summary_records.read_recording_tables(r).muscle_data["mag"] for r in records.values()]
+    old = summary_dataset.muscle_quantiles(by_sample)
     high = np.flatnonzero(old["q95"] > 10)
     assert high.min() < 1300 and high.max() > 4900, "the old axis holds the burst twice, apart"
     S.summarize(analysis)
@@ -334,8 +340,9 @@ def test_the_muscle_profile_lines_recordings_up_by_time_not_by_sample(tmp_path):
 def test_the_muscle_profile_is_the_highest_z_score_of_each_second():
     times = np.arange(0, 3.0, 0.25)
     scores = np.array([1, 5, 2, np.nan, -1, -2, np.nan, -3, np.nan, np.nan, np.nan, np.nan], dtype=float)
-    seconds = S.muscle_per_second(pd.DataFrame({"data_times": times.astype(str), "scores_muscle": scores.astype(str),
-                                                "ch_type": ["grad"] + [""] * 11}), None)
+    seconds = summary_records.muscle_per_second(pd.DataFrame({"data_times": times.astype(str),
+                                                              "scores_muscle": scores.astype(str),
+                                                              "ch_type": ["grad"] + [""] * 11}), None)
     assert seconds.ch_type == "grad" and seconds.first == 0
     assert np.array_equal(seconds.maxima, [5.0, -1.0, np.nan], equal_nan=True)
     assert seconds.duration == 3.0
@@ -346,40 +353,40 @@ def test_the_muscle_profile_is_the_highest_z_score_of_each_second():
 # --------------------------------------------------------------------------- #
 def test_the_dataset_summaries_are_rebuilt_when_stale(calculated):
     S.summarize(calculated)
-    assert S.dataset_stale(scan(calculated), "meg") is None
+    assert summary_freshness.dataset_stale(scan(calculated), "meg") is None
     assert S.summarize(calculated).files == ()
     # A recording added.
     write_recording(calculated, "sub-05_task-rest_meg.fif", contents(seed=5))
-    assert "sub-05_task-rest" in S.dataset_stale(scan(calculated), "meg")
+    assert "sub-05_task-rest" in summary_freshness.dataset_stale(scan(calculated), "meg")
     assert S.summarize(calculated).recordings == ("sub-05_task-rest",)
-    assert S.dataset_stale(scan(calculated), "meg") is None
-    assert S.dataset_stale(scan(calculated), "eeg") is None
+    assert summary_freshness.dataset_stale(scan(calculated), "meg") is None
+    assert summary_freshness.dataset_stale(scan(calculated), "eeg") is None
     # A recording computed again (here by a version that writes no
     # summaries): its SimpleMetrics changed, so its summaries and the dataset's.
     rec = recording_from_raw("sub-01_ses-1_task-rest_run-1_meg.fif")
     changed = contents(**RECORDINGS["sub-01_ses-1_task-rest_run-1_meg.fif"])
     changed["SimpleMetrics"]["MUSCLE"]["zscore_thresholds"]["number_muscle_events"] = 9
     write(calculated, "simple_metrics", changed["SimpleMetrics"], recording=rec)
-    assert "sub-01_ses-1_task-rest_run-1" in S.dataset_stale(scan(calculated), "meg")
+    assert "sub-01_ses-1_task-rest_run-1" in summary_freshness.dataset_stale(scan(calculated), "meg")
     done = S.summarize(calculated)
     assert done.recordings == ("sub-01_ses-1_task-rest_run-1",) and done.datasets[0][0] == "meg"
     (summary,) = select(scan(calculated), "recording_summary", recording=rec)
     assert json.loads(summary.path.read_text())["gqi_measures"]["muscle_pct"] == 100.0 * 9 / 8000
     # A recording removed.
     shutil.rmtree(calculated.root / "calculation" / "sub-05")
-    assert "no longer there" in S.dataset_stale(scan(calculated), "meg")
+    assert "no longer there" in summary_freshness.dataset_stale(scan(calculated), "meg")
     S.summarize(calculated)
     # A dataset summary file deleted.
     (channels,) = select(scan(calculated), "dataset_channels", modality="meg")
     channels.path.unlink()
-    assert "dataset_channels" in S.dataset_stale(scan(calculated), "meg")
+    assert "dataset_channels" in summary_freshness.dataset_stale(scan(calculated), "meg")
     S.summarize(calculated)
     # Built by another version.
     (index,) = select(scan(calculated), "dataset_summary_index", modality="meg")
     content = json.loads(index.path.read_text())
     content["meegqc_version"] = "0.0.1"
     index.path.write_text(json.dumps(content))
-    assert "0.0.1" in S.dataset_stale(scan(calculated), "meg")
+    assert "0.0.1" in summary_freshness.dataset_stale(scan(calculated), "meg")
     assert S.summarize(calculated).datasets == (("meg", "built by MEEGqc 0.0.1, this is "
                                                  + __import__("meg_qc").__version__),)
     assert equality.compare(calculated).differences == []
@@ -613,7 +620,7 @@ def test_a_recording_s_worker_writes_its_summaries_in_a_stage_of_their_own(tmp_p
     assert [s.name for s in timer.stages] == ["write", "summaries"]
     (summary,) = select(scan(analysis), "recording_summary")
     assert json.loads(summary.path.read_text())["settings_sha256"] == "cd" * 32
-    assert S.dataset_stale(scan(analysis), "meg") == "no dataset summaries yet"
+    assert summary_freshness.dataset_stale(scan(analysis), "meg") == "no dataset summaries yet"
 
 
 def test_a_recording_s_values_are_the_dataset_report_s_formulas():
@@ -681,38 +688,39 @@ def test_summaries_of_an_earlier_form_are_made_again(calculated):
     content = json.loads(index.path.read_text())
     del content["summary_format"]
     index.path.write_text(json.dumps(content))
-    assert "without up-to-date summaries" in S.dataset_stale(scan(calculated), "meg")
+    assert "without up-to-date summaries" in summary_freshness.dataset_stale(scan(calculated), "meg")
     done = S.summarize(calculated)
     # The EEG Summary made again is the same file as before, so the EEG
     # dataset summaries are up to date; the MEG index was of form 1.
     assert len(done.recordings) == 4 and done.datasets == (
-        ("meg", f"of form 1, this version writes form {S.SUMMARY_FORMAT}"),)
+        ("meg", f"of form 1, this version writes form {summary_recording.SUMMARY_FORMAT}"),)
     for found in select(scan(calculated), "recording_summary") + select(scan(calculated), "dataset_summary_index"):
-        assert json.loads(found.path.read_text())["summary_format"] == S.SUMMARY_FORMAT
+        assert json.loads(found.path.read_text())["summary_format"] == summary_recording.SUMMARY_FORMAT
     # An index of an earlier form alone.
     (index,) = select(scan(calculated), "dataset_summary_index", modality="eeg")
     content = json.loads(index.path.read_text())
     content["summary_format"] = 1
     index.path.write_text(json.dumps(content))
-    assert S.dataset_stale(scan(calculated), "eeg") == f"of form 1, this version writes form {S.SUMMARY_FORMAT}"
+    assert summary_freshness.dataset_stale(scan(calculated), "eeg") == (
+        f"of form 1, this version writes form {summary_recording.SUMMARY_FORMAT}")
 
 
 def test_the_report_says_when_recordings_come_from_other_versions_or_settings(calculated, monkeypatch, tmp_path):
     S.summarize(calculated)
-    assert S.provenance_note(S.recordings_table(scan(calculated), "meg")) == ""
+    assert summary_reading.provenance_note(summary_reading.recordings_table(scan(calculated), "meg")) == ""
     found = {f.recording.subject: f for f in select(scan(calculated), "recording_summary")}
     for subject, version, settings in (("01", "1.1.2", "ab" * 32), ("03", None, None)):
         content = json.loads(found[subject].path.read_text())
         content["meegqc_version"], content["settings_sha256"] = version, settings
         found[subject].path.write_text(json.dumps(content))
     S.summarize(calculated)
-    note = S.provenance_note(S.recordings_table(scan(calculated), "meg"))
+    note = summary_reading.provenance_note(summary_reading.recordings_table(scan(calculated), "meg"))
     # No manifest or settings snapshot in these outputs: the other two
     # recordings' version and settings are not recorded.
     assert note == ("The recordings of this dataset were computed by different MEEGqc versions or settings: "
                     "2 recordings by an unrecorded MEEGqc version with unrecorded settings; "
                     "1 recording by MEEGqc 1.1.2 with settings abababab.")
-    assert S.provenance_note(S.recordings_table(scan(calculated), "eeg")) == ""
+    assert summary_reading.provenance_note(summary_reading.recordings_table(scan(calculated), "eeg")) == ""
     # In the dataset report, the dataset's facts in About this report.
     from meg_qc.report.dataset import build
     from meg_qc.report.dataset_reading import dataset_data
@@ -726,7 +734,7 @@ def test_the_report_says_when_recordings_come_from_other_versions_or_settings(ca
 
 @pytest.mark.parametrize("seed", range(6))
 def test_the_quantile_is_numpy_s_bit_for_bit(seed):
-    """:func:`meg_qc.summaries.nan_quantile` against ``np.nanquantile``:
+    """:func:`meg_qc.summary_tables.nan_quantile` against ``np.nanquantile``:
     every bit of every number (NaN where numpy's is), with NaN, infinities,
     ties, slices without a number, one or two numbers, several quantiles,
     both axes and three dimensions; a -0.0 is left to numpy."""
@@ -760,7 +768,7 @@ def test_the_quantile_is_numpy_s_bit_for_bit(seed):
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", RuntimeWarning)
                     expected = np.nanquantile(a, q, axis=axis)
-                got = S.nan_quantile(a, q, axis=axis)
+                got = summary_tables.nan_quantile(a, q, axis=axis)
                 assert got.shape == expected.shape
                 for x, y in zip(bits(got), bits(expected)):
                     np.testing.assert_array_equal(x, y, err_msg=f"{shape} q={q} axis={axis} mode={mode}")
@@ -782,7 +790,7 @@ def test_the_metrics_of_a_channel_type_are_what_its_tables_hold(tmp_path):
     assert equality.compare(analysis).differences == []
     (summary,) = [f for f in select(scan(analysis), "recording_summary") if f.recording.subject == "01"]
     types = json.loads(summary.path.read_text())["channel_types"]
-    assert types["mag"]["metrics"] == list(S.METRICS) and "ecg" not in types["grad"]["metrics"]
+    assert types["mag"]["metrics"] == list(summary_recording.METRICS) and "ecg" not in types["grad"]["metrics"]
 
 
 def test_a_task_s_maps_keep_each_channel_type_s_epochs(tmp_path):
@@ -798,7 +806,7 @@ def test_a_task_s_maps_keep_each_channel_type_s_epochs(tmp_path):
     write_recording(analysis, "sub-02_task-rest_meg.fif", files)
     S.summarize(analysis)
     assert equality.compare(analysis).differences == []
-    table = S.read_dataset(scan(analysis), "meg").matrices[("rest", "STDs")]
+    table = summary_reading.read_dataset(scan(analysis), "meg").matrices[("rest", "STDs")]
     median = table[table["statistic"] == "median"]
     epochs = [c for c in median.columns if str(c).startswith("epoch_")]
     for ch_type, rows, n in (("mag", len(MAG), 6), ("grad", len(GRAD), 4)):
@@ -814,7 +822,7 @@ def test_channels_without_positions_keep_their_summaries(tmp_path):
         write_recording(analysis, f"sub-0{i}_task-rest_eeg.set", contents("eeg", seed=i, positions=False))
     S.summarize(analysis)
     assert equality.compare(analysis).differences == []
-    channels = S.read_dataset(scan(analysis), "eeg").channels
+    channels = summary_reading.read_dataset(scan(analysis), "eeg").channels
     assert sorted(set(channels["name"].astype(str))) == sorted(EEG)
 
 
@@ -827,12 +835,12 @@ def test_the_muscle_profile_lines_recordings_up_by_second(tmp_path):
     write_recording(analysis, "sub-02_task-rest_meg.fif",
                     contents(seed=2, muscle_rate=250.0, burst=5.0, silent=(1.0, 3.0)))
     S.summarize(analysis)
-    prof = S.read_dataset(scan(analysis), "meg").muscle
+    prof = summary_reading.read_dataset(scan(analysis), "meg").muscle
     rows = prof[(prof["type"] == "mag") & (prof["scope"] == "task")]
     q05 = rows["q05"].to_numpy(dtype=float)
     assert rows["second"].to_numpy(dtype=float)[np.nanargmax(q05)] == 5.0
     # Before 2.3b: the finite scores by sample index, the bursts apart.
-    old = equality.R.accumulators_from_tables(S.run_records(scan(analysis)))["mag"].muscle_profiles
+    old = equality.R.accumulators_from_tables(summary_records.run_records(scan(analysis)))["mag"].muscle_profiles
     at = sorted(int(np.argmax(scores)) for scores in old)
     assert at[0] < 1250 - 400 and at[1] > 5000 - 10, at
 

@@ -12,7 +12,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from meg_qc import summaries
+from meg_qc import summary_reading
+from meg_qc import summary_records
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc.outputs import analysis_for
 from meg_qc.report.dataset_build import make_dataset_reports
@@ -269,15 +270,15 @@ def test_the_dataset_report_reads_the_forms_released_versions_wrote(tmp_path):
     old.parent.mkdir(parents=True)
     old.write_text("Name\tType\nMEG0111\tmag\n")                              # 0.9.0
     from meg_qc.outputs import Analysis, scan
-    records = summaries.run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
+    records = summary_records.run_records(scan(Analysis(root=root, source=root, dataset=tmp_path)))
     assert sorted(records) == ["sub-01_task-rest_meg", "sub-02_ses-1_task-rest_meg",
                                "sub-03_ses-1_task-rest_meg", "sub-04_task-rest_meg", "sub-05_ses-1_task-rest_meg"]
     assert records["sub-02_ses-1_task-rest_meg"].meta.session == "1"
     assert list(records["sub-04_task-rest_meg"].found) == ["NoisyEpochsOnSTDBaseMag"]
     analysis = Analysis(root=root, source=root, dataset=tmp_path)
-    summaries.prepare(analysis, log=lambda line: None)
+    summary_reading.prepare(analysis, log=lambda line: None)
     from meg_qc.report.dataset_reading import dataset_data
-    data = dataset_data(analysis, summaries.calculation_inventory(analysis), "meg", "ds")
+    data = dataset_data(analysis, summary_reading.calculation_inventory(analysis), "meg", "ds")
     assert sorted(r.subject for r in data.recordings) == ["01", "02", "03", "05"]
 
 
@@ -344,7 +345,7 @@ def test_a_muscle_table_without_its_type_takes_the_recordings_modality(tmp_path,
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("data_times\tscores_muscle\n0.0\t1.5\n1.0\t2.5\n")
         found = found_file(path)
-        assert list(summaries.muscle_scores(summaries.read_table(found), found.recording)) == [expected]
+        assert list(summary_records.muscle_scores(summary_records.read_table(found), found.recording)) == [expected]
 
 
 def test_a_settings_snapshot_in_another_encoding_is_read(tmp_path, found_file):

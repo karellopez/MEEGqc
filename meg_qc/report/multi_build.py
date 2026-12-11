@@ -1,6 +1,6 @@
 """Building the multi-dataset report (M3.3c3, decision 16): the plotting's ``--multi-dataset-report``.
 
-:func:`make_multi_dataset_reports` makes every dataset's summaries ready (:func:`meg_qc.summaries.prepare`), reads
+:func:`make_multi_dataset_reports` makes every dataset's summaries ready (:func:`meg_qc.summary_reading.prepare`), reads
 each one as its own report reads it (:mod:`meg_qc.report.multi_reading`), and for each modality two datasets or more
 hold builds the one report across them (:mod:`meg_qc.report.multi`), QA and QC in one, linking to each dataset's own
 report. A dataset report that is missing, or older than its calculation (older than its summaries or its newest GQI
@@ -40,7 +40,8 @@ from meg_qc.report.multi_reading import (DATASET_REPORT, Member, MultiData, data
                                          shown_attempt, unique_names)
 from meg_qc.report.parts import LEVEL_LABELS, holds_something, selected, selection_text
 from meg_qc.report.parts_note import parts_note
-from meg_qc.summaries import calculation_inventory, prepare, run_records
+from meg_qc.summary_reading import calculation_inventory, prepare
+from meg_qc.summary_records import run_records
 
 #: The kind a multi-dataset report is written as (decision 16: ``desc-multiDatasetReport<stamp>_<meg|eeg>.html``).
 MULTI_REPORT = "multi_qa_report"

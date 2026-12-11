@@ -32,7 +32,7 @@ from meg_qc.outputs import convert_changes as C
 from meg_qc.outputs import report_row as R
 from meg_qc.outputs.released import EMPTY_WHY
 from meg_qc.outputs import kinds as K
-from meg_qc.outputs.location import MEEGQC_FOLDER, PROFILES_FOLDER
+from meg_qc.outputs.folders import MEEGQC_FOLDER, PROFILES_FOLDER
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -153,6 +153,7 @@ def test_the_converted_summaries_are_up_to_date_and_name_the_converted_snapshot(
     and the summary index each Summary's as it is now: the summaries are
     up to date (nothing to rebuild), and MEEGqc says what computed them."""
     from meg_qc import summaries
+    from meg_qc import summary_freshness
     root = _copy_of(built, "meegqc", tmp_path)
     convert.convert(root, "bids", **QUIET)
     copy = _analysis(root.parent / "MEEGqc-bids", "bids")
@@ -162,7 +163,7 @@ def test_the_converted_summaries_are_up_to_date_and_name_the_converted_snapshot(
     assert digest != C.file_sha256(select(scan(_analysis(root, "meegqc")), "used_settings")[0].path)
     assert {read_json(f)["settings_sha256"] for f in select(inventory, "recording_summary")} == {digest}
     for modality in ("meg", "eeg"):
-        assert summaries.dataset_stale(inventory, modality) is None
+        assert summary_freshness.dataset_stale(inventory, modality) is None
         (index,) = select(inventory, "dataset_summary_index", modality=modality)
         assert read_json(index)["settings_sha256"] == [digest]
         (table,) = select(inventory, "dataset_recordings", modality=modality)
@@ -818,7 +819,8 @@ def test_the_reports_and_the_gqi_refuse_a_meg_qc_folder_and_say_how_to_convert_i
     1.0.7 (``Meg_QC``); the sentence names ``meegqc-convert-layout`` and the
     command for each dataset's folder; that very command converts it, and
     then the GQI reads it in place."""
-    from meg_qc.test import LegacyOutputs, run_convert_layout, run_gqi_dispatch, run_plotting_dispatch
+    from meg_qc.commands.datasets import LegacyOutputs
+    from meg_qc.test import run_convert_layout, run_gqi_dispatch, run_plotting_dispatch
     settings = REPO / "meg_qc" / "settings" / "settings.ini"
     ds = trees.dataset(tmp_path)
     old = trees.released(ds / "derivatives" / "Meg_QC", "0.9.0")

@@ -26,7 +26,7 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
                 "had them. Colors run from blue (lowest) to red (highest) from the 2nd to the 98th percentile; hover "
                 "for a channel's name, type, brain area and value.")
     maps_of = (ds + "dataset_measures.MeasurePages", ds + "dataset_measures.MeasurePages",
-               "meg_qc.summaries.dataset_channels") + maps
+               "meg_qc.summary_dataset.dataset_channels") + maps
     dist_read = ("A box (or a violin) per task and one for all tasks together: the line is the median, the box the "
                  "middle half of the values, a dot each recording in its group's color (hover for which). The buttons "
                  "above choose the values: one per recording, every channel of every recording, or every epoch; "
@@ -34,7 +34,7 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
                  "or normalized values (each group's median subtracted and divided by its interquartile range, so "
                  "the shapes compare).")
     dist_of = (ds + "dataset_measures.MeasurePages", fig + "groups.distribution",
-               "meg_qc.summaries.dataset_recordings")
+               "meg_qc.summary_dataset.dataset_recordings")
 
     def ds_dist(key: str, what: str, problem: str, settings: str, *computed_by: str):
         return make(f"dataset_{key}_distribution", what, dist_read, problem, settings, *(computed_by + dist_of))
@@ -60,7 +60,7 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             "standard deviation and peak-to-peak amplitude, [PSD] psd_step_size the spectra and [Muscle] "
             "muscle_freqs the muscle score.",
             ds + "dataset_overview.OverviewPages", fig + "groups.distribution",
-            "meg_qc.summaries.dataset_recordings"),
+            "meg_qc.summary_dataset.dataset_recordings"),
         make(
             "dataset_gqi",
             "The Global Quality Index (GQI) of every recording in the attempt the top bar shows, from 0 to 100, by "
@@ -110,7 +110,7 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             "[Epoching] epoch_tmin and [Epoching] epoch_tmax set the epochs; [Filtering] l_freq and [Filtering] "
             "h_freq the signal.",
             ds + "dataset_findings.FindingsPages", fig + "groups.epoch_profiles",
-            "meg_qc.summaries.epoch_summary"),
+            "meg_qc.summary_recording.epoch_summary"),
         make(
             "dataset_across_tasks",
             "Each subject's value in each task (the mean of its recordings of the task) as a thin line, and the median "
@@ -172,12 +172,12 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
                         "channels), of every channel (its median, mean or 95th percentile over the epochs) and of every "
                         "epoch (the median, mean or 95th percentile of its channels), by task.",
                  "A recording or a task far above the others is noisier; a long tail of channels or epochs is a few "
-                 "that swing much more than the rest.", std_data, "meg_qc.summaries.channel_summary"),
+                 "that swing much more than the rest.", std_data, "meg_qc.summary_recording.channel_summary"),
         ds_dist("ptp", "The peak-to-peak amplitude (PtP) of every recording, of every channel and of every epoch, by "
                         "task, as for the standard deviation.",
                  "A recording or a task far above the others swings more; a long tail of channels or epochs is a few "
                  "large swings.", "[PTP_manual] ptp_thresh_lvl and [PTP_manual] max_pair_dist_sec.",
-                 "meg_qc.summaries.channel_summary"),
+                 "meg_qc.summary_recording.channel_summary"),
         ds_dist("psd", "The mains share of every recording (the mean over its channels of the share of the amplitude "
                         "spectrum within 1 Hz of the mains frequency, and of its harmonics) and of every channel, by "
                         "task, in percent.",
@@ -186,20 +186,21 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
         ds_dist("ecg", "The correlation with the heartbeats of every recording (the mean and the upper tail of its "
                         "channels' |r|) and of every channel, by task.",
                  "Recordings whose channels follow the heartbeats much more than the others' carry more cardiac "
-                 "artifact.", "[ECG] gaussian_sigma sets the smoothing.", "meg_qc.summaries.correlation_values"),
+                 "artifact.", "[ECG] gaussian_sigma sets the smoothing.", "meg_qc.summary_records.correlation_values"),
         ds_dist("eog", "The correlation with the blinks of every recording (the mean and the upper tail of its "
                         "channels' |r|) and of every channel, by task.",
                  "Recordings whose channels follow the blinks much more than the others' carry more eye artifact.",
-                 "[EOG] gaussian_sigma sets the smoothing.", "meg_qc.summaries.correlation_values"),
+                 "[EOG] gaussian_sigma sets the smoothing.", "meg_qc.summary_records.correlation_values"),
         ds_dist("muscle", "The muscle score of every recording (the median, mean and upper tail of its z score over "
                            "the recording), by task.",
                  "A recording far above the others has more muscle activity.",
                  "[Muscle] muscle_freqs and [Muscle] threshold_muscle.",
-                 "meg_qc.summaries.muscle_scores"),
+                 "meg_qc.summary_records.muscle_scores"),
         ds_dist("head", "The head motion of every recording with head positions: its largest displacement from where "
                          "it started, its mean framewise displacement and its largest rotation, by task.",
                  "A recording that moved much more than the others needs care before its runs are combined.",
-                 "[Head_movement] chpi_step and [Head_movement] gof_limit.", "meg_qc.summaries.head_motion_summary"),
+                 "[Head_movement] chpi_step and [Head_movement] gof_limit.",
+                 "meg_qc.summary_values.head_motion_summary"),
         make(
             "dataset_channel_epoch_map",
             "Every channel (rows) in every epoch (columns) of a task: the median, mean or upper tail over the task's "
@@ -248,7 +249,7 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             "is a frequency where the channels differ a lot.",
             "A peak at the mains frequency in the median means line noise in most recordings.",
             "[PSD] freq_min, [PSD] freq_max and [PSD] psd_step_size.",
-            ds + "dataset_measures.MeasurePages", fig + "groups.band_profile", "meg_qc.summaries.psd_profile"),
+            ds + "dataset_measures.MeasurePages", fig + "groups.band_profile", "meg_qc.summary_recording.psd_profile"),
         make(
             "dataset_aperiodic_fit",
             "The power spectral density of a task's recordings in log-log axes (the square of the amplitude profile: "
@@ -278,5 +279,5 @@ def dataset_explanations(make: Callable, shared: dict) -> tuple:
             "movement); a wide band is a second where they differ.",
             "Muscle in every recording at the same times points to the task, not to a subject.",
             "[Muscle] muscle_freqs and threshold_muscle.",
-            "meg_qc.summaries.dataset_muscle_profile", fig + "groups.band_profile"),
+            "meg_qc.summary_dataset.dataset_muscle_profile", fig + "groups.band_profile"),
     )

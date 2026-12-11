@@ -371,9 +371,9 @@ def bids_defined(analysis, tables, say: Callable[[str], None] = print) -> List[P
     ``tables`` (a scan, :func:`meg_qc.outputs.scan`, of an analysis in any
     layout) by :func:`meg_qc.bids_files.write_files`, each recording with
     what the settings snapshot its metrics were computed with says
-    (:func:`meg_qc.summaries.settings_of`). Returns the files written."""
+    (:func:`meg_qc.summary_freshness.settings_of`). Returns the files written."""
     from meg_qc import bids_files
-    from meg_qc.summaries import settings_of
+    from meg_qc.summary_freshness import settings_of
 
     cache: dict = {}
     written: List[Path] = []

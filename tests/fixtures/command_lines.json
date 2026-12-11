@@ -1,0 +1,1582 @@
+{
+ "run-meegqc": {
+  "prog": "run-meegqc",
+  "description": "Command-line argument parser for MEEGqc calculation.\n--inputdata (required): one or more BIDS dataset paths.\n--config (optional): path to a config file.\n--subs (optional): list of subject IDs (defaults to all).\n--n_jobs (optional): recordings processed in parallel.\n--derivatives_output (optional): external derivatives parent folder.\n--output_format (optional): the file layout, meegqc (default) or bids.\nResults go into the MEEGqc folder: <dataset>/derivatives/MEEGqc, or the one\nunder --derivatives_output (see --output_layout); with a profile mode into\nMEEGqc/profiles/<analysis_id>. Each run writes its log there:\nlogs/<date>_<time>_calculation.log.",
+  "formatter": "RawTextHelpFormatter",
+  "groups": [
+   [
+    "positional arguments",
+    null
+   ],
+   [
+    "options",
+    null
+   ],
+   [
+    "report options",
+    "How the reports of --run-all are built."
+   ]
+  ],
+  "arguments": [
+   {
+    "options": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "kind": "_HelpAction"
+   },
+   {
+    "options": [
+     "--inputdata"
+    ],
+    "dest": "inputdata",
+    "default": null,
+    "choices": null,
+    "nargs": "+",
+    "type": "str",
+    "metavar": null,
+    "required": true,
+    "help": "Path(s) to the root of one or more BIDS MEG datasets.\nExamples:\n  --inputdata /path/to/dataset\n  --inputdata /path/to/ds1 /path/to/ds2",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--config"
+    ],
+    "dest": "config",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Path to one global INI config file for all datasets.\nOptional: if omitted, package default settings.ini is used.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--config_per_dataset"
+    ],
+    "dest": "config_per_dataset",
+    "default": null,
+    "choices": null,
+    "nargs": "+",
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional per-dataset config overrides.\nFormat per entry: <dataset_path>::<path/to/settings.ini>\nEntries override --config for the matching dataset.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--subs"
+    ],
+    "dest": "subs",
+    "default": null,
+    "choices": null,
+    "nargs": "+",
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "List of subject IDs to process.\nOptional: if omitted, all subjects are processed.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--subs_per_dataset"
+    ],
+    "dest": "subs_per_dataset",
+    "default": null,
+    "choices": null,
+    "nargs": "+",
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional per-dataset subject overrides.\nFormat per entry: <dataset_path>::<all|sub1,sub2,...>\nExample:\n  --subs_per_dataset \\\n    /path/ds1::001,002 \\\n    /path/ds2::all\nUnlisted datasets fallback to --subs (or all).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--n_jobs"
+    ],
+    "dest": "n_jobs",
+    "default": 1,
+    "choices": null,
+    "nargs": null,
+    "type": "int",
+    "metavar": null,
+    "required": false,
+    "help": "Number of recordings processed in parallel.\nDefault is 1. Use -1 to utilize all available CPU cores.\nThe memory guard (--memory-guard) may run fewer at once when\nthey would not fit in RAM; the log says how many it allowed.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--derivatives_output"
+    ],
+    "dest": "derivatives_output",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional external parent folder for derivatives. Per-dataset subfolders are created automatically.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--output_layout"
+    ],
+    "dest": "output_layout",
+    "default": "bids",
+    "choices": [
+     "bids",
+     "literal"
+    ],
+    "nargs": null,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "External output layout. 'bids' (default) writes to <output>/<dataset>/derivatives/MEEGqc. 'literal' writes to <output>/MEEGqc; multi-dataset runs add one dataset folder.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--output_format"
+    ],
+    "dest": "output_format",
+    "default": null,
+    "choices": [
+     "meegqc",
+     "bids"
+    ],
+    "nargs": null,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "The file layout of the outputs, over output_format in the settings file\n(by default the settings file's: meegqc in the package's settings):\n  meegqc: the MEEGqc layout, what earlier versions wrote and tools such as\n          CBRAIN read.\n  bids:   the BIDS layout: calculation/ is a BIDS derivative dataset, with\n          the files BIDS defines (channels, events, physio, head motion)\n          beside MEEGqc's tables.\nNot --output_layout, which says where the MEEGqc folder sits. A folder that\nholds one layout is never written in the other.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--analysis_mode"
+    ],
+    "dest": "analysis_mode",
+    "default": "non-profile",
+    "choices": [
+     "non-profile",
+     "new-profile",
+     "reuse-profile",
+     "latest-profile"
+    ],
+    "nargs": null,
+    "type": "str",
+    "metavar": "MODE",
+    "required": false,
+    "help": "Analysis routing mode.\n  non-profile: the MEEGqc folder itself, derivatives/MEEGqc (<output>/MEEGqc\n       with --output_layout literal): one analysis, no versions.\n  new-profile: create/use a profile in that folder, MEEGqc/profiles/<analysis_id>.\n       If --analysis_id is omitted during calculation, one is auto-generated.\n       For plotting/GQI, 'new-profile' is read-only only when --analysis_id is\n       provided (internally mapped to reuse-profile).\n  reuse-profile: use one explicit existing profile (--analysis_id required).\n  latest-profile: resolve the most recently modified profile automatically.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--analysis_id"
+    ],
+    "dest": "analysis_id",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Analysis profile identifier.\nRequired for analysis_mode='reuse-profile'.\nOptional for 'new-profile' during calculation (auto-generated if omitted).\nIgnored in non-profile mode.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--existing_config_policy"
+    ],
+    "dest": "existing_config_policy",
+    "default": "provided",
+    "choices": [
+     "provided",
+     "latest_saved",
+     "stop"
+    ],
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Policy when settings snapshots already exist in selected profile: provided (default), latest_saved, stop.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--processed_subjects_policy"
+    ],
+    "dest": "processed_subjects_policy",
+    "default": "skip",
+    "choices": [
+     "skip",
+     "rerun",
+     "stop"
+    ],
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Policy for subjects already processed in selected profile/config: skip (default), rerun, stop.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--memory-guard"
+    ],
+    "dest": "memory_guard",
+    "default": "balanced",
+    "choices": [
+     "off",
+     "cautious",
+     "balanced",
+     "permissive"
+    ],
+    "nargs": null,
+    "type": null,
+    "metavar": "LEVEL",
+    "required": false,
+    "help": "How strictly to limit parallel recordings to what fits in RAM: off, cautious, balanced, permissive (default balanced). Each level sets the three numbers below; any of them given explicitly overrides the level. 'off' runs --n_jobs recordings at once whatever the memory.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--mem-fraction"
+    ],
+    "dest": "mem_fraction",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "float",
+    "metavar": null,
+    "required": false,
+    "help": "Share of currently available RAM this run may use, 0-1 (balanced: 0.5).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--mem-reserve-gb"
+    ],
+    "dest": "mem_reserve_gb",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "float",
+    "metavar": null,
+    "required": false,
+    "help": "RAM always left free, in GB (balanced: 12.5%% of total RAM, at most 32).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--assume-expansion"
+    ],
+    "dest": "assume_expansion",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "float",
+    "metavar": null,
+    "required": false,
+    "help": "Assumed RAM per recording, as a multiple of its data in memory (8 bytes per sample of every channel, as MNE holds it), above the 0.5 GB every worker holds (balanced: 11, measured on MEG and EEG recordings of every format). Raise it if the guard is letting runs grow too large for your data.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--keep-temp-on-error"
+    ],
+    "dest": "keep_temp_on_error",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Keep intermediate .tmp files when a dataset run errors, useful for debugging failed preprocessing.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--run-all"
+    ],
+    "dest": "run_all_reports",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "After calculation finishes, build every report in one shot (equivalent to run-meegqc-plotting --all-reports; or the reports its report flags name).",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--run_all_reports"
+    ],
+    "dest": "run_all_reports",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--subject-report"
+    ],
+    "dest": "subject_report",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Build the subject report of every subject and modality (QA and QC in one; desc-subjectReport). After the calculation, with --run-all.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--dataset-report"
+    ],
+    "dest": "dataset_report",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Build the dataset report of each dataset (QA and QC in one, every GQI attempt inside; desc-datasetReport_<meg|eeg>.html); --attempt or --input_tsv choose the attempt it opens on. After the calculation, with --run-all.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--multi-dataset-report"
+    ],
+    "dest": "multi_report",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Build the multi-dataset report across the datasets given (two or more; QA and QC in one; desc-multiDatasetReport<stamp>_<meg|eeg>.html), linking to each dataset's report; a dataset report that is missing or older than its calculation is built first (unless --no-dataset-reports). After the calculation, with --run-all.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--all-reports"
+    ],
+    "dest": "all_reports",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Build every report the datasets given allow (subject, dataset and, with two datasets or more, multi-dataset). After the calculation, with --run-all.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--no-dataset-reports"
+    ],
+    "dest": "no_dataset_reports",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "With the multi-dataset report: build no missing dataset report first; such a dataset is listed without a link, with the command that builds its report.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--qa-subject"
+    ],
+    "dest": "_renamed_qa_subject",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qa-dataset"
+    ],
+    "dest": "_renamed_qa_dataset",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qc-dataset"
+    ],
+    "dest": "_renamed_qc_dataset",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qa-multi-dataset"
+    ],
+    "dest": "_renamed_qa_multi_dataset",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qc-multi-dataset"
+    ],
+    "dest": "_renamed_qc_multi_dataset",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qa-all"
+    ],
+    "dest": "_renamed_qa_all",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qc-all"
+    ],
+    "dest": "_renamed_qc_all",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--all"
+    ],
+    "dest": "_renamed_all",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--parts"
+    ],
+    "dest": "parts",
+    "default": "()",
+    "choices": null,
+    "nargs": null,
+    "type": "selectors_from",
+    "metavar": "SELECTOR[,SELECTOR...]",
+    "required": false,
+    "help": "Build only these parts of each report, their selectors separated\nby commas (a part's id or the start of one, such as\nsubject.std.map, subject.std, std, flags or channel_epoch_map;\nevery part by default; --list-parts lists them), and each page\nnames the parts it leaves out.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--skip-parts"
+    ],
+    "dest": "skip_parts",
+    "default": "()",
+    "choices": null,
+    "nargs": null,
+    "type": "selectors_from",
+    "metavar": "SELECTOR[,SELECTOR...]",
+    "required": false,
+    "help": "Leave out these parts (selectors separated by commas, as for\n--parts).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--add-parts"
+    ],
+    "dest": "add_parts",
+    "default": "()",
+    "choices": null,
+    "nargs": null,
+    "type": "selectors_from",
+    "metavar": "SELECTOR[,SELECTOR...]",
+    "required": false,
+    "help": "Add these parts, among them those built only when asked for\n(selectors separated by commas, as for --parts), so the reports\nhold more and nothing is lost.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--split-output"
+    ],
+    "dest": "split_output",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Write each report as a folder named like its file, holding\nindex.html (the first page of its menu), one HTML file per other\npage and the style, script and plotly.js once, so each page\nopens faster and nothing is lost.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--trace-envelope"
+    ],
+    "dest": "trace_envelope",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Draw each line over time of more than 4,000 samples in the\nreports (such as the ECG, EOG, muscle and stimulus channels)\nthrough the lowest and the highest sample of each of 2,000 equal\nspans of its samples and its first and last sample, so the\nreports are smaller and every peak and dip stays, but zooming in\nshows this envelope, not every sample.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--float32-traces"
+    ],
+    "dest": "trace_float32",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Store every long trace of the subject reports (the ECG and EOG\nreferences, the muscle z score) as 32-bit floats instead of\n64-bit, so the reports are smaller, but a value read from such a\ntrace has about 7 significant digits instead of 16.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--float32-heatmaps"
+    ],
+    "dest": "heatmap_float32",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Store the values of every heatmap in the reports (the channel x\nepoch maps) as 32-bit floats instead of 64-bit, so the reports\nare smaller, but a value read from a heatmap has about 7\nsignificant digits instead of 16.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--list-parts"
+    ],
+    "dest": "list_parts",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Print every part of every report (its id, label, whether it is QC or optional, and what it shows) and stop.",
+    "kind": "_ListParts"
+   },
+   {
+    "options": [
+     "--compact"
+    ],
+    "dest": "compact",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Turn on every option that makes the reports smaller without\nleaving a part out (--trace-envelope, --float32-traces and\n--float32-heatmaps), so the reports are smaller, but long traces\nare drawn as their envelope and long traces and heatmap values\nhave about 7 significant digits.",
+    "kind": "_TurnOn"
+   }
+  ]
+ },
+ "run-meegqc-plotting": {
+  "prog": "run-meegqc-plotting",
+  "description": "MEEGqc reports: one report per level, QA and QC in one.\n\n  --subject-report        each subject's report\n  --dataset-report        each dataset's report\n  --multi-dataset-report  one report across two datasets or more\n  --all-reports           every report the datasets given allow\n\nExamples:\n  The subject reports of a dataset:\n    run-meegqc-plotting --inputdata /path/ds --subject-report\n\n  The dataset report, opening on GQI attempt 2:\n    run-meegqc-plotting --inputdata /path/ds --dataset-report --attempt 2\n\n  The multi-dataset report (missing dataset reports built first):\n    run-meegqc-plotting --inputdata /path/ds1 /path/ds2 --multi-dataset-report\n\n  Every report (one shot):\n    run-meegqc-plotting --inputdata /path/ds1 /path/ds2 --all-reports",
+  "formatter": "RawTextHelpFormatter",
+  "groups": [
+   [
+    "positional arguments",
+    null
+   ],
+   [
+    "options",
+    null
+   ],
+   [
+    "report options",
+    null
+   ]
+  ],
+  "arguments": [
+   {
+    "options": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "kind": "_HelpAction"
+   },
+   {
+    "options": [
+     "--inputdata"
+    ],
+    "dest": "inputdata",
+    "default": null,
+    "choices": null,
+    "nargs": "+",
+    "type": "str",
+    "metavar": null,
+    "required": true,
+    "help": "Path(s) to one or more BIDS MEG datasets.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--derivatives_output"
+    ],
+    "dest": "derivatives_output",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional external derivatives parent folder. For single-dataset modes, dataset-specific derivatives are resolved from this root.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--output_layout"
+    ],
+    "dest": "output_layout",
+    "default": "bids",
+    "choices": [
+     "bids",
+     "literal"
+    ],
+    "nargs": null,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "External output layout. 'bids' (default) keeps a BIDS root; 'literal' reads and writes MEEGqc directly below the supplied path.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--analysis_mode"
+    ],
+    "dest": "analysis_mode",
+    "default": "non-profile",
+    "choices": [
+     "non-profile",
+     "new-profile",
+     "reuse-profile",
+     "latest-profile"
+    ],
+    "nargs": null,
+    "type": "str",
+    "metavar": "MODE",
+    "required": false,
+    "help": "Analysis routing mode.\n  non-profile: the MEEGqc folder itself, derivatives/MEEGqc (<output>/MEEGqc\n       with --output_layout literal): one analysis, no versions.\n  new-profile: create/use a profile in that folder, MEEGqc/profiles/<analysis_id>.\n       If --analysis_id is omitted during calculation, one is auto-generated.\n       For plotting/GQI, 'new-profile' is read-only only when --analysis_id is\n       provided (internally mapped to reuse-profile).\n  reuse-profile: use one explicit existing profile (--analysis_id required).\n  latest-profile: resolve the most recently modified profile automatically.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--analysis_id"
+    ],
+    "dest": "analysis_id",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Analysis profile identifier.\nRequired for analysis_mode='reuse-profile'.\nOptional for 'new-profile' during calculation (auto-generated if omitted).\nIgnored in non-profile mode.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--output_report"
+    ],
+    "dest": "output_report",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional explicit report path, allowed when exactly one report is selected: the dataset report (--dataset-report, one dataset) or the multi-dataset report (--multi-dataset-report). One rule for every report: a file path (report.html) puts each modality's report beside it as report_meg.html and report_eeg.html; a folder takes each report under its usual name. With --split-output each report is the folder named like its file (report_meg/).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--attempt"
+    ],
+    "dest": "attempt",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "int",
+    "metavar": null,
+    "required": false,
+    "help": "The GQI attempt the dataset report opens on (it holds every attempt found, with an attempt switch; the latest by default), and the attempt the multi-dataset report shows of each dataset that has it (else that dataset's latest).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--input_tsv"
+    ],
+    "dest": "input_tsv",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "A GQI table (desc-GlobalQualityIndexAttempt<n>_<meg|eeg>.tsv) the dataset report opens on (shown beside the analysis's attempts when it is not one of them). Allowed only with the dataset report (--dataset-report) of a single dataset.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "-njobs",
+     "--njobs"
+    ],
+    "dest": "njobs",
+    "default": 1,
+    "choices": null,
+    "nargs": null,
+    "type": "int",
+    "metavar": null,
+    "required": false,
+    "help": "Parallel workers for supported QA plotting tasks (1=sequential, -1=all cores).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--subject-report"
+    ],
+    "dest": "subject_report",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Build the subject report of every subject and modality (QA and QC in one; desc-subjectReport).",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--dataset-report"
+    ],
+    "dest": "dataset_report",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Build the dataset report of each dataset (QA and QC in one, every GQI attempt inside; desc-datasetReport_<meg|eeg>.html); --attempt or --input_tsv choose the attempt it opens on.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--multi-dataset-report"
+    ],
+    "dest": "multi_report",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Build the multi-dataset report across the datasets given (two or more; QA and QC in one; desc-multiDatasetReport<stamp>_<meg|eeg>.html), linking to each dataset's report; a dataset report that is missing or older than its calculation is built first (unless --no-dataset-reports).",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--all-reports"
+    ],
+    "dest": "all_reports",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Build every report the datasets given allow (subject, dataset and, with two datasets or more, multi-dataset).",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--no-dataset-reports"
+    ],
+    "dest": "no_dataset_reports",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "With the multi-dataset report: build no missing dataset report first; such a dataset is listed without a link, with the command that builds its report.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--qa-subject"
+    ],
+    "dest": "_renamed_qa_subject",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qa-dataset"
+    ],
+    "dest": "_renamed_qa_dataset",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qc-dataset"
+    ],
+    "dest": "_renamed_qc_dataset",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qa-multi-dataset"
+    ],
+    "dest": "_renamed_qa_multi_dataset",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qc-multi-dataset"
+    ],
+    "dest": "_renamed_qc_multi_dataset",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qa-all"
+    ],
+    "dest": "_renamed_qa_all",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--qc-all"
+    ],
+    "dest": "_renamed_qc_all",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--all"
+    ],
+    "dest": "_renamed_all",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "==SUPPRESS==",
+    "kind": "_Renamed"
+   },
+   {
+    "options": [
+     "--parts"
+    ],
+    "dest": "parts",
+    "default": "()",
+    "choices": null,
+    "nargs": null,
+    "type": "selectors_from",
+    "metavar": "SELECTOR[,SELECTOR...]",
+    "required": false,
+    "help": "Build only these parts of each report, their selectors separated\nby commas (a part's id or the start of one, such as\nsubject.std.map, subject.std, std, flags or channel_epoch_map;\nevery part by default; --list-parts lists them), and each page\nnames the parts it leaves out.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--skip-parts"
+    ],
+    "dest": "skip_parts",
+    "default": "()",
+    "choices": null,
+    "nargs": null,
+    "type": "selectors_from",
+    "metavar": "SELECTOR[,SELECTOR...]",
+    "required": false,
+    "help": "Leave out these parts (selectors separated by commas, as for\n--parts).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--add-parts"
+    ],
+    "dest": "add_parts",
+    "default": "()",
+    "choices": null,
+    "nargs": null,
+    "type": "selectors_from",
+    "metavar": "SELECTOR[,SELECTOR...]",
+    "required": false,
+    "help": "Add these parts, among them those built only when asked for\n(selectors separated by commas, as for --parts), so the reports\nhold more and nothing is lost.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--split-output"
+    ],
+    "dest": "split_output",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Write each report as a folder named like its file, holding\nindex.html (the first page of its menu), one HTML file per other\npage and the style, script and plotly.js once, so each page\nopens faster and nothing is lost.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--trace-envelope"
+    ],
+    "dest": "trace_envelope",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Draw each line over time of more than 4,000 samples in the\nreports (such as the ECG, EOG, muscle and stimulus channels)\nthrough the lowest and the highest sample of each of 2,000 equal\nspans of its samples and its first and last sample, so the\nreports are smaller and every peak and dip stays, but zooming in\nshows this envelope, not every sample.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--float32-traces"
+    ],
+    "dest": "trace_float32",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Store every long trace of the subject reports (the ECG and EOG\nreferences, the muscle z score) as 32-bit floats instead of\n64-bit, so the reports are smaller, but a value read from such a\ntrace has about 7 significant digits instead of 16.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--float32-heatmaps"
+    ],
+    "dest": "heatmap_float32",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Store the values of every heatmap in the reports (the channel x\nepoch maps) as 32-bit floats instead of 64-bit, so the reports\nare smaller, but a value read from a heatmap has about 7\nsignificant digits instead of 16.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--list-parts"
+    ],
+    "dest": "list_parts",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Print every part of every report (its id, label, whether it is QC or optional, and what it shows) and stop.",
+    "kind": "_ListParts"
+   },
+   {
+    "options": [
+     "--compact"
+    ],
+    "dest": "compact",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Turn on every option that makes the reports smaller without\nleaving a part out (--trace-envelope, --float32-traces and\n--float32-heatmaps), so the reports are smaller, but long traces\nare drawn as their envelope and long traces and heatmap values\nhave about 7 significant digits.",
+    "kind": "_TurnOn"
+   }
+  ]
+ },
+ "get-meegqc-config": {
+  "prog": "get-meegqc-config",
+  "description": "parser for MEEGqc get_config: --target_directory (mandatory) path/to/directory to store the config",
+  "formatter": "HelpFormatter",
+  "groups": [
+   [
+    "positional arguments",
+    null
+   ],
+   [
+    "options",
+    null
+   ]
+  ],
+  "arguments": [
+   {
+    "options": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "kind": "_HelpAction"
+   },
+   {
+    "options": [
+     "--target_directory"
+    ],
+    "dest": "target_directory",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": true,
+    "help": "Path to which the default MEEGqc config file (settings.ini) will be copied.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--filename"
+    ],
+    "dest": "filename",
+    "default": "settings.ini",
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional filename for the copied config (default: settings.ini).",
+    "kind": "_StoreAction"
+   }
+  ]
+ },
+ "globalqualityindex": {
+  "prog": "globalqualityindex",
+  "description": "Recompute Global Quality Index using previously calculated metrics",
+  "formatter": "HelpFormatter",
+  "groups": [
+   [
+    "positional arguments",
+    null
+   ],
+   [
+    "options",
+    null
+   ]
+  ],
+  "arguments": [
+   {
+    "options": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "kind": "_HelpAction"
+   },
+   {
+    "options": [
+     "--inputdata"
+    ],
+    "dest": "inputdata",
+    "default": null,
+    "choices": null,
+    "nargs": "+",
+    "type": "str",
+    "metavar": null,
+    "required": true,
+    "help": "One or more BIDS dataset paths.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--config"
+    ],
+    "dest": "config",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional global config file for all datasets.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--config_per_dataset"
+    ],
+    "dest": "config_per_dataset",
+    "default": null,
+    "choices": null,
+    "nargs": "+",
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional per-dataset config overrides.\nFormat per entry: <dataset_path>::<path/to/settings.ini>",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--derivatives_output"
+    ],
+    "dest": "derivatives_output",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional folder to store derivatives outside the BIDS dataset",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--output_layout"
+    ],
+    "dest": "output_layout",
+    "default": "bids",
+    "choices": [
+     "bids",
+     "literal"
+    ],
+    "nargs": null,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "External output layout. 'bids' (default) writes a BIDS derivatives tree; 'literal' uses the supplied path directly.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--analysis_mode"
+    ],
+    "dest": "analysis_mode",
+    "default": "non-profile",
+    "choices": [
+     "non-profile",
+     "new-profile",
+     "reuse-profile",
+     "latest-profile"
+    ],
+    "nargs": null,
+    "type": "str",
+    "metavar": "MODE",
+    "required": false,
+    "help": "Analysis routing mode.\n  non-profile: the MEEGqc folder itself, derivatives/MEEGqc (<output>/MEEGqc\n       with --output_layout literal): one analysis, no versions.\n  new-profile: create/use a profile in that folder, MEEGqc/profiles/<analysis_id>.\n       If --analysis_id is omitted during calculation, one is auto-generated.\n       For plotting/GQI, 'new-profile' is read-only only when --analysis_id is\n       provided (internally mapped to reuse-profile).\n  reuse-profile: use one explicit existing profile (--analysis_id required).\n  latest-profile: resolve the most recently modified profile automatically.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--analysis_id"
+    ],
+    "dest": "analysis_id",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Analysis profile identifier.\nRequired for analysis_mode='reuse-profile'.\nOptional for 'new-profile' during calculation (auto-generated if omitted).\nIgnored in non-profile mode.",
+    "kind": "_StoreAction"
+   }
+  ]
+ },
+ "meegqc-summarize": {
+  "prog": "meegqc-summarize",
+  "description": "Write the per-recording and dataset summaries of MEEGqc outputs that lack them (written by an earlier version, or by a run that stopped before its end), from the metric files already there. No metric is computed, and nothing else in the folder changes.",
+  "formatter": "HelpFormatter",
+  "groups": [
+   [
+    "positional arguments",
+    null
+   ],
+   [
+    "options",
+    null
+   ]
+  ],
+  "arguments": [
+   {
+    "options": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "kind": "_HelpAction"
+   },
+   {
+    "options": [],
+    "dest": "folders",
+    "default": null,
+    "choices": null,
+    "nargs": "+",
+    "type": null,
+    "metavar": "FOLDER",
+    "required": true,
+    "help": "A MEEGqc folder (derivatives/MEEGqc, with or without profiles), one profile's folder, a dataset or an output folder given to the calculation.",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--rebuild"
+    ],
+    "dest": "rebuild",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Write every recording's summaries again, also those already written.",
+    "kind": "_StoreTrueAction"
+   }
+  ]
+ },
+ "meegqc-convert-layout": {
+  "prog": "meegqc-convert-layout",
+  "description": "Convert MEEGqc outputs from one file layout to the other (the MEEGqc layout, which every release writes, or the BIDS layout). The converted folder is written into a temporary folder first and checked: every file is read in both layouts and must hold the same values. Only then is it put in place. Without --output or --in-place the original is not touched.",
+  "formatter": "HelpFormatter",
+  "groups": [
+   [
+    "positional arguments",
+    null
+   ],
+   [
+    "options",
+    null
+   ]
+  ],
+  "arguments": [
+   {
+    "options": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "kind": "_HelpAction"
+   },
+   {
+    "options": [],
+    "dest": "folder",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": null,
+    "metavar": "FOLDER",
+    "required": true,
+    "help": "A MEEGqc folder (derivatives/MEEGqc, or <output>/MEEGqc), converted with all its profiles, or one profile's folder (derivatives/MEEGqc/profiles/<id>).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--to"
+    ],
+    "dest": "to",
+    "default": null,
+    "choices": [
+     "meegqc",
+     "bids"
+    ],
+    "nargs": null,
+    "type": null,
+    "metavar": null,
+    "required": true,
+    "help": "The layout to convert to: meegqc (the MEEGqc layout) or bids (the BIDS layout).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--output"
+    ],
+    "dest": "output",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": null,
+    "metavar": "DIR",
+    "required": false,
+    "help": "Write the converted copy into DIR, as DIR/MEEGqc, which every command reads with --derivatives_output DIR --output_layout literal. Without --output or --in-place the copy is written beside FOLDER, as <FOLDER>-<layout> (a profile <id>-<layout>).",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--in-place"
+    ],
+    "dest": "in_place",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Replace FOLDER with its converted copy: written beside it first and checked, then put in its place; a failure leaves FOLDER as it was.",
+    "kind": "_StoreTrueAction"
+   },
+   {
+    "options": [
+     "--dry-run"
+    ],
+    "dest": "dry_run",
+    "default": false,
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "Say what would be converted, made, copied and left out, and where; write nothing.",
+    "kind": "_StoreTrueAction"
+   }
+  ]
+ },
+ "report script (created)": {
+  "arguments": [
+   {
+    "options": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "kind": "_HelpAction"
+   },
+   {
+    "options": [
+     "--inputdata"
+    ],
+    "dest": "inputdata",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": true,
+    "help": "Path to the root of your BIDS MEG dataset",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--derivatives_output"
+    ],
+    "dest": "derivatives_output",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional folder to store derivatives outside the BIDS dataset. A subfolder named after the dataset will be created automatically.",
+    "kind": "_StoreAction"
+   }
+  ]
+ },
+ "report script (used)": {
+  "arguments": [
+   {
+    "options": [
+     "-h",
+     "--help"
+    ],
+    "dest": "help",
+    "default": "==SUPPRESS==",
+    "choices": null,
+    "nargs": 0,
+    "type": null,
+    "metavar": null,
+    "required": false,
+    "help": "show this help message and exit",
+    "kind": "_HelpAction"
+   },
+   {
+    "options": [
+     "--inputdata"
+    ],
+    "dest": "inputdata",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": true,
+    "help": "Path to the root of your BIDS MEG dataset",
+    "kind": "_StoreAction"
+   },
+   {
+    "options": [
+     "--derivatives_output"
+    ],
+    "dest": "derivatives_output",
+    "default": null,
+    "choices": null,
+    "nargs": null,
+    "type": "str",
+    "metavar": null,
+    "required": false,
+    "help": "Optional folder to store derivatives outside the BIDS dataset. A subfolder named after the dataset will be used automatically.",
+    "kind": "_StoreAction"
+   }
+  ]
+ }
+}

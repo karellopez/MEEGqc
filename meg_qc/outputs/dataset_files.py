@@ -15,7 +15,7 @@ from typing import Dict, Iterator, List
 
 from . import kinds as K
 from .files import LAYOUTS
-from .location import PROFILES_FOLDER
+from .folders import PROFILES_FOLDER
 from .names import ENTITY_ORDER, SPLIT, Recording
 
 #: The derivative dataset's own files, and the MEEGqc folder's.

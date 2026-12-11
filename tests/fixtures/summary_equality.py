@@ -36,6 +36,12 @@ import numpy as np
 import pandas as pd
 
 from meg_qc import summaries as S
+from meg_qc import summary_dataset
+from meg_qc import summary_freshness
+from meg_qc import summary_recording
+from meg_qc import summary_records
+from meg_qc import summary_tables
+from meg_qc import summary_values
 from meg_qc.outputs.columns import names as column_names
 from meg_qc.calculation.metrics.summary_report_GQI import create_summary_report
 from meg_qc.outputs import Analysis, read, scan, select
@@ -93,8 +99,9 @@ def _read(found, numeric=()):
 
 _CHANNEL_NUMBERS = [c for c in column_names("channel_summary") if c not in ("name", "type", "lobe", "units")]
 _EPOCH_NUMBERS = [c for c in column_names("epoch_summary") if c not in ("type", "units")]
-_ROW_NUMBERS = list(S.TYPE_SCALARS) + [c for c in S.RECORDING_SCALARS if c.startswith("head_")]
-_ROW_TEXTS = [c for c in S.RECORDING_SCALARS if not c.startswith("head_")]
+_ROW_NUMBERS = (list(summary_values.TYPE_SCALARS)
+                + [c for c in summary_values.RECORDING_SCALARS if c.startswith("head_")])
+_ROW_TEXTS = [c for c in summary_values.RECORDING_SCALARS if not c.startswith("head_")]
 
 
 def _one(inventory, kind, recording):
@@ -133,10 +140,10 @@ def _recording(tally: Tally, inventory, record) -> None:
     if summary is None:
         tally.differences.append(f"{where}: no Summary")
         return
-    acc_by_type = {t: R.ChTypeAccumulator() for t in S.CH_TYPES}
-    loaded = S.read_recording_tables(record)
+    acc_by_type = {t: R.ChTypeAccumulator() for t in summary_records.CH_TYPES}
+    loaded = summary_records.read_recording_tables(record)
     R._update_accumulator_for_loaded_run(acc_by_type, record, loaded)
-    condition = S.condition_of(record.meta)
+    condition = summary_records.condition_of(record.meta)
     for ch_type, acc in acc_by_type.items():
         if acc.run_count == 0:
             if ch_type in summary["channel_types"]:
@@ -161,7 +168,7 @@ def _recording(tally: Tally, inventory, record) -> None:
         for attribute, column in _POOLED:
             theirs = getattr(acc, attribute).get(condition, [])
             if column in part and (theirs or part[column].notna().any()):
-                tally.same(f"channel_summary.{column}", S.finite_values(part[column]), theirs, where)
+                tally.same(f"channel_summary.{column}", summary_tables.finite_values(part[column]), theirs, where)
         # The epoch profiles.
         for prefix, profiles in (("std", acc.std_window_profiles), ("ptp", acc.ptp_window_profiles)):
             for profile in profiles:
@@ -172,21 +179,23 @@ def _recording(tally: Tally, inventory, record) -> None:
         for profile in acc.psd_profiles:
             rows = psd[psd["type"] == ch_type] if psd is not None else pd.DataFrame(columns=column_names("psd_profile"))
             tally.same("psd_profile.frequency", rows["frequency"], profile["freqs"], where)
-            for name in S.PROFILE_FIELDS:
+            for name in summary_tables.PROFILE_FIELDS:
                 tally.same(f"psd_profile.{name}", rows[name], profile[name], where)
         # Which metrics have values of the type: what the report counted.
         tally.same_text("recording_summary.metrics", summary["channel_types"][ch_type]["metrics"],
-                        [m for m, module in zip(S.METRICS, R.MODULES) if acc.module_present.get(module)],
+                        [m for m, module in zip(summary_recording.METRICS, R.MODULES)
+                         if acc.module_present.get(module)],
                         where)
         # The recording's row: what distributions and rankings read.
         (row,) = acc.run_rows
         mine = summary["channel_types"][ch_type]
         values = summary["recording_values"]
-        tally.same("recording_summary", [mine[c] if mine[c] is not None else np.nan for c in S.TYPE_SCALARS],
-                   [getattr(row, c) for c in S.TYPE_SCALARS], where)
+        tally.same("recording_summary",
+                   [mine[c] if mine[c] is not None else np.nan for c in summary_values.TYPE_SCALARS],
+                   [getattr(row, c) for c in summary_values.TYPE_SCALARS], where)
         tally.same("recording_summary", [values[c] if values[c] is not None else np.nan
-                                         for c in S.RECORDING_SCALARS if c.startswith("head_")],
-                   [getattr(row, c) for c in S.RECORDING_SCALARS if c.startswith("head_")], where)
+                                         for c in summary_values.RECORDING_SCALARS if c.startswith("head_")],
+                   [getattr(row, c) for c in summary_values.RECORDING_SCALARS if c.startswith("head_")], where)
         tally.same_text("recording_summary", [values[c] for c in _ROW_TEXTS], [getattr(row, c) for c in _ROW_TEXTS],
                         where)
         if acc.muscle_mean_by_condition.get(condition):
@@ -263,7 +272,7 @@ def _recording(tally: Tally, inventory, record) -> None:
 def _dataset(tally: Tally, inventory, records, modality) -> None:
     """A modality's dataset summaries against the dataset report's
     accumulation of every recording."""
-    acc_by_type = R.accumulators_from_tables({S.record_key(r.recording): r for r in records})
+    acc_by_type = R.accumulators_from_tables({summary_records.record_key(r.recording): r for r in records})
     index = select(inventory, "dataset_summary_index", modality=modality)
     if not index:
         tally.differences.append(f"{modality}: no dataset summary index")
@@ -337,7 +346,7 @@ def _dataset(tally: Tally, inventory, records, modality) -> None:
     if profiles:
         table = _read(muscle_found[0], ["second", "recordings", "q05", "q25", "q50", "q75", "q95"])
         everything = [t["zscore_max"].to_numpy(dtype=float) for _r, t in profiles.values()]
-        theirs = S.muscle_quantiles(everything)
+        theirs = summary_dataset.muscle_quantiles(everything)
         rows = table[table["scope"] == "dataset"]
         for label in ("q05", "q25", "q50", "q75", "q95"):
             tally.same(f"dataset_muscle_profile.{label}", rows[label], theirs[label], modality)
@@ -360,8 +369,8 @@ def compare(analysis: Analysis) -> Tally:
     the reports' own computations; ``Tally.differences`` empty when equal."""
     tally = Tally()
     inventory = scan(analysis)
-    records = S.run_records(inventory)
-    with S._quiet():  # the oracle's NaN of an all-NaN slice, as the reports had it
+    records = summary_records.run_records(inventory)
+    with summary_tables.quiet():  # the oracle's NaN of an all-NaN slice, as the reports had it
         for key in sorted(records):
             _recording(tally, inventory, records[key])
         for modality in ("meg", "eeg"):
@@ -379,14 +388,14 @@ def check_calculation(root, name: str, kinds=("channel_summary", "epoch_summary"
 
     (analysis,) = analyses_in(root)
     inventory = scan(analysis)
-    records = S.run_records(inventory)
+    records = summary_records.run_records(inventory)
     assert records, f"{name}: no recording's results"
     for record in records.values():
         have = {f.kind for f in select(inventory, recording=record.recording)}
         assert set(kinds) <= have, f"{name}: {record.recording.stem} lacks {set(kinds) - have}"
     for modality in {r.recording.modality for r in records.values()}:
         assert select(inventory, "dataset_summary_index", modality=modality), f"{name}: no {modality} index"
-        assert S.dataset_stale(inventory, modality) is None, name
+        assert summary_freshness.dataset_stale(inventory, modality) is None, name
     # What computed each recording: this version, and the settings snapshot
     # the run wrote (the newest that lists the recording's raw file).
     import hashlib

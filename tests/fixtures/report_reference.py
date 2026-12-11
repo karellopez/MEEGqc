@@ -21,23 +21,13 @@ import numpy as np
 import pandas as pd
 
 from meg_qc.plotting.reference_sources import parse_plugin_references, remember_label, source_key
-from meg_qc.summaries import (
-    CH_TYPES,
-    RecordingTables,
-    RunMetricRow,
-    RunRecord,
-    SensorLayout,
-    TopomapPayload,
-    add_to_topomap_mean,
-    channel_rows,
-    condition_of,
-    finite_values,
-    matrix_variants,
-    read_recording_tables,
-    rows_at,
-    shared_values,
-    type_values,
+from meg_qc.summaries import type_values
+from meg_qc.summary_dataset import add_to_topomap_mean, channel_rows, matrix_variants, rows_at
+from meg_qc.summary_records import (
+    CH_TYPES, RecordingTables, RunRecord, SensorLayout, TopomapPayload, condition_of, read_recording_tables,
 )
+from meg_qc.summary_tables import finite_values
+from meg_qc.summary_values import RunMetricRow, shared_values
 
 
 @dataclass

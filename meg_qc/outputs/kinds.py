@@ -509,8 +509,8 @@ RESULT_TABLES: Tuple[str, ...] = tuple(
 #: by a column description. Not in :data:`IN_RECORDING_FOLDER`: their names
 #: are not ``desc-<desc>_<modality>`` names.
 BIDS_FILES: Tuple[str, ...] = tuple(k.name for k in KINDS if k.name.startswith("bids_"))
-#: The timings files of a run log, whose rows meg_qc.timing writes (its
-#: ``WRITERS``).
+#: The timings files of a run log, written from the bytes meg_qc.timing makes
+#: of their rows (``timings_tsv``, ``stage_timings_tsv``).
 TIMINGS: Tuple[str, ...] = ("timings", "stage_timings")
 #: Where the columns of a table without a header row are named: the physio
 #: recording's in its sidecar's ``Columns``, the motion recording's in the

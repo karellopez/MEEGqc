@@ -114,7 +114,7 @@ def problems(analysis, start: float = 0.0) -> List[str]:
     """Where a BIDS-defined file of ``analysis`` differs from its tables."""
     from meg_qc.bids_files import head_motion_of
     from meg_qc.outputs import read, scan, select
-    from meg_qc.summaries import run_records
+    from meg_qc.summary_records import run_records
 
     inventory = scan(analysis)
     out: List[str] = []

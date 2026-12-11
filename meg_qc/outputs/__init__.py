@@ -4,7 +4,8 @@ the layouts that place them, one scan, one reader and one writer.
 Qt-free; pandas and MNE are imported only by the functions that read or
 write a table or a recording's Info. See the modules for the details:
 :mod:`.kinds` (the registry and the folder names), :mod:`.names`
-(recordings and file names), :mod:`.location` (where an analysis folder is),
+(recordings and file names), :mod:`.folders` (the folders' names and
+:class:`Analysis`), :mod:`.location` (where an analysis folder is),
 :mod:`.layout_meegqc` and :mod:`.layout_bids` (where each kind goes),
 :mod:`.files` (finding, reading, writing), :mod:`.formats` (the
 ``output_format`` setting, and which layout a folder's files are in),
@@ -44,7 +45,8 @@ from .files import (
 )
 from .kinds import KINDS, Kind, NotInLayout, kind, kind_for_desc, kind_for_old_desc
 from .layout_bids import NotDecided
-from .location import Analysis, MixedLayouts, analyses_in, analyses_near, analysis_for
+from .folders import Analysis
+from .location import MixedLayouts, analyses_in, analyses_near, analysis_for
 from .names import ENTITY_ORDER, NameParts, Recording, UnknownEntity, parse_name, recording_from_raw
 
 __all__ = [

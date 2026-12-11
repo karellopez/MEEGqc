@@ -1183,5 +1183,6 @@ def test_an_ecg_channel_without_a_heartbeat_is_a_warning_and_no_old_phrase_decid
         assert "notebox warn" in OverviewPages.notes_html(None, rec).html, line
     assert _log_entry("run", "ECGs", 2, "ECG channel used: ECG063.")["status"] == "OK"
     code = [p for d in ("report", "plotting") for p in (Path(__file__).parents[1] / "meg_qc" / d).rglob("*.py")]
-    code.append(Path(__file__).parents[1] / "meg_qc" / "summaries.py")
+    code += sorted(p for p in (Path(__file__).parents[1] / "meg_qc").glob("*.py")
+                   if p.name.startswith(("summaries", "summary_")))
     assert [p.name for p in code if "too noisy" in p.read_text(encoding="utf-8")] == []

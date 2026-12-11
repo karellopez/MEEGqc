@@ -17,6 +17,9 @@ import pandas as pd
 import pytest
 
 from meg_qc import summaries as S
+from meg_qc import summary_freshness
+from meg_qc import summary_reading
+from meg_qc import summary_recording
 from meg_qc.outputs import Analysis, found_for, read, recording_from_raw, scan, select, write
 from meg_qc.outputs import kinds as K
 from meg_qc.outputs.columns import names as column_names
@@ -115,7 +118,7 @@ def test_the_dataset_report_s_gradiometers_are_in_ft_for_a_ctf_dataset(tmp_path)
     from meg_qc.report.dataset_reading import dataset_data
     files = base.contents(seed=7)
     analysis = _summarized(tmp_path / "derivatives" / "MEEGqc", _system(files, "CTF 275"))
-    data = dataset_data(analysis, S.calculation_inventory(analysis), "meg", "ds")
+    data = dataset_data(analysis, summary_reading.calculation_inventory(analysis), "meg", "ds")
     assert unit_of(FAMILIES["std"], "grad", data.recordings) == "fT"
     assert unit_of(FAMILIES["std"], "mag", data.recordings) == "fT"
 
@@ -249,7 +252,7 @@ def test_the_slope_reaches_the_recording_and_dataset_summaries(tmp_path):
     dataset_channels = _table(analysis, "dataset_channels", modality="meg").set_index("name")
     assert dataset_channels.loc[base.MAG[0], "aperiodic_exponent_mean"] == "0.8"
     assert dataset_channels.loc[base.MAG[0], "aperiodic_exponent_recordings"] == "1"
-    view = S.read_dataset(S.calculation_inventory(analysis), "meg")
+    view = summary_reading.read_dataset(summary_reading.calculation_inventory(analysis), "meg")
     assert view.recordings["aperiodic_exponent"].dtype == float and set(view.recordings["aperiodic_method"]) == {
         "linear"}
 
@@ -271,7 +274,7 @@ def test_outputs_written_before_say_the_parts_they_lack(tmp_path, capsys):
 
 
 def test_summaries_of_the_earlier_form_are_made_again():
-    assert S.SUMMARY_FORMAT == 3
+    assert summary_recording.SUMMARY_FORMAT == 3
 
 
 # --------------------------------------------------------------------------- #
@@ -366,7 +369,7 @@ def test_a_layout_conversion_says_which_recordings_lack_the_new_parts(tmp_path):
     assert convert.convert(root, "bids", say=said.append).status == 0
     text = " ".join(said)
     assert "2 of them with no digitization (computed by an earlier MEEGqc)" in text
-    assert S.absent_counts((("a", ("digitization",)), ("b", ("digitization", "aperiodic slope")))) == {
+    assert summary_freshness.absent_counts((("a", ("digitization",)), ("b", ("digitization", "aperiodic slope")))) == {
         "digitization": 2, "aperiodic slope": 1}
-    assert S.absent_said((("a", ("aperiodic slope",)),)) == [
+    assert summary_freshness.absent_said((("a", ("aperiodic slope",)),)) == [
         "1 of them with no aperiodic slope (computed by an earlier MEEGqc)"]

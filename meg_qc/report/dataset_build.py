@@ -1,7 +1,7 @@
 """Building a dataset's report (M3.3): the plotting's ``--dataset-report``.
 
 :func:`make_dataset_reports` makes the calculation's summaries ready
-(:func:`meg_qc.summaries.prepare`), reads each modality's recordings and every
+(:func:`meg_qc.summary_reading.prepare`), reads each modality's recordings and every
 GQI attempt (:func:`meg_qc.report.dataset_reading.dataset_data`), builds its one
 report, QA and QC together (:mod:`meg_qc.report.dataset`), and writes it at the
 top of the analysis's reports (``desc-datasetReport_<meg|eeg>.html``, or the
@@ -25,7 +25,8 @@ from meg_qc.report.build import detail_of, options_shown, report_command
 from meg_qc.report.modes import FLAGS
 from meg_qc.report.parts_note import parts_note
 from meg_qc.report.parts import LEVEL_LABELS, holds_something, selected, selection_text
-from meg_qc.summaries import calculation_inventory, prepare, run_records
+from meg_qc.summary_reading import calculation_inventory, prepare
+from meg_qc.summary_records import run_records
 
 #: The modalities, in the order their reports are built.
 MODALITIES = ("meg", "eeg")

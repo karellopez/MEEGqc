@@ -3,7 +3,7 @@
 ``analysis(dataset)`` writes the subject report's synthetic recordings (tests/fixtures/subject_analysis.py) for
 two subjects: sub-01 (MEG: task rest runs 1 and 2, task smt; EEG: task oddball) and sub-02 (MEG: task rest run 1,
 task smt; EEG: task oddball), each recording's results in the form the calculation writes them, the recordings'
-summaries and the dataset's (:func:`meg_qc.summaries.prepare`), the settings the calculation used and two GQI
+summaries and the dataset's (:func:`meg_qc.summary_reading.prepare`), the settings the calculation used and two GQI
 attempts (``gqi_attempts``).
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ def analysis(dataset: Path, *, gqi_attempts: int = 2):
     from meg_qc.calculation.meg_qc_pipeline import _write_settings_snapshot
     from meg_qc.calculation.metrics import summary_report_GQI as gqi
     from meg_qc.outputs import analysis_for
-    from meg_qc.summaries import prepare
+    from meg_qc.summary_reading import prepare
 
     for sub in ("sub-01", "sub-02"):
         (dataset / sub).mkdir(parents=True, exist_ok=True)

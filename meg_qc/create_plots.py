@@ -2,6 +2,7 @@
 
 import argparse
 
+from meg_qc.commands.parsers import add_dataset_arguments
 from meg_qc.report.build import make_subject_reports
 from meg_qc.plotting.report_flags import add_report_options, report_options_from
 
@@ -12,21 +13,7 @@ def get_plots() -> None:
             "Run the MEGqc plotting module: --inputdata <BIDS ds> [--derivatives_output <folder>]"
         )
     )
-    parser.add_argument(
-        "--inputdata",
-        type=str,
-        required=True,
-        help="Path to the root of your BIDS MEG dataset",
-    )
-    parser.add_argument(
-        "--derivatives_output",
-        type=str,
-        required=False,
-        help=(
-            "Optional folder to store derivatives outside the BIDS dataset. "
-            "A subfolder named after the dataset will be created automatically."
-        ),
-    )
+    add_dataset_arguments(parser, "created")
     add_report_options(parser)
     args = parser.parse_args()
 

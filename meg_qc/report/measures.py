@@ -437,9 +437,9 @@ def drift_reason(simple: dict, note: str = "") -> str:
 
 def mains_ratio(table: Optional[pd.DataFrame], ch_type: str) -> Optional[Tuple[List[str], np.ndarray]]:
     """The channels of ``ch_type`` in a per-channel spectra table as the calculation stored it, and each one's
-    mains ratio (:func:`meg_qc.summaries.mains_peak_ratio`) computed from the stored values, unscaled: the value
+    mains ratio (:func:`meg_qc.summary_values.mains_peak_ratio`) computed from the stored values, unscaled: the value
     the recording's channel summary holds, bit for bit. None when the table holds no spectrum of the type."""
-    from meg_qc.summaries import mains_peak_ratio
+    from meg_qc.summary_values import mains_peak_ratio
 
     if table is None or "Type" not in table:
         return None

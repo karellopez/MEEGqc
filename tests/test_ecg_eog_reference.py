@@ -72,7 +72,7 @@ def test_the_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
     the installed plugin, which loads only with MEGnet's libraries (the extra ``megnet``)."""
     from collections import Counter
 
-    from meg_qc import summaries
+    from meg_qc import summary_reading
     from meg_qc.plugins.registry import find
     from meg_qc.report.dataset_reading import dataset_data
     from meg_qc.report.multi_about import _sources
@@ -89,8 +89,8 @@ def test_the_provenance_reads_the_primary_reference_not_a_plugins(tmp_path):
         calc / "sub-01_task-rest_desc-STDs_meg.tsv", sep="\t", index=False)
     from meg_qc.outputs import Analysis
     analysis = Analysis(root=tmp_path, source=tmp_path, dataset=tmp_path)
-    summaries.prepare(analysis, log=lambda line: None)
-    (rec,) = dataset_data(analysis, summaries.calculation_inventory(analysis), "meg", "ds").recordings
+    summary_reading.prepare(analysis, log=lambda line: None)
+    (rec,) = dataset_data(analysis, summary_reading.calculation_inventory(analysis), "meg", "ds").recordings
     assert rec.text("ecg_signal_source") == "recorded"
     assert rec.text("eog_signal_source") == ""                # no EOG reference
     from meg_qc.plotting.reference_sources import describe_source, parse_plugin_references

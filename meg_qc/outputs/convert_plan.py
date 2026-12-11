@@ -51,7 +51,7 @@ from . import released
 from .released import RETIRED_WHY
 from .files import (LAYOUTS, MEEGQC_FOLDER_FILES, Found, Inventory, found_for, held, is_analysis_folder, read,
                     scan)
-from .location import DERIVATIVES_FOLDER, MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, Analysis
+from .folders import DERIVATIVES_FOLDER, MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, Analysis
 from .split_reports import as_split, is_split, split_folders
 
 #: An analysis's descriptions, and the files a layout writes beside them.
@@ -340,7 +340,7 @@ def _sort(part: Part, found: Found) -> None:
 
 
 def _count_recordings(part: Part, inventory: Inventory) -> None:
-    from meg_qc.summaries import run_records
+    from meg_qc.summary_records import run_records
 
     records = run_records(inventory)
     part.recordings = len(records)

@@ -20,7 +20,7 @@ from meg_qc.report.pages_about import filter_rows
 from meg_qc.report.page import Card, Key, Page, Section
 from meg_qc.report.parts import BY_ID
 from meg_qc.report.reading import TYPE_LABEL, TYPE_WORDS, eeg_reference
-from meg_qc.summaries import provenance_note
+from meg_qc.summary_reading import provenance_note
 
 #: The first subjects the dataset's facts name (the others counted).
 SUBJECTS_NAMED = 60

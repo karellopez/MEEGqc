@@ -1509,3 +1509,22 @@ Updates page.
   branches run, measured as CI measures (78.6 % and 67.4 % before). Its functions may not rise above complexity 10
   again (the quality check's owner `Q1` is done). No test opens a browser: `tests/conftest.py` makes Plotly's
   `show()` and the `webbrowser` openers fail the test.
+- For contributors: the summaries, the console scripts' module, the run timings and the outputs' folders meet the
+  code-quality standard, every output and report unchanged (a pure refactor: the golden and light runs and their
+  reports equal those before). `meg_qc/summaries.py` (1,897 source lines) is split by purpose:
+  `summary_tables.py` (finite values, the quantiles, a summary table's cells), `summary_records.py` (a recording's
+  files and its tables as arrays), `summary_values.py` (what is derived from one recording), `summary_recording.py`
+  (a recording's summary files and `SUMMARY_KEYS`), `summary_dataset.py` (a dataset's), `summary_freshness.py`
+  (whether summaries are up to date, the settings snapshot of a recording, what earlier outputs lack) and
+  `summary_reading.py` (what the dataset reports read: `prepare`, `read_dataset`); `summaries.py` keeps what the
+  calculation and the reports call by its name (the measures GQI 1 scores, the mains frequency, `robust_normalize`,
+  `numbers`, `Provenance`, `summarize`, `write_recording_summaries`, `record_of`). `meg_qc/test.py` keeps the
+  console scripts' functions and the dispatchers the GUI calls; their command lines are in
+  `meg_qc/commands/parsers.py` (`memory_guard_kwargs`, renamed from `_memory_guard_kwargs`), the datasets a run is
+  given in `meg_qc/commands/datasets.py` (`LegacyOutputs` is there now), the reports a plotting run builds in
+  `meg_qc/commands/reports.py`; `create_plots.py` and `create_dataset_plots.py` share their arguments. The import
+  cycle of `meg_qc.logs`, `meg_qc.outputs`, `outputs.files`, `outputs.location` and `meg_qc.timing` is gone: the
+  folder names and `Analysis` are in `meg_qc/outputs/folders.py`, `outputs.location` imports `outputs.files`, and a
+  log's timings files are made by `timing.timings_tsv` and `timing.stage_timings_tsv` (renamed from
+  `write_timings` and `write_stage_timings`) and written as bytes by `meg_qc.outputs.write`. Callers import from
+  the new places. No function of these modules is above complexity 10 and no module above 1,000 source lines.

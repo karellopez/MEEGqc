@@ -88,13 +88,16 @@ def _params(kind_name):
 def _content(kind_name, tmp_path):
     k = K.kind(kind_name)
     if kind_name in K.TIMINGS:
-        # One recording's levels or stages, as a run log's timings hold them.
+        # One recording's levels or stages, as a run log's timings hold them (the
+        # bytes meg_qc.timing makes of them).
         from meg_qc import timing
         units = timing.units_from_results([{"sub": "009", "recording": REC.stem, "process": 7,
                                             "span": {"started": 0.0, "ended": 1.5},
                                             "timings": [{"stage": "STD", "started": 0.0, "seconds": 1.5}]}])
         timings = timing.timings_of(units, span=timing.Span(0.0, 2.0), name="ds", process=7)
-        return list(timings.levels if kind_name == "timings" else timings.stages)
+        if kind_name == "timings":
+            return timing.timings_tsv(timings.levels)
+        return timing.stage_timings_tsv(timings.stages)
     if kind_name == "used_settings":
         from meg_qc.calculation.settings_reading import settings_snapshot
         given = tmp_path / "given.ini"
@@ -358,7 +361,7 @@ def test_descriptions_and_logs_are_written_the_same_in_every_layout(tmp_path, re
 
 
 def test_report_inputs_and_dataset_records_are_listed_alike_in_every_layout(tmp_path, registered):
-    from meg_qc.summaries import run_records
+    from meg_qc.summary_records import run_records
     from meg_qc.report.reading import subject_data, subject_modalities
     listed = []
     for analysis in _analyses(tmp_path):

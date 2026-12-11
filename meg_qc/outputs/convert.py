@@ -50,7 +50,7 @@ from . import released
 from .convert_plan import (DESCRIPTIONS, LAYOUT_TEXTS, Part, Plan, Refused, apart, final_root, how_to_use, key,
                            plan, plan_lines, staging_of, unit_of)
 from .files import LAYOUTS, Found, _replace, detect, found_for, held, os_path, read, scan, write
-from .location import Analysis
+from .folders import Analysis
 from .report_row import converted_blocks
 
 __all__ = ["Completed", "Converted", "Refused", "SwapFailed", "check", "complete", "convert", "write_files"]
@@ -188,13 +188,14 @@ def _description_contents(part: Part) -> Dict[str, Optional[dict]]:
 
 def _summarize(part: Part, note: Callable[[str], None]) -> Tuple[Tuple[Path, ...], str]:
     from meg_qc import summaries
+    from meg_qc.summary_freshness import absent_said
 
     if not part.recordings:
         return (), ""
     done = summaries.summarize(part.target, log=note)
     said = [f"the summaries of {len(done.recordings)} recording(s) that lacked them"] if done.recordings else []
     said += [f"the {modality.upper()} dataset summaries ({why})" for modality, why in done.datasets]
-    said += summaries.absent_said(done.absent)
+    said += absent_said(done.absent)
     return tuple(Path(p) for p in done.files), "; ".join(said)
 
 

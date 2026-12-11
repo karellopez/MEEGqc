@@ -19,10 +19,11 @@ from meg_qc.calculation import initial_meg_qc as imq
 from meg_qc.calculation import meg_qc_pipeline as pipeline
 from meg_qc.calculation.metrics import summary_report_GQI as gqi
 from meg_qc import summaries
+from meg_qc import summary_reading
 from meg_qc.calculation.objects import QC_channel
 from meg_qc.outputs import Analysis, scan
 from meg_qc.outputs.location import stored_path
-from meg_qc.summaries import run_records
+from meg_qc.summary_records import run_records
 from meg_qc.systems import amplitude_scale_unit
 from meg_qc.calculation import lobes as calc_lobes
 
@@ -120,7 +121,7 @@ def _dataset_builder(tmp_path: Path):
     from meg_qc.report.parts import selected
     root = tmp_path / "MEEGqc"
     analysis = Analysis(root=root, source=root, dataset=tmp_path)
-    summaries.prepare(analysis, log=lambda line: None)
+    summary_reading.prepare(analysis, log=lambda line: None)
     return Builder(dataset_data(analysis, scan(analysis), "meg", "ds"), selected("dataset"))
 
 
@@ -198,7 +199,7 @@ def test_one_and_three_jobs_give_the_same_report(tmp_path):
     _records(tmp_path, tables)
     root = tmp_path / "MEEGqc"
     analysis = Analysis(root=root, source=root, dataset=tmp_path)
-    summaries.prepare(analysis, n_jobs=1, log=lambda line: None)
+    summary_reading.prepare(analysis, n_jobs=1, log=lambda line: None)
     files = {p: p.read_bytes() for p in sorted(root.rglob("*Summary*"))}
     one = _dataset_builder(tmp_path).data
     summaries.summarize(analysis, rebuild=True, n_jobs=3, log=lambda line: None)

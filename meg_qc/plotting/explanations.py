@@ -511,7 +511,7 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
          "a piece of equipment, or a channel with a poor contact.",
          "[PSD] freq_min, [PSD] freq_max and [PSD] psd_step_size set the spectrum the ratio is read from; the "
          "bands used are fixed.",
-         "meg_qc.summaries.mains_peak_ratio"),
+         "meg_qc.summary_values.mains_peak_ratio"),
     _map("ecg_map",
          "For every channel, the absolute correlation (|r|, from 0 to 1) between its average over the heartbeats "
          "of " + _ECG_REFERENCE + " (smoothed) and the mean heartbeat aligned with the channels, on the head; a "

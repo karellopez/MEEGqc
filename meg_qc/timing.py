@@ -50,6 +50,7 @@ from __future__ import annotations
 import contextlib
 import csv
 import datetime as dt
+import io
 import math
 import os
 import time
@@ -463,7 +464,7 @@ def _unit_span(result: Dict, stages: Sequence[Dict]) -> Span:
         return Span(float(given["started"]), float(given["ended"]))
     starts = [float(s["started"]) for s in stages if s.get("started") is not None]
     if not starts:
-        return Span(0.0, sum(float(s.get("seconds") or 0.0) for s in stages))
+        return Span(0.0, _summed(stages))
     return Span(min(starts), max(float(s["started"]) + float(s.get("seconds") or 0.0)
                                  for s in stages if s.get("started") is not None))
 
@@ -475,22 +476,28 @@ def units_from_results(results: Iterable[Optional[Dict]]) -> List[Dict]:
     recording), each with its span, its summed time (its stages added up),
     the process that did it and its ``stages`` in the order they ran. A
     result without timings is left out."""
-    units: List[Dict] = []
-    for result in results:
-        if not result or not result.get("timings"):
-            continue
-        subject = f"sub-{result.get('sub')}" if result.get("sub") else ""
-        recording = recording_label(result.get("recording") or result.get("file") or "")
-        process = result.get("process", "")
-        stages = list(result.get("timings") or [])
-        level, name = ("recording", recording) if recording else ("subject", subject)
-        units.append({
-            "level": level, "name": name, "subject": subject, "span": _unit_span(result, stages),
-            "summed_seconds": sum(float(s.get("seconds") or 0.0) for s in stages), "process": process,
-            "stages": [_stage(level, name, s.get("stage", ""), s.get("started"), s.get("seconds"), process)
-                       for s in stages],
-        })
-    return units
+    return [_unit_of(result) for result in results if result and result.get("timings")]
+
+
+def _unit_of(result: Dict) -> Dict:
+    """One unit of :func:`units_from_results`, from what it returned (its
+    ``timings`` not empty)."""
+    subject = f"sub-{result.get('sub')}" if result.get("sub") else ""
+    recording = recording_label(result.get("recording") or result.get("file") or "")
+    process = result.get("process", "")
+    stages = list(result["timings"])
+    level, name = ("recording", recording) if recording else ("subject", subject)
+    return {
+        "level": level, "name": name, "subject": subject, "span": _unit_span(result, stages),
+        "summed_seconds": _summed(stages), "process": process,
+        "stages": [_stage(level, name, s.get("stage", ""), s.get("started"), s.get("seconds"), process)
+                   for s in stages],
+    }
+
+
+def _summed(stages: Sequence[Dict]) -> float:
+    """The seconds of a unit's stages added up (a stage without seconds: 0)."""
+    return sum(float(s.get("seconds") or 0.0) for s in stages)
 
 
 def timings_of(units: Sequence[Dict], *, span: Span, name: str, level: str = "dataset",
@@ -513,15 +520,32 @@ def timings_of(units: Sequence[Dict], *, span: Span, name: str, level: str = "da
     report; a recording of its stages. The stages are the dataset's own
     (``phases``, done by ``process``) and every recording's."""
     units = [u for u in units if u]
+    levels = [_top_level(units, span, name, level, unit, made)]
+    stages = [_stage(level, name, phase.name, phase.started, phase.seconds, process) for phase in phases]
+    recording_levels, recording_stages = _recording_levels(units)
+    levels += recording_levels + _subject_report_levels(units, unit)
+    return Timings(tuple(levels), tuple(stages + recording_stages))
+
+
+def _top_level(units: Sequence[Dict], span: Span, name: str, level: str, unit: str, made: Optional[str]) -> Dict:
+    """The top level of :func:`timings_of`: made of its units (or of what it
+    made, when it timed none), its summed time theirs plus its own time
+    outside them."""
     own = max(0.0, span.seconds - covered(u["span"] for u in units))
     parts = made if made is not None and not units else _plural(len(units), unit)
-    levels = [_level(level, name, parts, span, sum(u["summed_seconds"] for u in units) + own)]
-    stages = [_stage(level, name, phase.name, phase.started, phase.seconds, process) for phase in phases]
+    return _level(level, name, parts, span, sum(u["summed_seconds"] for u in units) + own)
 
+
+def _recording_levels(units: Sequence[Dict]) -> Tuple[List[Dict], List[Dict]]:
+    """The levels of the recordings among ``units``, by subject (each subject
+    that is named first, then its recordings), and their stages in that
+    order."""
     by_subject: Dict[str, List[Dict]] = {}
     for item in units:
         if item["level"] == "recording":
             by_subject.setdefault(item["subject"], []).append(item)
+    levels: List[Dict] = []
+    stages: List[Dict] = []
     for subject in sorted(by_subject):
         recordings = by_subject[subject]
         if subject:
@@ -532,11 +556,13 @@ def timings_of(units: Sequence[Dict], *, span: Span, name: str, level: str = "da
             levels.append(_level("recording", rec["name"], _plural(len(rec["stages"]), "stage"), rec["span"],
                                  rec["summed_seconds"], _unit=rec))
             stages.extend(rec["stages"])
-    for item in units:
-        if item["level"] == "subject":
-            levels.append(_level("subject", item["name"], _plural(1, unit), item["span"], item["summed_seconds"],
-                                 _unit=item))
-    return Timings(tuple(levels), tuple(stages))
+    return levels, stages
+
+
+def _subject_report_levels(units: Sequence[Dict], unit: str) -> List[Dict]:
+    """The levels of the subjects' reports among ``units`` (each made of 1 ``unit``)."""
+    return [_level("subject", item["name"], _plural(1, unit), item["span"], item["summed_seconds"], _unit=item)
+            for item in units if item["level"] == "subject"]
 
 
 def _iso(epoch: Optional[float]) -> str:
@@ -549,39 +575,34 @@ def _number(value) -> str:
     return f"{float(value):.3f}"
 
 
-def write_timings(path, levels: Sequence[Dict]) -> Path:
-    """Write ``levels`` (:attr:`Timings.levels`) as a tab-separated file with
-    :data:`TIMINGS_COLUMNS`: ``started`` and ``ended`` in local time to the
-    millisecond, the seconds with three decimals, each beside its duration
-    in the user's format (:func:`format_duration`)."""
-    return _write(path, TIMINGS_COLUMNS, (
+def timings_tsv(levels: Sequence[Dict]) -> bytes:
+    """The bytes of a log's timings file (kind ``timings``): ``levels``
+    (:attr:`Timings.levels`) tab separated with :data:`TIMINGS_COLUMNS`,
+    ``started`` and ``ended`` in local time to the millisecond, the seconds
+    with three decimals, each beside its duration in the user's format
+    (:func:`format_duration`). :func:`meg_qc.outputs.write` writes them."""
+    return _tsv(TIMINGS_COLUMNS, (
         [row["level"], row["name"], row["parts"], _iso(row["started"]), _iso(row["ended"]),
          _number(row["elapsed_seconds"]), format_duration(row["elapsed_seconds"]),
          _number(row["summed_seconds"]), format_duration(row["summed_seconds"])] for row in levels))
 
 
-def write_stage_timings(path, stages: Sequence[Dict]) -> Path:
-    """Write ``stages`` (:attr:`Timings.stages`) as a tab-separated file with
-    :data:`STAGE_TIMINGS_COLUMNS`, written as :func:`write_timings` writes
-    times and durations."""
-    return _write(path, STAGE_TIMINGS_COLUMNS, (
+def stage_timings_tsv(stages: Sequence[Dict]) -> bytes:
+    """The bytes of a log's stages file (kind ``stage_timings``): ``stages``
+    (:attr:`Timings.stages`) tab separated with :data:`STAGE_TIMINGS_COLUMNS`,
+    times and durations as :func:`timings_tsv` writes them."""
+    return _tsv(STAGE_TIMINGS_COLUMNS, (
         [row["level"], row["name"], stage_label(row["level"], row["stage_id"]), row["stage_id"],
          _iso(row["started"]), _iso(row["ended"]), _number(row["elapsed_seconds"]),
          format_duration(row["elapsed_seconds"]), row["process"]] for row in stages))
 
 
-#: The writer of each timings file's kind (meg_qc.outputs writes them through it).
-WRITERS = {"timings": write_timings, "stage_timings": write_stage_timings}
-
-
-def _write(path, header: Sequence[str], body: Iterable[Sequence]) -> Path:
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
-        writer.writerow(header)
-        writer.writerows(body)
-    return path
+def _tsv(header: Sequence[str], body: Iterable[Sequence]) -> bytes:
+    text = io.StringIO()
+    writer = csv.writer(text, delimiter="\t", lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(body)
+    return text.getvalue().encode("utf-8")
 
 
 # --------------------------------------------------------------------------- #
@@ -792,10 +813,10 @@ def end_log_with_timings(analysis, log_file, units: Sequence[Dict], *, span: Spa
         if run.last:
             timings = Timings((run.row(),) + timings.levels, timings.stages)
             ended = run
-    path = write(analysis, "timings", list(timings.levels), run_log=log_file.run)
+    path = write(analysis, "timings", timings_tsv(timings.levels), run_log=log_file.run)
     files = [path.name]
     if timings.stages:
-        files.append(write(analysis, "stage_timings", list(timings.stages), run_log=log_file.run).name)
+        files.append(write(analysis, "stage_timings", stage_timings_tsv(timings.stages), run_log=log_file.run).name)
     print(f"___MEGqc___: Timings written to {path}" + (f" and {files[1]}" if len(files) > 1 else ""))
     log_file.write_raw("")
     for line in timing_table(timings, workers=workers, files=files, unit=unit, run=ended):

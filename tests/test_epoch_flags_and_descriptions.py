@@ -178,8 +178,9 @@ def test_the_summaries_do_not_call_the_amplitude_spectrum_power():
     """M3.0c (c): ``PsdValues.mains`` and ``noise_power_percent`` were
     described as a share of power; both are shares of the amplitude
     spectrum."""
-    text = (REPO / "meg_qc" / "summaries.py").read_text(encoding="utf-8").lower()
-    assert "of power" not in text
+    modules = sorted(p for p in (REPO / "meg_qc").glob("*.py") if p.name.startswith(("summaries", "summary_")))
+    assert len(modules) > 1
+    assert [p.name for p in modules if "of power" in p.read_text(encoding="utf-8").lower()] == []
 
 
 def test_the_dataset_report_s_psd_profile_is_labelled_as_what_it_shows():

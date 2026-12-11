@@ -34,9 +34,9 @@ BOX_WIDTH = 0.4
 
 def over_epochs(amp: Amplitude, q: float = 0.5) -> np.ndarray:
     """Each channel's quantile ``q`` of its values over the epochs (NaN for a channel with none), with the
-    summaries' own quantile (:func:`meg_qc.summaries.nan_quantile`, numpy's, bit for bit): the median (0.5) is the
+    summaries' own quantile (:func:`meg_qc.summary_tables.nan_quantile`, numpy's, bit for bit): the median (0.5) is the
     dataset STD map's value, the 95th percentile the dataset PtP map's."""
-    from meg_qc.summaries import nan_quantile
+    from meg_qc.summary_tables import nan_quantile
 
     return np.asarray(nan_quantile(amp.matrix, q, axis=1), float)
 

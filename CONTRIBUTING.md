@@ -540,8 +540,11 @@ catch. The three runs took about four minutes together.
   channels, events, physio and motion files) are made from the MEEGqc
   tables in one place, `meg_qc/bids_files.py`, never by a metric.
 - A number a report derives from the metric files is computed in
-  `meg_qc/summaries.py`, which the calculation runs to store it and the reports
-  call: one definition of every such computation.
+  `meg_qc/summaries.py` and its parts `meg_qc/summary_*.py` (one module per
+  purpose: a recording's tables, its values, its summary files, the
+  dataset's, whether they are up to date, what the reports read), which the
+  calculation runs to store it and the reports call: one definition of every
+  such computation.
   `tests/fixtures/summary_equality.py` checks every stored summary against the
   reports' own code. Read a summary table with `meg_qc.summaries.numbers` (or
   `float_precision="round_trip"`): pandas' default parser is off in the last

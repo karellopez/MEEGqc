@@ -1,7 +1,7 @@
 """What the dataset report reads: a modality's recordings, from the calculation's outputs (M3.3).
 
 The dataset report draws what the calculation's summaries hold
-(:func:`meg_qc.summaries.read_dataset`: the DatasetRecordings table, each
+(:func:`meg_qc.summary_reading.read_dataset`: the DatasetRecordings table, each
 recording's ChannelSummary, EpochSummary, PSDProfile and MuscleProfile, the
 DatasetChannels means, the task matrices and the muscle profile per second),
 each recording's drift (its SimpleMetrics DRIFT block and its Drift table: the summaries do not gather drift),
@@ -29,7 +29,8 @@ import pandas as pd
 
 from meg_qc.outputs import Analysis, Found, Inventory, gqi_of, read, select
 from meg_qc.report.reading import TYPES, RecordingData, ini_file_values, note_lines, recording_order
-from meg_qc.summaries import CORRELATION_THRESHOLD, DatasetView, high_correlations, noise_power_percent, read_dataset
+from meg_qc.summaries import CORRELATION_THRESHOLD, high_correlations, noise_power_percent
+from meg_qc.summary_reading import DatasetView, read_dataset
 from meg_qc.systems import amplitude_scale_unit, eeg_unit
 
 #: Every task's label when a recording names none (the summaries' "condition_label").
@@ -44,7 +45,7 @@ DRIFT_VALUES = {"drift_median": "median_drift", "drift_threshold": "threshold"}
 @dataclass
 class Recording:
     """One recording of the dataset: its names, its Summary, its rows of DatasetRecordings (one per channel type)
-    and its summaries (:class:`meg_qc.summaries.RecordingView`)."""
+    and its summaries (:class:`meg_qc.summary_reading.RecordingView`)."""
 
     key: str
     subject: str
@@ -494,7 +495,7 @@ def _named_attempt(attempts: Sequence[Attempt], input_tsv: str) -> Optional[str]
 def dataset_data(analysis: Analysis, inventory: Inventory, modality: str, name: str, *,
                  attempt: Optional[int] = None, input_tsv: Optional[str] = None) -> Optional[DatasetData]:
     """The modality's recordings and every GQI attempt (None when the analysis has no dataset summaries of it).
-    ``inventory``: the calculation's, its summaries made ready (:func:`meg_qc.summaries.prepare`)."""
+    ``inventory``: the calculation's, its summaries made ready (:func:`meg_qc.summary_reading.prepare`)."""
     view = read_dataset(inventory, modality)
     if view is None or view.recordings is None or view.recordings.empty:
         return None

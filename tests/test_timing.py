@@ -435,6 +435,13 @@ def test_the_stage_descriptions_name_every_stage():
             assert stage_id in described["stage_id"], stage_id
 
 
+def _written(path, data: bytes):
+    """``data`` (a timings file's bytes) written to ``path``, as meg_qc.outputs writes them."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
+
+
 def _read(path):
     with open(path, encoding="utf-8", newline="") as fh:
         return list(csv.DictReader(fh, delimiter="\t"))
@@ -449,7 +456,7 @@ _ISO = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}"
 
 
 def test_the_timings_file_fills_every_column_of_every_level(tmp_path):
-    path = timing.write_timings(tmp_path / "logs" / "run_timings.tsv", _timings().levels)
+    path = _written(tmp_path / "logs" / "run_timings.tsv", timing.timings_tsv(_timings().levels))
     assert _header(path) == timing.TIMINGS_COLUMNS
     table = _read(path)
     assert [r["level"] for r in table] == ["dataset", "subject", "recording", "recording", "subject", "recording"]
@@ -465,7 +472,7 @@ def test_the_timings_file_fills_every_column_of_every_level(tmp_path):
 
 
 def test_the_stages_file_fills_every_column_of_every_stage(tmp_path):
-    path = timing.write_stage_timings(tmp_path / "logs" / "run_stages.tsv", _timings().stages)
+    path = _written(tmp_path / "logs" / "run_stages.tsv", timing.stage_timings_tsv(_timings().stages))
     assert _header(path) == timing.STAGE_TIMINGS_COLUMNS
     table = _read(path)
     for row in table:
@@ -481,10 +488,10 @@ def test_the_stages_file_fills_every_column_of_every_stage(tmp_path):
 
 def test_the_durations_in_the_files_follow_the_chosen_format(tmp_path):
     timing.use_duration_format("fixed")
-    path = timing.write_timings(tmp_path / "t.tsv", _timings().levels)
+    path = _written(tmp_path / "t.tsv", timing.timings_tsv(_timings().levels))
     dataset = _read(path)[0]
     assert (dataset["elapsed"], dataset["summed"]) == ("0 d 00 h 02 min 10 s", "0 d 00 h 03 min 11 s")
-    stage = _read(timing.write_stage_timings(tmp_path / "s.tsv", _timings().stages))[3]
+    stage = _read(_written(tmp_path / "s.tsv", timing.stage_timings_tsv(_timings().stages)))[3]
     assert stage["elapsed"] == "0 d 00 h 00 min 03.0 s"
 
 
@@ -778,3 +785,24 @@ def test_a_gqi_run_of_two_datasets_records_the_whole_run_in_the_last_log(tmp_pat
     assert [(r["level"], r["name"], r["parts"]) for r in _timings_of(second)["gqi"]] == [
         ("run", "Global Quality Index", "2 datasets"), ("dataset", "ds_b", "1 GQI attempt")]
     assert any(line.startswith("[GQI] All datasets finished: elapsed ") for line in log), log
+
+
+def test_a_unit_whose_stages_have_no_start_spans_its_summed_time_from_zero():
+    (unit,) = timing.units_from_results([None, {}, {"recording": "", "timings": []},
+                                        {"file": "/d/sub-01_task-x_meg.fif", "process": 3,
+                                         "timings": [{"stage": "STD", "seconds": 2.0}, {"stage": "PSD"}]}])
+    assert (unit["level"], unit["name"], unit["subject"]) == ("recording", "sub-01_task-x_meg", "")
+    assert (unit["span"], unit["summed_seconds"]) == (Span(0.0, 2.0), 2.0)
+    assert [(s["started"], s["ended"], s["elapsed_seconds"]) for s in unit["stages"]] == [(None, None, 2.0),
+                                                                                          (None, None, 0.0)]
+
+
+def test_a_recording_without_a_subject_has_no_subject_level_and_unknown_times_read_n_a(tmp_path):
+    units = timing.units_from_results([{"recording": "rec_meg", "process": 1,
+                                        "timings": [{"stage": "STD", "started": None, "seconds": 1.0}]}])
+    timings = timing.timings_of(units, span=Span(0.0, 1.0), name="ds", phases=[timing.Phase("setup", None, 1.0)])
+    assert [row["level"] for row in timings.levels] == ["dataset", "recording"]
+    setup, stage = _read(_written(tmp_path / "s.tsv", timing.stage_timings_tsv(timings.stages)))
+    assert (setup["stage_id"], setup["started"], stage["started"], stage["ended"]) == ("setup", "n/a", "n/a", "n/a")
+    (line,) = [x for x in timing.timing_table(timings, files=["t.tsv"]) if "Settings and the list" in x]
+    assert line.split()[-4:] == ["n/a", "n/a", "1.0", "s"]

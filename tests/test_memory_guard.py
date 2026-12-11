@@ -140,22 +140,22 @@ def _ns(**kw):
 
 
 def test_cli_level_sets_all_three_numbers(laptop):
-    from meg_qc.test import _memory_guard_kwargs
-    assert _memory_guard_kwargs(_ns(memory_guard="cautious")) == {
+    from meg_qc.commands.parsers import memory_guard_kwargs
+    assert memory_guard_kwargs(_ns(memory_guard="cautious")) == {
         "memory_guard": True, "mem_fraction": 0.35, "mem_reserve_gb": 8.0,
         "assume_expansion": rb.GUARD_LEVELS["cautious"].expansion}
 
 
 def test_cli_explicit_numbers_override_the_level(laptop):
-    from meg_qc.test import _memory_guard_kwargs
-    kw = _memory_guard_kwargs(_ns(memory_guard="permissive", mem_reserve_gb=10.0))
+    from meg_qc.commands.parsers import memory_guard_kwargs
+    kw = memory_guard_kwargs(_ns(memory_guard="permissive", mem_reserve_gb=10.0))
     assert kw == {"memory_guard": True, "mem_fraction": 0.8,
                   "mem_reserve_gb": 10.0, "assume_expansion": rb.GUARD_LEVELS["permissive"].expansion}
 
 
 def test_cli_off_switches_the_guard_off(laptop):
-    from meg_qc.test import _memory_guard_kwargs
-    assert _memory_guard_kwargs(_ns(memory_guard="off"))["memory_guard"] is False
+    from meg_qc.commands.parsers import memory_guard_kwargs
+    assert memory_guard_kwargs(_ns(memory_guard="off"))["memory_guard"] is False
 
 
 @pytest.mark.parametrize("run_all", [False, True])

@@ -19,25 +19,17 @@ from __future__ import annotations
 import datetime as dt
 import os
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 from . import formats
+from .files import LAYOUTS, MEEGQC_FOLDER_FILES, found_for, held, write
+from .folders import DERIVATIVES_FOLDER, MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, Analysis
 from .formats import CONVERT_COMMAND, DEFAULT_OUTPUT_FORMAT, OUTPUT_FORMAT, MixedLayouts, layout_name  # noqa: F401 - re-exported: callers import them from here
-from .kinds import DESCRIPTION_FILE
+from .kinds import DESCRIPTION_FILE, IN_RECORDING_FOLDER, NotInLayout
+from .names import Recording
 
 OUTPUT_LAYOUTS = ("bids", "literal")
-
-#: The folder of MEEGqc's output, in the derivatives folder (or, in the
-#: literal layout, in the output folder). It is the BIDS derivative dataset.
-MEEGQC_FOLDER = "MEEGqc"
-#: The same folder as versions up to 1.0.7 named it.
-OLD_MEEGQC_FOLDER = "Meg_QC"
-#: The folder in it that holds one folder per profile id.
-PROFILES_FOLDER = "profiles"
-#: The derivatives folder of a BIDS dataset.
-DERIVATIVES_FOLDER = "derivatives"
 
 #: The analysis mode without profiles: write straight to derivatives/MEEGqc,
 #: no versioning. The default of every function that takes a mode.
@@ -100,8 +92,6 @@ def output_format_named(value, where: str = "") -> str:
     names (:data:`meg_qc.outputs.files.LAYOUTS`); the default when it is
     None or blank; a ValueError naming the accepted ones for any other value
     (``where``: where it came from)."""
-    from .files import LAYOUTS  # files imports this module
-
     return formats.named(value, tuple(LAYOUTS), where)
 
 
@@ -219,9 +209,6 @@ def ensure_root_description(analysis: "Analysis") -> None:
     when that cannot be read; an existing one is left as it is. Written
     through :func:`meg_qc.outputs.write`. The description of MEEGqc's output
     is a different file: :func:`meg_qc.derivative_description.write_description`."""
-    from .files import found_for, write  # files imports this module
-    from .kinds import NotInLayout
-
     if analysis.external_root is None:
         return
     try:
@@ -443,30 +430,6 @@ def _profile_id(mode: str, given: Optional[str], available: List[str], profiles_
     return given
 
 
-@dataclass(frozen=True)
-class Analysis:
-    """One analysis's folders: where it writes, where its calculation is read,
-    and the folders around them. Values only; travels to worker processes."""
-
-    #: ``<M>``: where this run writes.
-    root: Path
-    #: Where its calculation is read: ``root``, or the dataset's own ``<M>``
-    #: when reports go to an external folder that holds no calculation
-    #: ("Scenario C", decision D4).
-    source: Path
-    #: The raw dataset.
-    dataset: Path
-    #: The file layout ``write`` uses: a calculation's ``output_format``, the
-    #: layout the outputs are in for any other step (:func:`analysis_for`).
-    layout: str = DEFAULT_OUTPUT_FORMAT
-    #: The MEEGqc folder above a profile's folder; None in non-profile mode.
-    holder: Optional[Path] = None
-    #: ``<out>/<dataset>`` of an external BIDS-style output folder.
-    external_root: Optional[Path] = None
-    #: The profile id; None in non-profile mode.
-    profile: Optional[str] = None
-
-
 def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bids",
                  analysis_mode: str = NON_PROFILE, analysis_id: Optional[str] = None,
                  *, output_format: Optional[str] = None, create: bool = False,
@@ -503,8 +466,6 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
     external = None
     if derivatives_output is not None and normalize_output_layout(output_layout) == "bids":
         external = Path(output_root)
-    from .files import LAYOUTS, MEEGQC_FOLDER_FILES  # files imports this module
-
     layout = formats.layout_for(output_format, (source, root), judged, tuple(LAYOUTS))
     analysis = Analysis(root=root, source=source, dataset=Path(dataset_path), layout=layout,
                         holder=Path(holder) if holder else None, external_root=external,
@@ -520,8 +481,6 @@ def analysis_for(dataset_path, derivatives_output=None, output_layout: str = "bi
 def _judged() -> "formats.Judged":
     """The layouts each folder holds (:func:`meg_qc.outputs.files.held`),
     judged once per folder."""
-    from .files import held  # files imports this module
-
     return formats.Judged(held)
 
 
@@ -529,8 +488,6 @@ def results_folders() -> Tuple[str, ...]:
     """The names of the folders the layouts put every recording's results in
     (each layout's ``RESULTS_FOLDER``: ``calculation`` in the MEEGqc and the
     BIDS layout), each once."""
-    from .files import LAYOUTS  # files imports this module
-
     return tuple(dict.fromkeys(layout.RESULTS_FOLDER for layout in LAYOUTS.values()))
 
 
@@ -547,9 +504,6 @@ def results_depth() -> int:
     layout's ``.../motion/``; 1.2.0's ``calculation/<mod>/sub-X/ses-Y/`` as
     deep). Asked of the layouts, so a layout nesting deeper is searched as
     deep."""
-    from .files import LAYOUTS, Recording  # files imports this module; Recording is names'
-    from .kinds import IN_RECORDING_FOLDER, NotInLayout
-
     recording = Recording((("sub", "x"), ("ses", "y"), ("task", "z")), "meg")
     values = {"ch": "Mag", "source": "x", "metric": "ECG"}
     deepest = 0
@@ -606,8 +560,6 @@ def _analysis_at(root: Path, dataset: Optional[Path]) -> Analysis:
     external = None
     if in_derivatives and not _same_folder(outside.parent, dataset):
         external = outside.parent
-    from .files import LAYOUTS  # files imports this module
-
     layout = formats.layout_read((root,), _judged(), tuple(LAYOUTS))
     return Analysis(root=root, source=root, dataset=Path(dataset), layout=layout,
                     holder=holder, external_root=external, profile=profile)

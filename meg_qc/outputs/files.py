@@ -35,7 +35,7 @@ from typing import Dict, FrozenSet, Iterator, List, Optional, Tuple
 from . import formats
 from . import kinds as K
 from . import layout_bids, layout_meegqc
-from .location import MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, DERIVATIVES_FOLDER, Analysis
+from .folders import MEEGQC_FOLDER, OLD_MEEGQC_FOLDER, PROFILES_FOLDER, DERIVATIVES_FOLDER, Analysis
 from .names import Matched, Recording, parse_name
 
 #: The layouts, by name: each a module with ``relpath``, ``match``,
@@ -711,7 +711,8 @@ def bids_table_bytes(kind, content) -> bytes:
 def _write_content(kind: K.Kind, content, path: Path) -> None:
     """Serialize ``content`` into ``path`` as today's writer of ``kind`` does.
     Bytes are written as they are (a copy of another file; a run's settings
-    snapshot, :func:`meg_qc.calculation.settings_reading.settings_snapshot`)."""
+    snapshot, :func:`meg_qc.calculation.settings_reading.settings_snapshot`;
+    a log's timings, :func:`meg_qc.timing.timings_tsv`)."""
     form = kind.form
     if isinstance(content, (bytes, bytearray)):
         with open(path, "wb") as fh:
@@ -719,10 +720,6 @@ def _write_content(kind: K.Kind, content, path: Path) -> None:
     elif kind.name in K.BIDS_FILES and form in ("table", "headerless"):
         with open(path, "wb") as fh:
             fh.write(bids_table_bytes(kind, content))
-    elif kind.name in K.TIMINGS:
-        # Rows (dicts), as the run's timing writes them.
-        from meg_qc.timing import WRITERS
-        WRITERS[kind.name](path, content)
     elif form == "table":
         import pandas as pd
         content.to_csv(path, sep="\t", index=not isinstance(content.index, pd.RangeIndex))
@@ -783,6 +780,9 @@ def write(analysis: Analysis, kind, content, *, recording: Optional[Recording] =
     if k.name == "used_settings" and not isinstance(content, (bytes, bytearray)):
         raise TypeError("a settings snapshot is written from its bytes: "
                         "meg_qc.calculation.settings_reading.settings_snapshot(<the settings file>)")
+    if k.name in K.TIMINGS and not isinstance(content, (bytes, bytearray)):
+        raise TypeError(f"a log's {k.name} file is written from its bytes: meg_qc.timing.timings_tsv(<its levels>) "
+                        "or meg_qc.timing.stage_timings_tsv(<its stages>)")
     return _write_at(k, content, path_for(analysis, k, recording, **params))
 
 

@@ -278,12 +278,13 @@ def test_the_timings_and_the_progress_are_written_as_their_modules_write_them(tm
     timings = timing.timings_of(units, span=timing.Span(1.7e9, 1.7e9 + 2.0), name="ds",
                                 phases=[timing.Phase("setup", 1.7e9, 0.5)], process=78)
     mine = _analysis(tmp_path / "M")
-    for kind, rows, writer, name in (("timings", timings.levels, timing.write_timings, "timings"),
-                                     ("stage_timings", timings.stages, timing.write_stage_timings, "stages")):
-        expected = writer(tmp_path / f"expected_{name}.tsv", rows)
-        got = write(mine, kind, list(rows), run_log="2026-11-25_193347_calculation")
+    for kind, data, name in (("timings", timing.timings_tsv(timings.levels), "timings"),
+                             ("stage_timings", timing.stage_timings_tsv(timings.stages), "stages")):
+        got = write(mine, kind, data, run_log="2026-11-25_193347_calculation")
         assert got.as_posix().endswith(f"logs/2026-11-25_193347_calculation_{name}.tsv")
-        assert got.read_bytes() == expected.read_bytes()
+        assert got.read_bytes() == data
+        with pytest.raises(TypeError, match=f"{kind} file is written from its bytes"):
+            write(mine, kind, list(timings.levels), run_log="2026-11-25_193347_calculation")
 
     progress = RecordingProgress(_analysis(tmp_path / "theirs"), "009")
     progress.record("sub-009_task-x_meg.fif", "ok")
@@ -735,3 +736,13 @@ def test_an_appended_file_a_kill_tore_is_read_as_far_as_it_goes(tmp_path, found_
     found = found_file(log, "recording_log", run_log="run")
     assert read(found, appended=True) == "Gemessen: 5 µV\nFehler: �"
     assert "Gemessen: 5 µV" not in read(found), "without appended the file is not read as UTF-8"
+
+
+def test_only_a_table_has_a_header_or_pieces(tmp_path):
+    from meg_qc.outputs import header, read_pieces
+    analysis = _analysis(tmp_path / "M")
+    write(analysis, "simple_metrics", {"STD": {}}, recording=recording_from_raw("sub-01_task-x_meg.fif"))
+    (found,) = select(scan(analysis), "simple_metrics")
+    for reader in (header, lambda f: read_pieces(f, None, 10)):
+        with pytest.raises(ValueError, match=f"^simple_metrics is not a table: {found.relpath}$"):
+            reader(found)

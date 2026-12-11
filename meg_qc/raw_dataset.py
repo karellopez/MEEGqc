@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import os
 
-from meg_qc.outputs.location import DERIVATIVES_FOLDER
+from meg_qc.outputs.folders import DERIVATIVES_FOLDER
 
 _patched = False
 

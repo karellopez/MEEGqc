@@ -121,6 +121,13 @@ def test_literal_multi_dataset_outputs_are_separate(tmp_path):
 def test_literal_layout_requires_external_output(tmp_path):
     with pytest.raises(ValueError, match="requires derivatives_output"):
         resolve_output_roots(str(tmp_path / "dataset"), None, "literal")
+    with pytest.raises(ValueError, match="^output_layout='literal' requires derivatives_output.$"):
+        dataset_derivatives_output(None, str(tmp_path / "dataset"), "literal", multiple_datasets=False)
+    assert dataset_derivatives_output(None, str(tmp_path / "dataset"), "bids", multiple_datasets=True) is None
+    from meg_qc.outputs.location import has_only_legacy_derivatives
+    (tmp_path / "dataset" / "derivatives" / "Meg_QC").mkdir(parents=True)
+    assert has_only_legacy_derivatives(str(tmp_path / "dataset"), None, "literal") is False  # no output folder
+    assert has_only_legacy_derivatives(str(tmp_path / "dataset"), None, "bids") is True
 
 
 @pytest.mark.parametrize("command", ["run-meegqc", "run-meegqc-plotting", "globalqualityindex"])
