@@ -28,7 +28,7 @@ import numpy as np
 import pandas as pd
 
 from meg_qc.outputs import Analysis, Found, Inventory, gqi_of, read, select
-from meg_qc.report.reading import TYPES, RecordingData, ini_values, recording_order
+from meg_qc.report.reading import TYPES, RecordingData, ini_file_values, note_lines, recording_order
 from meg_qc.summaries import CORRELATION_THRESHOLD, DatasetView, high_correlations, noise_power_percent, read_dataset
 from meg_qc.systems import amplitude_scale_unit, eeg_unit
 
@@ -59,6 +59,7 @@ class Recording:
     simple_found: Optional[Found] = None
     extra: Dict[str, float] = field(default_factory=dict)
     drift_found: Optional[Found] = None
+    texts_found: Optional[Found] = None
 
     @property
     def types(self) -> List[str]:
@@ -106,13 +107,16 @@ class Recording:
     @cached_property
     def simple(self) -> dict:
         """The recording's SimpleMetrics content ({} without it)."""
-        if self.simple_found is None:
-            return {}
-        try:
-            data = read(self.simple_found)
-        except Exception:  # a broken file is said absent, never a reason to fail the report
-            return {}
-        return data if isinstance(data, dict) else {}
+        return _json_of(self.simple_found)
+
+    @cached_property
+    def strings(self) -> dict:
+        """The calculation's notes of the recording (its ReportStrings; {} without them)."""
+        return _json_of(self.texts_found)
+
+    def notes(self, section: str) -> List[str]:
+        """The calculation's notes of a measure (``INITIAL_INFO``, ``ECG`` ...), as plain lines."""
+        return note_lines(self.strings.get(section, "") or "")
 
     def unit_factor(self, ch_type: str) -> float:
         """The factor from the stored SI values to the display unit (fT, fT/cm, µV)."""
@@ -170,6 +174,32 @@ FLAGS = (("std_noisy_ch", "std", "Noisy channels by STD", "%"), ("std_flat_ch", 
          ("head_fd", "head", "Seconds above the framewise displacement threshold", "%"))
 FLAG_WORDS = {key: words for key, _f, words, _u in FLAGS}
 FLAG_UNITS = {key: unit for key, _f, _w, unit in FLAGS}
+
+
+def flag_unit(key: str) -> str:
+    """The unit a flag's title adds to its words: none for a count of events or words that end with it ("Muscle
+    events per minute" says its unit)."""
+    words, unit = FLAG_WORDS[key], FLAG_UNITS[key]
+    return "" if unit == "events" or words.endswith(unit) else unit
+
+
+def flag_axis(key: str) -> str:
+    """A flag's axis title: its words with its unit (:func:`flag_unit`): "Noisy channels by STD (%)", "Muscle events
+    per minute", never "... per minute (per minute)"."""
+    unit = flag_unit(key)
+    return f"{FLAG_WORDS[key]} ({unit})" if unit else FLAG_WORDS[key]
+
+
+def _json_of(found: Optional[Found]) -> dict:
+    """A JSON file of a recording as a dictionary ({} without it, or broken: said absent, never a reason to fail the
+    report)."""
+    if found is None:
+        return {}
+    try:
+        data = read(found)
+    except Exception:  # a broken file is said absent, never a reason to fail the report
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _section(data: dict, *keys) -> dict:
@@ -305,7 +335,7 @@ class DatasetData:
         found = self.used_settings
         if found is None:
             return {}
-        return ini_values(Path(found.path).read_text(encoding="utf-8", errors="replace"))
+        return ini_file_values(found.path)
 
     def place_of(self, task: str) -> Optional[RecordingData]:
         """The recording whose sensor positions the dataset's maps of ``task`` are drawn at: the task's first with a
@@ -339,7 +369,8 @@ def _recording_data(inventory: Inventory, stem: str, modality: str) -> Optional[
 
 def _recordings(view: DatasetView, inventory: Inventory, modality: str) -> List[Recording]:
     """The recordings of the summaries, in their order, with their rows, summaries and SimpleMetrics."""
-    simple, drift = (_by_recording(inventory, kind, modality) for kind in ("simple_metrics", "drift_per_channel"))
+    simple, drift, texts = (_by_recording(inventory, kind, modality)
+                            for kind in ("simple_metrics", "drift_per_channel", "report_texts"))
     rows: Dict[str, Dict[str, dict]] = {}
     for row in view.recordings.to_dict("records"):
         rows.setdefault(str(row["run_key"]), {})[str(row["channel_type"])] = row
@@ -353,7 +384,7 @@ def _recordings(view: DatasetView, inventory: Inventory, modality: str) -> List[
         task = str(first.get("condition_label") or NO_TASK)
         out.append(Recording(key, entities.get("sub") or str(first.get("subject")), task, entities, rv.summary,
                              by_type, rv.channels, rv.epochs, rv.psd, rv.muscle, simple.get(key),
-                             drift_found=drift.get(key)))
+                             drift_found=drift.get(key), texts_found=texts.get(key)))
     return out
 
 
@@ -526,4 +557,5 @@ def plugin_agreements(recs: Sequence[Recording]) -> List[Tuple[str, str, int, fl
 
 
 __all__ = ["ALL_TASKS", "Attempt", "DRIFT_VALUES", "DatasetData", "FLAGS", "FLAG_UNITS", "FLAG_WORDS", "NO_TASK", "Recording",
-           "attempts_of", "dataset_data", "first_attempt", "flags_of", "head_from_usual", "plugin_agreements"]
+           "attempts_of", "dataset_data", "first_attempt", "flag_axis", "flag_unit", "flags_of", "head_from_usual",
+           "plugin_agreements"]

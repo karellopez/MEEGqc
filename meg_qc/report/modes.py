@@ -11,12 +11,20 @@ The flags of MEEGqc 1.1.2 and 1.2.0 (``--qa-subject``, ``--qa-dataset``, ``--qc-
 command with one sentence naming its replacement, and nothing runs (:data:`RENAMED`). Both commands that build
 reports take them from here (``run-meegqc-plotting``, and ``run-meegqc --run-all``); the GUI's three choices are the
 same three reports (:data:`LABELS`).
+
+Which datasets of a request can be reported (:func:`reportable`): those whose calculated outputs are found. A report
+reads only those outputs, never the recordings, so a dataset folder that does not exist is said and its reports are
+built from its outputs when ``--derivatives_output`` names them; a request that finds none builds nothing.
 """
 from __future__ import annotations
 
 import argparse
+import os
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+from meg_qc.outputs import Analysis, analysis_for, find, scan
+from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
 
 #: The three reports, in the order a run builds them.
 LEVELS = ("subject", "dataset", "multi")
@@ -121,6 +129,51 @@ def check_request(dataset_paths: Sequence[str], modes: Modes, input_tsv: Optiona
         _check_output_report(n, modes)
 
 
+def has_calculation_results(analysis: Analysis) -> bool:
+    """True when the calculation wrote at least one recording's results for
+    this analysis, where the reports read them (``analysis.source``: the
+    dataset's own calculation when reports go to an output folder that holds
+    none), in whatever layout they are."""
+    return any(f.kind in IN_RECORDING_FOLDER for f in scan(analysis).found)
+
+
+def why_nothing_was_calculated(analysis: Analysis) -> str:
+    errors = find(analysis, "subject_errors")
+    if errors:
+        return f"no recording could be calculated; why each one failed: {errors[0].path}"
+    return "it has no calculated results."
+
+
+def reportable(dataset_paths: Sequence[str], outputs: Dict[str, Optional[str]], output_layout: str, mode: str,
+               analysis_id: Optional[str], logger: Callable[[str], None]) -> Tuple[List[str], Dict[str, Analysis]]:
+    """The datasets given that hold calculated results, each with its analysis made ready for reports (``outputs``:
+    each one's output folder); each other one said, with why. A report reads only the calculation's outputs, never
+    the recordings: a dataset folder that does not exist (outputs copied without their recordings,
+    ``--derivatives_output`` naming them) is said, its reports built from those outputs when there are any."""
+    calculated, roots = [], {}
+    for ds in dataset_paths:
+        gone = [] if os.path.isdir(ds) else [f"the dataset folder {ds} does not exist"]
+        # Only named first: a dataset that cannot be reported leaves the output folder as it found it.
+        try:
+            analysis = analysis_for(ds, outputs[ds], output_layout, mode, analysis_id)
+        except FileNotFoundError as exc:
+            logger(f"No reports for {ds}: " + "; ".join(gone + [str(exc)]))
+            continue
+        # The folder that holds the MEEGqc folder (derivatives/, or the literal output folder).
+        derivatives_root = (analysis.holder or analysis.root).parent
+        logger(f"Using derivatives from: {derivatives_root} (analysis_root={analysis.root}, "
+               f"analysis_id={analysis.profile or 'none, non-profile'})")
+        if not has_calculation_results(analysis):
+            logger(f"No reports for {ds}: " + ", and ".join(gone + [why_nothing_was_calculated(analysis)]))
+            continue
+        for words in gone:
+            logger(f"Note: {words}. A report reads only the calculation's outputs, so its reports are built from "
+                   f"those in {analysis.source}.")
+        calculated.append(ds)
+        roots[ds] = analysis_for(ds, outputs[ds], output_layout, mode, analysis_id, create=True)
+    return calculated, roots
+
+
 def _check_output_report(n: int, modes: Modes) -> None:
     if sum((modes.subject, modes.dataset, modes.multi)) != 1:
         raise ValueError("--output_report is only allowed when exactly one report is selected.")
@@ -133,4 +186,5 @@ def _check_output_report(n: int, modes: Modes) -> None:
 
 
 __all__ = ["ALL_FLAG", "FLAGS", "LABELS", "LEVELS", "Modes", "NO_DATASET_REPORTS", "RENAMED", "add_report_flags",
-           "asked_any", "check_request", "modes_of", "renamed_sentence"]
+           "asked_any", "check_request", "has_calculation_results", "modes_of", "renamed_sentence", "reportable",
+           "why_nothing_was_calculated"]

@@ -260,11 +260,11 @@ def test_next_attempt_beside_and_found_for_follow_the_layout(tmp_path, registere
 
 def test_the_command_line_sees_results_in_any_layout(tmp_path, registered):
     """It looked for a folder named calculation."""
-    from meg_qc.test import _has_calculation_results
+    from meg_qc.report.modes import has_calculation_results
     _, other = _analyses(tmp_path)
-    assert not _has_calculation_results(other)
+    assert not has_calculation_results(other)
     write(other, "simple_metrics", {"STD": {}}, recording=REC)
-    assert _has_calculation_results(other)
+    assert has_calculation_results(other)
 
 
 def test_reports_apart_from_the_calculation_read_it_in_any_layout(tmp_path, registered):

@@ -12,14 +12,19 @@ recorded ones (the dataset report's words and the summaries' sources: ``ecg_sign
 """
 from __future__ import annotations
 
+import os
 from collections import Counter
 
 from meg_qc.plotting.reference_sources import remember_label, source_key
 from meg_qc.report import info as INFO
+from meg_qc.report import preparation as PREP
+from meg_qc.report.dataset_about import settings_html
 from meg_qc.report.dataset_quality import _agreement_html, _source_words
 from meg_qc.report.dataset_reading import plugin_agreements
 from meg_qc.report.markup import E, table, wrappable
+from meg_qc.report.measures import unranked_lines
 from meg_qc.report.page import Card, Key, Page, Section
+from meg_qc.report.reading import TYPES
 
 
 class AboutPages:
@@ -28,7 +33,9 @@ class AboutPages:
     def page_about(self, entry) -> Page:
         sections = [Section("The datasets", "about-datasets", [
             self.card("multi.about.datasets", "about-datasets", "Every dataset compared",
-                      [Key(html=self.datasets_facts())])])]
+                      [Key(html=self.datasets_facts())]),
+            self.card("multi.about.datasets", "about-read", "How each dataset's recordings were read",
+                      [Key(html=self.read_table())])])]
         if self.has("multi.about.settings"):
             sections.append(Section("Settings", "about-settings", [self.settings_card()]))
         sections.append(Section("Columns of the GQI tables", "about-columns", [
@@ -38,6 +45,27 @@ class AboutPages:
             Card("about-info", "Report information", "multi.about.information", [Key(html=self.information())]),
             Card("about-options", "Report options", "multi.about.information", [Key(html=self.options_html())])]))
         return self.page(entry, sections, uses=())
+
+    def alerts(self, name: str) -> list:
+        """A page's alerts (:class:`meg_qc.report.page.Page`): on a page of amplitudes, for each channel type, the
+        datasets holding recordings whose typical amplitude is outside what their sensors can record (shown with
+        that type)."""
+        if name not in PREP.AMPLITUDE_PAGES:
+            return []
+        out = []
+        for t in self.data.types:
+            bad = [found for found in (self.implausible_in(m.name, t) for m in self.data.members) if found]
+            if bad:
+                held = sum(1 for m in self.data.members if self.dataset_recs(m.name, t))
+                out.append(Key(type=t, html=PREP.datasets_alert(bad, held, t)))
+        return out
+
+    def implausible_in(self, name: str, ch_type: str):
+        """A dataset's recordings whose ``ch_type`` amplitude is implausible: (its name, their checks, its recordings
+        of the type), None for none."""
+        recs = self.dataset_recs(name, ch_type)
+        checks = [c[ch_type] for c in (PREP.implausible(r.simple) for r in recs) if ch_type in c]
+        return (name, checks, len(recs)) if checks else None
 
     def datasets_facts(self) -> str:
         """Every dataset: its own report, where it is, what it holds, what computed it and its GQI attempts."""
@@ -53,17 +81,26 @@ class AboutPages:
                 str(len({r.subject for r in recs})), E(", ".join(dict.fromkeys(r.task for r in recs))),
                 E(self.types_of(recs)), E(_versions(recs)), E(_attempts(m))]
 
+    def read_table(self) -> str:
+        """How the calculation read each dataset's recordings, counted: the channels it typed, the projectors, the head
+        localization's signal and the typical amplitudes (its dataset report lists them by recording)."""
+        rows = []
+        for m in self.data.members:
+            recs = self.data.of(m.name)
+            simples = [r.simple for r in recs]
+            typed = sum(1 for r in recs if PREP.type_notes(r.notes("INITIAL_INFO")))
+            rows.append([wrappable(m.name), f"in {typed} of {len(recs)} recordings" if typed else "",
+                         E(PREP.projector_summary(simples)), E(PREP.chpi_summary(simples)),
+                         E(PREP.amplitude_summary(simples))])
+        return table(["Dataset", "Channels typed by the calculation", "Projectors (SSP)", "Head localization (cHPI)",
+                      "Typical amplitudes"], rows)
+
     def settings_card(self):
         """Each dataset's settings in the settings viewer, the dataset chosen above it (a pick with search when the
         datasets are many)."""
         htmls, views = {}, []
         for i, m in enumerate(self.data.members):
-            used = m.data.used_settings
-            text = used and open(used.path, encoding="utf-8", errors="replace").read()
-            attempts = [(a.key, a.settings.name, a.settings.read_text(encoding="utf-8", errors="replace"))
-                        for a in m.data.attempts if a.settings is not None]
-            body, raw = INFO.settings_viewer(text, used.path.name if used else "settings.ini", f"settings-ini-{i + 1}",
-                                             attempts)
+            body, raw = settings_html(m.data, f"settings-ini-{i + 1}")
             if raw:
                 self.r.tail.append(raw)
             view = f"d{i + 1}"
@@ -88,8 +125,9 @@ class AboutPages:
                      else a.label} for m in self.data.members for a in [m.attempt] if a is not None]
         # each dataset's calculation started at its own time (its report says when): the versions alone here
         return INFO.report_information(built=INFO.now(), calc={}, summaries=summaries, attempts=attempts,
-                                       report_command=self.command,
-                                       options=self.options, parts_note=self.parts_note)
+                                       report_command=self.command, options=self.options,
+                                       parts_note=self.parts_note,
+                                       datasets=[os.path.basename(m.name.split(" (")[0]) for m in self.data.members])
 
     def options_html(self) -> str:
         """How the report's parts, form and detail are chosen, and what this report was built with."""
@@ -114,13 +152,14 @@ class AboutPages:
             pooled.update(counts)
             if counts:
                 rows.append(_provenance_row(m.name, counts))
-        if not rows:
-            return None
+        if not any(s != UNMEASURED for s in pooled):
+            return None   # no recording of any dataset had a reference: the page says why it has no data
         rows.append(_provenance_row("All datasets", pooled, strong=True))
-        sources = sorted(pooled, key=lambda s: -pooled[s])
-        body = table(["Dataset"] + [_source_words(s) for s in sources] + ["Recordings"],
+        sources = sorted(pooled, key=lambda s: (s == UNMEASURED, -pooled[s]))
+        body = table(["Dataset"] + [_source_words(s) if s != UNMEASURED else "No usable reference: not measured"
+                                    for s in sources] + ["Recordings"],
                      [r(sources) for r in rows], num_cols=tuple(range(1, len(sources) + 2)))
-        body += _agreement_html(plugin_agreements(self.data.recordings), kind.upper())
+        body += _unranked_counts(self.data, kind) + _agreement_html(plugin_agreements(self.data.recordings), kind.upper())
         return self.card(f"multi.{kind}.provenance", f"{kind}-prov", "Where the references came from, by dataset",
                          [Key(html=body)], width="half")
 
@@ -144,8 +183,13 @@ def _column_row(column, tables) -> list:
             str(sum(int(t[column].notna().sum()) for t in held)), str(sum(len(t) for t in tables))]
 
 
+#: The provenance table's column of the recordings without a usable reference (their notes: their dataset report).
+UNMEASURED = "unmeasured"
+
+
 def _sources(recs, kind: str) -> Counter:
-    """How many recordings' references of ``kind`` came from each source."""
+    """How many recordings' references of ``kind`` came from each source, and how many had none
+    (:data:`UNMEASURED`: their dataset report says why)."""
     out = Counter()
     for r in recs:
         if r.summary.get(kind):
@@ -153,7 +197,18 @@ def _sources(recs, kind: str) -> Counter:
             if r.text(f"{kind}_signal_source_label"):
                 remember_label(source_key(source), r.text(f"{kind}_signal_source_label"))
             out[source] += 1
+        else:
+            out[UNMEASURED] += 1
     return out
+
+
+def _unranked_counts(data, kind: str) -> str:
+    """How many recordings of each dataset have channels the calculation did not rank against the ``kind`` reference
+    (flat at the events: a whole type, or some of its channels; each dataset report says which), "" for none."""
+    counts = [(m.name, sum(1 for r in data.of(m.name) if unranked_lines(r.simple, kind, TYPES))) for m in data.members]
+    named = "; ".join(f"{E(name)}: {n}" for name, n in counts if n)
+    return (f"<p class='note'>Recordings with channels not ranked against the reference (flat at the events: a whole "
+            f"type, or some of its channels; each dataset report says which): {named}.</p>") if named else ""
 
 
 def _provenance_row(name: str, counts: Counter, strong: bool = False):

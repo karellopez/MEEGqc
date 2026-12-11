@@ -421,9 +421,9 @@ def test_the_aperiodic_fit_line_is_the_calculation_s(made, meg):
 
 
 def test_the_aperiodic_view_lists_every_channel_s_fit_and_fits_the_geometric_mean_as_bids_manager(made, meg):
-    """S1 to S3: the whole stored spectrum from its first frequency, the fit range as two lines, a table of every
-    channel's exponent and R squared (the stored PSDAperiodic table's), and Show: the channels' geometric mean with
-    the mean of their fits (the fit of the mean of log power on the same bins)."""
+    """S2 and S3 (S1 since 3.3c4: the spectrum the lines are fitted to, not the stored PSD), the fit range as two
+    lines, a table of every channel's exponent and R squared (the stored PSDAperiodic table's), and Show: the
+    channels' geometric mean with the mean of their fits (the fit of the mean of log power on the same bins)."""
     s = _key_spec(meg, "psd-apfit", rec=REST1, type="mag")
     table = _table(made[0], "psd_aperiodic", REST1)
     mags = table[table["type"].astype(str) == "mag"].set_index("name")
@@ -438,10 +438,9 @@ def test_the_aperiodic_view_lists_every_channel_s_fit_and_fits_the_geometric_mea
     lines = [sh for sh in s["layout"]["shapes"] if sh["type"] == "line" and sh["line"]["color"] == "@p:line.fit"]
     assert sorted(sh["x0"] for sh in lines) == [float(mags["fit_low_hz"].iloc[0]), float(mags["fit_high_hz"].iloc[0])], (
         "the fit range as two lines")
-    psd = _table(made[0], "psd_per_channel", REST1)
-    stored = np.array([float(str(c)[7:]) for c in psd.columns if str(c).startswith("PSD_Hz_")])
+    fitted_on = np.array([float(str(c)[9:]) for c in table.columns if str(c).startswith("Power_Hz_")])
     freqs = decoded([t for t in s["data"] if t.get("meta")][0]["x"])
-    assert np.array_equal(freqs, stored[stored > 0]), "the whole stored spectrum from its first frequency"
+    assert np.array_equal(freqs, fitted_on), "the spectrum the lines are fitted to, its frequencies"
     show = [c for c in s["controls"] if c["title"] == "Show"][0]
     assert [b["label"] for b in show["buttons"]] == ["Average power", "Geometric mean"]
     # V1: the average in the theme's ink (as prominent in dark as in light); R6: each channel faint by its color's
@@ -776,16 +775,12 @@ def test_muscle_events_are_said_one_way_with_their_rate():
 
 def test_the_aperiodic_fit_is_drawn_over_its_range_with_plain_frequency_ticks(meg):
     """A5: the log-log axis of the aperiodic fit is labeled 0.5, 1, 2, 5, 10, 20 Hz (40 Hz at the top of the fit),
-    from the fit's range; the note says when the spectrum drawn is not the one fitted."""
-    from meg_qc.report.figures.aperiodic import _hz_ticks, drawn_and_fitted
+    from the fit's range."""
+    from meg_qc.report.figures.aperiodic import _hz_ticks
 
     ticks = _hz_ticks(0.5, 40.0)
     assert ticks["ticktext"] == ["0.5", "1", "2", "5", "10", "20", "40"]
     assert _hz_ticks(1.0, 100.0)["ticktext"] == ["1", "2", "5", "10", "20", "50", "100"]
-    assert drawn_and_fitted(np.arange(0.5, 40.01, 0.25), 0.5, 40.0, 159) == ""
-    said = drawn_and_fitted(np.arange(0.0, 100.0, 0.5), 0.5, 40.0, 159)
-    assert said.startswith("The spectrum drawn is the stored one, in 0.5 Hz steps from 0 Hz; the fit is of the "
-                           "calculation's own spectrum, in 0.25 Hz steps from 0.5 Hz to 40 Hz")
     spec = _key_spec(meg, "psd-apfit", rec=REST1)
     axis = spec["layout"]["xaxis"]
     assert axis["type"] == "log" and "10" in axis["ticktext"]
@@ -851,3 +846,342 @@ def test_every_threshold_label_is_laid_out_inside_its_figure(made):
                         assert a.get("inside") is True and a.get("prefers") == ("right" if "flat" in text else "left"), \
                             (card.id, text, a)
     assert marked >= 6
+
+
+# --------------------------------------------------------------------------- #
+# 3.3c4: how the calculation prepared the recording, the spectrum the aperiodic line is fitted to, the report defects
+# 3.3c3 found. Every value checked against the stored SimpleMetrics and tables, read with json and pandas alone.
+# --------------------------------------------------------------------------- #
+EEG_REC = "sub-01_task-oddball"
+REST2 = "sub-01_task-rest_run-2"
+#: SI prefixes as the reports write them.
+_PREFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "µ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3}
+
+
+def _amounts(text: str, unit: str) -> list:
+    """Every amount of ``unit`` (T, T/m, V) a text says, in SI (e.g. "4.56 pT", "62 V")."""
+    found = re.findall(r"(\d+(?:\.\d+)?)\s?([fpnµmk]?)" + re.escape(unit) + r"(?![A-Za-z/])", html.unescape(text))
+    return [float(v) * _PREFIX[p] for v, p in found]
+
+
+def _simple(analysis, rec: str) -> dict:
+    (found,) = [f for f in select(scan(analysis), "simple_metrics") if f.recording and f.recording.stem == rec]
+    return json.loads(Path(found.path).read_text(encoding="utf-8"))
+
+
+def _page(report, page: str) -> str:
+    """A page's HTML, from its section to the next."""
+    text = "".join(report.texts.values())
+    start = text.index(f'id="page-{page}"')
+    end = text.find('<section class="page"', start)
+    return text[start:end if end > 0 else len(text)]
+
+
+def test_the_recording_says_how_the_calculation_prepared_it(made):
+    """R1: About > Recording says the projectors the file holds and whether they were applied (and the setting), the
+    head localization's signal removed at its frequencies or why not, each type's typical amplitude against its
+    sensors' range, and the channels the calculation typed: each read from the stored SimpleMetrics and notes."""
+    analysis, _u, _p, reports = made
+    for rec in (REST1, REST2, "sub-01_task-smt"):
+        block = reports["meg"].card("about-facts").html
+        part = block[block.index(f'data-rec="{rec}"'):]
+        part = part[:part.find('<div class="key"', 10) if '<div class="key"' in part[10:] else len(part)]
+        rows = dict((html.unescape(k), html.unescape(re.sub(r"<[^>]+>", "", v)))
+                    for k, v in re.findall(r"<dt>([^<]*)</dt><dd>(.*?)</dd>", part))
+        simple = _simple(analysis, rec)
+        p, c = simple["PROJECTORS"], simple["CHPI"]
+        proj = rows["Projectors (SSP)"]
+        assert f"apply_projectors = {p['setting']}" in proj
+        for name in p["in_file"] + p["applied"]:
+            assert name in proj
+        assert proj.startswith(f"{len(p['applied'])} projectors applied to the data before every quality metric"
+                               if p["applied"] else f"{len(p['in_file'])} projectors in the file, not applied"
+                               if p["in_file"] else "none in the file"), proj
+        chpi = rows["Head localization (cHPI)"]
+        assert chpi.startswith("removed") == bool(c["removed"])
+        assert all(f"{f:g}" in chpi for f in c["frequencies"]) and (c["why_not"] in chpi or c["removed"])
+        for t, words in (("mag", "magnetometers"), ("grad", "gradiometers")):
+            check = simple["AMPLITUDE_CHECK"][t]
+            said = rows[f"Typical amplitude, {words}"]
+            got = _amounts(said, check["unit"])
+            assert np.isclose(got[0], check["typical"], rtol=5e-3), (said, check)
+            assert np.isclose(got[1], check["low"]) and np.isclose(got[2], check["high"]) and "within" in said
+    eeg = reports["eeg"].card("about-facts").html
+    simple = _simple(analysis, EEG_REC)
+    assert SA.TYPED_NOTE in html.unescape(eeg), "the channels typed by their names, where the channel types are"
+    assert html.unescape(eeg).count(SA.TYPED_NOTE) == 1, "said once (not again among the notes)"
+    assert html.unescape(eeg).count(SA.EEG_REFERENCE["description"]) == 1, "R2 (b): the reference said once"
+    assert "Head localization" not in eeg, "no cHPI row for EEG"
+    warning = re.search(r"<div class='notebox warn'><b>EEG amplitudes</b>(.*?)</div>", eeg).group(1)
+    check = simple["AMPLITUDE_CHECK"]["eeg"]
+    assert np.isclose(_amounts(warning, "V")[0], check["typical"]) and "Nothing was rescaled" in warning
+    assert "outside what such sensors can record" in html.unescape(eeg)
+
+
+def test_an_implausible_amplitude_is_said_at_the_top_of_every_page_of_amplitudes(made):
+    """R1: a recording whose typical amplitude is outside what its sensors can record says so at the top of every
+    page that shows its amplitudes (Overview, What to look at, STD, PtP, Drift, PSD, ECG, EOG), with that recording
+    and type (the switches show it), the value as stored and as the report shows it; never on the other pages, and
+    never on a recording that is plausible."""
+    analysis, _u, _p, reports = made
+    check = _simple(analysis, EEG_REC)["AMPLITUDE_CHECK"]["eeg"]
+    for page in reports["eeg"].pages:
+        body = _page(reports["eeg"], page)
+        alerts = re.findall(r'<div class="alert" data-rec="([^"]+)" data-type="([^"]+)" role="note">(.*?)</div></div>',
+                            body)
+        if page in ("overview", "findings", "std", "ptp", "drift", "psd", "ecg", "eog"):
+            assert [(r, t) for r, t, _x in alerts] == [(EEG_REC, "eeg")], page
+            text = html.unescape(alerts[0][2])
+            assert "The EEG channels' amplitudes are implausible" in text
+            assert np.isclose(_amounts(text, "V")[0], check["typical"])
+            factor, unit = amplitude_scale_unit("eeg", "")
+            shown = re.search(r"\(([\d.e+]+) " + unit + " as this report shows its values\\)", text).group(1)
+            assert np.isclose(float(shown), check["typical"] * factor, rtol=5e-3)
+        else:
+            assert not alerts, page
+    for page in reports["meg"].pages:
+        assert 'class="alerts"' not in _page(reports["meg"], page), "every MEG type is plausible"
+
+
+def test_the_aperiodic_figure_draws_the_spectrum_the_line_is_fitted_to(made, meg):
+    """R1: every channel's line is its stored fitted spectrum (PSDAperiodic Power_Hz_<f>), the average the mean of the
+    type's rows, the fit the stored line; the bins the fit left out (SimpleMetrics bins_left_out_hz) ringed on the
+    average and named in the note, which says a straight line cannot follow a spectrum that bends."""
+    analysis = made[0]
+    factor, _unit = amplitude_scale_unit("mag", "TRIUX")
+    for rec, rings in ((REST1, False), (REST2, True)):
+        s = _key_spec(meg, "psd-apfit", rec=rec, type="mag")
+        table = _table(analysis, "psd_aperiodic", rec)
+        mags = table[table["type"].astype(str) == "mag"].set_index("name")
+        cols = [c for c in mags.columns if str(c).startswith("Power_Hz_")]
+        freqs = np.array([float(c[9:]) for c in cols])
+        for tr in [t for t in s["data"] if t.get("meta")]:
+            assert np.allclose(decoded(tr["y"]), mags.loc[tr["meta"], cols].to_numpy(float) * factor ** 2, rtol=1e-6)
+        (avg,) = [t for t in s["data"] if t.get("name") == "Average power of the channels"]
+        mean = mags[cols].to_numpy(float).mean(axis=0) * factor ** 2
+        assert np.allclose(decoded(avg["y"]), mean, rtol=1e-9)
+        left = _simple(analysis, rec)["PSD"]["PSD_aperiodic"]["bins_left_out_hz"]
+        marks = [t for t in s["data"] if str(t.get("name", "")).startswith("Left out of the fit")]
+        assert bool(marks) == rings == bool(left)
+        if marks:
+            at = np.isin(freqs, left)
+            assert np.allclose(decoded(marks[0]["x"]), freqs[at]) and np.allclose(decoded(marks[0]["y"]), mean[at])
+            assert "Left out of the fit: 2 to 2.5 Hz and 30 Hz" in s["note"]
+        else:
+            assert "No bin of it was left out of the fit." in s["note"]
+        r2 = _simple(analysis, rec)["PSD"]["PSD_aperiodic"]["mag"]["r_squared"]
+        assert f"A straight line cannot follow a spectrum that bends: R squared, {r2:.2f} for the average" in s["note"]
+        assert "a little off" not in json.dumps(s)
+    page = "".join(meg.texts.values())
+    assert "a little off" not in page and "the two spectra differ" not in page
+
+
+def test_without_the_fitted_spectra_no_aperiodic_figure_is_drawn():
+    """R1: outputs written before the calculation stored the spectra its lines are fitted to draw no aperiodic figure
+    (the fit's numbers stay in their card): a line over another spectrum would be read as a bad fit."""
+    from meg_qc.report.figures.aperiodic import aperiodic_fit
+    from meg_qc.report.measures import Aperiodic
+
+    ap = Aperiodic("mag", ["A"], np.array([1.0]), np.array([-26.0]), np.array([0.9]), "linear", 2.0, 40.0,
+                   {"exponent": 1.0, "offset": -26.0, "r_squared": 0.9}, {})
+    assert aperiodic_fit(ap, {}, (1e15, "fT")) is None
+
+
+def test_an_artifact_page_without_a_reference_says_what_the_calculation_noted():
+    """R1: an ECG page whose recordings have no usable reference (an EEG recording's ECG channel without a heartbeat
+    found, which cannot be reconstructed without MEG channels) says the calculation's notes, grouped by recording; without notes, that no
+    channel or reference was found."""
+    from types import SimpleNamespace
+
+    from meg_qc.report.pages_artifacts import _why_absent
+
+    lines = ["No heartbeat was found in the ECG channel: it was dropped from the analysis.",
+             "The ECG cannot be reconstructed: MNE makes it from MEG channels, which this recording has none of."]
+    recs = [SimpleNamespace(label=f"task arithmetic, run {k}", notes=lambda section: lines if section == "ECG" else [])
+            for k in (1, 2)]
+    said = html.unescape(_why_absent(recs, "ecg"))
+    assert said.startswith("The heartbeats were not measured: no recording of this subject has a usable ECG reference.")
+    assert all(x in said for x in lines) and said.count("No heartbeat was found") == 1, "one box for the two recordings"
+    assert "task arithmetic, run 1; task arithmetic, run 2" in said
+    quiet = [SimpleNamespace(label="x", notes=lambda section: [])]
+    assert _why_absent(quiet, "eog").startswith("No EOG channel or reference was found")
+
+
+def test_a_settings_file_that_is_not_utf8_is_said_never_silently_changed(tmp_path):
+    """R3 (3): the settings the calculation used are read as UTF-8; a file that is not (a comment saved in Latin-1)
+    is shown with a sentence naming the file and the byte, and its settings still read."""
+    analysis = SA.analysis(tmp_path / "ds", gqi_attempts=1)
+    (used,) = select(scan(analysis), "used_settings")
+    raw = Path(used.path).read_bytes()
+    Path(used.path).write_bytes(raw.replace(b"[GENERAL]", b"# r\xe9sum\xe9 of the run\n[GENERAL]", 1))
+    position = raw.index(b"[GENERAL]") + 4
+    problem = (f"{Path(used.path).name} is not UTF-8 text: its byte {position} (0xe9) and any other that does not read "
+               "as UTF-8 are shown as \ufffd here; the file itself is unchanged.")
+    subject_reports("01", analysis, "ds", ReportOptions(), ["meg"])
+    report = EP.read_report(path_for(analysis, "subject_report", subject="01", modality="meg"))
+    settings = html.unescape(report.card("about-settings").html)
+    assert problem in settings and "notebox warn" in settings
+    from meg_qc.report.info import read_text
+
+    text, said = read_text(used.path)
+    assert said == problem and "r\ufffdsum\ufffd" in text
+    assert read_text(used.path)[1] == problem, "the file itself unchanged"
+    assert read_text(Path(SA.SETTINGS)) == (Path(SA.SETTINGS).read_text(encoding="utf-8"), "")
+
+
+def test_the_report_shows_every_path_from_the_dataset_s_own_folder():
+    """R3 (6): the calculation's and the report's commands and the output, as the report information shows them:
+    every path from the dataset's own folder (a file outside it by its name), the Python's own path left out; the
+    same rule at every level."""
+    from meg_qc.report.info import report_information
+
+    home = "/Users/someone"
+    calc = {"command": f"run_megqc --inputdata {home}/data/ds_camcan --derivatives_output /scratch/out/ds_camcan "
+                       f"--config {home}/settings/light.ini --n_jobs 2",
+            "software": f"MEEGqc 1.2.0; Python 3.12.13 ({home}/envs/meegqc/bin/python); mne 1.13.2",
+            "output": "/scratch/out/ds_camcan/ds_camcan/derivatives/MEEGqc", "dataset": f"{home}/data/ds_camcan",
+            "settings": f"{home}/settings/light.ini"}
+    out = report_information(built="2026-12-10 10:00:00", calc=calc, summaries=[], attempts=[],
+                             report_command=f"run-meegqc-plotting --inputdata {home}/data/ds_camcan --subject-report",
+                             options=[], parts_note="")
+    text = html.unescape(out)
+    assert home not in text and "/scratch" not in text
+    assert ("run_megqc --inputdata ds_camcan --derivatives_output ds_camcan --config light.ini --n_jobs 2" in text)
+    assert "<code>ds_camcan/derivatives/MEEGqc</code>" in text and "Python 3.12.13; mne 1.13.2" in text
+    assert "run-meegqc-plotting --inputdata ds_camcan --subject-report" in text
+    assert "Every path is shown from the dataset's own folder" in text
+    from meg_qc.report.info import shown_path, shown_paths
+
+    assert shown_path(r"C:\Users\x\ds\sub-01\file.fif", ["ds"]) == "ds/sub-01/file.fif"
+    assert shown_path("~/data/elsewhere.ini", ["ds"]) == "elsewhere.ini"
+    assert shown_paths("a --x=/abs/ds/y and http://site/a", ["ds"]) == "a --x=ds/y and http://site/a"
+    plain = report_information(built="b", calc={}, summaries=[], attempts=[], report_command="run-meegqc-plotting",
+                               options=[], parts_note="")
+    assert "Every path is shown" not in plain
+
+
+def test_the_digitization_names_eeg_electrodes_electrodes(made):
+    """R3 (5): the digitization's legend calls an EEG recording's sensors electrodes, a MEG recording's sensors."""
+    titles = {}
+    for m in ("meg", "eeg"):
+        report = made[3][m]
+        (sid,) = report.card("about-digit").specs[:1]
+        titles[m] = [t["legendgrouptitle"]["text"] for t in report.resolved(sid)["data"] if t.get("legendgrouptitle")]
+    assert titles == {"meg": ["Sensors by brain area"], "eeg": ["Electrodes by brain area"]}
+    from meg_qc.report.figures.digitization import _sensor_word
+
+    assert _sensor_word(["mag", "grad", "eeg"]) == "Sensors and electrodes"
+
+
+def test_a_card_whose_choice_shows_no_figure_says_so_in_its_menus():
+    """R3 (1): the Download menu (and the Style menu) of a card whose choice shows no figure says what is true:
+    a figure being drawn only when one is shown; a table is offered as CSV; otherwise nothing to download (the page
+    script; the browser check exercises every menu)."""
+    script = (Path(PARTS.__file__).parent / "assets" / "page.js").read_text(encoding="utf-8")
+    body = script[script.index("function openDownload"):script.index("function noFigure")]
+    assert '"The figure is being drawn."' not in script
+    assert "noFigure(card, \"nothing to download\")" in body and "saveTable(card, tb)" in body
+    rule = script[script.index("function noFigure"):script.index("function saveTable")]
+    assert 'some(isShown) ? "The figure is being drawn: open this menu again in a moment."' in rule
+    assert "noFigure(card, \"no style to choose\")" in script
+
+
+def test_a_page_without_data_carries_no_alert():
+    """R1: the amplitude alert is on pages that show amplitudes; a page without data (an ECG page of a recording
+    without a usable reference) says why it has none and carries no alert, at every level."""
+    from types import SimpleNamespace
+
+    from meg_qc.report import dataset, multi, subject
+    from meg_qc.report.page import Key
+
+    entry = SimpleNamespace(name="ecg", label="ECG (heartbeats)", description="", group="Quality metrics")
+    me = SimpleNamespace(alerts=lambda name: [Key(type="eeg", html="<b>alert</b>")])
+    for level in (subject, dataset, multi):
+        assert level.Builder.page(me, entry, [], uses=(), absent="No ECG values.").alerts == []
+        assert [k.type for k in level.Builder.page(me, entry, [], uses=()).alerts] == ["eeg"]
+
+
+def test_a_type_ranked_against_no_reference_says_the_calculation_s_sentence(made, meg):
+    """R1 (C2's flat-type sentence): where the calculation ranked no channel of a type against the EOG (every one flat
+    at the blinks: its SimpleMetrics hold a sentence in place of the type's ranking), the EOG cards of that recording
+    and type say the sentence instead of a figure; the other recordings and types keep theirs."""
+    simple = _simple(made[0], REST2)
+    sentence = simple["EOG"]["all_channels_ranked_by_EOG_contamination_level"]["grad"]
+    assert isinstance(sentence, str) and sentence == SA.UNRANKED[3]
+    for cid in ("eog-aff", "eog-numbers", "eog-map"):
+        card = meg.card(cid).html
+        keys = re.split(r'(?=<div class="key")', card)
+        grad = [k for k in keys if f'data-rec="{REST2}" data-type="grad"' in k]
+        assert grad and sentence in html.unescape(grad[0]) and "data-spec" not in grad[0], cid
+        mag = [k for k in keys if f'data-rec="{REST2}" data-type="mag"' in k]
+        assert mag and sentence not in html.unescape(mag[0]), cid
+    assert sentence not in html.unescape(meg.card("ecg-aff").html)
+
+
+def _keys_of(report, card_id: str, **attrs) -> list:
+    """The HTML of a card's keys whose switches are ``attrs``."""
+    keys = re.split(r'(?=<div class="key")', report.card(card_id).html)
+    return [k for k in keys if all(f'data-{a}="{v}"' in k.split(">", 1)[0] for a, v in attrs.items())]
+
+
+def test_a_channel_not_ranked_against_the_reference_is_counted_apart_with_its_reason(made, meg):
+    """R1 (C3's not_ranked): a magnetometer the calculation did not rank against the ECG (flat at the heartbeats: in
+    the type's ``not_ranked`` with its reason, n/a in the ECG table) is out of the channel figure, the map and the
+    counts of the ranked channels, and said apart with its reason under the figure and the map, in the numbers, the
+    Overview's key numbers and What to look at; never as a NaN or a placeholder. The other recordings keep theirs."""
+    from meg_qc.report.figures.common import percent
+
+    _raw, _metric, _t, name, reason = SA.NOT_RANKED
+    ranking = _simple(made[0], REST2)["ECG"]["all_channels_ranked_by_ECG_contamination_level"]["mag"]
+    assert ranking["not_ranked"] == {name: reason} and name not in ranking["details"]
+    table = _table(made[0], "ecg_per_channel", REST2, source="")
+    mags = table[table["Type"] == "mag"]
+    assert mags.loc[mags["Name"] == name, "ecg_corr_coeff"].isna().all(), "the table gives it no correlation"
+    ranked = mags[mags["Name"] != name]
+    threshold = float(re.search(r"correlation_threshold = ([0-9.]+)", meg.card("ecg-numbers").html).group(1))
+    above = int((ranked["ecg_corr_coeff"].abs() > threshold).sum())
+    sentence = f"Not ranked against the mean ECG wave: {name} ({reason})."
+    for cid in ("ecg-aff", "ecg-map"):
+        (key,) = _keys_of(meg, cid, rec=REST2, type="mag")
+        assert sentence in html.unescape(key), cid
+        assert all(sentence not in html.unescape(k) for k in _keys_of(meg, cid, rec=REST1, type="mag")), cid
+    aff = _key_spec(meg, "ecg-aff", rec=REST2, type="mag")
+    drawn = [t["hovertemplate"] for t in aff["data"]]
+    assert len(drawn) == len(ranked) and not [h for h in drawn if f"<b>{name}</b>" in h]
+    assert not [h for h in drawn if re.search(r"\bnan\b|n/a", h)], "no channel without a value drawn"
+    (numbers,) = _keys_of(meg, "ecg-numbers", rec=REST2, type="mag")
+    said = html.unescape(numbers)
+    assert f"<td>Channels ranked</td><td>{len(ranked)}</td>" in said
+    assert f"<td>Not ranked</td><td>1: {name} ({reason})</td>" in said
+    assert f"<td>{above} ({percent(100 * above / len(ranked))})" in said and "nan" not in said.lower()
+    (kpi,) = _keys_of(meg, "ov-kpi", rec=REST2, type="mag")
+    assert f"of {len(ranked)} ranked" in html.unescape(kpi) and f"not ranked: {name}" in html.unescape(kpi)
+    (found,) = _keys_of(meg, "fd-ranked", rec=REST2, type="mag")
+    assert f"of {len(ranked)} ranked channels follow the heartbeats" in html.unescape(found)
+    (other,) = _keys_of(meg, "ecg-numbers", rec=REST1, type="mag")
+    assert "<td>Channels</td>" in other and "Not ranked" not in other
+
+
+def test_an_ecg_channel_without_a_heartbeat_is_a_warning_and_no_old_phrase_decides():
+    """R1 (C3): the calculation's words for an ECG channel without a heartbeat ("No heartbeat was found in the ECG
+    channel: it was dropped ...", "... was found by name but no heartbeat was found in it.", "- No heartbeat found:
+    ...") make its metric log line a WARNING and its Overview note a warning box; no report code decides anything by
+    the old words ("too noisy")."""
+    from types import SimpleNamespace
+
+    from meg_qc.report.build import _log_entry
+    from meg_qc.report.pages_overview import OverviewPages
+
+    words = ["No heartbeat was found in the ECG channel: it was dropped from the analysis. Consider checking the quality "
+             "of the ECG channel on your recording device.",
+             "ECG channel EKG1 was found by name but no heartbeat was found in it.",
+             "- No heartbeat found: no peak rises above the mean + 0.6 standard deviations of the channel, so the "
+             "amplitudes of its peaks, breaks and bursts are not judged."]
+    for line in words:
+        assert _log_entry("run", "ECGs", 0, line)["status"] == "WARNING", line
+        rec = SimpleNamespace(notes=lambda section, line=line: [line] if section == "ECG" else [])
+        assert "notebox warn" in OverviewPages.notes_html(None, rec).html, line
+    assert _log_entry("run", "ECGs", 2, "ECG channel used: ECG063.")["status"] == "OK"
+    code = [p for d in ("report", "plotting") for p in (Path(__file__).parents[1] / "meg_qc" / d).rglob("*.py")]
+    code.append(Path(__file__).parents[1] / "meg_qc" / "summaries.py")
+    assert [p.name for p in code if "too noisy" in p.read_text(encoding="utf-8")] == []

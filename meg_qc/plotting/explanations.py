@@ -193,7 +193,8 @@ _ALL: Tuple[Explanation, ...] = (
     _subject(
         "ecg_affected_channels",
         "Every channel's average over the heartbeats of " + _ECG_REFERENCE + ", smoothed, in " + _UNITS
-        + ". The channels of a type are split into three groups of nearly equal size, most, moderately and "
+        + "; a channel flat at the heartbeats has no correlation with it, so it is not ranked and is named under the "
+        "figure. The channels of a type are split into three groups of nearly equal size, most, moderately and "
         "least affected, by their similarity score: the absolute correlation of the channel's average with the mean "
         "heartbeat times the channel's amplitude ratio (its peak-to-peak range over the mean range of all the "
         "channels of the type).",
@@ -247,7 +248,8 @@ _ALL: Tuple[Explanation, ...] = (
         _ART + "check_mean_wave", _ART + "find_mean_rwave_blink", "meg_qc.report.figures.artifacts.mean_wave"),
     _subject(
         "eog_affected_channels",
-        "Every channel's average over the blinks of " + _EOG_REFERENCE + ", smoothed, in " + _UNITS + ". The "
+        "Every channel's average over the blinks of " + _EOG_REFERENCE + ", smoothed, in " + _UNITS + "; a channel "
+        "flat at the blinks has no correlation with it, so it is not ranked and is named under the figure. The "
         "channels of a type are split into three figures of nearly equal size, most, moderately and least "
         "affected, by their similarity score: the absolute correlation of the channel's average with the mean blink times the "
         "channel's amplitude ratio (its peak-to-peak range over the mean range of all the channels of the type).",
@@ -512,8 +514,9 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
          "meg_qc.summaries.mains_peak_ratio"),
     _map("ecg_map",
          "For every channel, the absolute correlation (|r|, from 0 to 1) between its average over the heartbeats "
-         "of " + _ECG_REFERENCE + " (smoothed) and the mean heartbeat aligned with the channels, on the head. With "
-         "QC on, the channels above [GlobalQualityIndex] correlation_threshold are ringed.",
+         "of " + _ECG_REFERENCE + " (smoothed) and the mean heartbeat aligned with the channels, on the head; a "
+         "channel flat at the heartbeats is not ranked and is named under the map. With QC on, the channels above "
+         "[GlobalQualityIndex] correlation_threshold are ringed.",
          "High values on a few channels close to the heart are expected; high values over most of the head mean "
          "the heartbeat reaches most of the recording strongly.",
          "[ECG] gaussian_sigma sets the smoothing; the reference is chosen as for the ECG trace; "
@@ -521,7 +524,8 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
          _ART + "calculate_artifacts_on_channels", _ART + "find_affected_by_correlation"),
     _map("eog_map",
          "For every channel, the absolute correlation (|r|, from 0 to 1) between its average over the blinks of "
-         + _EOG_REFERENCE + " (smoothed) and the mean blink, on the head. With QC on, the channels above "
+         + _EOG_REFERENCE + " (smoothed) and the mean blink, on the head; a channel flat at the blinks is not ranked "
+           "and is named under the map. With QC on, the channels above "
            "[GlobalQualityIndex] correlation_threshold are ringed.",
          "High values over the front of the head are expected near the eyes; high values far from them mean the "
          "blinks reach much of the recording.",
@@ -540,20 +544,22 @@ _ALL_REPORT: Tuple[Explanation, ...] = (
          "meg_qc.calculation.metrics.aperiodic.fit", _PSD + "aperiodic_slopes"),
     _subject(
         "aperiodic_fit",
-        "The power spectrum of every channel (the square of its stored amplitude spectrum) in log-log axes, in "
-        "Hz, from its first frequency to its last, faint and colored by brain area; the type's average power bold "
-        "with the straight line the calculation fitted to it (its own spectrum in 0.25 Hz bins, [PSD] "
-        "slope_freq_min to [PSD] slope_freq_max, the bins near the mains and its harmonics left out), or (Show) "
-        "the channels' geometric mean with the mean of their fits, as BIDS Manager fits it; two lines mark the "
-        "fit range. Beside it, every channel's exponent and R squared.",
+        "The power spectrum each channel's line was fitted to (the calculation's own spectrum in [PSD] "
+        "slope_step_size bins, from [PSD] slope_freq_min to [PSD] slope_freq_max) in log-log axes, in Hz, every "
+        "channel faint and colored by brain area; the type's average power (the mean of its channels' spectra) "
+        "bold with the straight line the calculation fitted to it, or (Show) the channels' geometric mean with the "
+        "mean of their fits, as BIDS Manager fits it. The bins the fit left out (near the mains and its harmonics, "
+        "and those the high-pass changes) are open rings on the average; the fit range is named above the plot. "
+        "Beside it, every channel's exponent and R squared; the whole spectrum is the spectra figure of this page.",
         "On log-log axes a 1/f spectrum is a straight line; its slope is minus the exponent. The dashed line is "
         "the fit; hover over a channel to see its own fit, or click its row in the table (a click on a header "
         "sorts the table), and click an area in the legend to hide or show its channels. The Channels buttons "
         "show the channels faint, or only the average and its fit.",
-        "Peaks far above the line (alpha, beta, line noise) pull the fit; a line that misses the average at both "
-        "ends (R squared low) means the spectrum bends and its exponent describes it poorly.",
-        "[PSD] slope_freq_min, [PSD] slope_freq_max, [PSD] slope_method, [PSD] slope_step_size; [PSD] freq_min, "
-        "[PSD] freq_max and [PSD] psd_step_size set the drawn spectra.",
+        "Peaks far above the line (alpha, beta, line noise) pull the fit; a straight line cannot follow a spectrum "
+        "that bends, so a line that misses the average at both ends (R squared low) means its exponent describes "
+        "the spectrum poorly.",
+        "[PSD] slope_freq_min, [PSD] slope_freq_max, [PSD] slope_method and [PSD] slope_step_size; [Filtering] "
+        "l_freq decides which low bins the high-pass changes and the fit leaves out.",
         "meg_qc.calculation.metrics.aperiodic.fit", _PSD + "aperiodic_slopes", _FIG + "aperiodic.aperiodic_fit"),
     _subject(
         "aperiodic_distribution",

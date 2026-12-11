@@ -5,7 +5,7 @@ from a recording's files, each table once, in the display units every report use
 (:func:`meg_qc.systems.amplitude_scale_unit`: fT, fT/cm, µV)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -36,6 +36,80 @@ def _text(value) -> str:
     if value is None or (isinstance(value, float) and not np.isfinite(value)):
         return ""
     return str(value).strip()
+
+
+def _ranking(simple: dict, kind: str, ch_type: str):
+    """What the SimpleMetrics hold for ``ch_type``'s ranking against the ``kind`` (ECG, EOG) reference (None for
+    nothing)."""
+    block = simple.get(kind.upper()) if isinstance(simple, dict) else None
+    ranking = block.get(f"all_channels_ranked_by_{kind.upper()}_contamination_level") if isinstance(block, dict) else None
+    return ranking.get(ch_type) if isinstance(ranking, dict) else None
+
+
+def unranked(simple: dict, kind: str, ch_type: str) -> str:
+    """The calculation's sentence when it ranked no channel of ``ch_type`` against the ``kind`` (ECG, EOG) reference
+    (every one flat at the events: "No magnetometer is ranked against the mean ECG wave: ..."), held in place of the
+    type's ranking in the SimpleMetrics; "" otherwise (a ranking, a type without one, outputs written before)."""
+    value = _ranking(simple, kind, ch_type)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def not_ranked(simple: dict, kind: str, ch_type: str) -> Dict[str, str]:
+    """The channels of ``ch_type`` the calculation left out of its ranking against the ``kind`` reference, each with
+    its reason (``not_ranked`` beside the type's ``details``: a channel flat at the events, step C3); {} for none
+    (and for outputs written before it)."""
+    value = _ranking(simple, kind, ch_type)
+    found = value.get("not_ranked") if isinstance(value, dict) else None
+    return {str(k): str(v).strip() for k, v in found.items()} if isinstance(found, dict) else {}
+
+
+def not_ranked_list(left: Dict[str, str]) -> str:
+    """The channels a calculation did not rank, grouped by its reason: "MEG0311, MEG0411 (flat: its average over the
+    events does not vary, ...)"; "" for none."""
+    by_reason: Dict[str, List[str]] = {}
+    for name, reason in left.items():
+        by_reason.setdefault(reason, []).append(name)
+    return "; ".join(f"{', '.join(names)} ({reason})" for reason, names in by_reason.items())
+
+
+def not_ranked_words(left: Dict[str, str], short: str) -> str:
+    """The channels left out of the ranking against the mean ``short`` (ECG, EOG) wave in a sentence: "Not ranked
+    against the mean ECG wave: MEG0311 (flat: ...)."; "" for none."""
+    listed = not_ranked_list(left)
+    return f"Not ranked against the mean {short} wave: {listed}." if listed else ""
+
+
+def unranked_lines(simple: dict, kind: str, types: Sequence[str]) -> List[str]:
+    """What a recording's SimpleMetrics say of the channels not ranked against the ``kind`` reference, by type: the
+    sentence of a type none of whose channels was ranked (:func:`unranked`), the channels left out of a type's
+    ranking with their reason (:func:`not_ranked`); [] when every channel was ranked."""
+    out = []
+    for t in types:
+        out += [x for x in (unranked(simple, kind, t), not_ranked_words(not_ranked(simple, kind, t), kind.upper())) if x]
+    return out
+
+
+def _left_out(df: pd.DataFrame, kind: str, named: Dict[str, str]) -> Dict[str, str]:
+    """The channels of a per-channel table the calculation did not rank: named in its ``not_ranked`` and without a
+    correlation in the table (a plugin's table may rank a channel the main reference did not), with the reason."""
+    if not named or f"{kind}_corr_coeff" not in df:
+        return {}
+    corr = pd.to_numeric(df[f"{kind}_corr_coeff"], errors="coerce").to_numpy(float)
+    return {n: named[n] for n, r in zip(df["Name"].astype(str), corr) if n in named and not np.isfinite(r)}
+
+
+#: The PSDAperiodic table's columns of the power spectrum a channel's line was fitted to: ``Power_Hz_<frequency>``.
+POWER_COLUMN = "Power_Hz_"
+
+
+def _fitted_spectra(rows: pd.DataFrame) -> tuple:
+    """(frequencies, channels x frequencies) of the power spectra the channels' lines were fitted to, from the
+    PSDAperiodic table's ``Power_Hz_<f>`` columns ((None, None) for outputs without them)."""
+    cols = [c for c in rows.columns if str(c).startswith(POWER_COLUMN)]
+    if not cols:
+        return None, None
+    freqs = np.array([_num(str(c)[len(POWER_COLUMN):]) for c in cols])
+    return freqs, rows[cols].apply(pd.to_numeric, errors="coerce").to_numpy(float)
 
 
 @dataclass
@@ -109,6 +183,10 @@ class Aperiodic:
     fit_high: float
     summary: Dict[str, object]       # SimpleMetrics' PSD_aperiodic block for the type
     block: Dict[str, object]         # the whole block (settings, method, line frequency ...)
+    #: The power spectrum each channel's line was fitted to (channels x ``freqs``, SI units squared per Hz: the
+    #: table's ``Power_Hz_<f>`` columns, the bins the fit left out among them); None for outputs without it.
+    freqs: Optional[np.ndarray] = None
+    power: Optional[np.ndarray] = None
 
 
 @dataclass
@@ -129,7 +207,8 @@ class Reference:
 
 @dataclass
 class Correlated:
-    """The channels' mean heartbeat or blink and their scores, one channel type."""
+    """The channels' mean heartbeat or blink and their scores, one channel type: the ranked channels; those the
+    calculation did not rank (flat at the events) in ``not_ranked``, by name with its reason."""
 
     kind: str
     ch_type: str
@@ -142,6 +221,7 @@ class Correlated:
     similarity: np.ndarray
     time: np.ndarray
     waves: np.ndarray                # channels x time, smoothed, display unit
+    not_ranked: Dict[str, str] = field(default_factory=dict)
 
 
 class MeasureReading:
@@ -266,12 +346,13 @@ class MeasureReading:
         if rows.empty:
             return None
         block = ((self.simple.get("PSD") or {}).get("PSD_aperiodic")) or {}
+        freqs, power = _fitted_spectra(rows)
         return Aperiodic(ch_type, rows["name"].astype(str).tolist(),
                          pd.to_numeric(rows["exponent"], errors="coerce").to_numpy(float),
                          pd.to_numeric(rows["offset"], errors="coerce").to_numpy(float),
                          pd.to_numeric(rows["r_squared"], errors="coerce").to_numpy(float),
                          _text(rows["method"].iloc[0]), _num(rows["fit_low_hz"].iloc[0]),
-                         _num(rows["fit_high_hz"].iloc[0]), block.get(ch_type) or {}, block)
+                         _num(rows["fit_high_hz"].iloc[0]), block.get(ch_type) or {}, block, freqs, power)
 
     # -- ECG and EOG -------------------------------------------------------------------------------------------
     def references(self, kind: str) -> List[Reference]:
@@ -287,14 +368,20 @@ class MeasureReading:
         return cache[kind]
 
     def correlated(self, kind: str, ch_type: str, source: str = "") -> Optional[Correlated]:
+        """Each channel of ``ch_type`` against the ``kind`` reference (``source``: a plugin's); None without its
+        table, or when the calculation ranked no channel of the type (:func:`unranked`: every one flat at the
+        events), whatever the table holds. A channel the calculation did not rank (:func:`not_ranked`) and the table
+        gives no correlation is kept apart, in ``not_ranked``."""
         found = self.one(f"{kind}_per_channel", source=source)
-        if found is None:
+        if found is None or unranked(self.simple, kind, ch_type):
             return None
         try:
             df = read(found)
         except Exception:
             return None
         df = df[df["Type"].astype(str) == ch_type]
+        left = _left_out(df, kind, not_ranked(self.simple, kind, ch_type))
+        df = df[~df["Name"].astype(str).isin(left)]
         prefix = f"smoothed_mean_{kind}_sec_"
         cols = [c for c in df.columns if str(c).startswith(prefix)]
         score = f"{kind}_similarity_score"
@@ -307,7 +394,7 @@ class MeasureReading:
                           pd.to_numeric(df[f"{kind}_amplitude_ratio"], errors="coerce").to_numpy(float),
                           pd.to_numeric(df[score], errors="coerce").to_numpy(float),
                           np.array([float(str(c)[len(prefix):]) for c in cols]),
-                          df[cols].apply(pd.to_numeric, errors="coerce").to_numpy(float) * factor)
+                          df[cols].apply(pd.to_numeric, errors="coerce").to_numpy(float) * factor, left)
 
     def components(self, kind: str) -> List[Tuple[str, pd.DataFrame]]:
         out = []

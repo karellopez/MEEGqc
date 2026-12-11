@@ -34,7 +34,7 @@ from meg_qc.timing import (StageTimer, current_duration_format, format_duration,
 
 #: Words in a measure's note that make its line of the metric log a warning.
 WARNING_WORDS = ("did not pass", "shape check", "could not", "not detected", "can not be detected", "no ecg",
-                 "no eog", "no expected wave", "too noisy", "unreliable", "skipped")
+                 "no eog", "no expected wave", "no heartbeat", "unreliable", "skipped")
 #: The metric log's lines, as it always named them: each metric (the calculation's name), the files that give a
 #: recording one, the page that draws it, the cards of that page it counts and the notes it says.
 LOG_METRICS = (("STDs", ("std_per_channel",), "std", None, "STD"),
@@ -209,19 +209,6 @@ def _timed(subject: str, duration_format: Optional[str] = None, **kwargs) -> dic
     return {"sub": subject, "recording": "", "timings": timer.records(), "span": timer.span(), "process": os.getpid()}
 
 
-def _has_data(dataset_path: str) -> bool:
-    """True when the dataset can be read; else said, as the plotting always said it."""
-    from meg_qc.raw_dataset import load_raw_dataset
-
-    try:
-        load_raw_dataset(dataset_path).get_schema()
-    except Exception:  # said, as the plotting always said it
-        print("___MEGqc___: No data found in the given directory path! \nCheck directory path in config file and "
-              "presence of data.")
-        return False
-    return True
-
-
 def _chosen(by_subject: Dict[str, List[str]], subjects: Optional[Sequence[str]]) -> Dict[str, List[str]]:
     """The subjects asked for (every one for None)."""
     if subjects is None:
@@ -240,8 +227,6 @@ def make_subject_reports(dataset_path: str, n_jobs: int = 1, derivatives_base: O
     from joblib import Parallel, delayed
 
     use_duration_format()
-    if not _has_data(dataset_path):
-        return []
     if not holds_something("subject", selection_of(report_options)):
         raise ValueError(f"The parts chosen ({selection_text(selection_of(report_options))}) leave nothing of the "
                          f"{LEVEL_LABELS['subject']}: --list-parts lists them.")

@@ -446,3 +446,113 @@ def test_what_the_report_says_of_an_older_report_a_gqi_without_values_and_missin
     assert "<td>Attempt 1</td>" in meg.card("ov-datasets").html
     assert "MEGnet" in meg.card("ecg-prov").html
     assert not [c for c in eeg.cards if c.id == "eog-prov"]
+
+
+# --------------------------------------------------------------------------- #
+# 3.3c4: how each dataset's recordings were read, implausible amplitudes by dataset, recordings without a reference.
+# Values from the stored SimpleMetrics read with json alone.
+# --------------------------------------------------------------------------- #
+def _simples(dataset: Path, modality: str) -> list:
+    """A dataset's recordings' SimpleMetrics of ``modality``, read with json alone."""
+    calc = dataset / "derivatives" / "MEEGqc" / "calculation"
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(calc.rglob(f"*_desc-SimpleMetrics_{modality}.json"))]
+
+
+def _cells(card_html: str) -> list:
+    """A table's rows as {header: the cell's text}."""
+    def text(cell):
+        return html.unescape(re.sub(r"<[^>]+>", "", cell)).strip()
+    header = [text(c) for c in re.findall(r"<th[^>]*>(.*?)</th>", card_html, re.S)]
+    return [dict(zip(header, (text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S))))
+            for row in re.findall(r"<tr>(.*?)</tr>", card_html, re.S) if "<td" in row]
+
+
+@pytest.mark.parametrize("modality", ["meg", "eeg"])
+def test_how_each_dataset_s_recordings_were_read(made, modality):
+    """R1: About > The datasets counts, per dataset, the recordings whose channels the calculation typed, the
+    projectors (in the file, applied), the head localization's signal and the implausible typical amplitudes."""
+    paths, _written, reports = made
+    rows = {r["Dataset"]: r for r in _cells(reports[modality].card("about-read").html)}
+    assert sorted(rows) == sorted(p.name for p in paths)
+    for p in paths:
+        simples, row = _simples(p, modality), rows[p.name]
+        n = len(simples)
+        held = sum(1 for s in simples if s["PROJECTORS"]["in_file"])
+        applied = sum(1 for s in simples if s["PROJECTORS"]["applied"])
+        assert row["Projectors (SSP)"].startswith(f"in the file of {held} of {n} recordings, applied in {applied}"
+                                                  if held or applied else f"none in the file of any of the {n}")
+        bad = sum(1 for s in simples if any(v and v["plausible"] is False for k, v in s["AMPLITUDE_CHECK"].items()
+                                            if k != "description"))
+        assert row["Typical amplitudes"].startswith(f"outside what the sensors can record in {bad} of {n} recordings"
+                                                    if bad else "within what the sensors can record")
+        chpi = [s["CHPI"] for s in simples if s.get("CHPI")]
+        removed = sum(1 for c in chpi if c["removed"])
+        assert (row.get("Head localization (cHPI)") or "").startswith(
+            f"removed before the quality metrics in {removed} of {len(chpi)} recordings" if chpi else "")
+        typed = sum(1 for s in simples if modality == "eeg")   # the fixture types a channel of every EEG recording
+        assert (row.get("Channels typed by the calculation") or "") == (f"in {typed} of {n} recordings" if typed else "")
+
+
+def test_implausible_amplitudes_are_said_by_dataset(made):
+    """R1: the multi-dataset report's pages of amplitudes say which datasets hold recordings whose typical amplitude
+    is implausible, with how many and their stored values; never on its other pages or for the MEG."""
+    paths, _written, reports = made
+    text = "".join(reports["eeg"].texts.values())
+    for page in reports["eeg"].pages:
+        start = text.index(f'id="page-{page}"')
+        body = text[start:text.find('<section class="page"', start + 10)]
+        alerts = re.findall(r'<div class="alert" data-type="([^"]+)" role="note">(.*?)</div></div>', body)
+        if page in ("overview", "findings", "std", "ptp", "drift", "psd", "ecg", "eog"):
+            assert [t for t, _x in alerts] == ["eeg"], page
+            said = html.unescape(alerts[0][1])
+            assert f"Implausible EEG amplitudes in {len(paths)} of {len(paths)} datasets" in said
+            for p in paths:
+                typical = sorted({s["AMPLITUDE_CHECK"]["eeg"]["typical"] for s in _simples(p, "eeg")})
+                n = len(_simples(p, "eeg"))
+                assert f"{p.name}: {n} of {n} recordings ({typical[0]:g} V)" in said
+        else:
+            assert not alerts, page
+    assert 'class="alerts"' not in "".join(reports["meg"].texts.values())
+
+
+def test_the_provenance_counts_recordings_without_a_usable_reference():
+    """R1: a dataset's recordings without a usable ECG reference have a column of their own ("No usable reference:
+    not measured"), always last; their dataset report says why."""
+    from types import SimpleNamespace
+
+    from meg_qc.report.multi_about import UNMEASURED, _sources
+
+    recs = [SimpleNamespace(summary={"ecg": {"x": 1}}, text=lambda c: "recorded" if c == "ecg_signal_source" else ""),
+            SimpleNamespace(summary={"ecg": {}}, text=lambda c: ""), SimpleNamespace(summary={}, text=lambda c: "")]
+    assert _sources(recs, "ecg") == {"recorded": 1, UNMEASURED: 2}
+
+
+def test_a_type_ranked_against_no_reference_is_counted_by_dataset(meg, made):
+    """R1 (C2's flat-type sentence): the multi-dataset report's EOG provenance counts, per dataset, the recordings with
+    a type the calculation ranked none of (every channel flat at the blinks)."""
+    paths = made[0]
+    counts = {}
+    for p in paths:
+        n = 0
+        for f in (p / "derivatives" / "MEEGqc" / "calculation").rglob("*_desc-SimpleMetrics_meg.json"):
+            ranking = json.loads(f.read_text())["EOG"]["all_channels_ranked_by_EOG_contamination_level"]
+            n += any(isinstance(v, str) and v for v in ranking.values())
+        counts[p.name] = n
+    said = html.unescape(meg.card("eog-prov").html)
+    assert "Recordings with channels not ranked against the reference" in said
+    assert all(f"{name}: {n}" in said for name, n in counts.items() if n) and any(counts.values())
+
+
+def test_channels_not_ranked_are_counted_by_dataset(meg, made):
+    """R1 (C3's not_ranked): the multi-dataset report's ECG provenance counts, per dataset, the recordings with
+    channels the calculation did not rank against the ECG (flat at the heartbeats: ``not_ranked``)."""
+    counts = {}
+    for p in made[0]:
+        n = 0
+        for f in (p / "derivatives" / "MEEGqc" / "calculation").rglob("*_desc-SimpleMetrics_meg.json"):
+            ranking = json.loads(f.read_text())["ECG"]["all_channels_ranked_by_ECG_contamination_level"]
+            n += any(isinstance(v, dict) and v.get("not_ranked") for v in ranking.values())
+        counts[p.name] = n
+    said = html.unescape(meg.card("ecg-prov").html)
+    assert any(counts.values()) and "Recordings with channels not ranked against the reference" in said
+    assert all(f"{name}: {n}" in said for name, n in counts.items() if n)

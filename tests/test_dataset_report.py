@@ -398,3 +398,179 @@ def test_a_gqi_table_s_names_are_read_as_written(tmp_path):
     path.write_text("subject\tsession\ttask\tGQI\nsub-01\t01\trest (run-02)\t80.5\n", encoding="utf-8")
     (row,) = _gqi_table(path).to_dict("records")
     assert _gqi_key(row) == ("01", "01", "rest", "02") and row["GQI"] == 80.5
+
+
+# --------------------------------------------------------------------------- #
+# 3.3c4: how the calculation read each recording, implausible amplitudes, the muscle rate's axis, the references
+# that could not be used. Values checked against the stored SimpleMetrics read with json alone.
+# --------------------------------------------------------------------------- #
+_PREFIX = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "µ": 1e-6, "m": 1e-3, "": 1.0, "k": 1e3}
+
+
+def _amounts(text: str, unit: str) -> list:
+    """Every amount of ``unit`` a text says, in SI ("4.56 pT", "62 V")."""
+    import html as _html
+
+    found = re.findall(r"(\d+(?:\.\d+)?)\s?([fpnµmk]?)" + re.escape(unit) + r"(?![A-Za-z/])", _html.unescape(text))
+    return [float(v) * _PREFIX[p] for v, p in found]
+
+
+def _simples(analysis, modality: str) -> dict:
+    """Each recording's SimpleMetrics, read with json alone, by its subject and task words ("sub-01, task rest, run
+    1")."""
+    import json
+
+    out = {}
+    for f in select(scan(analysis), "simple_metrics"):
+        rec = f.recording
+        if rec is None or rec.modality != modality:
+            continue
+        words = [f"sub-{rec.subject}"] + [f"{w} {rec.entity(k)}" for k, w in (("ses", "session"), ("task", "task"),
+                                                                                ("acq", "acquisition"), ("run", "run"))
+                                           if rec.entity(k)]
+        out[", ".join(words)] = json.loads(Path(f.path).read_text(encoding="utf-8"))
+    return out
+
+
+def _rows(card_html: str) -> list:
+    """A table's rows as {header: the cell's text} (a column no row fills is not drawn)."""
+    import html as _html
+
+    def text(cell):
+        return _html.unescape(re.sub(r"<[^>]+>", "", cell)).strip()
+    header = [text(c) for c in re.findall(r"<th[^>]*>(.*?)</th>", card_html, re.S)]
+    return [dict(zip(header, (text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S))))
+            for row in re.findall(r"<tr>(.*?)</tr>", card_html, re.S) if "<td" in row]
+
+
+@pytest.mark.parametrize("modality", ["meg", "eeg"])
+def test_the_dataset_says_how_each_recording_was_read(made, modality):
+    """R1: About > The dataset counts the projectors (in the file, applied), the head localization's signal (removed,
+    or why not) and the typical amplitudes; "How each recording was read" lists every recording's channel types,
+    projectors, head localization and typical amplitudes: each the stored SimpleMetrics'."""
+    analysis, _paths, reports = made
+    simples = _simples(analysis, modality)
+    report = reports[modality]
+    rows = _rows(report.card("about-read").html)
+    assert sorted(r["Recording"] for r in rows) == sorted(simples), "every recording"
+    for cells in rows:
+        simple = simples[cells["Recording"]]
+        p = simple["PROJECTORS"]
+        assert cells["Projectors (SSP)"] == (f"{len(p['applied'])} applied" if p["applied"] else
+                                             f"{len(p['in_file'])} in the file, none applied" if p["in_file"] else "none")
+        c = simple["CHPI"]
+        if c is None:
+            assert not cells.get("Head localization (cHPI)")
+        else:
+            chpi = cells["Head localization (cHPI)"]
+            assert chpi.startswith("removed") == c["removed"] and all(f"{f:g}" in chpi for f in c["frequencies"])
+        for t, label in (("mag", "MAG"), ("grad", "GRAD"), ("eeg", "EEG")):
+            check = simple["AMPLITUDE_CHECK"].get(t)
+            if check:
+                said = re.search(label + r" ([^;]*)", cells["Typical amplitude (median STD)"]).group(1)
+                assert np.isclose(_amounts(said, check["unit"])[0], check["typical"], rtol=5e-3)
+                assert ("outside" in said) == (not check["plausible"])
+    facts = report.card("about-dataset").html
+    held = sum(1 for s in simples.values() if s["PROJECTORS"]["in_file"])
+    applied = sum(1 for s in simples.values() if s["PROJECTORS"]["applied"])
+    if held or applied:
+        assert f"in the file of {held} of {len(simples)} recordings, applied in {applied}" in facts
+    else:
+        assert f"none in the file of any of the {len(simples)} recordings" in facts
+    bad = sum(1 for s in simples.values() if any(v and v["plausible"] is False
+                                                  for k, v in s["AMPLITUDE_CHECK"].items() if k != "description"))
+    assert (f"outside what the sensors can record in {bad} of {len(simples)} recordings" in facts) == bool(bad)
+    removed = sum(1 for s in simples.values() if s["CHPI"] and s["CHPI"]["removed"])
+    assert (f"removed before the quality metrics in {removed} of" in facts) == (modality == "meg")
+
+
+def test_implausible_amplitudes_are_said_on_every_page_of_amplitudes(made):
+    """R1: the dataset report says, at the top of every page of amplitudes, which recordings of the task and type
+    shown have an implausible typical amplitude (the stored value), never elsewhere."""
+    analysis, _paths, reports = made
+    simples = _simples(analysis, "eeg")
+    report = reports["eeg"]
+    text = "".join(report.texts.values())
+    for page in report.pages:
+        start = text.index(f'id="page-{page}"')
+        body = text[start:text.find('<section class="page"', start + 10)]
+        alerts = re.findall(r'<div class="alert" data-rec="([^"]+)" data-type="([^"]+)" role="note">(.*?)</div></div>',
+                            body)
+        if page in ("overview", "findings", "std", "ptp", "drift", "psd", "ecg", "eog"):
+            assert [(r, t) for r, t, _x in alerts] == [("oddball", "eeg")], page
+            said = alerts[0][2]
+            assert f"Implausible EEG amplitudes in {len(simples)} of {len(simples)} recordings" in said
+            checks = [s["AMPLITUDE_CHECK"]["eeg"] for s in simples.values()]
+            amounts = _amounts(said, "V")
+            assert np.allclose(amounts[:2], [checks[0]["low"], checks[0]["high"]]), "the range its sensors record"
+            assert np.allclose(sorted(amounts[2:]), sorted(c["typical"] for c in checks)), "each recording's value"
+            assert "beside the other recordings" not in said, "every recording of the task is implausible"
+        else:
+            assert not alerts, page
+    assert 'class="alerts"' not in "".join(reports["meg"].texts.values())
+
+
+def test_the_muscle_rate_s_axis_says_its_unit_once(made):
+    """R3 (4): the flags card's muscle rate axis reads "Muscle events per minute", never "... (per minute)"."""
+    for report in made[2].values():
+        assert "per minute (per minute)" not in "".join(report.texts.values())
+    from meg_qc.report.dataset_reading import flag_axis
+
+    assert flag_axis("muscle_rate") == "Muscle events per minute"
+    assert flag_axis("std_noisy_ch") == "Noisy channels by STD (%)"
+
+
+def test_recordings_without_a_usable_reference_are_counted_and_said_why():
+    """R1: where some recordings have no usable ECG reference, the provenance table counts them ("No usable reference:
+    not measured") and says what the calculation noted of them, grouped."""
+    from types import SimpleNamespace
+
+    from meg_qc.report.dataset_quality import _unmeasured
+
+    noisy = ["No heartbeat was found in the ECG channel: it was dropped from the analysis.",
+             "The ECG cannot be reconstructed: MNE makes it from MEG channels, which this recording has none of."]
+    recs = [SimpleNamespace(label=f"sub-0{k}, task arithmetic", notes=lambda s: noisy if s == "ECG" else [])
+            for k in (1, 4)] + [SimpleNamespace(label="sub-05, task arithmetic", notes=lambda s: [])]
+    said = _unmeasured(recs, "ecg")
+    assert said.startswith("<h4>Why 3 recordings had none</h4>") and said.count("notebox warn") == 1
+    assert "sub-01, task arithmetic; sub-04, task arithmetic" in said and all(x in said for x in noisy)
+    assert _unmeasured(recs[2:], "ecg") == ""
+
+
+def test_a_type_ranked_against_no_reference_is_listed(made):
+    """R1 (C2's flat-type sentence): the dataset report's EOG page lists the recordings with a type the calculation
+    ranked none of (the sentence its SimpleMetrics hold), and never fails on it."""
+    import html as _html
+
+    import json
+
+    analysis, _paths, reports = made
+    said = {}
+    for f in select(scan(analysis), "simple_metrics"):
+        value = json.loads(Path(f.path).read_text())["EOG"]["all_channels_ranked_by_EOG_contamination_level"].get("grad")
+        if isinstance(value, str) and value:
+            said[f.recording.stem] = value
+    assert list(said) == ["sub-01_task-rest_run-2"], "the fixture's one recording with a type ranked against none"
+    card = _html.unescape(reports["meg"].card("eog-prov").html)
+    assert "Channels not ranked against the reference in 1 recording</h4>" in card
+    assert all(s in card for s in said.values())
+
+
+def test_a_channel_not_ranked_is_listed_with_its_reason(made):
+    """R1 (C3's not_ranked): the dataset report's ECG page lists the recordings with channels the calculation did not
+    rank against the ECG (flat at the heartbeats), each with its reason, and never fails on them."""
+    import html as _html
+
+    import json
+
+    analysis, _paths, reports = made
+    said = {}
+    for f in select(scan(analysis), "simple_metrics"):
+        ranking = json.loads(Path(f.path).read_text())["ECG"]["all_channels_ranked_by_ECG_contamination_level"]
+        for value in ranking.values():
+            if isinstance(value, dict) and value.get("not_ranked"):
+                said[f.recording.stem] = value["not_ranked"]
+    assert list(said) == ["sub-01_task-rest_run-2"], "the fixture's one recording with a channel not ranked"
+    card = _html.unescape(reports["meg"].card("ecg-prov").html)
+    assert "Channels not ranked against the reference in 1 recording</h4>" in card
+    assert all(f"Not ranked against the mean ECG wave: {n} ({why})." in card for v in said.values() for n, why in v.items())

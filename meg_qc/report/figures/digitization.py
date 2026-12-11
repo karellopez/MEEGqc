@@ -71,9 +71,16 @@ def _sensor_tiles(sensors: List[dict], areas: Dict[str, str], system: str) -> Li
                  "hoverinfo": "text", "name": f"{area} ({len(by_area[area])})", "showlegend": True,
                  "legendgroup": "sensors"}
         if li == 0:
-            trace["legendgrouptitle"] = {"text": "Sensors by brain area"}
+            trace["legendgrouptitle"] = {"text": f"{_sensor_word(kinds.values())} by brain area"}
         data.append(trace)
     return data
+
+
+def _sensor_word(kinds) -> str:
+    """What the legend calls the sensors: an EEG recording's are electrodes, a MEG recording's sensors (with its EEG
+    channels, both)."""
+    eeg = {k == "eeg" for k in kinds}
+    return "Electrodes" if eeg == {True} else "Sensors and electrodes" if eeg == {True, False} else "Sensors"
 
 
 def _lit(spheres: bool) -> dict:

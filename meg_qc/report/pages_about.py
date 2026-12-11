@@ -1,12 +1,15 @@
 """The subject report's About this report (M3.3): the recording and its facts (its filters by kind of measure, the
 drift's cutoff or why there is no drift, and for EEG the recorded and the applied reference with its details: since
-3.3c2o), its digitization, the settings, the sources and how the report was built."""
+3.3c2o; how the calculation prepared it, the channel types it gave, the projectors, the head localization's signal
+and each type's typical amplitude: since 3.3c4), its digitization, the settings, the sources and how the report was
+built."""
 from __future__ import annotations
 
 import numpy as np
 
 from meg_qc.report import geometry as G
 from meg_qc.report import info as INFO
+from meg_qc.report import preparation as PREP
 from meg_qc.report.figures import digitization as D
 from meg_qc.report.figures.common import num
 from meg_qc.report.markup import E, table
@@ -47,6 +50,15 @@ class AboutPages:
             Card("about-options", "Report options", "subject.about.information", [Key(html=self.options_html())])]))
         return self.page(entry, sections, uses=("rec",))
 
+    def alerts(self, name: str) -> list:
+        """A page's alerts (:class:`meg_qc.report.page.Page`): on a page of amplitudes, each recording's channel type
+        whose typical amplitude is outside what its sensors can record (shown with that recording and type)."""
+        if name not in PREP.AMPLITUDE_PAGES:
+            return []
+        return [Key(rec=r.key, type=t, html=PREP.alert_html(f"The {PREP.WORDS[t]}' amplitudes are implausible",
+                                                             PREP.warning_words(check, t, r.system)))
+                for r in self.data.recordings for t, check in PREP.implausible(r.simple).items() if t in r.types]
+
     def digitization(self, r: RecordingData) -> Key:
         """A recording's digitization in 3-D, its facts beside it (the facts alone when nothing can be drawn)."""
         spec = D.figure(r.digitization, dict(zip(r.channels["name"], r.channels["type"])), r.area_of(), r.system,
@@ -60,10 +72,14 @@ class AboutPages:
     def settings_section(self) -> Section:
         """The settings the calculation used, and each GQI attempt's (its raw text kept for Copy and Download)."""
         used = self.data.used_settings
-        text = used and open(used.path, encoding="utf-8", errors="replace").read()
-        attempts = [(a, found.path.name, open(found.path, encoding="utf-8", errors="replace").read())
-                    for a, found in sorted(self.data.gqi_settings.items())]
-        body, raw = INFO.settings_viewer(text, used.path.name if used else "settings.ini", "settings-ini", attempts)
+        text, problem = INFO.read_text(used.path) if used else (None, "")
+        attempts, problems = [], [problem]
+        for a, found in sorted(self.data.gqi_settings.items()):
+            gtext, gproblem = INFO.read_text(found.path)
+            attempts.append((a, found.path.name, gtext))
+            problems.append(gproblem)
+        body, raw = INFO.settings_viewer(text, used.path.name if used else "settings.ini", "settings-ini", attempts,
+                                         problems)
         if raw:
             self.r.tail.append(raw)
         return Section("Settings", "about-settings", [Card("about-settings", "The settings the calculation used",
@@ -72,6 +88,7 @@ class AboutPages:
     def recording_facts(self, r: RecordingData) -> str:
         rows = [("Recording", r.key), ("Task and run", r.label), ("System", r.system or "n/a")]
         rows.append(("Channels", _channel_words(r.summary.get("channel_types") or {}, r)))
+        rows += prepared_rows(r)
         if r.duration is not None:
             rows.append(("Duration", f"{r.duration:.1f} s ({r.duration / 60:.1f} minutes)"))
         if r.info is not None:
@@ -80,7 +97,7 @@ class AboutPages:
         rows.append(("Drift", drift_words(self.settings, r)))
         rows += reference_rows(r.eeg_reference, r.simple)
         out = "<dl class='facts'>" + "".join(f"<dt>{E(k)}</dt><dd>{E(str(v))}</dd>" for k, v in rows) + "</dl>"
-        return out + _noted(r.notes("INITIAL_INFO"))
+        return out + _implausible(r) + _noted(_not_said(r))
 
     def sources(self, r: RecordingData) -> str:
         """The recording's files this report read: those of the kinds its parts read (the parts declare them,
@@ -103,7 +120,7 @@ class AboutPages:
         attempts = [{"attempt": a, "text": f"settings in {f.path.name}"} for a, f in sorted(self.data.gqi_settings.items())]
         return INFO.report_information(built=INFO.now(), calc=calc, summaries=[r.summary for r in self.data.recordings],
                                        attempts=attempts, report_command=self.command, options=self.options,
-                                       parts_note=self.parts_note)
+                                       parts_note=self.parts_note, datasets=[self.data.dataset_name])
 
     def options_html(self) -> str:
         detail = ("full: every stored sample of the long traces and every heatmap value in 64-bit floats"
@@ -118,6 +135,36 @@ class AboutPages:
                 "<code>--compact</code>), in the Python API and in the app.</p>"
                 f"<dl class='facts'><dt>Detail</dt><dd>{E(detail)}</dd>"
                 f"<dt>Parts</dt><dd>{E(self.parts_note or 'every part')}</dd></dl>")
+
+
+def prepared_rows(r: RecordingData) -> list:
+    """How the calculation prepared the recording before its quality metrics read it, as facts: the channel types it
+    gave (from channels.tsv, or by the channels' names), the projectors (SSP) in the file and whether they were
+    applied, the head localization's signal (MEG: removed, or why not) and each type's typical amplitude against what
+    its sensors can record. Outputs written before these were stored have none of them."""
+    rows = [("Channel types", "; ".join(PREP.type_notes(r.notes("INITIAL_INFO")))),
+            ("Projectors (SSP)", PREP.projector_words(r.simple)),
+            ("Head localization (cHPI)", PREP.chpi_words(r.simple))] + PREP.amplitude_rows(r.simple)
+    return [(k, v) for k, v in rows if v]
+
+
+def _not_said(r: RecordingData) -> list:
+    """The calculation's notes of the recording but those its facts already say (the channels it typed, the EEG
+    reference applied, where the electrodes' positions came from)."""
+    positions = (r.simple.get("EEG") or {}).get("positions") or {}
+    said = set(PREP.type_notes(r.notes("INITIAL_INFO"))) | {str(r.eeg_reference.get("description") or ""),
+                                                             str(positions.get("description") or "")}
+    return [x for x in r.notes("INITIAL_INFO") if x not in said]
+
+
+def _implausible(r: RecordingData) -> str:
+    """The warning of each channel type whose typical amplitude is outside what its sensors can record ("" for
+    none)."""
+    from meg_qc.report.notes import note_box
+
+    boxes = [note_box([PREP.warning_words(check, t, r.system)], f"{PREP.LABEL[t]} amplitudes", warn=True)
+             for t, check in PREP.implausible(r.simple).items()]
+    return f"<div class='notes'>{''.join(boxes)}</div>" if boxes else ""
 
 
 def _channel_words(cts, r=None) -> str:
@@ -312,4 +359,4 @@ def head_pose(dev_head) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
-__all__ = ["AboutPages", "drift_words", "filter_rows", "head_pose", "reference_rows"]
+__all__ = ["AboutPages", "drift_words", "filter_rows", "head_pose", "prepared_rows", "reference_rows"]

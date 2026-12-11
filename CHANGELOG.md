@@ -91,6 +91,32 @@ Updates page.
   lengths will raise an error in pandas 4. With the row gone, the muscle summaries' `duration_s` and the simple
   metrics' `total_number_of_events` count the recording's samples (one fewer), and a muscle profile no longer ends
   with a second of that one sample when the recording lasts whole seconds.
+- A report card whose choice shows a table or no figure says so in its Download menu: a table is offered as CSV
+  (text), and a choice with nothing to draw says "This choice shows no figure: nothing to download." (its Style menu
+  likewise). Both menus said "The figure is being drawn." whatever the card showed.
+- The settings the calculation used are read as UTF-8 in every report; a file that is not (a comment saved in
+  Latin-1) is shown with a sentence naming the file and its first such byte. Characters that did not read as UTF-8
+  were replaced without a word.
+- The dataset report's muscle rate reads "Muscle events per minute" in the flags card and in each subject across the
+  tasks; it read "Muscle events per minute (per minute)".
+- The digitization's legend calls an EEG recording's electrodes electrodes ("Electrodes by brain area"); it said
+  "Sensors by brain area".
+- A report's information (About this report) shows every path of the calculation's command, the report's command and
+  the output from the dataset's own folder (`run_megqc --inputdata ds_camcan ...`, a settings file outside the
+  dataset by its name), and the Python the calculation ran with by its version: a report is shared, and it showed the
+  computer's folders, a user's home folder among them. The calculation's own log and settings files keep the paths
+  whole.
+- `run-meegqc-plotting` with an `--inputdata` folder that does not exist says so plainly. With `--derivatives_output`
+  naming that dataset's calculated outputs it builds every report asked for from them (a report reads nothing else:
+  outputs copied without their recordings are reported); without outputs it builds nothing and exits 1. The subject
+  reports said "No data found in the given directory path! Check directory path in config file." (plotting reads no
+  settings file) while the dataset report was built, and the command exited 0.
+- An ECG or EOG page without data says what the calculation noted of each recording (an EEG recording's ECG channel
+  in which no heartbeat was found, which cannot be reconstructed without MEG channels), at every level; it said no channel or
+  reference was found. The dataset and multi-dataset reports' tables of where the references came from count the
+  recordings without a usable reference, and the dataset report says why.
+- About > Recording says the EEG reference and the electrode positions once; the calculation's notes under it
+  repeated them.
 - A recording cut into fixed-length epochs no longer says that a negative number of events was dropped or merged
   ("-180 event(s) dropped or merged", ds000246): fixed-length epochs are cut, not found at events, so none is
   dropped or merged. Their event summary counts them alike before and after, and the log says "Events: 180, all used
@@ -639,6 +665,11 @@ Updates page.
   returns the sentences of the types it did not rank as a third value; `ECG_EOG_meg_qc.without_edge_waves`,
   `unranked_type_note` and `with_type_notes` are new; `muscle_meg_qc.attach_dummy_data` returns the recording with its
   mirrored ends loaded, without marks at the joins.
+- The aperiodic slope's figure draws the power spectrum each line was fitted to (the spectra the calculation stores
+  with the fit, the type's average the mean of its channels'), the bins the fit left out ringed on the average, and
+  its note says which bins were left out and that a straight line cannot follow a spectrum that bends (R squared says
+  how well it does). It drew the stored PSD, with a note that the line "can sit a little off the drawn average". The
+  whole spectrum stays in the PSD page's spectra figure.
 - The subject report's STD and PtP maps open on each channel's value over the whole recording, the value the noisy
   and flat flags are decided on (`[STD] std_lvl`, `[PTP_manual] std_lvl`); each channel's median over the epochs
   (and for PtP its 95th percentile) is one click away. The choices say what they are ("STD of the whole recording",
@@ -1065,6 +1096,22 @@ Updates page.
 
 ### Added
 
+- The reports say how the calculation prepared each recording before its quality metrics read it: the projectors
+  (SSP) the file holds and whether they were applied (`[GENERAL] apply_projectors`), the head-localization (cHPI)
+  signal removed at its frequencies or why not, each channel type's typical amplitude against what its sensors can
+  record, and the channels typed from channels.tsv or by their names (About > Recording; the dataset report's "How
+  each recording was read" and counts; the multi-dataset report per dataset). A recording whose typical amplitude is
+  implausible (ds_007262: EEG at 62 V, microvolts written as volts) says so at the top of every page that shows its
+  amplitudes, with the value as stored and as the report shows it; the dataset and multi-dataset reports name the
+  recordings and datasets. Nothing is rescaled.
+- The reports show the channels the calculation did not rank against the ECG or EOG reference apart from the ranked
+  ones. A channel type none of whose channels was ranked (every one flat at the events) says the calculation's
+  sentence where its channel figure, map and numbers would be. A channel left out of its type's ranking (flat at
+  the events) is out of the channel figure, the map and the counts, which count the ranked channels, and is named
+  with its reason under the figure and the map, in the numbers ("Channels ranked", "Not ranked"), the Overview's
+  key numbers and What to look at. The dataset report lists such recordings on its ECG and EOG pages, the
+  multi-dataset report counts them per dataset. An ECG channel in which no heartbeat was found makes its line of
+  the metric log a warning and its note a warning, as the calculation's former words ("too noisy") did.
 - GQI 2, beside the Global Quality Index (GQI 1, unchanged and still the GQI the reports show). Every calculation
   now stores, for each recording, the measures GQI 2 is made of (`desc-FamilyMeasures`, beside its results, with
   the MEEGqc version and the settings that computed them), in units that mean the same on every system, site,

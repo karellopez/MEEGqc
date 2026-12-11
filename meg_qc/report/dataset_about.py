@@ -1,7 +1,9 @@
 """The dataset report's About this report (M3.3c2): the dataset (its subjects, recordings, tasks, channel types and
 systems, the MEEGqc versions and settings that computed them, the filters by kind of measure, the drift and the EEG
-reference: since 3.3c2o; every recording), the settings (the calculation's and
-each GQI attempt's), the columns of the GQI tables, the files read and how the report was built.
+reference: since 3.3c2o; how the calculation read each recording, counted and per recording: the channel types it
+gave, the projectors, the head localization's signal and the typical amplitudes: since 3.3c4; every recording), the
+settings (the calculation's and each GQI attempt's), the columns of the GQI tables, the files read and how the report
+was built.
 """
 from __future__ import annotations
 
@@ -10,8 +12,8 @@ from collections import Counter
 import numpy as np
 
 from meg_qc.report import info as INFO
+from meg_qc.report import preparation as PREP
 from meg_qc.report.dataset_measures import FAMILIES, unit_of
-from meg_qc.report.dataset_reading import ALL_TASKS
 from meg_qc.report.markup import E, table
 from meg_qc.report.measures import drift_reason
 from meg_qc.report.pages_about import filter_rows
@@ -51,9 +53,12 @@ class AboutPages:
     """About this report of :class:`meg_qc.report.dataset.Builder`."""
 
     def page_about(self, entry) -> Page:
+        read = self.read_table()
         sections = [Section("The dataset", "about-dataset", [
             self.card("dataset.about.dataset", "about-dataset", "The dataset", [Key(html=self.dataset_facts())]),
-            self.card("dataset.about.dataset", "about-recordings", "Every recording", [Key(html=self.recordings_table())])])]
+            self.card("dataset.about.dataset", "about-recordings", "Every recording", [Key(html=self.recordings_table())]),
+            self.card("dataset.about.dataset", "about-read", "How each recording was read",
+                      [Key(html=read)] if read else [])])]
         if self.has("dataset.about.settings"):
             sections.append(self.settings_section())
         sections.append(Section("Columns of the GQI tables", "about-columns", [
@@ -66,6 +71,21 @@ class AboutPages:
             Card("about-options", "Report options", "dataset.about.information", [Key(html=self.options_html())])]))
         return self.page(entry, sections, uses=())
 
+    def alerts(self, name: str) -> list:
+        """A page's alerts (:class:`meg_qc.report.page.Page`): on a page of amplitudes, for each task and channel
+        type, the recordings whose typical amplitude is outside what their sensors can record (shown with that task
+        and type)."""
+        if name not in PREP.AMPLITUDE_PAGES:
+            return []
+        bad_of = {r.key: PREP.implausible(r.simple) for r in self.data.recordings}
+        out = []
+        for task, t in ((task, t) for task in self.task_keys for t in self.data.types):
+            recs = self.recs(task, t)
+            bad = [(r.label, bad_of[r.key][t]) for r in recs if t in bad_of[r.key]]
+            if bad:
+                out.append(Key(rec=task, type=t, html=PREP.recordings_alert(bad, len(recs), t)))
+        return out
+
     def dataset_facts(self) -> str:
         """The dataset's facts as a definition list."""
         d = self.data
@@ -74,6 +94,7 @@ class AboutPages:
                 ("Recordings", f"{len(d.recordings)}: " + ", ".join(f"{len(d.of_task(t))} of task {t}" for t in d.tasks)),
                 ("Channel types", self.channel_words()),
                 ("Quality metrics computed", self.measures_words()),
+                *self.prepared_words(),
                 ("Computed by", self.versions_words())]
         rows += filter_rows(self.settings, any("DRIFT" in r.simple for r in d.recordings))
         rows.append(("Drift", self.drift_words()))
@@ -96,12 +117,36 @@ class AboutPages:
         """Each channel type with its usual number of channels and its unit."""
         out = []
         for t in self.data.types:
-            counts = [int(r.value(t, "n_channels")) for r in self.recs(ALL_TASKS, t) if np.isfinite(r.value(t, "n_channels"))]
+            counts = [int(r.value(t, "n_channels")) for r in self.recs(ch_type=t) if np.isfinite(r.value(t, "n_channels"))]
             n = max(set(counts), key=counts.count) if counts else 0
-            out.append(f"{TYPE_WORDS[t]} ({n} in most recordings, {unit_of(FAMILIES['std'], t, self.recs(ALL_TASKS, t))})")
+            out.append(f"{TYPE_WORDS[t]} ({n} in most recordings, {unit_of(FAMILIES['std'], t, self.recs(ch_type=t))})")
         note = ("; MAG and GRAD shows the two types side by side, never pooled (fT and fT/cm)"
                 if {"mag", "grad"} <= set(self.data.types) else "")
         return ", ".join(out) + note
+
+    def prepared_words(self) -> list:
+        """How the calculation prepared the recordings, counted: the channels it typed, the projectors, the head
+        localization's signal and the typical amplitudes (each row only when the outputs hold it)."""
+        recs = self.data.recordings
+        simples = [r.simple for r in recs]
+        typed = sum(1 for r in recs if PREP.type_notes(r.notes("INITIAL_INFO")))
+        rows = [("Channels typed by the calculation", f"in {typed} of {len(recs)} recordings (from channels.tsv, or by "
+                                                      "their names where it gives no type): How each recording was "
+                                                      "read says which" if typed else ""),
+                ("Projectors (SSP)", PREP.projector_summary(simples)),
+                ("Head localization (cHPI)", PREP.chpi_summary(simples)),
+                ("Typical amplitudes", PREP.amplitude_summary(simples))]
+        return [(k, v) for k, v in rows if v]
+
+    def read_table(self) -> str:
+        """How the calculation read each recording: the channel types it gave, the projectors, the head localization's
+        signal and its typical amplitudes ("" when the outputs hold none of them)."""
+        rows = [[E(r.label), E("; ".join(PREP.type_notes(r.notes("INITIAL_INFO")))), E(PREP.projector_cell(r.simple)),
+                 E(PREP.chpi_cell(r.simple)), E(PREP.amplitude_cell(r.simple))] for r in self.data.recordings]
+        if not any(any(cell for cell in row[1:]) for row in rows):
+            return ""
+        return table(["Recording", "Channel types", "Projectors (SSP)", "Head localization (cHPI)",
+                      "Typical amplitude (median STD)"], rows)
 
     def measures_words(self) -> str:
         """How many recordings have each measure, and how many lack it."""
@@ -151,11 +196,7 @@ class AboutPages:
 
     def settings_section(self) -> Section:
         """The settings the calculation used, through the settings viewer, with each GQI attempt's."""
-        used = self.data.used_settings
-        text = used and open(used.path, encoding="utf-8", errors="replace").read()
-        attempts = [(a.key, a.settings.name, a.settings.read_text(encoding="utf-8", errors="replace"))
-                    for a in self.data.attempts if a.settings is not None]
-        body, raw = INFO.settings_viewer(text, used.path.name if used else "settings.ini", "settings-ini", attempts)
+        body, raw = settings_html(self.data, "settings-ini")
         if raw:
             self.r.tail.append(raw)
         return Section("Settings", "about-settings", [Card("about-settings", "The settings the calculation used",
@@ -196,7 +237,7 @@ class AboutPages:
                     for a in self.data.attempts]
         return INFO.report_information(built=INFO.now(), calc=calc, summaries=[r.summary for r in self.data.recordings],
                                        attempts=attempts, report_command=self.command, options=self.options,
-                                       parts_note=self.parts_note)
+                                       parts_note=self.parts_note, datasets=[self.data.name])
 
     def options_html(self) -> str:
         """How the report's parts, form and detail are chosen, and what this report was built with."""
@@ -211,6 +252,21 @@ class AboutPages:
                 f"<dt>Parts</dt><dd>{E(self.parts_note or 'every part')}</dd></dl>")
 
 
+def settings_html(data, element_id: str):
+    """A dataset's settings viewer (:func:`meg_qc.report.info.settings_viewer`): the settings its calculation used
+    and each GQI attempt's, every file read as UTF-8 (one that is not is said, :func:`meg_qc.report.info.read_text`);
+    (its HTML, the element holding the .ini's text)."""
+    used = data.used_settings
+    text, problem = INFO.read_text(used.path) if used else (None, "")
+    attempts, problems = [], [problem]
+    for a in data.attempts:
+        if a.settings is not None:
+            gtext, gproblem = INFO.read_text(a.settings)
+            attempts.append((a.key, a.settings.name, gtext))
+            problems.append(gproblem)
+    return INFO.settings_viewer(text, used.path.name if used else "settings.ini", element_id, attempts, problems)
+
+
 def _megabytes(f) -> float:
     """A file's size in MB (NaN when it cannot be read)."""
     try:
@@ -219,4 +275,4 @@ def _megabytes(f) -> float:
         return float("nan")
 
 
-__all__ = ["AboutPages"]
+__all__ = ["AboutPages", "settings_html"]

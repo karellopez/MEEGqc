@@ -15,10 +15,16 @@ files are where the layout puts them), for subject 01:
   stimulus channels and the event summary, the calculation's notes, its
   SimpleMetrics, the recording's information and its digitization (sensors,
   landmarks, head coils, head-shape points and the device), and its drift (the
-  Drift table and the DRIFT block; ``NO_DRIFT`` says why a recording has none);
+  Drift table and the DRIFT block; ``NO_DRIFT`` says why a recording has none), and how the calculation
+  prepared it (the SimpleMetrics PROJECTORS, CHPI and AMPLITUDE_CHECK blocks: ``PREPARED``; the aperiodic fit's
+  spectra, Power_Hz_<f>, with the bins ``LEFT_OUT`` names left out);
 * one EEG recording (task oddball, 8 electrodes of the 10-20 system) with its
   reference (a robust average, one channel left out of it, one electrode
-  without a position: ``EEG_REFERENCE``);
+  without a position: ``EEG_REFERENCE``), a channel typed by its name and an
+  implausible typical amplitude (``IMPLAUSIBLE``: volts where microvolts
+  were meant, as ds_007262's); and task rest run 2 a type the calculation
+  ranked none of against the EOG (``UNRANKED``) and a magnetometer it did not rank against the ECG
+  (``NOT_RANKED``);
 
 then the summaries (:func:`meg_qc.summaries.summarize`), two GQI attempts
 and the settings the calculation used. ``LACKING`` names what the task smt
@@ -64,6 +70,37 @@ EEG_REFERENCE = {"setting": "robust_average", "method": "robust_average", "appli
                  "pairs": [], "left_out": [], "unplaced": ["O1"], "unit": "V", "details": {"iterations": 2},
                  "description": "EEG reference: the robust average (PREP) of 7 of the 8 EEG channels, applied to the "
                                 "data before every measure (recorded against FCz); left out of it: O2."}
+#: How the calculation prepared each MEG recording (SimpleMetrics PROJECTORS and CHPI), by raw name: projectors in the
+#: file and not applied; applied; none. cHPI removed; kept (Maxwell filtered); no coils.
+PREPARED = {
+    MEG[0]: ({"setting": False, "in_file": ["mag_ssp : PCA-v1", "mag_ssp : PCA-v2", "grad_ssp : PCA-v1"],
+              "applied": []},
+             {"setting": True, "frequencies": [293.0, 307.0, 314.0, 321.0], "removed": True, "why_not": "",
+              "t_step_s": 0.05}),
+    MEG[1]: ({"setting": True, "in_file": [], "applied": ["mag_ssp : PCA-v1", "mag_ssp : PCA-v2"]},
+             {"setting": True, "frequencies": [293.0, 307.0, 314.0, 321.0], "removed": False,
+              "why_not": "none removed: the recording was Maxwell filtered (MaxFilter 2.2)", "t_step_s": 0.05}),
+    MEG[2]: ({"setting": False, "in_file": [], "applied": []},
+             {"setting": True, "frequencies": [], "removed": False, "why_not": "none: the recording holds no cHPI coils",
+              "t_step_s": 0.05}),
+}
+#: The bins each recording's aperiodic fit left out (SimpleMetrics bins_left_out_hz), by raw name.
+LEFT_OUT = {MEG[1]: [2.0, 2.25, 2.5, 30.0]}
+#: The sensors' ranges of the amplitude check (meg_qc.calculation.preparation), by type: unit, low, high.
+RANGES = {"mag": ("T", 1e-15, 1e-6), "grad": ("T/m", 1e-14, 1e-4), "eeg": ("V", 1e-8, 1.0)}
+#: The EEG recording's typical amplitude: volts where microvolts were meant.
+IMPLAUSIBLE = 62.0
+#: A recording whose every gradiometer is flat at the blinks: the calculation ranks none of them and holds its sentence in
+#: place of the type's ranking (step C2): (raw name, metric, type, sentence).
+UNRANKED = (MEG[1], "EOG", "grad", "No gradiometer is ranked against the mean EOG wave: every one is flat at the blinks "
+                                   "(its average over them does not vary).")
+#: A channel the calculation did not rank against the ECG, flat at the heartbeats (step C3): it leaves its type's
+#: ``details`` for ``not_ranked`` (with the reason) and its correlation, p value and similarity are n/a in the ECG
+#: table: (raw name, metric, type, channel, reason).
+NOT_RANKED = (MEG[1], "ECG", "mag", "MEG0311",
+              "flat: its average over the events does not vary, so it has no correlation with the wave")
+#: The channel the EEG recording's calculation typed by its name (its note).
+TYPED_NOTE = "Typed by their names, channels.tsv giving no type (n/a), 1 channel(s): EKG→ecg"
 EEG_POSITIONS = {"electrodes": 8, "placed": 7, "unplaced": ["O1"], "sources": {"recording": 7},
                  "description": "EEG positions from the recording itself (7/8 channels)."}
 
@@ -95,6 +132,8 @@ def channels(modality: str):
 
 
 SCALE = {"mag": 1e-13, "grad": 1e-11, "eeg": 1e-5}
+#: The frequencies of the spectra the aperiodic lines are fitted to (2 to 40 Hz in 0.25 Hz steps, 153 bins).
+FIT_FREQS = np.round(np.arange(2.0, 40.0 + 1e-9, 0.25), 2)
 
 
 def _base(modality: str) -> pd.DataFrame:
@@ -227,9 +266,12 @@ def contents(raw_name: str, seed: int) -> dict:
         for (_i, row), values in zip(rows.iterrows(), psd):
             psd_rows.append({**row.to_dict(), **{f"PSD_Hz_{f:g}": v for f, v in zip(freqs, values)}})
             exponent = float(rng.uniform(0.8, 1.6))
+            offset = float(np.log10(SCALE[ch_type] ** 2))
+            fitted_on = 10 ** (offset - exponent * np.log10(FIT_FREQS)) * rng.lognormal(0.0, 0.05, FIT_FREQS.size)
             aperiodic.append({"name": row["Name"], "type": ch_type, "exponent": exponent,
-                              "offset": float(np.log10(SCALE[ch_type] ** 2)), "r_squared": float(rng.uniform(0.85, 0.99)),
-                              "method": "linear", "fit_low_hz": 2.0, "fit_high_hz": 40.0, "bins": 153})
+                              "offset": offset, "r_squared": float(rng.uniform(0.85, 0.99)),
+                              "method": "linear", "fit_low_hz": 2.0, "fit_high_hz": 40.0, "bins": 153,
+                              **{f"Power_Hz_{f:g}": v for f, v in zip(FIT_FREQS, fitted_on)}})
         for kind, rows_out in (("ecg", ecg_rows), ("eog", eog_rows)):
             for _i, row in rows.iterrows():
                 amp = float(rng.uniform(0.2, 1))
@@ -267,6 +309,11 @@ def contents(raw_name: str, seed: int) -> dict:
                 "details": {n: [float(rng.uniform(-1, 1)), 0.0] for n in rows["Name"]}}
         out.update(_psd_tables(ch_type))
     _drift(out, simple, base, present, raw_name, rng)
+    _prepared(simple, raw_name, present, std_rows)
+    if raw_name == UNRANKED[0]:
+        simple[UNRANKED[1]][f"all_channels_ranked_by_{UNRANKED[1]}_contamination_level"][UNRANKED[2]] = UNRANKED[3]
+    if raw_name == NOT_RANKED[0]:
+        _not_ranked(simple, ecg_rows)
     if modality == "eeg":
         simple["EEG"] = {"reference": EEG_REFERENCE, "positions": EEG_POSITIONS}
     out["STDs"] = pd.DataFrame(std_rows)
@@ -303,7 +350,9 @@ def contents(raw_name: str, seed: int) -> dict:
                              "id_to_trial_type": {"1": "face", "2": "house"}, "id_counts": {"1": 2, "2": 1},
                              "total_events": 3}}
     out["ReportStrings"] = {"STD": "", "PSD": "", "ECG": "The ECG channel was used.", "EOG": "", "MUSCLE": "",
-                            "HEAD": "", "STIMULUS": "", "INITIAL_INFO": ""}
+                            "HEAD": "", "STIMULUS": "",
+                            "INITIAL_INFO": f"<p>{TYPED_NOTE}</p><p>{EEG_REFERENCE['description']}</p>"
+                            if modality == "eeg" else ""}
     out["RawInfo"] = _info(modality)
     out["Digitization"] = _digitization(modality, rng)
     if modality == "meg":
@@ -340,6 +389,40 @@ def contents(raw_name: str, seed: int) -> dict:
         out["ECGs"] = pd.DataFrame([r for r in ecg_rows if r["Type"] == "mag"])
         out["ECGsmegnet"] = out["ECGs"]
     return out
+
+
+def _not_ranked(simple: dict, ecg_rows: list) -> None:
+    """``NOT_RANKED`` as the calculation stores it (step C3): the channel out of its type's ``details``, in
+    ``not_ranked`` with the reason; its mean wave flat and its correlation, p value and similarity n/a."""
+    _raw, metric, ch_type, name, reason = NOT_RANKED
+    ranking = simple[metric][f"all_channels_ranked_by_{metric}_contamination_level"][ch_type]
+    ranking["details"].pop(name)
+    ranking["not_ranked"] = {name: reason}
+    kind = metric.lower()
+    for row in ecg_rows:
+        if row["Name"] == name and row["Type"] == ch_type:
+            row.update({k: 0.0 for k in row if str(k).startswith((f"mean_{kind}_sec_", f"smoothed_mean_{kind}_sec_"))})
+            row.update({f"{kind}_corr_coeff": np.nan, f"{kind}_pval": np.nan, f"{kind}_similarity_score": np.nan})
+
+
+def _prepared(simple: dict, raw_name: str, present, std_rows) -> None:
+    """How the calculation prepared the recording (``PREPARED``, ``LEFT_OUT``, ``IMPLAUSIBLE``), as it stores it."""
+    projectors, chpi = PREPARED.get(raw_name, ({"setting": False, "in_file": [], "applied": []}, None))
+    simple["PROJECTORS"] = dict(projectors, description="The projectors (SSP) of the file.")
+    simple["CHPI"] = dict(chpi, description="The head localization coils' sines.") if chpi else None
+    check = {"description": "Each channel type's typical amplitude."}
+    for t in ("mag", "grad", "eeg"):
+        if t not in present:
+            check[t] = None
+            continue
+        unit, low, high = RANGES[t]
+        typical = IMPLAUSIBLE if t == "eeg" else float(np.median([r["STD all"] for r in std_rows if r["Type"] == t]))
+        plausible = low <= typical <= high
+        check[t] = {"typical": typical, "unit": unit, "low": low, "high": high, "plausible": plausible,
+                    "warning": "" if plausible else f"The {t} channels' typical amplitude is outside.",
+                    "why": "what such a sensor can record"}
+    simple["AMPLITUDE_CHECK"] = check
+    simple["PSD"]["PSD_aperiodic"]["bins_left_out_hz"] = LEFT_OUT.get(raw_name, [])
 
 
 def _drift(out: dict, simple: dict, base: pd.DataFrame, present, raw_name: str, rng) -> None:

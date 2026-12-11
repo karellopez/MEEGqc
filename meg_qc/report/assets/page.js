@@ -594,7 +594,9 @@
   function openDownload(card, btn) {
     const plots = $$(".plot", card).filter((el) => live.has(el) && el._fullLayout && isShown(el));
     const pop = popover(btn, "menu-pop dl-pop", "Download");
-    const title = document.createElement("div"); title.className = "pop-title"; title.textContent = "Download the figure"; pop.appendChild(title);
+    const tables = plots.length ? [] : $$("table", card).filter(isShown);
+    const title = document.createElement("div"); title.className = "pop-title";
+    title.textContent = plots.length || !tables.length ? "Download the figure" : "Download the table"; pop.appendChild(title);
     plots.forEach((el, k) => {
       if (plots.length > 1) { const t = document.createElement("div"); t.className = "pop-sub"; t.textContent = figureLabel(el) || `Figure ${k + 1}`; pop.appendChild(t); }
       for (const [fmt, scale, label] of QUALITIES) {
@@ -604,25 +606,51 @@
         pop.appendChild(b);
       }
     });
-    if (!plots.length) { const n = document.createElement("p"); n.className = "note"; n.textContent = "The figure is being drawn."; pop.appendChild(n); }
+    tables.forEach((tb, k) => {
+      const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "menuitem");
+      b.textContent = tables.length > 1 ? `Table ${k + 1} as CSV (text)` : "The table as CSV (text)";
+      b.addEventListener("click", () => { closeMenus(); saveTable(card, tb); });
+      pop.appendChild(b);
+    });
+    if (!plots.length && !tables.length) { const n = document.createElement("p"); n.className = "note"; n.textContent = noFigure(card, "nothing to download"); pop.appendChild(n); }
     const n = document.createElement("p"); n.className = "pop-note";
-    n.textContent = "As you see it now: its view, its choices, the names and marks written over it, in this theme." + (plots.some((el) => live.get(el).s.three_d) ? " A 3-D figure only as PNG." : "");
+    n.textContent = plots.length ? "As you see it now: its view, its choices, the names and marks written over it, in this theme." + (plots.some((el) => live.get(el).s.three_d) ? " A 3-D figure only as PNG." : "")
+      : tables.length ? "This choice shows a table, not a figure: its rows as they are shown." : "Choose a view or a recording that shows a figure to download it.";
     pop.appendChild(n);
     place(pop, btn);
   }
+  /** Why a card's menu has no figure to act on (``what``: what is missing, "nothing to download"): a figure shown and
+      not drawn yet is being drawn; else the card's choice shows no figure (a table, a text, or no values). */
+  function noFigure(card, what) {
+    return $$(".plot", card).some(isShown) ? "The figure is being drawn: open this menu again in a moment." : `This choice shows no figure: ${what}.`;
+  }
+  /** A table a card shows, saved as CSV: its header and rows as their text, every cell quoted. */
+  function saveTable(card, tb) {
+    const q = (s) => '"' + String(s).trim().replace(/\s+/g, " ").replace(/"/g, '""') + '"';
+    const rows = Array.from(tb.rows).map((tr) => Array.from(tr.cells).map((c) => q(c.textContent)).join(","));
+    const blob = new Blob([rows.join("\r\n") + "\r\n"], { type: "text/csv" });
+    const name = [(META.names || {}).dataset, recWord(), card.dataset.card].filter(Boolean).join("_").replace(/[^A-Za-z0-9.+-]+/g, "_");
+    offerFile(blob, name.replace(/_+/g, "_") + ".csv");
+  }
+  /** The recording a file is named by: the recording shown (a dataset report: the task shown, or all tasks). */
+  const recWord = () => META.kind === "dataset" ? (state.rec === "all" ? "all-tasks" : "task-" + state.rec) : state.rec;
   /** What a figure of a card is when the card shows several (its key's label: MAG, GRAD). */
   const figureLabel = (el) => { const k = el.closest(".key"), lab = k && $(":scope > .key-label", k); return lab && $(".keys.both", el.closest(".card")) ? lab.textContent.trim() : ""; };
   /** The image's file name: the dataset, the recording (or the task), the figure and its view, its label, the quality. */
   function imageName(el, fmt, scale) {
     const card = el.closest(".card"), vplot = el.closest(".vplot"), names = META.names || {};
-    const key = el.closest(".key"), rec = META.kind === "dataset" ? (state.rec === "all" ? "all-tasks" : "task-" + state.rec) : state.rec;
+    const key = el.closest(".key"), rec = recWord();
     const what = [names.dataset, rec, card.dataset.card, vplot && vplot.dataset.v, figureLabel(el) || (key && key.dataset.type),
       fmt === "png" && scale > 1 ? scale + "x" : ""];
     return what.filter(Boolean).join("_").replace(/[^A-Za-z0-9.+-]+/g, "_").replace(/_+/g, "_") + "." + fmt;
   }
   async function saveImage(el, fmt, scale) {
     const blob = fmt === "svg" ? await svgImage(el) : await pngImage(el, scale);
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = imageName(el, fmt, scale);
+    return offerFile(blob, imageName(el, fmt, scale));
+  }
+  /** A file the page made, offered to the reader as a download (recorded in window.__saved for the checks). */
+  function offerFile(blob, name) {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
     window.__saved = (window.__saved || []).concat([{ name: a.download, size: blob.size, type: blob.type }]);
     return a.download;
@@ -1152,16 +1180,22 @@
     });
     syncPicks($(".switches"));
   }
+  /** A card's key, or a page's alert, is shown when its recording, channel type and GQI attempt are those the switches
+      chose (with MAG and GRAD: a key of both when the card has one, else each type's). */
+  function fits(k, et, hasBoth) {
+    const t = k.dataset.type;
+    const typeOk = !t || (et === "both" ? (hasBoth ? t === "both" : (t === "mag" || t === "grad")) : t === et);
+    return (!k.dataset.rec || k.dataset.rec === state.rec) && typeOk && (!k.dataset.attempt || k.dataset.attempt === state.attempt);
+  }
   function applySwitches() {
     const et = effectiveType();
+    for (const a of $$(".alerts > .alert")) a.hidden = !fits(a, et, false);
     for (const box of $$(".keys")) {
       const keys = $$(":scope > .key", box);
       const hasBoth = keys.some((k) => k.dataset.type === "both" && (!k.dataset.rec || k.dataset.rec === state.rec));
       let shown = 0;
       for (const k of keys) {
-        const t = k.dataset.type;
-        const typeOk = !t || (et === "both" ? (hasBoth ? t === "both" : (t === "mag" || t === "grad")) : t === et);
-        const ok = (!k.dataset.rec || k.dataset.rec === state.rec) && typeOk && (!k.dataset.attempt || k.dataset.attempt === state.attempt);
+        const ok = fits(k, et, hasBoth);
         k.hidden = !ok; if (ok) shown++;
       }
       box.classList.toggle("both", et === "both" && shown > 1 && !hasBoth);
@@ -1492,7 +1526,7 @@
         seg.appendChild(x); });
       g.appendChild(seg); pop.appendChild(g);
     }
-    if (!seen.size) { const p = document.createElement("p"); p.className = "note"; p.textContent = plots.length ? "This figure has no style choices." : "The figure is being drawn."; pop.appendChild(p); }
+    if (!seen.size) { const p = document.createElement("p"); p.className = "note"; p.textContent = plots.length ? "This figure has no style choices." : noFigure(card, "no style to choose"); pop.appendChild(p); }
     const n = document.createElement("p"); n.className = "pop-note"; n.textContent = "Plot settings in the top bar sets these on every figure of a kind."; pop.appendChild(n);
     place(pop, btn);
   }

@@ -156,8 +156,10 @@ class OverviewPages:
             refs = r.references(kind)
             rate = refs[0].info.get("events_rate_per_min") if refs else ""
             hi = int(np.sum(np.abs(c.corr) > self.threshold))
-            share = percent(100 * hi / len(c.names))
-            tiles.append(_tile(f"{kind.upper()}: channels above |r| {num(self.threshold)}", str(hi), f"of {len(c.names)}",
+            ranked, apart = _apart(c)
+            share = percent(100 * hi / len(c.names)) + apart
+            tiles.append(_tile(f"{kind.upper()}: channels above |r| {num(self.threshold)}", str(hi),
+                               f"of {len(c.names)}{ranked}",
                                f"{share}; {word} {num(as_float(rate))} per minute" if rate else share,
                                f"#{kind}", True, hi / max(1, len(c.names)) > 0.3))
         return tiles
@@ -198,7 +200,7 @@ class OverviewPages:
             if lines:
                 # one measure's note is one note, its lines together (as its measure's page shows it)
                 warn = any(re.search(r"megnet stands|reconstruct|no usable|not found|could not|failed|did not pass|"
-                                     r"too noisy", line, re.I) for line in lines)
+                                     r"no heartbeat", line, re.I) for line in lines)
                 boxes.append(note_box(lines, label, bool(warn)))
         return Key(html=f"<div class='notes'>{''.join(boxes)}</div>" if boxes else
                    "<p class='note'>The calculation noted nothing for this recording.</p>")
@@ -234,8 +236,9 @@ class OverviewPages:
             c = r.correlated(kind, t)
             if c is not None:
                 hi = [nm for nm, rr in zip(c.names, c.corr) if abs(rr) > self.threshold]
-                items.append((100 * len(hi) / len(c.names), f"{len(hi)} of {len(c.names)} channels follow the {word} "
-                              f"(|r| above {num(self.threshold)})", f"#{kind}", hi, kind.upper()))
+                ranked, apart = _apart(c)
+                items.append((100 * len(hi) / len(c.names), f"{len(hi)} of {len(c.names)}{ranked} channels follow the "
+                              f"{word} (|r| above {num(self.threshold)}{apart})", f"#{kind}", hi, kind.upper()))
         return items
 
     def _spectrum_items(self, r: RecordingData, t: str):
@@ -297,6 +300,14 @@ def _flag_items(a, measure: str, fam: str, n: int):
 RANK_RULE = ("Ranked by the share each flag takes of its whole (the channels, the epochs, the average spectrum or the "
              "seconds), largest first; muscle events are counted, not a share of anything: they follow the shares, "
              "with their rate per minute.")
+
+
+def _apart(c) -> tuple:
+    """How a type's channels against a reference are counted when the calculation did not rank some (flat at the
+    events): (" ranked", "; not ranked: MEG0311"); ("", "") when it ranked every one."""
+    if not c.not_ranked:
+        return "", ""
+    return " ranked", f"; not ranked: {', '.join(c.not_ranked)}"
 
 
 def _drift_tiles(r: RecordingData, t: str):

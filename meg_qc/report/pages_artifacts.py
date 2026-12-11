@@ -7,7 +7,9 @@ import numpy as np
 from meg_qc.report.figures import artifacts as X
 from meg_qc.report.figures import maps as P
 from meg_qc.report.figures.common import num, percent
-from meg_qc.report.markup import as_float, kv, numbers_in
+from meg_qc.report.markup import E, as_float, kv, numbers_in
+from meg_qc.report.measures import not_ranked_list, not_ranked_words, unranked
+from meg_qc.report.notes import grouped_note_boxes, note_box
 from meg_qc.report.page import Key, Page, Section
 from meg_qc.report.pages_quality import muscle_rate
 from meg_qc.report.reading import TYPE_LABEL, TYPE_WORDS, RecordingData
@@ -41,9 +43,7 @@ class ArtifactPages:
         fam = f"subject.{kind}"
         recs = self.data.recordings
         if not any(r.references(kind) or r.one(f"{kind}_per_channel") for r in recs):
-            absent = (f"No {short} channel or reference was found for this subject's recordings, so the {many} were not "
-                      "measured.")
-            return self.page(entry, [Section("No data", f"{kind}-none", [])], uses=(), absent=absent)
+            return self.page(entry, [Section("No data", f"{kind}-none", [])], uses=(), absent=_why_absent(recs, kind))
 
         def info_key(r):
             rows = [row for ref in self.references(r, kind) for row in _reference_rows(ref, one)]
@@ -67,25 +67,29 @@ class ArtifactPages:
             return ref_views(r, lambda ref: X.mean_wave(ref, help=f"{kind}_mean_wave"))
 
         def correlated_key(r, t):
-            views = {}
+            views, notes = {}, {}
             for ref in self.references(r, kind):
                 c = r.correlated(kind, t, ref.source)
                 sid = self.add(X.correlated(c, r.system, help=f"{kind}_affected_channels")) if c else None
                 if sid:
                     views[ref.source or "own"] = [sid]
-            return Key(views=views, label=TYPE_LABEL[t]) if views else None
+                    notes[ref.source or "own"] = E(not_ranked_words(c.not_ranked, short))
+            return Key(views=views, label=TYPE_LABEL[t], notes=notes) if views else _unranked_key(r, kind, [t],
+                                                                                                   TYPE_LABEL[t])
 
         def map_key(r, t):
             types = ["grad", "mag"] if t == "both" else [t]
             layers, flags = [], P.Flags(labels={"high": f"|r| above {num(self.threshold)}"})
+            left = {}
             for tt in types:
                 c = r.correlated(kind, tt)
                 if c is None:
-                    return None
+                    return _unranked_key(r, kind, types, "MAG and GRAD" if t == "both" else TYPE_LABEL[t])
                 layers.append(P.Layer(tt, c.names, np.abs(c.corr), "|r|", "", TYPE_LABEL[tt]))
                 flags.names.setdefault("high", []).extend(n for n, v in zip(c.names, c.corr) if abs(v) > self.threshold)
+                left.update(c.not_ranked)
             return self.map_key(r, layers, flags, (f"{kind}_map",) * 3,
-                                "MAG and GRAD" if t == "both" else TYPE_LABEL[t])
+                                "MAG and GRAD" if t == "both" else TYPE_LABEL[t], said=not_ranked_words(left, short))
 
         def components_key(r):
             views = {}
@@ -98,15 +102,8 @@ class ArtifactPages:
         def numbers_key(r, t):
             c = r.correlated(kind, t)
             if c is None:
-                return None
-            hi = [n for n, v in zip(c.names, c.corr) if abs(v) > self.threshold]
-            rows = [["Channels", str(len(c.names))], [f"Channels above |r| {num(self.threshold)}",
-                                                      f"{len(hi)} ({percent(100 * len(hi) / len(c.names))})" +
-                                                      (f": {', '.join(hi)}" if hi else "")],
-                    ["|r|: median and largest", f"{num(float(np.nanmedian(np.abs(c.corr))), 3)} and "
-                                                f"{num(float(np.nanmax(np.abs(c.corr))), 3)}"],
-                    ["The threshold", f"[GlobalQualityIndex] correlation_threshold = {num(self.threshold)}"]]
-            return Key(html=kv(rows))
+                return _unranked_key(r, kind, [t], "")
+            return Key(html=kv(_ranked_rows(c, self.threshold)))
 
         source_views = self.source_views(recs, kind)
         sections = [
@@ -235,6 +232,39 @@ class ArtifactPages:
             uses=("rec",))
 
 
+def _ranked_rows(c, threshold: float) -> list:
+    """The numbers of a type's channels against a reference: how many were ranked (and, apart, those the calculation
+    did not rank, with its reason), how many of the ranked are above the correlation threshold, their |r|."""
+    hi = [n for n, v in zip(c.names, c.corr) if abs(v) > threshold]
+    counted = [["Channels", str(len(c.names))]] if not c.not_ranked else [
+        ["Channels ranked", str(len(c.names))],
+        ["Not ranked", f"{len(c.not_ranked)}: {not_ranked_list(c.not_ranked)}"]]
+    return counted + [
+        [f"Channels above |r| {num(threshold)}", f"{len(hi)} ({percent(100 * len(hi) / len(c.names))})" +
+                                                 (f": {', '.join(hi)}" if hi else "")],
+        ["|r|: median and largest", f"{num(float(np.nanmedian(np.abs(c.corr))), 3)} and "
+                                    f"{num(float(np.nanmax(np.abs(c.corr))), 3)}"],
+        ["The threshold", f"[GlobalQualityIndex] correlation_threshold = {num(threshold)}"]]
+
+
+def _unranked_key(r, kind: str, types, label: str):
+    """Where a type's ranking against the ``kind`` reference would be, the calculation's sentence when it ranked none
+    of its channels (every one flat at the events; :func:`meg_qc.report.measures.unranked`); None otherwise."""
+    said = [x for x in (unranked(r.simple, kind, t) for t in types) if x]
+    return Key(html=note_box(said, warn=True), label=label) if said else None
+
+
+def _why_absent(recs, kind: str) -> str:
+    """Why a subject's page of ``kind`` (ECG, EOG) has no data: what the calculation noted for each recording (an
+    ECG channel without a heartbeat found, a reference that cannot be reconstructed without MEG channels, none
+    found), else that no channel or reference was found."""
+    short, _one, many = X.WORDS[kind]
+    noted = [(r.label, lines) for r in recs if (lines := list(dict.fromkeys(r.notes(kind.upper()))))]
+    if not noted:
+        return f"No {short} channel or reference was found for this subject's recordings, so the {many} were not measured."
+    return (f"The {many} were not measured: no recording of this subject has a usable {short} reference. What the "
+            f"calculation noted:{grouped_note_boxes(noted, warn=True)}")
+
 
 def _band(value, default):
     """A band setting's two frequencies (``default`` when it does not hold two numbers)."""
@@ -269,8 +299,6 @@ def _noted(notes) -> str:
     """What the calculation noted of the measure (its first ten lines; "" for nothing)."""
     if not notes:
         return ""
-    from meg_qc.report.notes import note_box
-
     return "<div class='notes' style='margin-top:8px'>" + note_box(notes[:10], "What the calculation noted") + "</div>"
 
 __all__ = ["ArtifactPages"]

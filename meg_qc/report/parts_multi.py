@@ -58,8 +58,10 @@ def multi_parts(p: Callable, family_keys: Sequence[str]) -> list:
     parts = [
         p(f"{m}.about.datasets", "The datasets",
           "Every dataset compared: its recordings, subjects, tasks, channel types and systems, the MEEGqc versions "
-          "that computed it, the GQI attempt shown and a link to its own report (or the command that builds it).",
-          role="context", views=("about-datasets",), reads=RECS + ("dataset_summary_index",)),
+          "that computed it, the GQI attempt shown and a link to its own report (or the command that builds it), "
+          "and how the calculation read its recordings, counted.",
+          role="context", views=("about-datasets", "about-read"),
+          reads=RECS + ("dataset_summary_index", "simple_metrics", "report_texts")),
         p(f"{m}.about.settings", "Settings",
           "Each dataset's settings as its calculation used them, with its GQI attempts' settings.",
           role="context", views=("about-settings",), reads=("used_settings", "gqi_settings")),

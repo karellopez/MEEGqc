@@ -229,7 +229,7 @@ class MeasurePages:
 
         def fit_key(r, t):
             ap = r.aperiodic(t)
-            fig = AP.aperiodic_fit(ap, r.spectra(t), r.area_of(), r.system, help="aperiodic_fit") if ap else None
+            fig = AP.aperiodic_fit(ap, r.area_of(), r.unit(t), help="aperiodic_fit") if ap else None
             sid = self.add(fig) if fig else None
             note = {"f": E(fig["note"])} if fig and fig.get("note") else {}
             return Key(views={"f": [sid]}, label=TYPE_LABEL[t], notes=note) if sid else None

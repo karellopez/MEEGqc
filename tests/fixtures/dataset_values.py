@@ -182,8 +182,9 @@ def simple_flag(data, ch_type, flag):
                              for v in det.values())) if det else np.nan
         if flag in ("ecg_high", "eog_high"):
             key_ = "ECG" if flag == "ecg_high" else "EOG"
-            det = ((((sm.get(key_) or {}).get(f"all_channels_ranked_by_{key_}_contamination_level") or {})
-                    .get(ch_type)) or {}).get("details") or {}
+            ranked = ((sm.get(key_) or {}).get(f"all_channels_ranked_by_{key_}_contamination_level") or {}).get(ch_type)
+            # a type whose every channel is flat at the events holds a sentence, no ranking (step C2)
+            det = (ranked.get("details") or {}) if isinstance(ranked, dict) else {}
             thr = _number((su.get("gqi_measures") or {}).get("correlation_threshold", 0.8))
             return 100.0 * sum(1 for v in det.values() if abs(v[0]) > thr) / len(det) if det else np.nan
         mus = su.get("muscle") or {}

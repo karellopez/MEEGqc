@@ -14,11 +14,8 @@ import pytest
 
 import meg_qc
 from meg_qc.outputs import Analysis
-from meg_qc.test import (
-    _has_calculation_results,
-    run_all_dispatch,
-    run_plotting_dispatch,
-)
+from meg_qc.report.modes import has_calculation_results
+from meg_qc.test import run_all_dispatch, run_plotting_dispatch
 
 SETTINGS = Path(meg_qc.__file__).parent / "settings"
 
@@ -86,12 +83,12 @@ def test_an_empty_calculation_folder_is_not_a_result(tmp_path):
     root = tmp_path / "MEEGqc"
     analysis = Analysis(root=root, source=root, dataset=tmp_path)
     (root / "calculation").mkdir(parents=True)
-    assert not _has_calculation_results(analysis)
+    assert not has_calculation_results(analysis)
     (root / "calculation" / "sub-01" / "meg").mkdir(parents=True)
     (root / "calculation" / "sub-01" / "meg" / "a.tsv").write_text("")
-    assert not _has_calculation_results(analysis)
+    assert not has_calculation_results(analysis)
     (root / "calculation" / "sub-01" / "meg" / "sub-01_task-rest_desc-STDs_meg.tsv").write_text("")
-    assert _has_calculation_results(analysis)
+    assert has_calculation_results(analysis)
 
 
 # ── reports apart from the calculation (Scenario C, decision D4) ──────────
@@ -139,3 +136,100 @@ def test_refusing_to_report_writes_nothing_into_the_output_folder(tmp_path, mode
     assert any(line.startswith(f"No reports for {ds}") for line in log), log
     assert _files_in(out) == []
     assert _files_in(ds / "derivatives") == []
+
+
+def _subject_analysis():
+    import importlib.util
+    import sys
+
+    spec = importlib.util.spec_from_file_location(
+        "subject_analysis", Path(__file__).resolve().parent / "fixtures" / "subject_analysis.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("subject_analysis", module)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_dataset_folder_that_does_not_exist_is_said_and_its_outputs_reported(tmp_path, monkeypatch):
+    """3.3c4 R3 (7): --inputdata naming a folder that does not exist, --derivatives_output the folder holding its
+    calculation's outputs: the log says plainly that the dataset folder does not exist and that the reports are built
+    from those outputs (a report reads nothing else), and every report asked for is built; the subject reports no
+    longer say "No data found ... Check directory path in config file" (plotting reads no settings file)."""
+    import sys
+
+    from meg_qc.outputs import path_for
+    from meg_qc.test import get_plots
+
+    outputs = tmp_path / "copied"
+    analysis = _subject_analysis().analysis(outputs / "ds", gqi_attempts=1)
+    gone = tmp_path / "not_here" / "ds"
+    log: list[str] = []
+    built = run_plotting_dispatch([str(gone)], derivatives_output=str(outputs), subject_report=True,
+                                  dataset_report=True, logger=log.append)
+    assert built == {"subject": True, "dataset": True, "multi": False}
+    said = [line for line in log if "does not exist" in line]
+    assert said and said[0].startswith(f"Note: the dataset folder {gone} does not exist. A report reads only the "
+                                       "calculation's outputs, so its reports are built from those in ")
+    for modality in ("meg", "eeg"):
+        assert path_for(analysis, "subject_report", subject="01", modality=modality).is_file()
+        assert path_for(analysis, "dataset_qa_report", modality=modality).is_file()
+    monkeypatch.setattr(sys, "argv", ["run-meegqc-plotting", "--inputdata", str(gone), "--derivatives_output",
+                                      str(outputs), "--subject-report"])
+    assert get_plots() is None, "reports built: exit 0"
+
+
+def test_a_request_that_builds_nothing_fails_and_says_which_folder(tmp_path, monkeypatch, capsys):
+    """3.3c4 R3 (7): a dataset folder that does not exist and no outputs anywhere: the log names the folder that does
+    not exist, nothing is built, the command exits 1."""
+    import sys
+
+    from meg_qc.test import get_plots
+
+    gone = tmp_path / "typo" / "ds"
+    log: list[str] = []
+    assert run_plotting_dispatch([str(gone)], subject_report=True, logger=log.append) == {}
+    assert any(line.startswith(f"No reports for {gone}: the dataset folder {gone} does not exist") for line in log)
+    monkeypatch.setattr(sys, "argv", ["run-meegqc-plotting", "--inputdata", str(gone), "--subject-report"])
+    assert get_plots() == 1
+    out = capsys.readouterr().out
+    assert "does not exist" in out and "Nothing to plot" in out and "config file" not in out
+    assert not gone.exists() and not gone.parent.exists(), "nothing written where the dataset was meant to be"
+
+
+def test_a_plotting_request_in_the_calculation_s_profile_mode_is_read_only(tmp_path, monkeypatch):
+    """The plotting reads: 'new-profile' with a profile is read as 'reuse-profile' (said); without one it is refused
+    in a sentence, which the command line gives as its usage error (exit 2)."""
+    import sys
+
+    import pytest
+
+    from meg_qc.test import get_plots
+
+    log: list[str] = []
+    gone = tmp_path / "nowhere" / "ds"
+    assert run_plotting_dispatch([str(gone)], analysis_mode="new-profile", analysis_id="p1", logger=log.append) == {}
+    assert "[Plotting] analysis_mode='new-profile' mapped to 'reuse-profile' for read-only plotting." in log
+    with pytest.raises(ValueError, match="requires --analysis_id"):
+        run_plotting_dispatch([str(gone)], analysis_mode="new-profile", logger=log.append)
+    monkeypatch.setattr(sys, "argv", ["run-meegqc-plotting", "--inputdata", str(gone), "--analysis_mode", "new-profile"])
+    with pytest.raises(SystemExit) as stopped:
+        get_plots()
+    assert stopped.value.code == 2
+
+
+def test_the_plotting_command_refusing_released_outputs_returns_1_in_process(tmp_path, monkeypatch):
+    """The refusal of outputs of MEEGqc 1.0.7 or earlier (a 'Meg_QC' folder) ends get_plots with status 1 in the
+    process too, before its rule for a request that builds nothing (test_convert_layout runs the console command)."""
+    import importlib.util
+    import sys
+
+    from meg_qc.test import get_plots
+
+    spec = importlib.util.spec_from_file_location("convert_trees", Path(__file__).resolve().parent / "fixtures" /
+                                                  "convert_trees.py")
+    trees = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(trees)
+    ds = trees.dataset(tmp_path)
+    trees.released(ds / "derivatives" / "Meg_QC", "0.9.0")
+    monkeypatch.setattr(sys, "argv", ["run-meegqc-plotting", "--inputdata", str(ds), "--dataset-report"])
+    assert get_plots() == 1

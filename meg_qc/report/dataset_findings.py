@@ -9,7 +9,7 @@ import warnings
 import numpy as np
 
 from meg_qc.report.dataset_measures import FAMILIES, unit_of
-from meg_qc.report.dataset_reading import ALL_TASKS, FLAG_WORDS, FLAGS, Recording
+from meg_qc.report.dataset_reading import ALL_TASKS, FLAG_WORDS, FLAGS, Recording, flag_unit
 from meg_qc.report.figures import groups as Gr
 from meg_qc.report.figures.common import num
 from meg_qc.report.markup import E, as_float, table
@@ -149,8 +149,8 @@ def _measure_columns(t: str, recs, head: bool = True) -> list:
 
 
 def _flag_columns(t: str) -> list:
-    """What the thresholds flag as (words, a recording's value, unit; muscle events have none)."""
-    return [(words, _flag_of(key, t), "" if unit == "events" else unit) for key, _f, words, unit in FLAGS]
+    """What the thresholds flag as (words, a recording's value, unit: none for muscle events, whose words say it)."""
+    return [(words, _flag_of(key, t), flag_unit(key)) for key, _f, words, _unit in FLAGS]
 
 
 def _measure_of(fam: str, column: str, scale: float, t: str):

@@ -15,8 +15,10 @@ def dataset_parts(p: Callable, family_keys: Sequence[str]) -> list:
     parts = [
         p(f"{d}.about.dataset", "The dataset",
            "The subjects, recordings, tasks, channel types and systems, the MEEGqc versions and settings the "
-           "recordings were computed with, and every recording.",
-           role="context", views=("about-dataset", "about-recordings"), reads=recs + ("dataset_summary_index",)),
+           "recordings were computed with, every recording, and how the calculation read each one (the channel "
+           "types it gave, the projectors, the head localization's signal, the typical amplitudes).",
+           role="context", views=("about-dataset", "about-recordings", "about-read"),
+           reads=recs + ("dataset_summary_index", "simple_metrics", "report_texts")),
         p(f"{d}.about.settings", "Settings",
            "The settings the calculation used, by section, each with its default and description, and every GQI "
            "attempt's settings.",

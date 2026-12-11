@@ -38,11 +38,10 @@ def _memory_guard_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
 from meg_qc.timing import Laps, Run, end_log_with_timings, format_duration, use_duration_format
 from meg_qc.plotting.report_flags import add_report_options, report_options_from
 from meg_qc.plotting.report_options import ReportOptions
-from meg_qc.report.modes import FLAGS, add_report_flags, asked_any, check_request, modes_of
+from meg_qc.report.modes import FLAGS, add_report_flags, asked_any, check_request, modes_of, reportable
 from meg_qc.derivative_description import write_description
 from meg_qc.logs import utf8_console
-from meg_qc.outputs import LAYOUTS, Analysis, analysis_for, find, scan
-from meg_qc.outputs.kinds import IN_RECORDING_FOLDER
+from meg_qc.outputs import LAYOUTS, Analysis, analysis_for
 from meg_qc.outputs.location import (
     NON_PROFILE,
     MixedLayouts,
@@ -368,21 +367,6 @@ def run_calculation_dispatch(
     return analyses
 
 
-def _has_calculation_results(analysis: Analysis) -> bool:
-    """True when the calculation wrote at least one recording's results for
-    this analysis, where the reports read them (``analysis.source``: the
-    dataset's own calculation when reports go to an output folder that holds
-    none), in whatever layout they are."""
-    return any(f.kind in IN_RECORDING_FOLDER for f in scan(analysis).found)
-
-
-def _why_nothing_was_calculated(analysis: Analysis) -> str:
-    errors = find(analysis, "subject_errors")
-    if errors:
-        return f"no recording could be calculated; why each one failed: {errors[0].path}"
-    return "it has no calculated results."
-
-
 def run_plotting_dispatch(
     dataset_paths: Union[Sequence[str], str],
     derivatives_output: Optional[str] = None,
@@ -470,30 +454,7 @@ def run_plotting_dispatch(
 
     from meg_qc import logs as meegqc_logs
 
-    calculated = []
-    roots: Dict[str, Analysis] = {}
-    for ds in ds_list:
-        # Only named first: a dataset that cannot be reported leaves the
-        # output folder as it found it.
-        try:
-            analysis = analysis_for(ds, dataset_outputs[ds], output_layout, effective_mode, effective_id)
-        except FileNotFoundError as exc:
-            logger(f"No reports for {ds}: {exc}")
-            continue
-        # The folder that holds the MEEGqc folder (derivatives/, or the
-        # literal output folder).
-        derivatives_root = (analysis.holder or analysis.root).parent
-        logger(
-            "Using derivatives from: "
-            f"{derivatives_root} (analysis_root={analysis.root}, "
-            f"analysis_id={analysis.profile or 'none, non-profile'})"
-        )
-        if _has_calculation_results(analysis):
-            calculated.append(ds)
-            roots[ds] = analysis_for(ds, dataset_outputs[ds], output_layout, effective_mode, effective_id,
-                                     create=True)
-        else:
-            logger(f"No reports for {ds}: {_why_nothing_was_calculated(analysis)}")
+    calculated, roots = reportable(ds_list, dataset_outputs, output_layout, effective_mode, effective_id, logger)
 
     # A dataset whose every recording failed (or that was never calculated)
     # has nothing to plot. Reports used to stop the whole run there with a
@@ -1005,7 +966,8 @@ def get_plots():
     It can run subject-level, dataset-level, and multi-dataset reports depending
     on provided flags and number of datasets. Returns the exit status: 1 when
     it refused outputs of MEEGqc 1.0.7 or earlier (the lines say how to
-    convert them), else None (0).
+    convert them) or built nothing (no dataset given has calculated outputs:
+    the lines say why), else None (0).
     """
     utf8_console()
     cmd = _invocation_name("run-megqc-plotting")
@@ -1117,7 +1079,7 @@ def get_plots():
     args = dataset_path_parser.parse_args()
 
     try:
-        run_plotting_dispatch(
+        built = run_plotting_dispatch(
             dataset_paths=args.inputdata,
             derivatives_output=args.derivatives_output,
             output_layout=args.output_layout,
@@ -1139,6 +1101,8 @@ def get_plots():
         return exc.exit_status  # the lines that say why and how to convert were printed
     except ValueError as exc:
         dataset_path_parser.error(str(exc))
+    # a request that builds nothing fails: the lines above said why
+    return None if built else 1
 
 
 def run_gqi_dispatch(

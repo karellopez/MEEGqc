@@ -186,9 +186,9 @@ class EventAndQualityPages:
         settings = self.data.gqi_settings.get(attempt)
         if settings is None:
             return []
-        from meg_qc.report.reading import ini_values
+        from meg_qc.report.reading import ini_file_values
 
-        vals = ini_values(open(settings.path, encoding="utf-8", errors="replace").read()).get("GlobalQualityIndex", {})
+        vals = ini_file_values(settings.path).get("GlobalQualityIndex", {})
         return [[f"[GlobalQualityIndex] {k}", str(x)] for k, x in vals.items()]
 
 

@@ -15,11 +15,10 @@ import numpy as np
 
 from meg_qc.report.dataset_measures import FAMILIES, Stat, recording_sets
 from meg_qc.report.dataset_overview import KEY_FLAGS, STRIP
-from meg_qc.report.dataset_reading import FLAG_UNITS, FLAG_WORDS
+from meg_qc.report.dataset_reading import FLAG_UNITS, FLAG_WORDS, flag_axis
 from meg_qc.report.figures.common import num
 from meg_qc.report.figures.datasets import dataset_means
 from meg_qc.report.markup import E, as_float, table, wrappable
-from meg_qc.report.multi_measures import flag_axis
 from meg_qc.report.page import Key, Page, Section
 from meg_qc.report.palette import gqi_band
 from meg_qc.report.reading import TYPE_LABEL

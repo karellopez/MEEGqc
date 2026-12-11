@@ -15,13 +15,13 @@ import configparser
 import re
 from dataclasses import dataclass, field
 from functools import cached_property
-from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 
 from meg_qc.outputs import Analysis, Found, Inventory, Recording, read, select
+from meg_qc.report.info import read_text
 from meg_qc.report.measures import MeasureReading
 from meg_qc.systems import amplitude_scale_unit, eeg_unit
 
@@ -245,7 +245,7 @@ class SubjectData:
         found = self.used_settings
         if found is None:
             return {}
-        return ini_values(Path(found.path).read_text(encoding="utf-8", errors="replace"))
+        return ini_file_values(found.path)
 
     def gqi_of(self, recording: RecordingData) -> List[Tuple[int, dict]]:
         out = []
@@ -257,6 +257,12 @@ class SubjectData:
             if isinstance(data, dict):
                 out.append((attempt, data))
         return out
+
+
+def ini_file_values(path) -> Dict[str, Dict[str, str]]:
+    """A settings file's values by section, the file read as UTF-8 (one that is not is read with its other bytes
+    replaced, and said where the settings are shown: :func:`meg_qc.report.info.read_text`)."""
+    return ini_values(read_text(path)[0])
 
 
 def ini_values(text: str) -> Dict[str, Dict[str, str]]:
@@ -325,4 +331,4 @@ def subject_modalities(inventory: Inventory) -> Dict[str, List[str]]:
 
 
 __all__ = ["RecordingData", "SWITCH_ENTITIES", "SubjectData", "TYPES", "TYPE_LABEL", "TYPE_WORDS", "eeg_reference",
-           "ini_values", "note_lines", "recording_order", "subject_data", "subject_modalities"]
+           "ini_file_values", "ini_values", "note_lines", "recording_order", "subject_data", "subject_modalities"]

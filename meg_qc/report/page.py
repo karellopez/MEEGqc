@@ -103,6 +103,10 @@ class Section:
 
 @dataclass
 class Page:
+    """A page of the report: its menu entry, its sections, the switches it uses, a sentence when it has no data,
+    and its alerts: what a reader must know before reading its values (keys: the recording, channel type and GQI
+    attempt each alert is for, shown when the top bar's switches choose them, as a card's keys are)."""
+
     id: str
     title: str
     lede: str
@@ -111,6 +115,7 @@ class Page:
     group: Optional[str] = None
     absent: str = ""
     qc: bool = False
+    alerts: List[Key] = field(default_factory=list)
 
 
 @dataclass
@@ -334,9 +339,18 @@ def page_html(page: Page, number: str) -> str:
             f'data-uses="{",".join(page.uses)}"{qc} hidden>'
             f'<header class="page-head"><div class="eyebrow">{E(page.group or "")}</div>'
             f'<h1 class="page-title">{E(page.title)}</h1><p class="lede">{page.lede}</p></header>{absent}'
-            f'{_page_index(sections)}'
+            f'{_alerts_html(page.alerts)}{_page_index(sections)}'
             '<div class="hidden-bar" hidden><span>Hidden cards:</span> <span class="hidden-list"></span></div>'
             f'{body}</section>')
+
+
+def _alerts_html(alerts: List[Key]) -> str:
+    """A page's alerts, each shown when the switches choose its recording, type and attempt ("" for none)."""
+    if not alerts:
+        return ""
+    items = "".join(f'<div class="alert"{_attrs(a)} role="note"><span class="alert-mark" aria-hidden="true">!</span>'
+                    f'<div class="alert-body">{a.html}</div></div>' for a in alerts)
+    return f'<div class="alerts">{items}</div>'
 
 
 def _page_index(sections: List[Section]) -> str:
@@ -385,7 +399,8 @@ def _menu_entry(page: Page, link_of) -> str:
     """A page's menu entry (dimmed and tagged without data, hidden with QC off for a QC page), About's sections
     under it."""
     cls = [c for c, on in (("dim", bool(page.absent)), ("qc-only", page.qc)) if on]
-    title = f' title="{E(re.sub("<[^>]+>", "", page.absent))}"' if page.absent else ""
+    # the absent sentence, without the notes that may follow it
+    title = f' title="{E(re.sub("<[^>]+>", "", page.absent.split("<div", 1)[0]))}"' if page.absent else ""
     tag = '<span class="tag">no data</span>' if page.absent else ""
     out = (f'<li class="{" ".join(cls)}"><a href="{link_of(page.id)}" data-page="{E(page.id)}"{title}>'
            f'{E(page.title)}{tag}</a>')

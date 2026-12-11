@@ -14,14 +14,17 @@ import numpy as np
 import pandas as pd
 
 from meg_qc.plotting.reference_sources import contribution_html, describe_source, remember_label, source_key
-from meg_qc.report.dataset_measures import _dots
+from meg_qc.report.dataset_measures import FAMILIES, _dots, absent_words
 from meg_qc.report.dataset_reading import plugin_agreements
 from meg_qc.report.figures import groups as Gr
 from meg_qc.report.figures.common import num
 from meg_qc.report.markup import E, as_float, table
+from meg_qc.report.measures import unranked_lines
+from meg_qc.report.notes import grouped_note_boxes
 from meg_qc.report.page import Key, Page, Section
 from meg_qc.report.pages_quality import METRIC_WORDS, PENALTY_WORDS
 from meg_qc.report.palette import gqi_band
+from meg_qc.report.reading import TYPES
 
 
 class QualityPages:
@@ -32,25 +35,32 @@ class QualityPages:
         component), how many recordings each plugin's reference was analyzed for, and how far its events agreed
         with the recorded ones."""
         recs = self.data.recordings
-        counts = {}
-        for r in recs:
-            if r.summary.get(kind):
-                source = r.text(f"{kind}_signal_source") or "n/a"
-                if r.text(f"{kind}_signal_source_label"):
-                    remember_label(source_key(source), r.text(f"{kind}_signal_source_label"))
-                counts[source] = counts.get(source, 0) + 1
+        counts = _source_counts(recs, kind)
         if not counts:
             return None
-        total = sum(counts.values())
+        without = [r for r in recs if not r.summary.get(kind)]
+        total = len(recs)
         rows = [[E(_source_words(s)), str(n), f"{100 * n / total:.0f} %"]
                 for s, n in sorted(counts.items(), key=lambda x: -x[1])]
+        if without:
+            rows.append(["No usable reference: not measured", str(len(without)), f"{100 * len(without) / total:.0f} %"])
         body = table(["Where the reference came from", "Recordings", "Share"], rows, num_cols=(1, 2))
+        body += _unmeasured(without, kind) + _unranked(recs, kind)
         base = pd.DataFrame([{"run_key": r.key, f"{kind}_signal_source": r.text(f"{kind}_signal_source"),
                               "plugin_references": r.text("plugin_references")} for r in recs])
         body += contribution_html(base, (f"{kind}_signal_source",))
         body += _agreement_html(plugin_agreements(recs), kind.upper())
         return self.card(f"dataset.{kind}.provenance", f"{kind}-prov", "Where the references came from",
                          [Key(html=body)], width="half")
+
+    def absent_words(self, key: str) -> str:
+        """Why a family's page has no data: no recording has its values, and for ECG and EOG what the calculation
+        noted of each recording (an ECG channel without a heartbeat found, a reference that cannot be
+        reconstructed)."""
+        words = absent_words(key, FAMILIES[key].short)
+        noted = [(r.label, lines) for r in self.data.recordings
+                 if key in ("ecg", "eog") and (lines := list(dict.fromkeys(r.notes(key.upper()))))]
+        return words + (f" What the calculation noted:{grouped_note_boxes(noted, warn=True)}" if noted else "")
 
     def page_gqi(self, entry) -> Page:
         """The Quality index page (an absent note without any attempt)."""
@@ -101,6 +111,39 @@ class QualityPages:
         settings = "<p class='note'>Settings of this attempt: About this report, Settings.</p>" if a.settings else ""
         return Key(html=table(["Recording", "GQI"] + [f"Points lost: {w}" for w in PENALTY_WORDS.values()], rows,
                               num_cols=(1, 2, 3, 4, 5)) + settings)
+
+
+def _source_counts(recs, kind: str) -> dict:
+    """How many recordings' references of ``kind`` came from each source (a plugin's label remembered for its
+    words)."""
+    counts: dict = {}
+    for r in recs:
+        if r.summary.get(kind):
+            source = r.text(f"{kind}_signal_source") or "n/a"
+            if r.text(f"{kind}_signal_source_label"):
+                remember_label(source_key(source), r.text(f"{kind}_signal_source_label"))
+            counts[source] = counts.get(source, 0) + 1
+    return counts
+
+
+def _unmeasured(recs, kind: str) -> str:
+    """What the calculation noted of the recordings without a usable reference of ``kind`` (an ECG channel
+    without a heartbeat found, a reference that cannot be reconstructed without MEG channels), grouped ("" for none)."""
+    noted = [(r.label, lines) for r in recs if (lines := list(dict.fromkeys(r.notes(kind.upper()))))]
+    if not noted:
+        return ""
+    return f"<h4>Why {len(recs)} recording{'s' if len(recs) != 1 else ''} had none</h4>" + grouped_note_boxes(noted, True)
+
+
+def _unranked(recs, kind: str) -> str:
+    """The recordings with channels the calculation did not rank against the ``kind`` reference (a type none of whose
+    channels was ranked, with its sentence; channels flat at the events, each with its reason), grouped ("" for
+    none)."""
+    said = [(r.label, lines) for r in recs if (lines := unranked_lines(r.simple, kind, TYPES))]
+    if not said:
+        return ""
+    return (f"<h4>Channels not ranked against the reference in {len(said)} recording{'s' if len(said) != 1 else ''}"
+            "</h4>" + grouped_note_boxes(said, True))
 
 
 def _source_words(source: str) -> str:

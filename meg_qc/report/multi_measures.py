@@ -21,7 +21,7 @@ import numpy as np
 
 from meg_qc.report.dataset_measures import (APERIODIC, FAMILIES, Family, Stat, _channel_values, _has_values,
                                             _value, channel_sets, epoch_sets, recording_sets, unit_of)
-from meg_qc.report.dataset_reading import FLAG_UNITS, FLAG_WORDS
+from meg_qc.report.dataset_reading import FLAG_UNITS, FLAG_WORDS, flag_axis
 from meg_qc.report.figures import groups as Gr
 from meg_qc.report.figures.common import num, percent
 from meg_qc.report.markup import E, as_float, table, wrappable
@@ -35,13 +35,6 @@ GROUPINGS = (("", "By dataset", "the datasets"), ("tasks", "By dataset and task"
 VIEWS = (("recordings", "Recordings"), ("channels", "Channels"), ("epochs", "Epochs"))
 #: What the multi-dataset report calls the pooled group.
 POOLED = "All datasets"
-
-
-def flag_axis(key: str) -> str:
-    """A flag's axis title: its words with its unit, unless the unit is a count of events or the words already end
-    with it ("Muscle events per minute", never "... per minute (per minute)")."""
-    words, unit = FLAG_WORDS[key], FLAG_UNITS[key]
-    return words if unit == "events" or words.endswith(unit) else f"{words} ({unit})"
 
 
 class MeasurePages:
@@ -320,4 +313,4 @@ def _numbers_row(name: str, recs: List, t: str, st: Stat, unit: str, family: Fam
             f"{E(far.own_label)}: {num(_value(far, t, st.column) * st.scale)} {E(unit)}", shown]
 
 
-__all__ = ["GROUPINGS", "MeasurePages", "POOLED", "flag_axis"]
+__all__ = ["GROUPINGS", "MeasurePages", "POOLED"]

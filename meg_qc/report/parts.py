@@ -238,8 +238,11 @@ def _subject_parts() -> List[Part]:
     parts = [
         # About this report (first in the menu)
         _p(f"{s}.about.recording", "Recording",
-           "The recording: its system, channels, sampling, filters and the facts of its header.",
-           role="context", views=("about-facts",), reads=("recording_info", "recording_summary", "channel_table")),
+           "The recording: its system, channels, sampling, filters and the facts of its header, and how the "
+           "calculation read it: the channel types it gave, the projectors, the head localization's signal and "
+           "each channel type's typical amplitude.",
+           role="context", views=("about-facts",), reads=("recording_info", "recording_summary", "channel_table",
+                                                          "simple_metrics", "report_texts")),
         _p(f"{s}.about.digitization", "Digitization",
            "Where the sensors, the head-shape points, the landmarks and the head coils are, in 3-D, with the "
            "helmet and no head surface.",

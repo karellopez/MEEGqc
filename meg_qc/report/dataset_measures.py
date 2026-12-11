@@ -16,7 +16,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from meg_qc.report.dataset_reading import ALL_TASKS, FLAG_UNITS, FLAG_WORDS, Recording
+from meg_qc.report.dataset_reading import ALL_TASKS, FLAG_WORDS, Recording, flag_axis
 from meg_qc.report.figures import groups as Gr
 from meg_qc.report.figures import maps as P
 from meg_qc.report.figures.amplitude import _color_range
@@ -189,7 +189,7 @@ class MeasurePages:
         family = FAMILIES[key]
         if not any(_has_values(r, family) for r in self.data.recordings):
             # outputs without drift (older ones, or Drift off) have no drift page: About this report says why
-            return self.page(entry, [], uses=(), absent="" if key == "drift" else _absent_words(family))
+            return self.page(entry, [], uses=(), absent="" if key == "drift" else self.absent_words(family.key))
         e = f"dataset.{key}"
         sections = [Section("Over the recordings", f"{key}-values", self.values_cards(e, family))]
         if key in ("std", "ptp"):
@@ -229,7 +229,7 @@ class MeasurePages:
                 return None
             sets = self.recording_sets(t, [Stat(f, FLAG_WORDS[f]) for f in family.flags], "", flags=True)
             for st, f in zip(sets, family.flags):
-                st["axis"] = FLAG_WORDS[f] + (f" ({FLAG_UNITS[f]})" if FLAG_UNITS[f] not in ("events",) else "")
+                st["axis"] = flag_axis(f)
             sid = self.add(Gr.distribution(sets, self.tasks, set_title="Flag", help="dataset_flags"))
             return Key(views={"f": [sid]}) if sid else None
         return self.card(f"{e}.flags", f"{family.key}-flags", "What the thresholds flag, one dot per recording",
@@ -556,10 +556,11 @@ def _has_values(r: Recording, family: Family) -> bool:
     return any(np.isfinite(_value(r, t, family.stats[0].column)) for t in r.types)
 
 
-def _absent_words(family: Family) -> str:
-    if family.key == "head":
+def absent_words(key: str, short: str) -> str:
+    """Why a family's page of a dataset has no data (the family's key and short name)."""
+    if key == "head":
         return "No recording of this dataset has continuous head localization: head motion was not computed."
-    return f"No recording of this dataset has {family.short} values."
+    return f"No recording of this dataset has {short} values."
 
 
 def _cem_variants(rows: pd.DataFrame, names, cols, title: str, dtype: str) -> list:

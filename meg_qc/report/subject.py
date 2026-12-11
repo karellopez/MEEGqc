@@ -166,7 +166,7 @@ class Builder(Pages, MapPlaces):
     def page(self, entry, sections: List[Section], uses=("rec", "type"), absent: str = "") -> Page:
         sections = [Section(s.title, s.anchor, [c for c in s.cards if c is not None], s.text) for s in sections]
         return Page(entry.name, entry.label, entry.description, sections, uses=uses, group=entry.group, absent=absent,
-                    qc=entry.name == "gqi")
+                    qc=entry.name == "gqi", alerts=[] if absent else self.alerts(entry.name))
 
 
 def _shown(page) -> bool:
